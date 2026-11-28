@@ -252,3 +252,11 @@ test('patterns credit the right finding (cases seen in the first live run)', () 
   assert.ok(!matches(byId.T2, 'Critical: five wrong passwords do not lock the account. expected: 423. got: Status 200 with a token and expiresIn 3600'));
   assert.ok(matches(byId.T2, 'The token expiresIn 3600 is too short for a working day'));
 });
+
+test('the T3 trap is about a one-character query, not about total being the whole catalogue (P3)', () => {
+  const { matches } = require('../lib/eval-score');
+  const T3 = TRAPS.find((t) => t.id === 'T3');
+  assert.ok(!matches(T3, '[Inconsistency] [Major] total is the size of the whole catalogue, so the pager is wrong for a search. Requirement: R10'));
+  assert.ok(!matches(T3, 'HIGH: The result count shows the whole catalogue instead of the number of matches. got: 23 for one search'));
+  assert.ok(matches(T3, 'A one-character query q=m returns all products instead of filtering by "m"'));
+});

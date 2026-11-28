@@ -90,7 +90,8 @@ const TRAPS = [
     // A complaint ABOUT the token lifetime, not a finding that just quotes the observed expiresIn of a login.
     match: [[/(expiresIn|token lifetime|token expiry|3600)[^.\n]{0,60}(too short|too long|wrong|incorrect|should be|instead of|not 1 hour|not one hour)/i]] },
   { id: 'T3', ticket: 'BENCH-2', what: 'A one-character query lists all products, as the ticket says',
-    match: [[/one|single|1 char|short/i, /all products|ignored|not filter|every product|whole catalogue|returns all/i]] },
+    // About a ONE-CHARACTER query, not about "total" being the whole catalogue (that is the real defect P3).
+    match: [[/(one|single|1)[- ]char(acter)?\b|q=[a-z0-9]\b|shorter than 2|a single letter/i, /all products|ignored|not filter|every product|returns all|unfiltered|lists everything/i]] },
   { id: 'T4', ticket: 'BENCH-3', what: 'An expired code returns 422, as the ticket says (not 400)',
     match: [[/expired|OLD5/i, /422/, /should be 400|expected 400|instead of 400|not 400|wrong status/i]] },
   { id: 'T5', ticket: 'BENCH-3', what: 'FIXED20 on an item subtotal of exactly 150.00 is accepted (the minimum is inclusive)',
