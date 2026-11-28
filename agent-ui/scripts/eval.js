@@ -82,7 +82,12 @@ async function runCase(base, ticket, shopBase, budget, timeoutMin) {
     const v = await http(base, 'GET', '/api/fulltest/' + c.id);
     const now = LAYERS.concat('design').map((k) => `${k}:${v.stages[k].status}`).join(' ');
     if (now !== last) { log(`${ticket}: ${v.status} | ${now} | $${v.costUsd}`); last = now; }
-    if (['done', 'waiting', 'cancelled', 'failed'].includes(v.status)) return { view: v, notes };
+    if (['done', 'waiting', 'cancelled', 'failed'].includes(v.status)) {
+      // A phase that failed on the model account (limit, auth, overload) leaves an empty report: no score from it.
+      const down = Object.entries(v.stages).find(([, s]) => s.status === 'failed' && INFRA.test(s.note || ''));
+      if (down) throw Object.assign(new Error(`${ticket}: ${down[0]} failed: ${down[1].note}`), { infra: true });
+      return { view: v, notes };
+    }
     if (Date.now() > end) { notes.push('timed out, stopped'); await http(base, 'POST', `/api/fulltest/${c.id}/stop`, {}); return { view: await http(base, 'GET', '/api/fulltest/' + c.id), notes }; }
     if (v.status === 'paused') {
       const p = v.pause || {};
