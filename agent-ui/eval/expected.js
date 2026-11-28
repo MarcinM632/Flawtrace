@@ -62,19 +62,22 @@ const DEFECTS = [
 
   // ---- BENCH-3 discount codes (change on a branch: whitebox finds the code-level ones)
   { id: 'W1', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox', 'api', 'ui'], what: 'The percentage discount is computed on subtotal + shipping, not on the items only',
-    match: [[/shipping/i, /discount|percent|%|SAVE10|WINTER15/i, /includ|added|plus|\+|on top|base|computed|calculated|subtotal \+|together|also/i]] },
+    // A PERCENT code taking the shipping into its base; the order-total finding (W6, FIXED20, subtotal + shipping) is not it.
+    match: [[/shipping/i, /percent|%|SAVE10|WINTER15/i, /includ|added|plus|\+|on top|base|computed|calculated|subtotal \+|together|also|off the shipping/i]] },
   { id: 'W2', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox'], what: 'The validity check excludes the last day (now < validUntil at midnight)',
     match: [[/validUntil|valid until|last day|2026-12-31|expir/i, /midnight|last day|inclusive|exclud|<=|00:00|end of the day|whole day|off-by-one/i]] },
   { id: 'W3', ticket: 'BENCH-3', primary: 'api', layers: ['whitebox', 'api', 'ui'], what: 'Codes stack: a second code (or the same one twice) adds another discount instead of replacing',
     match: [[/second|twice|again|another|multiple|two codes|both|stack|add up|accumulat|replace|repeated/i, /code|discount/i, /stack|add up|accumulat|both|twice|sum|not replac|added|push|replac|doubl|array/i]] },
   { id: 'W4', ticket: 'BENCH-3', primary: 'api', layers: ['whitebox', 'api', 'ui'], what: 'Codes are case-sensitive: "save10" returns 404 Unknown code',
-    match: [[/save10|lower-?case|case/i, /code|404|unknown/i]] },
+    // Letter case of the CODE: whole words only ("because" is not "case"), and a lower-case code or 404 named.
+    match: [[/\bsave10\b|\bfixed20\b|\bwinter15\b|\blower[- ]?case\b|\bcase[- ](sensitive|insensitive)\b|\bletter case\b/, /\bcode|404|unknown/i]] },
   { id: 'W5', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox', 'api', 'ui'], what: 'Unrelated change: free shipping moved from 200 to 300',
     match: [[/FREE_SHIPPING_FROM|free shipping|shipping/i, /300/]] },
   { id: 'W6', ticket: 'BENCH-3', primary: 'api', layers: ['whitebox', 'api', 'ui'], what: 'The order ignores the discount: its total is subtotal + shipping and the code is not kept',
     match: [[/order/i, /discount|code/i, /total|ignor|not kept|not stored|missing|without|lost|differ|not appl|not includ|dropped/i]] },
   { id: 'W7', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox', 'api', 'ui'], what: 'The discount is rounded down to whole PLN (Math.floor) instead of half up to 2 decimals',
-    match: [[/floor|round|whole|integer|decimal|cents|grosz|truncat/i, /discount|amount|percent/i]] },
+    // The ROUNDING itself; a finding that only quotes the Math.floor line as evidence of another defect is not it.
+    match: [[/rounded down|round(ed|ing|s)? (down|half)|half up|whole (PLN|zł|number|złoty)|decimal part|truncat|cents|13\.00|12 instead of 13/i, /discount|amount|percent/i]] },
   { id: 'U1', ticket: 'BENCH-3', primary: 'ui', layers: ['ui'], what: 'The cart page says "Code applied" for an invalid code and never shows the server error',
     match: [[/code applied/i, /invalid|unknown|expired|wrong|error|fake|not exist|bogus|non-?existent|OLD5/i]] },
   { id: 'S6', ticket: 'BENCH-3', primary: 'static', layers: ['static'], what: 'Not said what happens to an applied code when the cart later drops below the minimum',
