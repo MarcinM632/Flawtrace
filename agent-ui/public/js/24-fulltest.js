@@ -88,6 +88,19 @@ function ftEvidence(i){
   return '';
 }
 
+/* Why a result is where it is in the list: severity, how sure it is, the lines of one cause, the same thing in another phase. */
+const FT_CONF={confirmed:['Repeated','ok'],likely:['Not repeated',''],check:['Check by hand','warn']};
+function ftTags(i){
+  const c=FT_CONF[i.confidence];
+  return (i.severity?`<span class="ft-tag ${i.severity==='critical'||i.severity==='high'?'bad':''}">${esc(i.severity)}</span>`:'')
+    +(c?`<span class="ft-tag ${c[1]}" title="${esc(i.why||'')}">${c[0]}</span>`:'');
+}
+function ftRelated(i){
+  return (i.also&&i.also.length?`<div class="ft-sub">Looks like the same problem as: ${i.also.map(a=>esc(a.title)).join('; ')}</div>`:'')
+    +(i.members&&i.members.length?`<details class="ft-ev"><summary>${i.members.length} failed ${i.members.length===1?'line':'lines'}: ${i.members.map(m=>esc(m.ref)).join(', ')}</summary>${i.members.map(m=>`<div class="ft-sub"><b>${esc(m.ref)}</b> ${esc(m.text)}</div>`).join('')}</details>`:'')
+    +(i.confidence==='check'&&!i.noEvidence&&i.why?`<div class="ft-sub chk warn">${esc(i.why)}</div>`:'');
+}
+
 /* ---- list ---- */
 function ftRenderList(){
   $('#ftListCount').textContent=FT.cases.length?String(FT.cases.length):'';
@@ -111,9 +124,9 @@ function ftConfirmHtml(v){
     return '<ul class="ft-list">'+c.items.map(i=>`<li>${i.decision==='defect'?'<b>Defect</b>':'Not a defect'} · ${i.layer.toUpperCase()} · ${esc(i.title)}</li>`).join('')+'</ul>'+(c.note?`<div class="ft-sub">Your note: ${esc(c.note)}</div>`:'');
   }
   const broken=['api','ui'].filter(k=>['failed','cancelled'].includes(v.stages[k].status));
-  return `<div class="ft-sub">Decide for each result. Confirmed defects go to the documentation, and autotests will assert the correct behaviour for them. Nothing is run again.</div>`
+  return `<div class="ft-sub">Decide for each result: one row is one problem, the surest first. Confirmed defects go to the documentation, and autotests will assert the correct behaviour for them. Nothing is run again.</div>`
     +(broken.length?`<div class="ft-warn">${broken.map(k=>k.toUpperCase()).join(' and ')} track did not finish, so its results are missing.</div>`:'')
-    +c.items.map(i=>{const d=FT.decisions[i.id]||'defect';return `<div class="ft-item"><div class="ft-main"><span class="rv-kind">${i.layer.toUpperCase()}</span> <b>${esc(i.title)}</b>${i.detail?`<div class="ft-sub">${esc(i.detail)}</div>`:''}${ftEvidence(i)}</div>
+    +c.items.map(i=>{const d=FT.decisions[i.id]||'defect';return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${i.layer.toUpperCase()}</span>${ftTags(i)}</div><b>${esc(i.title)}</b>${i.detail?`<div class="ft-sub">${esc(i.detail)}</div>`:''}${ftRelated(i)}${ftEvidence(i)}</div>
       <div class="seg" data-ft-dec="${esc(i.id)}"><button data-v="defect" class="${d==='defect'?'on':''}">Defect</button><button data-v="not-defect" class="${d==='not-defect'?'on':''}">Not a defect</button></div></div>`}).join('')
     +`<div class="field"><label for="ftNote">Note <span class="opt">optional</span></label><textarea id="ftNote" rows="2" placeholder="Anything the autotests and the documentation should know."></textarea></div>
       <button class="go" data-ft-act="confirm">Confirm results</button>`;

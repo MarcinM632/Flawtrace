@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const F = require('./findings');
 
 const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 const clip = (s, n) => { const t = String(s || ''); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -63,7 +64,8 @@ function whiteboxDigest(report, parseAnalysis, { cap = 3500 } = {}) {
 function apiItems(report, status, parseReport, calls = null) {
   const v = parseReport('execution', report, status);
   return ((v && v.errors) || []).map((e, i) => {
-    const item = { id: 'api:' + (i + 1), layer: 'api', title: clip(e.title || e.where || 'Error ' + (i + 1), 160), detail: clip([e.endpoint, e.expected && 'expected: ' + e.expected, e.actual && 'got: ' + e.actual].filter(Boolean).join(' | '), 300) };
+    const item = { id: 'api:' + (i + 1), layer: 'api', title: clip(F.titleOf(e.title) || e.where || 'Error ' + (i + 1), 160), detail: clip([e.endpoint, e.expected && 'expected: ' + F.english(e.expected), e.actual && 'got: ' + F.english(e.actual)].filter(Boolean).join(' | '), 300),
+      severity: F.severityOf(e.title), ...F.apiConfidence(e, calls), text: clip([e.endpoint, e.expected, e.actual].filter(Boolean).join(' '), 1500) };
     if (!calls) return item;
     const refs = [...new Set(String([e.actual, e.expected, e.step].join(' ')).match(/\bc\d+\b/g) || [])];
     const evidence = refs.filter((r) => calls[r]).slice(0, 3).map((r) => evidenceOf(r, calls[r]));
@@ -80,11 +82,8 @@ function evidenceOf(ref, c) {
   };
 }
 
-/** Failed items of the UI track: every [sN] / [aN] line marked FAIL. */
-function uiItems(report) {
-  return String(report || '').split('\n').map((l) => l.match(/^\s*\[([sa]\d+)\]\s*FAIL\b[\s—:-]*(.*)$/i)).filter(Boolean)
-    .map((m) => ({ id: 'ui:' + m[1], layer: 'ui', title: clip(m[2] || m[1], 160), detail: '' }));
-}
+/** Failed items of the UI track, one per cause (lib/findings.js). */
+const uiItems = (report) => F.uiItems(report, clip);
 
 /** The task for the API track: the design, restricted to what the qa MCP server can verify. */
 function apiProcedure(design) {
@@ -324,7 +323,7 @@ function create(deps) {
       const broken = ['api', 'ui'].filter((k) => st[k].status === 'failed' || st[k].status === 'cancelled');
       st.api.note = st.api.note || (am ? `${am.reportStatus || am.status}, ${items.filter((i) => i.layer === 'api').length} error(s)` : '');
       st.ui.note = st.ui.note || (um ? `${um.reportStatus || um.status}, ${items.filter((i) => i.layer === 'ui').length} failed` : '');
-      c.confirm.items = items.map((i) => ({ ...i, decision: '' }));
+      c.confirm.items = F.review(items, sm && sm.report ? F.staticTexts(sm.report) : []).map((i) => ({ ...i, decision: '' }));
       if (!items.length && !broken.length) { c.confirm.status = 'done'; c.confirm.auto = true; }
       else { c.confirm.status = 'waiting'; c.status = 'waiting'; save(c); return; }
     }
@@ -381,8 +380,9 @@ function create(deps) {
     const src = s.runId && runs.get(s.runId);
     if (!src || s.status !== 'done') throw Object.assign(new Error(`The ${layer.toUpperCase()} track has no finished run to build tests from.`), { status: 409 });
     if (!available('autotest')) throw Object.assign(new Error('Autotests is not available: no autotests/ repository with a README.md.'), { status: 409 });
-    const defects = c.confirm.items.filter((i) => i.layer === layer && i.decision === 'defect').map((i) => i.title);
-    const notDefects = c.confirm.items.filter((i) => i.layer === layer && i.decision === 'not-defect').map((i) => i.title);
+    const named = (i) => i.title + (i.members ? ` (${i.members.map((m) => m.ref).join(', ')})` : '');
+    const defects = c.confirm.items.filter((i) => i.layer === layer && i.decision === 'defect').map(named);
+    const notDefects = c.confirm.items.filter((i) => i.layer === layer && i.decision === 'not-defect').map(named);
     const note = [
       defects.length ? `Defects confirmed by the tester (the tests must assert the CORRECT behaviour and are expected to fail until the defect is fixed): ${defects.join('; ')}.` : '',
       notDefects.length ? `The tester judged these results as not defects, so do not write tests that fail on them: ${notDefects.join('; ')}.` : '',

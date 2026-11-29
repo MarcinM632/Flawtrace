@@ -5,6 +5,7 @@
 //   score({ BENCH-1: { static, whitebox, api, ui }, ... }, expected) -> recall, per phase, false alarms, extra findings
 const { sections } = require('./pipeline');
 const rf = require('./report-format');
+const F = require('./findings');
 
 const LAYERS = ['static', 'whitebox', 'api', 'ui'];
 
@@ -46,11 +47,13 @@ function whiteboxFindings(report) {
   return out;
 }
 
+const apiErrors = (v) => (v.errors || []).filter((e) => !/KONFIGURACJA|CONFIG/i.test(e.kind || ''))
+  .map((e) => [e.title, e.endpoint, e.expected && 'expected: ' + e.expected, e.actual && 'got: ' + e.actual, e.gate].filter(Boolean).join('\n'));
+
 function apiFindings(report) {
   const v = rf.parseReport('execution', String(report || ''), '');
   if (!v) return [];
-  const errs = (v.errors || []).filter((e) => !/KONFIGURACJA|CONFIG/i.test(e.kind || ''))
-    .map((e) => [e.title, e.endpoint, e.expected && 'expected: ' + e.expected, e.actual && 'got: ' + e.actual, e.gate].filter(Boolean).join('\n'));
+  const errs = apiErrors(v);
   const bad = (v.steps || []).filter((s) => s.bad).map((s) => s.text);
   return [...errs, ...bad];
 }
@@ -73,6 +76,21 @@ function findings(layer, report) {
   if (layer === 'api') return apiFindings(report);
   if (layer === 'ui') return uiFindings(report);
   return [];
+}
+
+/**
+ * What a person really has to read: one entry per problem. findings() above feeds recall, so it takes every line where a
+ * defect could be named; as a count it is wrong (a "Before:" bullet or a failed API step repeats its error).
+ * Open questions of the Static review ask the author something, they claim no defect, so they are not counted here.
+ */
+function problems(layer, report) {
+  if (!report) return [];
+  const j = jsonFindings(report);
+  if (j) return j;
+  if (layer === 'static') return items(sections(report).findings, /^\d+[.)]\s+/);
+  if (layer === 'api') { const v = rf.parseReport('execution', String(report), ''); return apiErrors(v || {}); }
+  if (layer === 'ui') return F.uiItems(report).map((i) => [i.title, i.text, ...(i.members || []).map((m) => m.text)].join('\n'));
+  return findings(layer, report);
 }
 
 const matches = (rule, text) => rule.match.some((alt) => alt.every((re) => re.test(text))) && !(rule.unless && rule.unless.test(text));
@@ -109,6 +127,15 @@ function score(reports, expected) {
     if (used.has(k + '|' + i)) phase[l].matched += 1;
     else extra.push({ ticket: t, layer: l, finding: f.slice(0, 300) });
   });
+  // Problems: a real defect is real whichever phase reports it, so every defect of the ticket counts here.
+  // The patterns were written for the defect's own phases; on another phase's long text they match too easily, so there
+  // only the headline counts.
+  const review = { problems: 0, matched: 0, extra: [] };
+  for (const t of tickets) for (const l of LAYERS) for (const p of problems(l, reports[t][l])) {
+    review.problems += 1;
+    if (expected.DEFECTS.some((d) => d.ticket === t && matches(d, d.layers.includes(l) ? p : p.split('\n')[0]))) review.matched += 1;
+    else review.extra.push({ ticket: t, layer: l, problem: p.slice(0, 300) });
+  }
   const total = found.length + missed.length;
   return {
     recall: total ? Math.round((found.length / total) * 1000) / 1000 : 0,
@@ -116,7 +143,7 @@ function score(reports, expected) {
     // Precision of the findings: share of the reported findings that point at a seeded defect. Real but unseeded
     // problems lower it too, so read `extra` before calling them noise.
     precision: (() => { const n = Object.values(phase).reduce((s, p) => s + p.findings, 0); const m = Object.values(phase).reduce((s, p) => s + p.matched, 0); return n ? Math.round((m / n) * 1000) / 1000 : null; })(),
-    phase, foundList: found, missedList: missed, falseAlarmList: falseAlarms, extra,
+    review, phase, foundList: found, missedList: missed, falseAlarmList: falseAlarms, extra,
   };
 }
 
@@ -127,6 +154,7 @@ function summary(s, meta = {}) {
     + (meta.costUsd != null ? `, cost $${meta.costUsd.toFixed(2)}` : '') + (meta.minutes != null ? `, ${meta.minutes} min` : '')];
   lines.push('Phase      found by its own phase   findings  matched');
   for (const l of LAYERS) { const p = s.phase[l]; if (p.ran) lines.push(`${l.padEnd(10)} ${String(p.found + '/' + p.expected).padEnd(6)} ${pct(p.found, p.expected).padEnd(17)} ${String(p.findings).padEnd(9)} ${p.matched}`); }
+  if (s.review) lines.push(`Problems to read: ${s.review.problems}, about a seeded defect ${s.review.matched} (${pct(s.review.matched, s.review.problems)}), other ${s.review.extra.length} (may be real: read score.json)`);
   if (s.missedList.length) lines.push('Missed:', ...s.missedList.map((d) => `  ${d.id} [${d.primary}] ${d.what}`));
   if (s.falseAlarmList.length) lines.push('False alarms:', ...s.falseAlarmList.map((f) => `  ${f.id} [${f.layer}] ${f.what}`));
   return lines.join('\n');
@@ -148,4 +176,4 @@ function stability(scores) {
   };
 }
 
-module.exports = { findings, score, summary, stability, matches, LAYERS };
+module.exports = { findings, problems, score, summary, stability, matches, LAYERS };

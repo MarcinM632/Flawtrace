@@ -219,7 +219,7 @@ async function main() {
     fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases }, null, 2));
     const text = summary(s, { costUsd: cost, minutes });
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
-    fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision,
+    fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched,
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id) }) + '\n');
     return { s, text, dir: resultsDir };
   }
