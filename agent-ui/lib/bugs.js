@@ -12,11 +12,12 @@ const { AGENTS, servicesFor } = require('./agents');
 // psują się najczęściej, i do pamiętania, jakie to były błędy.
 const BUGS_FILE = path.join(DATA_DIR, 'bugs.json');
 const SEVERITIES = ['krytyczny', 'wazny', 'drobny'];
+const { safeWrite, keepDamaged } = require('./safe-write');
 let bugs = [];
 try {
   bugs = JSON.parse(fs.readFileSync(BUGS_FILE, 'utf8'))
     .map(({ state, ...b }) => b); // zrzuć stary status z wcześniejszej wersji
-} catch (_) { bugs = []; }
+} catch (e) { bugs = []; if (e.code !== 'ENOENT') keepDamaged(BUGS_FILE); }
 // Plik bugs.json może zmienić ktoś inny niż ten proces (import, ręczna edycja, drugi serwer). Bez ponownego
 // odczytu rejestr w pamięci trwał przy stanie z chwili startu, a następny zapis kasował cudze wpisy.
 let bugsMtime = 0;
@@ -29,7 +30,7 @@ function syncBugs() {
   } catch (_) { /* plik w trakcie zapisu albo uszkodzony — zostaje poprzedni stan */ }
 }
 const saveBugs = () => {
-  fs.writeFileSync(BUGS_FILE, JSON.stringify(bugs, null, 1));
+  safeWrite(BUGS_FILE, JSON.stringify(bugs, null, 1));
   try { bugsMtime = fs.statSync(BUGS_FILE).mtimeMs; } catch (_) { /* nieistotne */ }
 };
 syncBugs();

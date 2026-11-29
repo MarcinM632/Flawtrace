@@ -18,7 +18,7 @@ const environment = require('./environment');
 const SUITE_FILE = path.join(DATA_DIR, 'suite-results.json');
 const suite = { last: {}, runs: [] }; // last: nodeid -> { outcome, at }, runs: podsumowania ostatnich uruchomień
 try { Object.assign(suite, JSON.parse(fs.readFileSync(SUITE_FILE, 'utf8'))); } catch (_) { /* pierwszy start */ }
-const saveSuite = () => { try { fs.writeFileSync(SUITE_FILE, JSON.stringify(suite)); } catch (_) { /* wyniki są dodatkiem */ } };
+const saveSuite = () => { try { require('./safe-write').safeWrite(SUITE_FILE, JSON.stringify(suite)); } catch (_) { /* wyniki są dodatkiem */ } };
 let suiteRun = null; // bieżący albo ostatni run: { id, status, startedAt, finishedAt, targets, total, results, messages, output, proc }
 let suiteListCache = [];
 
@@ -129,7 +129,7 @@ async function startSuiteRun(targets) {
   };
   proc.stdout.on('data', onData);
   proc.stderr.on('data', onData);
-  const timer = setTimeout(() => { run.timedOut = true; spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); }, 20 * 60 * 1000);
+  const timer = setTimeout(() => { run.timedOut = true; require('./kill-tree').killTree(proc); }, 20 * 60 * 1000);
   const end = async (status, error) => {
     if (run.finishedAt || run.ending) return;
     run.ending = true;
@@ -170,7 +170,7 @@ async function startSuiteRun(targets) {
 function cancelSuiteRun() {
   if (!suiteRun || suiteRun.status !== 'running') throw Object.assign(new Error('No test run in progress'), { code: 404 });
   suiteRun.status = 'cancelling';
-  spawn('taskkill', ['/pid', String(suiteRun.proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  require('./kill-tree').killTree(suiteRun.proc);
 }
 
 const suiteFileOk = (p) => typeof p === 'string' && /^(tests|utils)\/[\w\-\/]+\.py$/.test(p) && !p.includes('..');

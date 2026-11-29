@@ -65,7 +65,7 @@ function save(patch) {
   for (const k of ['jira', 'confluence']) next[k].url = String(next[k].url || '').trim().replace(/\/+$/, '');
   next.api.baseUrl = String(next.api.baseUrl || '').trim().replace(/\/+$/, '');
   next.api.readOnly = !!next.api.readOnly;
-  fs.writeFileSync(FILE, JSON.stringify(secrets.mapFields(next, SECRETS, secrets.seal), null, 2), { mode: 0o600 });
+  require('./safe-write').safeWrite(FILE, JSON.stringify(secrets.mapFields(next, SECRETS, secrets.seal), null, 2), { mode: 0o600 });
   return view();
 }
 

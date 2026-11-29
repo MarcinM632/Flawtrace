@@ -19,7 +19,7 @@ function load() {
   try { return secrets.mapFields(JSON.parse(fs.readFileSync(FILE, 'utf8')), KEY_FIELDS, secrets.open); } catch (_) { return {}; }
 }
 function save(cfg) {
-  fs.writeFileSync(FILE, JSON.stringify(secrets.mapFields(cfg, KEY_FIELDS, secrets.seal), null, 2), { mode: 0o600 });
+  require('../safe-write').safeWrite(FILE, JSON.stringify(secrets.mapFields(cfg, KEY_FIELDS, secrets.seal), null, 2), { mode: 0o600 });
 }
 
 /** The effective choice: saved file first, then QA_LLM and the provider's usual key variable, else the Claude Code CLI. */

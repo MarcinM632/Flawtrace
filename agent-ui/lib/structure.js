@@ -14,15 +14,15 @@ const SKILL_GROUP = { qamcp: 'qamcp-skills', execution: 'qamcp-skills', pentest:
 const SHARED_GROUPS = new Set(['istqb-library', 'domain-rules']); // czytane/doklejane przez każdego właściwego agenta
 const skillScope = (group) => (SHARED_GROUPS.has(group) ? 'shared' : 'agent-type');
 const LEVELS = [
-  { id: 'shared', title: 'Wspólne dla każdego agenta', desc: 'Jak agent pracuje, dowodzi i raportuje — to samo niezależnie od aplikacji (mechaniki agenta, metodyka ISTQB, bramka sensu biznesowego).' },
-  { id: 'per-app', title: 'Logika biznesowa per aplikacja', desc: 'Co robi dana aplikacja i jej reguły — osobno dla każdego podłączonego serwisu, z bazy wiedzy per serwis. Osobny poziom, nie na równi z mechaniką agenta.' },
+  { id: 'shared', title: 'Shared by every agent', desc: 'How an agent works, proves and reports, whatever the application (agent mechanics, ISTQB methodology, business-sense gate).' },
+  { id: 'per-app', title: 'Business logic per application', desc: 'What an application does and its rules, separately for each connected service, from its knowledge base.' },
 ];
 // Krótki, ludzki opis roli każdego agenta (do intuicyjnego drzewa).
 const AGENT_KIND = {
-  core: 'analiza', svc: 'analiza', mcp: 'analiza', static: 'analiza statyczna', design: 'projektowanie testów',
-  qamcp: 'wykonanie na żywo', execution: 'wykonanie na żywo', pentest: 'test penetracyjny',
+  core: 'analysis', svc: 'analysis', mcp: 'analysis', static: 'static analysis', design: 'test design',
+  qamcp: 'live execution', execution: 'live execution', pentest: 'penetration test',
   planning: 'Test Flow', analysis: 'Test Flow', implementation: 'Test Flow', completion: 'Test Flow',
-  uitest: 'testy UI', autotest: 'automatyzacja',
+  uitest: 'UI tests', autotest: 'automation',
 };
 
 const firstHeading = (md) => { const m = /^#\s+(.+)$/m.exec(md || ''); return m ? m[1].trim() : ''; };
@@ -50,7 +50,7 @@ function skills(agentsRoot) {
     for (const f of list) {
       const file = path.join(base, dir, f);
       let md = ''; try { md = fs.readFileSync(file, 'utf8'); } catch (_) { continue; }
-      out.push({ group: dir, name: f.replace(/\.md$/i, ''), title: firstHeading(md) || f, description: frontDesc(md) || (dir === 'domain-rules' ? 'Bramka sensu biznesowego doklejana do każdego trybu agenta.' : ''), path: relFromRoot(agentsRoot, file), scope: 'shared' });
+      out.push({ group: dir, name: f.replace(/\.md$/i, ''), title: firstHeading(md) || f, description: frontDesc(md) || (dir === 'domain-rules' ? 'Business-sense gate added to every agent mode.' : ''), path: relFromRoot(agentsRoot, file), scope: 'shared' });
     }
   }
   return out;
@@ -72,8 +72,8 @@ function agents(agentsLib, agentsRoot) {
       dir: dir ? dir.split(path.sep).join('/') : '', hasInstructions: hasInstr,
       skillGroup: group, skills: mine.map((s) => ({ name: s.name, title: s.title, description: s.description, scope: s.scope })),
       // Jawny podział poziomów dla tego agenta: generyczne mechaniki/metodyka (wspólne) vs logika biznesowa per apka.
-      generic: [...(group ? [`skille ${group}`] : ['role z CLAUDE.md']), 'bramka sensu biznesowego (domain-rules)', 'wspólne pliki wiedzy (reguły zespołu)'],
-      businessLogic: 'baza wiedzy per serwis (osobno dla każdej aplikacji)',
+      generic: [...(group ? [`${group} skills`] : ['roles from CLAUDE.md']), 'business-sense gate (domain-rules)', 'shared knowledge files (team rules)'],
+      businessLogic: 'One knowledge base per service (separate for each application)',
       services: (() => { try { return servicesFor(key); } catch (_) { return []; } })(),
     };
   });
@@ -96,10 +96,10 @@ function knowledgeTree(knowledgeDir) {
 }
 const isGenerated = (rel) => /^(services|product|lessons)\//.test(rel);
 function groupOf(rel) {
-  if (rel.startsWith('services/')) return 'Baza wiedzy per serwis (generowane)';
-  if (rel.startsWith('product/')) return 'Wiedza o produkcie (onboarding)';
-  if (rel.startsWith('lessons/')) return 'Wnioski z przebiegów';
-  return 'Reguły zespołu (edytowalne)';
+  if (rel.startsWith('services/')) return 'Knowledge base per service (generated)';
+  if (rel.startsWith('product/')) return 'Product knowledge (onboarding)';
+  if (rel.startsWith('lessons/')) return 'Lessons from runs';
+  return 'Team rules (editable)';
 }
 
 /** Bezpieczna ścieżka wewnątrz folderu wiedzy; null gdy próba wyjścia poza albo zły typ pliku. */

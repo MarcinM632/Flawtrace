@@ -417,6 +417,7 @@ $('#jiraGo').onclick=async()=>{try{await api('/api/bugs/jira-sync',{method:'POST
 $('#jiraFull').onclick=async()=>{if(!confirm('This fetches all bugs and task comments from Jira again. Nothing is deleted or duplicated, but it takes longer than a normal sync. Continue?'))return;try{await api('/api/bugs/jira-sync?full=1',{method:'POST'});await loadBugs()}catch(e){toast(e.message,'err')}};
 addEventListener('focus',()=>{if(!$('#view-bugs').hidden)loadBugs().catch(()=>{});else if(!$('#view-risk').hidden)loadBugs().then(renderRisk).catch(()=>{})});
 function showTab(t){
+  { const b=document.querySelector(`.nav [data-tab="${t}"]`); if(b&&innerWidth<=860)b.scrollIntoView({block:'nearest',inline:'center'}); }
   document.querySelectorAll('.nav [data-tab]').forEach(x=>{
     const on=x.dataset.tab===(t==='runsummary'?'flow':t); x.classList.toggle('on',on);
     on?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current');

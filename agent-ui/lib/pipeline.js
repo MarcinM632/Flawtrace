@@ -156,7 +156,7 @@ function create(deps) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { /* created on first save */ }
 
   const file = (id) => path.join(dir, id + '.json');
-  const save = (c) => { c.updatedAt = now(); try { fs.writeFileSync(file(c.id), JSON.stringify(c)); } catch (_) { /* the case stays in memory */ } };
+  const save = (c) => { c.updatedAt = now(); try { require('./safe-write').safeWrite(file(c.id), JSON.stringify(c)); } catch (_) { /* the case stays in memory */ } };
   function load() {
     let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (_) { return; }
     for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } cases.set(c.id, c); } } catch (_) { /* skip a damaged file */ } }

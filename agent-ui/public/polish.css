@@ -182,6 +182,20 @@ a{color:var(--accent-text)}
 
 /* ================= compact density + selection stays light (loaded last, so it wins over the black .on above) ================= */
 html{zoom:.88}
+/* 100vh is scaled by the zoom too, so full-height parts must ask for more to reach the bottom of the window. */
+.app{min-height:calc(100vh / .88)}
+.sidebar{height:calc(100vh / .88)}
+@media (max-width:860px){
+  .app{min-height:0}
+  .sidebar{height:auto;flex-wrap:wrap}
+  .sidebar .brand{border-bottom:0;margin-right:auto}
+  .sidebar .env-switch{width:auto;flex:0 1 auto;margin:0}
+  .sidebar .env-switch .env-lbl{display:none}
+  .sidebar .nav{order:9;flex:1 0 100%;min-width:0;margin:0;padding:6px 10px 8px;overflow-x:auto;border-top:1px solid var(--border-subtle)}
+  .sidebar .nav button{flex:0 0 auto;min-height:40px}
+  .sidebar .nav .lbl{overflow:visible}
+
+}
 .panel-b{padding:14px 16px}
 .panel-h{padding-top:10px;padding-bottom:10px}
 .field+.field{margin-top:12px}
@@ -207,3 +221,6 @@ html{zoom:.88}
 .wz-st.ok{color:var(--success)}
 .wz-st.bad{color:var(--danger)}
 .wz-form{margin-top:6px}
+
+/* Wide tables and code in the reference pages scroll on their own instead of moving the whole page. */
+@media (max-width:860px){.doc table{display:block;max-width:100%;overflow-x:auto}.doc pre{max-width:100%;overflow-x:auto}}

@@ -2,12 +2,13 @@
 const path = require('path');
 const fs = require('fs');
 const { RUNS_DIR } = require('./config');
+const { safeWrite } = require('./safe-write');
 
 const scrubSecrets = (text, secrets) => { let s = text; for (const v of secrets) if (v && v.length >= 3) s = s.split(v).join('***'); return s; };
 const runs = new Map(); // id -> { meta, events[], listeners:Set, proc }
 
 function runFile(id) { return path.join(RUNS_DIR, id + '.json'); }
-function persist(r) { fs.writeFileSync(runFile(r.meta.id), JSON.stringify({ meta: r.meta, events: r.events })); r._dirty = false; }
+function persist(r) { safeWrite(runFile(r.meta.id), JSON.stringify({ meta: r.meta, events: r.events })); r._dirty = false; }
 
 // Zdarzenia zakończonych runów (setki wpisów, wejścia endpointów do 6000 znaków) nie siedzą w RAM do restartu:
 // po zapisie na dysk run dostaje leniwy getter `events`, który czyta plik przy pierwszym użyciu. Wszystkie
@@ -41,12 +42,12 @@ function loadAll() {
     try {
       const d = JSON.parse(fs.readFileSync(path.join(RUNS_DIR, f), 'utf8'));
       let changed = false;
-      if (d.meta.status === 'running') { changed = true; d.meta.status = 'failed'; d.meta.error = 'Serwer zrestartowany w trakcie analizy'; }
+      if (d.meta.status === 'running') { changed = true; d.meta.status = 'failed'; d.meta.error = 'The server was restarted during this run'; }
       const run = { meta: d.meta, events: d.events || [], listeners: new Set(), proc: null };
       if (changed) persist(run); // status 'running' po restarcie zapisujemy od razu: dalej zdarzenia czytamy tylko z pliku
       release(run);
       runs.set(d.meta.id, run);
-    } catch (_) { /* pomiń uszkodzony plik */ }
+    } catch (e) { console.error(`Run file ${f} skipped (damaged): ${e.message}`); }
   }
 }
 

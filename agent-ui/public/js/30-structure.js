@@ -113,7 +113,7 @@ async function showKb(source) {
   detail('<div class="muted-note">Loading…</div>');
   let doc; try { doc = await api('/api/knowledge/base/' + encodeURIComponent(source)); } catch (e) { detail(`<div class="chk bad">${esc(e.message)}</div>`); return; }
   const sec = Object.entries(doc.sections).map(([k, items]) => {
-    if (!items.length) return `<h3 class="st-h3">${esc(k)}</h3><div class="muted-note">${esc(doc.notes && doc.notes[k] || 'brak danych z tego źródła')}</div>`;
+    if (!items.length) return `<h3 class="st-h3">${esc(k)}</h3><div class="muted-note">${esc(doc.notes && doc.notes[k] || 'No data from this source')}</div>`;
     return `<h3 class="st-h3">${esc(k)} <span class="st-meta">${items.length}</span></h3><ul class="st-list">` +
       items.slice(0, 40).map(it => `<li>${esc(it.name || it.title || it.text || it.term || it.value || JSON.stringify(it))}${it.detail ? ' — ' + esc(it.detail) : ''}</li>`).join('') +
       (items.length > 40 ? `<li class="muted-note">…${items.length - 40} more</li>` : '') + '</ul>';

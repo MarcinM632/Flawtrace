@@ -201,7 +201,7 @@ async function runPytest(r, targets, secrets, repo, envFile = PLAT_ENV_FILE) {
     r.proc = proc;
     let out = '';
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); }, limitMs);
+    const timer = setTimeout(() => { timedOut = true; require('./kill-tree').killTree(proc); }, limitMs);
     proc.stdout.on('data', (c) => { out = capAppend(out, c); });
     proc.stderr.on('data', (c) => { out = capAppend(out, c); });
     proc.on('error', () => { clearTimeout(timer); resolve({ ok: null, unavailable: true, output: 'Python is not available' }); });

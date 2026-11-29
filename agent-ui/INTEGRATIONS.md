@@ -31,7 +31,7 @@ On the same machine the key is read from `api-key.txt`; otherwise add `FLAWTRACE
 
 ## ChatGPT (Custom GPT Actions)
 
-1. The app must be reachable from the internet (a tunnel or a hosted deployment; set `QA_PUBLIC_URL` to that address).
+1. The app must be reachable from the internet (a tunnel or a hosted deployment; set `QA_PUBLIC_URL` to that address). Only `/api/v1` answers on an address the app does not know; the screens need `QA_PUBLIC_URL` (or a host name in `QA_ALLOWED_HOSTS`).
 2. In the GPT editor: Actions -> Import from URL -> `<public url>/api/v1/openapi.json`.
 3. Authentication: API key, Bearer, paste the key.
 

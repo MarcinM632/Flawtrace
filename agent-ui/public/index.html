@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flawtrace</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -286,7 +287,7 @@
           <div class="field"><label for="peStart">Start URL</label><input type="url" id="peStart" placeholder="https://staging.example.com/" autocomplete="off" spellcheck="false"></div>
           <div class="field"><label for="peDomains">Scope: domains (comma separated)</label><input id="peDomains" placeholder="staging.example.com" autocomplete="off" spellcheck="false"><label class="chk"><input type="checkbox" id="peSub"> include subdomains</label></div>
           <div class="field"><label for="peBy">Authorized by</label><input id="peBy" placeholder="name and role of the person who authorized the test" autocomplete="off"></div>
-          <div class="field"><label for="peFrom">Authorization window (optional)</label><div class="u-cred"><input type="datetime-local" id="peFrom"><input type="datetime-local" id="peTo"></div></div>
+          <div class="field"><label for="peFrom">Authorization window (optional)</label><div class="u-cred"><input type="datetime-local" id="peFrom"><input type="datetime-local" id="peTo" aria-label="Authorization window: end"></div></div>
           <div class="field"><label for="peInt">Intensity ceiling</label><select id="peInt"><option value="passive">Passive — read only</option><option value="safe-active" selected>Safe active — harmless probes; payloads wait for approval</option><option value="intrusive">Intrusive — payloads (XSS, SQLi…) without asking</option><option value="exploit">Exploit — also token forgery and similar</option></select></div>
           <div class="field"><label for="peRigor">Depth (OWASP ASVS level)</label><select id="peRigor"><option value="L1">L1 — basic</option><option value="L2" selected>L2 — standard</option><option value="L3">L3 — high assurance</option></select></div>
           <div class="field"><label for="peRoles">Roles for access-control tests (optional, JSON)</label><textarea id="peRoles" rows="4" spellcheck="false" placeholder='[{"name":"alice","login":{"url":"https://staging.example.com/login","fields":{"user":"email","pass":"password"},"username":"alice@test","password":"…","successMarker":"Sign out"}}]'></textarea><div class="hint">Passwords stay in the memory of the app process only: never on disk, never in the evidence or the report. Already-logged-in session (works with 2FA/OTP): instead of <code>login</code>, give <code>"session"</code> — your <b>Cookie</b> header, a <b>copy-as-cURL</b> from DevTools, an exported <b>HAR</b>, or a Playwright <b>storageState</b>. No password needed.</div></div>
@@ -315,7 +316,7 @@
         </div>
         <div class="field">
           <label for="uUser">Login (only if the page asks for one)</label>
-          <div class="u-cred"><input type="text" id="uUser" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" placeholder="Password" autocomplete="new-password"></div>
+          <div class="u-cred"><input type="text" id="uUser" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" aria-label="Password" placeholder="Password" autocomplete="new-password"></div>
           <div class="hint">Use an account of the test environment. The password is kept only for this run: it is not saved in the history and is hidden in the log and the report.</div>
         </div>
         <div class="field">

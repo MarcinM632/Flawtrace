@@ -30,7 +30,7 @@ function body(req, max = 1e5) {
       s += c;
       if (s.length > max) { tooLarge = true; s = ''; }
     });
-    req.on('end', () => { if (tooLarge) return fin({ __tooLarge: true }); try { fin(JSON.parse(s || '{}')); } catch { fin({}); } });
+    req.on('end', () => { if (tooLarge) return fin({ __tooLarge: true }); try { const v = JSON.parse(s || '{}'); fin(v && typeof v === 'object' ? v : {}); } catch { fin({}); } });
     req.on('error', () => fin({}));
     req.on('close', () => fin({}));
   });

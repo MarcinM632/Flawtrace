@@ -251,14 +251,14 @@ function startRun(agentKey, ticket, notes, extra = {}) {
       .then((release) => {
         r.slotRelease = release;
         if (r.meta.finishedAt) { if (release) release(); r.slotRelease = null; return; }
-        try { beginEnv(jiraText, jiraErr); } catch (e) { if (!meta.finishedAt) { meta.status = 'failed'; meta.error = 'Błąd startu: ' + ((e && e.message) || e); finish(r); } }
+        try { beginEnv(jiraText, jiraErr); } catch (e) { if (!meta.finishedAt) { meta.status = 'failed'; meta.error = 'Could not start: ' + ((e && e.message) || e); finish(r); } }
       });
   };
   const beginEnv = (jiraText, jiraErr) => {
     if (!isQamcpLike(agent.mode) || process.env.QA_HEDGE_GUARD === '0') return beginNow(jiraText, jiraErr);
     envLock.acquire(`QA MCP run ${id}`, (h) => emit(r, { type: 'status', text: `Waiting for the environment: ${h.label} is using it…` }))
       .then((release) => { r.envRelease = release; beginNow(jiraText, jiraErr); })
-      .catch((e) => { meta.status = 'failed'; meta.error = 'Błąd startu: ' + ((e && e.message) || e); finish(r); });
+      .catch((e) => { meta.status = 'failed'; meta.error = 'Could not start: ' + ((e && e.message) || e); finish(r); });
   };
   const beginNow = (jiraText, jiraErr) => {
   if (meta.status === 'cancelled') return finish(r);
@@ -607,7 +607,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       // tool_use id -> zdarzenie endpointu. Odpowiedź przychodzi osobno (tool_result) i dopisujemy ją do tego zdarzenia:
       // bez niej Autotests widział tylko parametry wywołań i zgadywał, gdzie leżą pola, które QA MCP odczytał.
       const pendingEp = new Map();
-      const timer = setTimeout(() => { timedOut = true; spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); }, runLimitMs(agent.mode));
+      const timer = setTimeout(() => { timedOut = true; require('./kill-tree').killTree(proc); }, runLimitMs(agent.mode));
       const end = (extra) => { if (!settled) { settled = true; clearTimeout(timer); resolve({ lastText, finalText, cost, usage, turns, timedOut, isError, stderr, sessionId, ...extra }); } };
       proc.stdout.on('data', (chunk) => {
         buf += chunk.toString('utf8');
@@ -867,20 +867,20 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
   const first = launch(prompt);
   if (first.spawnError) {
     // Bez tego run zostawał w pamięci jako "running" na zawsze, a UI dostawało gołe 500.
-    meta.status = 'failed'; meta.error = 'Nie udało się uruchomić claude: ' + first.spawnError.message; finish(r);
+    meta.status = 'failed'; meta.error = 'Could not start claude: ' + first.spawnError.message; finish(r);
     if (jiraKeys.length || agent.mode === 'design' || !agent.mode) return; // start po pobraniu Jiry albo reguł jest asynchroniczny: nie ma już komu rzucić błędu
     throw first.spawnError;
   }
   first.done.then(async (res) => {
     try {
-      if (res.spawnError) { meta.status = 'failed'; meta.error = 'Nie udało się uruchomić claude: ' + res.spawnError.message; return finish(r); }
+      if (res.spawnError) { meta.status = 'failed'; meta.error = 'Could not start claude: ' + res.spawnError.message; return finish(r); }
       if (meta.status === 'cancelled') return finish(r);
       if (r.uiAbort) { meta.status = 'failed'; meta.error = r.uiAbort; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
       if (res.timedOut) { meta.status = 'failed'; meta.error = `Stopped after ${Math.round(runLimitMs(agent.mode) / 60000)} min (time limit, QA_RUN_LIMIT_MIN)`; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
       meta.finalText = res.finalText;
       meta.costUsd = res.cost;
       addUsage(meta, res);
-      if (res.isError) meta.error = res.finalText || 'Błąd agenta';
+      if (res.isError) meta.error = res.finalText || 'Agent error';
       const text = meta.finalText || res.lastText || '';
       const { report, status } = extractReport(text);
       meta.report = report; meta.reportStatus = status;
@@ -917,11 +917,11 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         } catch (_) { /* sprawdzenie jest dodatkiem, nie warunkiem */ }
         if (meta.status === 'cancelled') return finish(r);
       }
-      if (res.code !== 0 && !meta.finalText) { meta.status = 'failed'; meta.error = meta.error || (res.stderr.trim().slice(-800) || `claude zakończył się kodem ${res.code}`); }
+      if (res.code !== 0 && !meta.finalText) { meta.status = 'failed'; meta.error = meta.error || (res.stderr.trim().slice(-800) || `claude exited with code ${res.code}`); }
       else if (meta.error) meta.status = 'failed';
       else meta.status = 'done';
       finish(r);
-    } catch (e) { meta.status = 'failed'; meta.error = 'Błąd po zakończeniu agenta: ' + (e && e.message || e); finish(r); }
+    } catch (e) { meta.status = 'failed'; meta.error = 'Error after the agent finished: ' + (e && e.message || e); finish(r); }
   });
   };
 
@@ -937,7 +937,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         emit(r, { type: 'status', text: `AUTOTEST rules not read: ${g.error}` });
       } else emit(r, { type: 'status', text: 'AUTOTEST rules read' });
       begin(null, null);
-    }).catch((e) => { meta.status = 'failed'; meta.error = 'Błąd startu po odczycie reguł AUTOTEST: ' + (e && e.message || e); finish(r); });
+    }).catch((e) => { meta.status = 'failed'; meta.error = 'Could not start after reading the AUTOTEST rules: ' + (e && e.message || e); finish(r); });
     return meta;
   }
   if (agent.mode === 'uitest' && extra.url && process.env.QA_UI_FORM_HINTS !== '0') {
@@ -958,7 +958,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       meta.jira = { keys: jiraKeys, ok: false, error: why };
       emit(r, { type: 'status', text: `Jira read failed: ${why} (all tool groups loaded)` });
       begin(null, why);
-    }).catch((e) => { meta.status = 'failed'; meta.error = 'Błąd startu po odczycie Jiry: ' + (e && e.message || e); finish(r); });
+    }).catch((e) => { meta.status = 'failed'; meta.error = 'Could not start after reading Jira: ' + (e && e.message || e); finish(r); });
   return meta;
 }
 

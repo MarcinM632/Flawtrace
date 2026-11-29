@@ -39,7 +39,7 @@ test('asembler: agenci z grupą skili i ich skille, biblioteka skili, drzewo pli
   assert.deepEqual(qamcp.skills.map((s) => s.name), ['result-triage']);
   assert.equal(b.skills[0].description, 'triage results');
   const groups = new Set(b.knowledge.map((f) => f.group));
-  assert.ok(groups.has('Reguły zespołu (edytowalne)') && groups.has('Baza wiedzy per serwis (generowane)'));
+  assert.ok(groups.has('Team rules (editable)') && groups.has('Knowledge base per service (generated)'));
   assert.equal(b.knowledge.find((f) => f.path === 'services/api.md').generated, true);
   assert.equal(b.knowledge.find((f) => f.path === 'how-we-test.md').generated, false);
   // Poziomy rozdzielone: generyczne (wspólne) vs logika biznesowa per apka.
@@ -47,7 +47,7 @@ test('asembler: agenci z grupą skili i ich skille, biblioteka skili, drzewo pli
   assert.equal(qamcp.skills[0].scope, 'agent-type', 'skille typu agenta nie są poziomem wspólnym');
   assert.equal(b.knowledge.find((f) => f.path === 'services/api.md').scope, 'per-app', 'baza per serwis to logika biznesowa');
   assert.equal(b.knowledge.find((f) => f.path === 'how-we-test.md').scope, 'shared', 'reguły zespołu są wspólne');
-  assert.match(qamcp.businessLogic, /per serwis/, 'logika biznesowa agenta to baza per serwis');
+  assert.match(qamcp.businessLogic, /per service/, 'logika biznesowa agenta to baza per serwis');
 });
 
 test('skille wspólne (ISTQB, bramka domain-rules) mają scope shared i są osobnym poziomem od mechaniki typu agenta', () => {

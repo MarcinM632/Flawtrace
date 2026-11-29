@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { killTree } = require('./lib/kill-tree');
 const { body, json, jsonEtag, serveStatic } = require('./lib/http');
 const { AGENTS, agentAvailable, agentDir, agentReason, servicesFor } = require('./lib/agents');
 const sources = require('./lib/sources');
@@ -56,7 +57,7 @@ const fullTests = require('./lib/pipeline').create({
   lessons: { record: (x) => lessonsLib.record(sources.knowledgeDir(), x) },
   dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib,
   sources, parseAnalysis, parseDesign, parseReport,
-  cancelRun: (r) => { r.meta.status = 'cancelled'; if (r.proc) { if (process.platform === 'win32') spawn('taskkill', ['/pid', String(r.proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); else r.proc.kill(); } },
+  cancelRun: (r) => { r.meta.status = 'cancelled'; if (r.proc) { killTree(r.proc); } },
 });
 const releaseWatch = require('./lib/release-watch');
 releaseWatch.start(); // co godzinę: nowe taski w bieżącym wydaniu -> auto static test + powiadomienie w UI
@@ -129,6 +130,10 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   let m;
   try {
+    if (!require('./lib/hosted').HOSTED) {
+      const refused = require('./lib/local-guard').refusal(req, p, { bind: HOST, publicUrl: process.env.QA_PUBLIC_URL, allowedHosts: process.env.QA_ALLOWED_HOSTS });
+      if (refused) return json(res, 403, { error: refused });
+    }
     // Hosted: only the gateway may talk to this process, and nothing that could run code or touch the host exists.
     const hostedLib = require('./lib/hosted');
     if (hostedLib.HOSTED) {
@@ -404,7 +409,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/sources/app-model') return json(res, 200, sources.appModel());
     // Jednolita baza wiedzy per serwis (knowledge-base.js): status, pojedynczy dokument, ręczna (prze)budowa.
     if (req.method === 'GET' && p === '/api/knowledge/base') return json(res, 200, knowledgeBase.status());
-    if (req.method === 'GET' && p.startsWith('/api/knowledge/base/')) { const d = knowledgeBase.doc(decodeURIComponent(p.slice('/api/knowledge/base/'.length))); return d ? json(res, 200, d) : json(res, 404, { error: 'Brak bazy dla tego serwisu — podłącz go albo zbuduj.' }); }
+    if (req.method === 'GET' && p.startsWith('/api/knowledge/base/')) { const d = knowledgeBase.doc(decodeURIComponent(p.slice('/api/knowledge/base/'.length))); return d ? json(res, 200, d) : json(res, 404, { error: 'No knowledge base for this service. Connect it or build it.' }); }
     if (req.method === 'POST' && p === '/api/knowledge/init') {
       const b = await body(req, 1e5) || {};
       knowledgeBase.initConnected({ only: b.source ? [b.source] : null }).catch(() => {});
@@ -417,21 +422,21 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET') {
         const rel = new URL(req.url, 'http://x').searchParams.get('path');
         const abs = structure.safePath(kdir, rel);
-        if (!abs) return json(res, 400, { error: 'Zła ścieżka pliku.' });
-        try { return json(res, 200, { path: rel, content: require('fs').readFileSync(abs, 'utf8'), generated: /^(services|product|lessons)\//.test(rel) }); } catch (_) { return json(res, 404, { error: 'Plik nie istnieje.' }); }
+        if (!abs) return json(res, 400, { error: 'Invalid file path.' });
+        try { return json(res, 200, { path: rel, content: require('fs').readFileSync(abs, 'utf8'), generated: /^(services|product|lessons)\//.test(rel) }); } catch (_) { return json(res, 404, { error: 'No such file.' }); }
       }
       if (req.method === 'PUT') {
         const b = await body(req, 2e6);
-        if (!b || b.__tooLarge) return json(res, 413, { error: 'Plik jest za duży.' });
+        if (!b || b.__tooLarge) return json(res, 413, { error: 'The file is too large.' });
         const abs = structure.safePath(kdir, b.path);
-        if (!abs) return json(res, 400, { error: 'Zła ścieżka pliku.' });
+        if (!abs) return json(res, 400, { error: 'Invalid file path.' });
         try { require('fs').mkdirSync(require('path').dirname(abs), { recursive: true }); require('fs').writeFileSync(abs, String(b.content == null ? '' : b.content)); return json(res, 200, { path: b.path, saved: true }); } catch (e) { return json(res, 500, { error: e.message }); }
       }
       if (req.method === 'DELETE') {
         const b = await body(req, 1e5) || {};
         const abs = structure.safePath(kdir, b.path);
-        if (!abs) return json(res, 400, { error: 'Zła ścieżka pliku.' });
-        try { require('fs').unlinkSync(abs); return json(res, 200, { path: b.path, deleted: true }); } catch (_) { return json(res, 404, { error: 'Plik nie istnieje.' }); }
+        if (!abs) return json(res, 400, { error: 'Invalid file path.' });
+        try { require('fs').unlinkSync(abs); return json(res, 200, { path: b.path, deleted: true }); } catch (_) { return json(res, 404, { error: 'No such file.' }); }
       }
     }
     // Jira data check: what Jira returns for each search the app uses, next to what the app has loaded so far.
@@ -856,14 +861,17 @@ const server = http.createServer(async (req, res) => {
       const r = runs.get(m[1]); if (!r || r.meta.status !== 'running') return json(res, 404, { error: 'Not running' });
       r.meta.status = 'cancelled';
       // QA MCP w trakcie odczytu Jiry nie ma jeszcze procesu; run zamknie się sam, gdy odczyt się skończy.
-      if (r.proc) { if (process.platform === 'win32') spawn('taskkill', ['/pid', String(r.proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); else r.proc.kill('SIGKILL'); }
+      if (r.proc) { killTree(r.proc); }
       return json(res, 200, { ok: true });
     }
     if (req.method === 'GET' && !p.startsWith('/api/')) {
       if (serveStatic(req, res, p === '/' ? '/index.html' : p)) return;
     }
     json(res, 404, { error: 'Not found' });
-  } catch (e) { json(res, 500, { error: String(e.message || e) }); }
+  } catch (e) {
+    if (res.headersSent) return res.end();
+    json(res, e instanceof URIError ? 400 : 500, { error: e instanceof URIError ? 'Malformed address' : String(e.message || e) });
+  }
 });
 
 // Pojedynczy wyjątek w callbacku (np. zapis do zamkniętego połączenia SSE) nie może ubić serwera
@@ -920,6 +928,12 @@ if (HOST === '127.0.0.1') {
   listenWithRetry(ipv6Server, PORT, '::1', () => {}, 15, true);
 }
 
+/** An agent left behind by a stopped server would go on spending tokens with nobody reading its answer. */
+function stopAgents() {
+  for (const r of runs.values()) if (r.meta.status === 'running' && r.proc) killTree(r.proc, { sync: true });
+}
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stopAgents(); process.exit(0); });
+
 /** POST /api/admin/restart: re-exec the same process (same node, same argv, same env — PORT,
  * QA_DATA_DIR, QA_MODEL, etc. all survive), then let this process go once the new one is spawned.
  * Responds before anything closes, so the client reliably gets the 202 even though the server is
@@ -939,6 +953,7 @@ function restartServer(res) {
       const child = spawn(process.execPath, process.argv.slice(1), { cwd: process.cwd(), env: process.env, detached: true, stdio, windowsHide: true });
       child.unref();
     } catch (e) { console.error('Restart: could not spawn the new process:', e.message); }
+    stopAgents();
     if (ipv6Server) ipv6Server.close();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 5000); // belt-and-braces: a lingering keep-alive connection must not block the exit forever
