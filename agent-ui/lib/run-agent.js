@@ -536,7 +536,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     acpServers = { playwright: uiTest.playwrightServer({ origin: new URL(extra.url).origin, workDir, secretsFile, device }) };
     fs.writeFileSync(cfg, JSON.stringify({ mcpServers: acpServers }));
     mcpArgs.push('--mcp-config', cfg, '--strict-mcp-config');
-    emit(r, { type: 'status', text: `Browser: headless ${device ? 'emulating ' + device : 'Chromium'}, page ${extra.url}${meta.hasLogin ? ', login given' : ', no login'}; limit ${uiTest.MAX_STEPS} steps` });
+    emit(r, { type: 'status', text: `Browser: headless ${device ? 'emulating ' + device : 'Chromium'}, page ${extra.url}${meta.hasLogin ? ', login given' : ', no login'}; limit ${uiTest.MAX_STEPS} actions, ${uiTest.MAX_READS} reads` });
   } else if (scope) {
     // QA MCP and Execution: the qa server calls the test environment, the sources server reads the knowledge sources.
     // Autotests: only the qa server, and the allowlist lets it read endpoint contracts, never call them.
@@ -599,6 +599,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       let sessionId = null;
       let cost = null;
       let usage = null;
+      const seenUsage = new Map(); // message id -> its usage, for a run that is killed before its result line
       let turns = null;
       let timedOut = false;
       let isError = false;
@@ -608,7 +609,8 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       // bez niej Autotests widział tylko parametry wywołań i zgadywał, gdzie leżą pola, które QA MCP odczytał.
       const pendingEp = new Map();
       const timer = setTimeout(() => { timedOut = true; require('./kill-tree').killTree(proc); }, runLimitMs(agent.mode));
-      const end = (extra) => { if (!settled) { settled = true; clearTimeout(timer); resolve({ lastText, finalText, cost, usage, turns, timedOut, isError, stderr, sessionId, ...extra }); } };
+      const partUsage = () => { if (!seenUsage.size) return null; const u = {}; for (const x of seenUsage.values()) for (const k of ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) u[k] = (u[k] || 0) + (x[k] || 0); return u; };
+      const end = (extra) => { if (!usage) usage = partUsage(); if (!settled) { settled = true; clearTimeout(timer); resolve({ lastText, finalText, cost, usage, turns, timedOut, isError, stderr, sessionId, ...extra }); } };
       proc.stdout.on('data', (chunk) => {
         buf += chunk.toString('utf8');
         let i;
@@ -619,6 +621,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
           if (j.session_id) sessionId = j.session_id;
           const sub = j.parent_tool_use_id ? 'sub' : 'main';
           if (j.type === 'assistant' && j.message && Array.isArray(j.message.content)) {
+            if (j.message.id && j.message.usage) seenUsage.set(j.message.id, j.message.usage);
             for (const b of j.message.content) {
               if (b.type === 'tool_use') {
                 const ev = { type: isEndpoint(b.name) ? 'endpoint' : isBrowser(b.name) ? 'browser' : 'tool', who: sub, text: summarizeTool(b.name, b.input), ...(isEndpoint(b.name) && b.input ? { input: JSON.stringify(b.input).slice(0, /_read_/.test(b.name) ? 700 : 6000) } : {}), ...(isBrowser(b.name) && b.input ? { input: JSON.stringify(b.input).slice(0, 600) } : {}) };
@@ -874,7 +877,9 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
   first.done.then(async (res) => {
     try {
       if (res.spawnError) { meta.status = 'failed'; meta.error = 'Could not start claude: ' + res.spawnError.message; return finish(r); }
-      if (meta.status === 'cancelled') return finish(r);
+      // A killed run has no result line, so no price: its tokens are kept and the cost is marked unknown, not $0.
+      if (res.cost == null && res.usage && (meta.status === 'cancelled' || r.uiAbort || res.timedOut)) meta.costUnknown = true;
+      if (meta.status === 'cancelled') { addUsage(meta, res); return finish(r); }
       if (r.uiAbort) { meta.status = 'failed'; meta.error = r.uiAbort; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
       if (res.timedOut) { meta.status = 'failed'; meta.error = `Stopped after ${Math.round(runLimitMs(agent.mode) / 60000)} min (time limit, QA_RUN_LIMIT_MIN)`; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
       meta.finalText = res.finalText;
@@ -889,7 +894,12 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         meta.finalText = uiTest.scrub(meta.finalText, r.secrets); meta.report = meta.report && uiTest.scrub(meta.report, r.secrets);
         if (!meta.report) meta.error = meta.error || 'The agent returned no report in the required format.';
       }
+      // The browser budget ran out or checks were skipped: the report covers only a part, and it can never be VERIFIED.
+      const uiLimit = isUi ? uiTest.partialReason(workDir, meta.report) : '';
+      if (uiLimit) { meta.partial = uiLimit; meta.reportStatus = uiTest.partialStatus(meta.reportStatus); emit(r, { type: 'status', text: uiLimit + ' The report is partial.' }); }
       await auditReport(res);
+      if (isUi) meta.partial = uiTest.partialReason(workDir, meta.report) || meta.partial; // the correction turn may have added the section
+      if (meta.partial) meta.reportStatus = uiTest.partialStatus(meta.reportStatus);
       // Pliki, sprawdzenie pytestem i uruchomienie testów są częścią wyniku, więc status zmienia się dopiero po nich —
       // inaczej ktoś odpytujący API w tej szczelinie widzi "done" bez listy plików.
       if (stack) {

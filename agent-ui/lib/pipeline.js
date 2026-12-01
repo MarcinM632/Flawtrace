@@ -227,6 +227,8 @@ function create(deps) {
         if (!m) { if (s.status === 'running') { s.status = 'failed'; s.note = 'The run was lost (the server restarted).'; s.finishedAt = now(); } }
         else {
           s.costUsd = m.costUsd || 0;
+          if (m.costUnknown) s.costUnknown = true;
+          if (m.partial) s.partial = m.partial;
           if (s.status === 'running' && m.status !== 'running') {
             s.finishedAt = m.finishedAt || now();
             s.status = m.status === 'done' ? 'done' : m.status === 'cancelled' ? 'cancelled' : 'failed';
@@ -322,9 +324,9 @@ function create(deps) {
       const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id })) : [])];
       const broken = ['api', 'ui'].filter((k) => st[k].status === 'failed' || st[k].status === 'cancelled');
       st.api.note = st.api.note || (am ? `${am.reportStatus || am.status}, ${items.filter((i) => i.layer === 'api').length} error(s)` : '');
-      st.ui.note = st.ui.note || (um ? `${um.reportStatus || um.status}, ${items.filter((i) => i.layer === 'ui').length} failed` : '');
+      st.ui.note = st.ui.note || (um ? `${um.reportStatus || um.status}, ${items.filter((i) => i.layer === 'ui').length} failed${um.partial ? ', PARTIAL: ' + um.partial : ''}` : '');
       c.confirm.items = F.review(items, sm && sm.report ? F.staticTexts(sm.report) : []).map((i) => ({ ...i, decision: '' }));
-      if (!items.length && !broken.length) { c.confirm.status = 'done'; c.confirm.auto = true; }
+      if (!items.length && !broken.length && !st.ui.partial) { c.confirm.status = 'done'; c.confirm.auto = true; }
       else { c.confirm.status = 'waiting'; c.status = 'waiting'; save(c); return; }
     }
     c.status = 'done'; save(c);

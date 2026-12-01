@@ -120,7 +120,7 @@ function paint(m){
   $('#meta').innerHTML=pill(m.status,STAT[m.status])
     +mi('Started',fmtFull(m.startedAt))
     +mi('Duration',dur(m),'elapsed')
-    +(m.costUsd?mi('Cost','$'+m.costUsd.toFixed(2)):'')
+    +(m.costUsd?mi('Cost','$'+m.costUsd.toFixed(2)):m.costUnknown?mi('Cost','unknown'):'')
     +(m.usage?mi('Tokens',fmtTok(m.usage),null,'input + cache written / cache read / output · '+m.usage.turns+' turns'):'')
     +(m.scope&&(m.agent==='qamcp'||m.agent==='execution'||m.agent==='pentest')?mi('Tools',m.scope.groups?m.scope.groups.length+' groups · '+m.scope.tools:'all '+m.scope.tools,null,m.scope.groups?m.scope.groups.join(', '):'every tool group'):'');
   $('#actions').innerHTML=(m.status==='running'?`<button class="btn danger" id="cancel">${ico('x')} Cancel run</button>`:'')

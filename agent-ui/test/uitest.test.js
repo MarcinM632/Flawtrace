@@ -11,8 +11,59 @@ const meta = (over = {}) => ({ agent: 'uitest', status: 'done', report: REPORT, 
 test('guard stops after too many browser steps', () => {
   const g = ui.guard('https://t.example.com');
   let why = '';
-  for (let i = 0; i <= ui.MAX_STEPS && !why; i++) why = g.check('browser_click', { element: 'b' + i });
+  for (let i = 0; i <= ui.MAX_STEPS + ui.GRACE && !why; i++) why = g.check('browser_click', { element: 'b' + i });
   assert.match(why, /browser steps/);
+});
+
+test('reading the page does not use up the action limit', () => {
+  const g = ui.guard('https://t.example.com');
+  for (let i = 0; i < ui.MAX_STEPS + ui.GRACE + 5; i++) assert.strictEqual(g.check(i % 2 ? 'browser_snapshot' : 'browser_network_request', {}), '');
+  assert.strictEqual(g.steps(), 0);
+});
+
+test('budget: actions and reads apart, a warning near the end, then refusal with the order to report', () => {
+  const { budget } = require('../lib/ui-budget');
+  const b = budget({ actions: 6, reads: 50 });
+  assert.match(b.take('browser_click').note, /5 browser action/);
+  for (let i = 0; i < 5; i++) assert.ok(b.take('browser_click').ok);
+  for (let i = 0; i < 5; i++) assert.ok(b.take('browser_snapshot').ok, 'the result of the last action can still be read');
+  const no = b.take('browser_click');
+  assert.strictEqual(no.ok, false);
+  assert.match(no.text, /Not checked/);
+  assert.strictEqual(b.take('browser_snapshot').ok, false);
+  assert.strictEqual(budget({ actions: 6, reads: 50, exhausted: 'used up' }).take('browser_click').ok, false, 'a resumed session gets no new budget');
+});
+
+test('budget proxy: passes calls, adds the warning, refuses over the limit and leaves the reason for the app', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui budget-'));
+  const server = path.join(dir, 'server.js');
+  fs.writeFileSync(server, "require('readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'real' }] } })); });");
+  const limit = path.join(dir, 'ui-limit.json');
+  const run = async (n) => {
+    const p = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limit, '1', '9', '--', process.execPath, server]);
+    let out = ''; p.stdout.on('data', (c) => { out += c; });
+    for (let i = 1; i <= n; i++) p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'browser_click', arguments: {} } }) + '\n');
+    p.stdin.end();
+    await new Promise((r) => p.on('close', r));
+    return Object.fromEntries(out.trim().split('\n').map((l) => JSON.parse(l)).map((m) => [m.id, m.result]));
+  };
+  const first = await run(2);
+  assert.strictEqual(first[1].content[0].text, 'real');
+  assert.match(first[1].content[1].text, /0 browser action/);
+  assert.strictEqual(first[2].isError, true);
+  assert.match(ui.limitReason(dir), /used up/);
+  assert.strictEqual((await run(1))[1].isError, true, 'the correction turn starts with the budget used up');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a partial run cannot be VERIFIED or accepted', () => {
+  assert.match(ui.partialStatus('VERIFIED'), /^BLOCKED/);
+  assert.strictEqual(ui.partialStatus('FAILED'), 'FAILED');
+  assert.ok(ui.partialReason('no-such-dir', '## Checks\n[a1] PASS — x\n## Not checked\n- the 200.00 order\n## Findings\nNone'));
+  assert.strictEqual(ui.partialReason('no-such-dir', '## Checks\n## Not checked\nNone\n## Findings\nNone'), '');
+  assert.strictEqual(ui.partialReason('no-such-dir', '## Checks\n## Findings\nNone'), '');
+  assert.match(ui.acceptBlocker(meta({ partial: 'used up' })), /partial/);
 });
 
 test('guard stops on the same action three times in a row, but reading the page is not a loop', () => {

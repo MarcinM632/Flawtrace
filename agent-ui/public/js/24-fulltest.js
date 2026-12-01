@@ -114,7 +114,7 @@ function ftRenderList(){
 function ftStageRow(v,[k,name,desc,agentOf]){
   const s=v.stages[k];
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
-  return `<div class="ft-row"><div class="ft-main"><b>${name}</b> ${ftPill(s.status)}<div class="ft-sub">${esc(s.note||desc)}</div></div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}</span>`:''}${link}</div></div>`;
+  return `<div class="ft-row"><div class="ft-main"><b>${name}</b> ${ftPill(s.status)}<div class="ft-sub">${esc(s.note||desc)}</div></div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
 }
 function ftConfirmHtml(v){
   const c=v.confirm;
