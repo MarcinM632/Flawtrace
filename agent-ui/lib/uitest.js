@@ -6,12 +6,11 @@ const fs = require('fs');
 const path = require('path');
 const { AGENTS_ROOT } = require('./config');
 
-const { READ } = require('./ui-budget');
+const { READ, offSite } = require('./ui-budget');
 
 const MAX_STEPS = Number(process.env.QA_UI_MAX_STEPS) || 80;     // browser actions in one run; reads have their own limit
 const MAX_READS = Number(process.env.QA_UI_MAX_READS) || MAX_STEPS * 2;
 const GRACE = 15;                                               // refused calls before an agent that ignores the limit is stopped
-const MAX_REPEAT = 3;                                           // the same action this many times in a row = a loop
 
 /** Command line of the Playwright MCP server: fast (no images to the model) and bounded (timeouts, one origin). */
 function playwrightServer({ origin, workDir, secretsFile, device }) {
@@ -24,7 +23,7 @@ function playwrightServer({ origin, workDir, secretsFile, device }) {
     '--allowed-origins', origin,              // the page under test only (a guard rail, not a security boundary)
     '--output-dir', path.join(workDir, 'shots'),
     ...(secretsFile ? ['--secrets', secretsFile] : [])]);
-  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), '--', server.command, ...server.args] };
+  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), origin, '--', server.command, ...server.args] };
 }
 
 /** Written by the proxy when the browser budget ran out. Its reason makes the report a partial one. */
@@ -40,10 +39,11 @@ const partialReason = (workDir, report) => {
 /** A partial run never counts as fully verified, whatever the agent wrote. */
 const partialStatus = (status) => (/^VERIFIED\b/i.test(status || '') ? 'BLOCKED (partial: not every planned check was performed)' : status);
 
-/** Observes the browser calls of one run and says when to stop it: too many steps, a loop, or another site. */
+/** Observes the browser calls of one run and says when to stop it: too many steps or another site. Loops are
+ *  refused one call at a time by the proxy (lib/ui-budget.js) and end with the action budget, so no report is lost. */
 function guard(url) {
   const origin = new URL(url).origin;
-  let steps = 0, reads = 0, last = '', repeat = 0;
+  let steps = 0, reads = 0, away = 0;
   return {
     steps: () => steps,
     /** tool = the short tool name without the prefix, input = its arguments. Returns a reason to stop, or ''. */
@@ -53,14 +53,8 @@ function guard(url) {
       // The proxy already refuses calls over the budget; this stops an agent that goes on regardless.
       if (read && reads > MAX_READS + GRACE) return `Stopped after ${MAX_READS} page reads (QA_UI_MAX_READS).`;
       if (steps > MAX_STEPS + GRACE) return `Stopped after ${MAX_STEPS} browser steps (QA_UI_MAX_STEPS). The scenario is too long or the agent is lost; split it.`;
-      if (tool === 'browser_navigate' && input && input.url) {
-        let o = ''; try { o = new URL(input.url).origin; } catch (_) { /* not a URL */ }
-        if (o && o !== origin) return `Stopped: the agent tried to leave the page under test (${o}).`;
-      }
-      if (read) return '';
-      const key = tool + JSON.stringify(input || {});
-      repeat = key === last ? repeat + 1 : 1; last = key;
-      if (repeat >= MAX_REPEAT) return `Stopped: the same action (${tool}) ${MAX_REPEAT} times in a row, the page does not react. This is a loop or a defect.`;
+      const site = offSite(input, origin);
+      if (site && ++away > 5) return `Stopped: the agent kept trying to leave the page under test (${site}).`;
       return '';
     },
   };

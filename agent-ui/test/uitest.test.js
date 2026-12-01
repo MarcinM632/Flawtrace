@@ -25,7 +25,7 @@ test('budget: actions and reads apart, a warning near the end, then refusal with
   const { budget } = require('../lib/ui-budget');
   const b = budget({ actions: 6, reads: 50 });
   assert.match(b.take('browser_click').note, /5 browser action/);
-  for (let i = 0; i < 5; i++) assert.ok(b.take('browser_click').ok);
+  for (let i = 0; i < 5; i++) assert.ok(b.take('browser_click', { target: 'b' + i }).ok);
   for (let i = 0; i < 5; i++) assert.ok(b.take('browser_snapshot').ok, 'the result of the last action can still be read');
   const no = b.take('browser_click');
   assert.strictEqual(no.ok, false);
@@ -40,14 +40,19 @@ test('budget proxy: passes calls, adds the warning, refuses over the limit and l
   const server = path.join(dir, 'server.js');
   fs.writeFileSync(server, "require('readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'real' }] } })); });");
   const limit = path.join(dir, 'ui-limit.json');
-  const run = async (n) => {
-    const p = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limit, '1', '9', '--', process.execPath, server]);
+  const run = async (n, act = '1', args = {}) => {
+    const p = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limit, act, '9', 'https://t.example.com', '--', process.execPath, server]);
     let out = ''; p.stdout.on('data', (c) => { out += c; });
-    for (let i = 1; i <= n; i++) p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'browser_click', arguments: {} } }) + '\n');
+    for (let i = 1; i <= n; i++) p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'browser_click', arguments: args } }) + '\n');
     p.stdin.end();
     await new Promise((r) => p.on('close', r));
     return Object.fromEntries(out.trim().split('\n').map((l) => JSON.parse(l)).map((m) => [m.id, m.result]));
   };
+  const off = await run(1, '9', { url: 'https://evil.example.org/' });
+  assert.strictEqual(off[1].isError, true);
+  const loop = await run(6, '9');
+  assert.strictEqual(loop[6].isError, true);
+  assert.strictEqual(ui.limitReason(dir), '', 'a single refused call does not make the run partial');
   const first = await run(2);
   assert.strictEqual(first[1].content[0].text, 'real');
   assert.match(first[1].content[1].text, /0 browser action/);
@@ -66,20 +71,42 @@ test('a partial run cannot be VERIFIED or accepted', () => {
   assert.match(ui.acceptBlocker(meta({ partial: 'used up' })), /partial/);
 });
 
-test('guard stops on the same action three times in a row, but reading the page is not a loop', () => {
+test('adding the same product several times does not stop the run (BENCH-3, 2026-12-01)', () => {
   const g = ui.guard('https://t.example.com');
-  assert.strictEqual(g.check('browser_snapshot', {}), '');
-  assert.strictEqual(g.check('browser_snapshot', {}), '');
-  assert.strictEqual(g.check('browser_snapshot', {}), '');
-  assert.strictEqual(g.check('browser_click', { ref: 'e1' }), '');
-  assert.strictEqual(g.check('browser_click', { ref: 'e1' }), '');
-  assert.match(g.check('browser_click', { ref: 'e1' }), /same action/);
+  for (let i = 0; i < 10; i++) assert.strictEqual(g.check('browser_click', { target: 'li button' }), '');
 });
 
-test('guard stops when the agent navigates to another site', () => {
+test('budget: a repeated action is refused alone, a look at the page allows it again, and the run goes on', () => {
+  const { budget, MAX_REPEAT } = require('../lib/ui-budget');
+  const b = budget({ actions: 40, reads: 50 });
+  for (let i = 0; i < MAX_REPEAT; i++) assert.ok(b.take('browser_click', { target: 'add' }).ok);
+  const no = b.take('browser_click', { target: 'add' });
+  assert.strictEqual(no.ok, false);
+  assert.match(no.text, /NOT performed/);
+  assert.ok(!no.reason, 'the whole budget is not used up, so the run is not partial');
+  assert.ok(b.take('browser_snapshot', {}).ok);
+  assert.ok(b.take('browser_click', { target: 'add' }).ok);
+  assert.ok(b.take('browser_click', { target: 'other' }).ok);
+});
+
+test('budget: another site is refused without ending the run; a blind loop still ends with the budget', () => {
+  const { budget } = require('../lib/ui-budget');
+  const b = budget({ actions: 20, reads: 50, origin: 'https://t.example.com' });
+  const no = b.take('browser_navigate', { url: 'https://evil.example.org/' });
+  assert.match(no.text, /outside the page/);
+  assert.ok(!no.reason);
+  assert.ok(b.take('browser_navigate', { url: 'https://t.example.com/app' }).ok);
+  let r; for (let i = 0; i < 30 && !(r && r.reason); i++) r = b.take('browser_click', { target: 'x' });
+  assert.match(r.reason, /20 actions/);
+});
+
+test('guard stops an agent that keeps leaving the page under test', () => {
   const g = ui.guard('https://t.example.com/login');
   assert.strictEqual(g.check('browser_navigate', { url: 'https://t.example.com/app' }), '');
-  assert.match(g.check('browser_navigate', { url: 'https://evil.example.org/' }), /leave the page/);
+  let why = '', n = 0;
+  while (!why && n < 20) { why = g.check('browser_navigate', { url: 'https://evil.example.org/' }); n++; }
+  assert.match(why, /leave the page/);
+  assert.strictEqual(n, 6);
 });
 
 test('scrub removes the password from any text', () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sits between the agent and the Playwright MCP server (stdio, one JSON message per line) and applies lib/ui-budget.js.
-// node ui-budget-proxy.js <limitFile> <actions> <reads> -- <command> <args...>
+// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> -- <command> <args...>
 // limitFile is written when a call is first refused. When it already exists (the correction turn resumes the session
 // with a new process), the budget stays used up.
 const fs = require('fs');
@@ -8,10 +8,10 @@ const { spawn } = require('child_process');
 const readline = require('readline');
 const { budget } = require('../lib/ui-budget');
 
-const [limitFile, actions, reads, , command, ...args] = process.argv.slice(2);
+const [limitFile, actions, reads, origin, , command, ...args] = process.argv.slice(2);
 let exhausted = '';
 try { exhausted = JSON.parse(fs.readFileSync(limitFile, 'utf8')).reason || 'The browser budget is used up.'; } catch (_) { /* a fresh run */ }
-const b = budget({ actions: Number(actions), reads: Number(reads), exhausted });
+const b = budget({ actions: Number(actions), reads: Number(reads), exhausted, origin });
 const notes = new Map(); // request id -> text added to its answer
 
 const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
@@ -24,9 +24,9 @@ const input = readline.createInterface({ input: process.stdin });
 input.on('line', (line) => {
   let m = null; try { m = JSON.parse(line); } catch (_) { /* passed on as it is */ }
   if (m && m.method === 'tools/call' && m.params) {
-    const t = b.take(String(m.params.name || ''));
+    const t = b.take(String(m.params.name || ''), m.params.arguments);
     if (!t.ok) {
-      try { fs.writeFileSync(limitFile, JSON.stringify({ reason: t.reason })); } catch (_) { /* the refusal still reaches the agent */ }
+      if (t.reason) try { fs.writeFileSync(limitFile, JSON.stringify({ reason: t.reason })); } catch (_) { /* the refusal still reaches the agent */ }
       return toAgent(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: t.text }], isError: true } }));
     }
     if (t.note) notes.set(m.id, t.note);
