@@ -85,15 +85,23 @@ function evidenceOf(ref, c) {
 /** Failed items of the UI track, one per cause (lib/findings.js). */
 const uiItems = (report) => F.uiItems(report, clip);
 
+/** The API and UI tracks run at the same time on one environment, so records they create must not collide
+ *  (BENCH-3, 2026-12-01: both took autotest-b3-01..03 and the UI run lost actions on "already exists"). */
+const ownRecords = (track) => `The ${track === 'api' ? 'UI' : 'API'} track runs at the same time on the same environment. `
+  + `Every account or record you create gets "${track}" before its number (the design's autotest-x-01@shop.test becomes autotest-x-${track}01@shop.test); never use one the other track may create.`;
+
 /** The task for the API track: the design, restricted to what the qa MCP server can verify. */
 function apiProcedure(design) {
   return clip('Execute this test design on the test environment through the qa MCP server. Run ONLY the checks that can be verified with endpoints. '
-    + 'A check that needs the web page is not yours: list it as NOT VERIFIABLE VIA MCP and go on. One pass, no repeats.\n\n' + String(design || ''), 8000);
+    + 'A check that needs the web page is not yours: list it as NOT VERIFIABLE VIA MCP and go on. One pass, no repeats. ' + ownRecords('api') + '\n\n' + String(design || ''), 8000);
 }
 /** The task for the UI track: the design, restricted to what is visible on the page. */
 function uiProcedure(design) {
   return clip('Verify on the page only the checks of this test design that can be observed in the web interface (visible texts, controls, states, flows). '
-    + 'A check that needs an endpoint or the database is not yours: list it under Findings as SKIPPED (API) and go on. One pass, no repeats.\n\n' + String(design || ''), 8000);
+    + 'A check is yours when its result shows on the page, also when the design writes it as an endpoint call: do it the way a user does '
+    + '(add the items, apply the code, place the order) and read the totals and messages on the page. '
+    + 'Only a check whose result the page cannot show (a status code alone, a request without a token, the database, the clock) is not yours: '
+    + 'list it under Findings as SKIPPED (API) and go on. One pass, no repeats. ' + ownRecords('ui') + '\n\n' + String(design || ''), 8000);
 }
 
 /* ------------------------------------------------------------ documentation draft (pure) ------------------------------------------------------------ */

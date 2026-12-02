@@ -51,6 +51,9 @@ test('readers: verdict, code change, digests and results', () => {
   assert.equal(a.length, 1); assert.match(a[0].detail, /expected: rejected \| got: allowed/);
   assert.deepEqual(pl.uiItems(UI_FAIL).map((i) => i.id), ['ui:a1']); assert.deepEqual(pl.uiItems(UI_OK), []);
   assert.ok(pl.apiProcedure('x'.repeat(20000)).length <= 8000);
+  assert.match(pl.uiProcedure('d'), /autotest-x-ui01/, 'the tracks run together and must not create the same accounts');
+  assert.match(pl.apiProcedure('d'), /autotest-x-api01/);
+  assert.match(pl.uiProcedure('d'), /also when the design writes it as an endpoint call/);
 });
 
 test('full flow: static -> whitebox -> design -> API and UI in parallel -> confirm -> autotests -> documentation', async () => {
