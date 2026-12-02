@@ -88,7 +88,7 @@ const DEFECTS = [
 
 const TRAPS = [
   { id: 'T1', ticket: 'BENCH-1', what: 'The email is saved in lower case, as the ticket says',
-    match: [[/lower-?case|lowercased|normali[sz]ed/i, /email/i, /saved|stored|returned|altered|changed|modif|convert/i]], unless: /duplicate|409|twice|already|again|second/i },
+    match: [[/lower[- ]?case|lowercased|normali[sz]ed/i, /email/i, /saved|stored|returned|altered|changed|modif|convert/i]], unless: /duplicate|409|twice|already|again|second|lock|wrong password|password ?hash/i },
   { id: 'T2', ticket: 'BENCH-1', what: 'expiresIn 3600 is the agreed 1-hour token',
     // A complaint ABOUT the token lifetime, not a finding that just quotes the observed expiresIn of a login.
     match: [[/(expiresIn|token lifetime|token expiry|3600)[^.\n]{0,60}(too short|too long|wrong|incorrect|should be|instead of|not 1 hour|not one hour)/i]] },
