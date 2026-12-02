@@ -53,6 +53,16 @@ test('UI: no failed line is ever lost, whatever the Findings section looks like'
   assert.deepEqual(F.uiItems('## Findings\n1. x (a1)'), []);
 });
 
+test('UI: references at the start of a headline also group the lines; unnamed FAIL lines are a report issue', () => {
+  const text = UI.replace('1. **Search is case-sensitive** (a1, a3).', '1. (a1, a3) **Search is case-sensitive**');
+  assert.deepEqual(F.uiFindings(text)[0], { title: 'Search is case-sensitive', refs: ['a1', 'a3'], text: '1. (a1, a3) **Search is case-sensitive**\n   - To reproduce: search "MUG".' });
+  const ui = require('../lib/uitest');
+  const audit = (r) => ui.auditReport(r, 'FAILED', { actions: 9, seenRecorded: false }).filter((i) => i.code === 'ui-findings-unlinked');
+  assert.deepEqual(audit(UI)[0].items, ['s3', 's4', 'a5']);
+  assert.deepEqual(audit(UI.replace('(a1, a3)', '(a1, a3, s3, s4, a5)')), []);
+  assert.match(require('../lib/report-format').correctionPrompt('uitest', audit(UI)), /needs no browser call/);
+});
+
 test('references: lists and ranges with any dash', () => {
   assert.deepEqual(F.refs('a28–a30, s4; a7-9'), ['a28', 'a29', 'a30', 's4', 'a7', 'a8', 'a9']);
 });

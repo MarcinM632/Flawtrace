@@ -607,8 +607,11 @@ function correctionPrompt(mode, issues) {
       + (issues.some((i) => i.code === 'status-mismatch' || i.code === 'ui-findings-empty')
         ? 'STATUS follows the lines: one FAIL makes it FAILED, VERIFIED needs every line PASS and at least one check. Every FAIL is described under ## Findings. '
         : '')
+      + (issues.some((i) => i.code === 'ui-findings-unlinked')
+        ? 'Under ## Findings write one numbered item per cause and end its first line with every FAIL line it explains, in parentheses. This needs no browser call. '
+        : '')
       + 'Do not repeat the whole scenario; use the browser only to read what you need to correct. Never write the password. '
-      + 'Return the WHOLE final answer again in the same format (STATUS, --- TREŚĆ ---, ## Steps, ## Checks, ## Findings, --- KONIEC TREŚCI ---).';
+      + 'Return the WHOLE final answer again in the same format (STATUS, --- TREŚĆ ---, ## Steps, ## Checks, ## Not checked when you had it, ## Findings, --- KONIEC TREŚCI ---).';
   }
   if (mode === 'qamcp') {
     return 'APLIKACJA SPRAWDZIŁA TWÓJ RAPORT Z TYM, CO NAPRAWDĘ WYKONAŁEŚ W TYM RUNIE, i znalazła rozbieżności:\n' + list + '\n\n'

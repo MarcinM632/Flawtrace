@@ -33,7 +33,11 @@ function uiFindings(report) {
     if (h) {
       const head = plain(h[2]);
       const tail = head.match(/\s*\(([^()]*\b[as]\d+\b[^()]*)\)\s*[.:]?$/);
-      cur = { title: (tail ? head.slice(0, tail.index) : head).trim(), refs: tail ? refs(tail[1]) : [], text: line };
+      // Also a group that holds only line references anywhere in the headline: "1. (a6, a7) Rejected codes ...".
+      const only = /\s*\(((?:\s*(?:,|;|and|&|[–—-]|[as]\d+))+)\s*\)/gi;
+      const title = tail ? head.slice(0, tail.index) : head;
+      const inner = [...title.matchAll(only)].map((m) => m[1]).join(',');
+      cur = { title: title.replace(only, '').trim(), refs: refs((tail ? tail[1] : '') + ',' + inner), text: line };
       out.push(cur);
     } else if (/^\*\*[^*]+\*\*:?\s*$/.test(line) || /^#/.test(line)) over = out.length > 0; // the list has ended: "**Notes**", "**SKIPPED (API)**"
     else if (cur && line.trim()) cur.text += '\n' + line;

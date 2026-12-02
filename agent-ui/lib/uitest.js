@@ -108,7 +108,9 @@ STATUS: VERIFIED | FAILED | BLOCKED
 ## Not checked
 <planned checks visible on the page that you did not perform and why (budget, or a tool that cannot do it: never a FAIL); leave this section out when there are none>
 ## Findings
-<only what is wrong or unclear; "None" when everything passed>
+<only what is wrong or unclear; "None" when everything passed. One numbered item per cause, its first line ending with
+ every FAIL line it explains, e.g. "1. Rejected codes are shown as applied (s8, a6, a7, a10)". Every FAIL line belongs to
+ one item; lines of one cause go into one item, not one item each>
 --- KONIEC TREŚCI ---
 
 STATUS is VERIFIED only when every step and every check is PASS and at least one check exists. One FAIL makes it
@@ -185,6 +187,9 @@ function auditReport(report, status, { seen = [], actions = null, seenRecorded =
   if (!/^(VERIFIED|FAILED|BLOCKED)\b/.test(st)) issues.push({ code: 'status-unknown', text: `Status "${status || ''}" is not VERIFIED, FAILED or BLOCKED` });
   const findings = (text.split(/^##\s*Findings\b/im)[1] || '').replace(/^--- KONIEC TREŚCI ---[\s\S]*$/m, '').trim();
   if (fails.length && /^(none\.?|-)?$/i.test(findings)) issues.push({ code: 'ui-findings-empty', text: 'Lines are FAIL but ## Findings says nothing: name each defect there, with what the page showed and what the task expected' });
+  // Lines no finding names become a problem each for the tester to read (BENCH-3, 2026-12-02: 7 causes, 31 items).
+  const loose = require('./findings').uiItems(text).filter((i) => !i.members).map((i) => i.id.slice(3));
+  if (loose.length >= 3 && !/^(none\.?|-)?$/i.test(findings)) issues.push({ code: 'ui-findings-unlinked', items: loose, text: `${loose.length} FAIL line(s) are not named by any numbered finding (${loose.slice(0, 12).join(', ')}): end the first line of each finding with the lines it explains, e.g. "1. Rejected codes are shown as applied (s8, a6, a7)"` });
   if (actions === 0 && steps > 0) issues.push({ code: 'ui-no-actions', text: `The report has ${steps} step(s) but the run made no browser action` });
   else if (actions != null && steps > 2 * actions + 3) issues.push({ code: 'ui-steps-without-actions', text: `The report has ${steps} steps but the run made only ${actions} browser action(s): describe only the steps you really performed` });
   if (seenRecorded && seen.length) {
