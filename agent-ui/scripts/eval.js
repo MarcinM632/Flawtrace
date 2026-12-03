@@ -198,6 +198,7 @@ async function main() {
     const reports = {};
     let cost = 0;
     const cases = {};
+    const uiNav = {}; // ticket -> how the UI agent moved through the shop (lib/ui-nav.js)
     for (const t of only) {
       reports[t] = Object.fromEntries(LAYERS.map((l) => [l, '']));
       const o = outcomes[t];
@@ -211,16 +212,19 @@ async function main() {
         const r = await http(base, 'GET', '/api/runs/' + id).catch(() => null);
         const text = r && r.meta ? String(r.meta.report || r.meta.finalText || '') : '';
         fs.writeFileSync(path.join(resultsDir, t, k + '.md'), text);
+        if (k === 'ui' && r && r.meta && r.meta.nav) uiNav[t] = r.meta.nav;
         if (LAYERS.includes(k)) reports[t][k] = text;
       }
     }
     const s = score(reports, expected);
     const minutes = Math.round((Date.now() - started) / 60000);
-    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases }, null, 2));
+    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav }, null, 2));
     const text = summary(s, { costUsd: cost, minutes });
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched,
-      phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id) }) + '\n');
+      phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
+      ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds }])) } : {}) }) + '\n');
+    if (Object.keys(uiNav).length) console.log('\nUI navigation:\n' + Object.entries(uiNav).map(([t, n]) => `  ${t}: ${require('../lib/ui-nav').text(n).replace(/^Navigation: /, '')}`).join('\n'));
     return { s, text, dir: resultsDir };
   }
 }

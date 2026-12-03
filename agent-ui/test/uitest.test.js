@@ -59,6 +59,10 @@ test('budget proxy: passes calls, adds the warning, refuses over the limit and l
   assert.strictEqual(first[2].isError, true);
   assert.match(ui.limitReason(dir), /used up/);
   assert.strictEqual((await run(1))[1].isError, true, 'the correction turn starts with the budget used up');
+  const log = require('../lib/ui-nav').read(dir);
+  assert.ok(log.some((l) => l.refused === 'offsite' && l.target === 'https://evil.example.org/'), 'an off-site refusal is in the navigation log');
+  assert.ok(log.some((l) => l.refused === 'repeat'), 'a repeat refusal is in the navigation log');
+  assert.ok(log.some((l) => !l.refused && l.tool === 'browser_click' && l.ms >= 0), 'a passed call is logged with its time');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -199,4 +203,32 @@ test('auditReport: steps without browser actions are caught', () => {
 test('correction prompt for a UI report names the problems and keeps the format', () => {
   const p = require('../lib/report-format').correctionPrompt('uitest', [{ code: 'ui-text-not-seen', text: '1 quoted text never appeared' }]);
   assert.match(p, /never appeared/); assert.match(p, /take a snapshot now/); assert.match(p, /Never write the password/);
+});
+
+test('navigation numbers: actions per check, wasted calls, pages and returns; typed values never logged', () => {
+  const nav = require('../lib/ui-nav');
+  assert.strictEqual(nav.pageUrl('### Page\n- Page URL: http://shop.test/#/cart\n- Page Title: Shop'), 'http://shop.test/#/cart');
+  assert.strictEqual(nav.describe('browser_fill_form', { fields: [{ name: 'Password', value: 'Secret123' }] }), 'form: Password');
+  assert.strictEqual(nav.describe('browser_type', { element: 'textbox "Password"', text: 'Secret123' }), 'textbox "Password"');
+  assert.strictEqual(nav.kindOf('browser_find'), 'read');
+  assert.strictEqual(nav.kindOf('browser_click'), 'action');
+  const t = 1000;
+  const lines = [
+    { t, ms: 500, tool: 'browser_navigate', kind: 'action', url: 'http://s.test/' },
+    { t: t + 600, ms: 100, tool: 'browser_snapshot', kind: 'read', url: 'http://s.test/' },
+    { t: t + 800, ms: 300, tool: 'browser_click', kind: 'action', url: 'http://s.test/cart?x=1' },
+    { t: t + 1200, ms: 300, tool: 'browser_click', kind: 'action', error: true },
+    { t: t + 1600, ms: 200, tool: 'browser_navigate_back', kind: 'action', url: 'http://s.test/' },
+    { t: t + 1900, ms: 0, tool: 'browser_click', kind: 'action', refused: 'repeat', error: true },
+    { t: t + 2000, ms: 1000, tool: 'browser_click', kind: 'action', url: 'http://s.test/cart?x=2' },
+  ];
+  const m = nav.metrics(lines, { checks: 3 });
+  assert.strictEqual(m.actions, 6);
+  assert.strictEqual(m.reads, 1);
+  assert.strictEqual(m.actionsPerCheck, 2);
+  assert.deepStrictEqual([m.wasted, m.errors, m.back, m.refused.repeat], [3, 1, 1, 1]);
+  assert.deepStrictEqual([m.pages, m.returns], [2, 2], 'the query string is not a new page; coming back twice is counted');
+  assert.strictEqual(m.seconds, 3);
+  assert.match(nav.text(m), /6 actions.*3 wasted/);
+  assert.strictEqual(nav.metrics([]), null);
 });

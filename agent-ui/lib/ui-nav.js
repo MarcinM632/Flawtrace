@@ -1,0 +1,86 @@
+// How well a UI Tests run moved through the page: the browser proxy (mcp/ui-budget-proxy.js) writes one line per
+// browser call to <workDir>/ui-nav.jsonl, and this file turns that log into a few numbers. They answer "was the agent
+// fast and did it move sensibly", next to the eval's "did it find the defects".
+// A line: { t, ms, tool, kind: 'action'|'read'|'other', url?, error?, refused?: 'budget'|'offsite'|'repeat', target? }.
+// Typed values are never written: only the tool, the element description and the address.
+const fs = require('fs');
+const path = require('path');
+const { READ } = require('./ui-budget');
+
+const FILE = 'ui-nav.jsonl';
+const navFile = (workDir) => path.join(workDir, FILE);
+
+const kindOf = (tool) => (READ.test(tool) || tool === 'browser_tabs' ? 'read' : tool === 'browser_close' ? 'other' : 'action');
+
+/** What the log keeps of a call's arguments: where it went and on what, never the text typed. */
+function describe(tool, input) {
+  const i = input || {};
+  if (i.url) return String(i.url).slice(0, 300);
+  if (Array.isArray(i.fields)) return 'form: ' + i.fields.map((f) => f && (f.name || f.element)).filter(Boolean).join(', ').slice(0, 300);
+  if (tool === 'browser_press_key') return 'key ' + String(i.key || '').slice(0, 40);
+  return String(i.element || i.target || i.ref || '').slice(0, 200);
+}
+
+/** The page address an answer of the Playwright MCP server shows ("- Page URL: ..."), or ''. */
+function pageUrl(text) {
+  const m = String(text || '').match(/^- Page URL: (\S+)/m);
+  return m ? m[1] : '';
+}
+
+/** A page as the agent moves between them: address without the query string (a search for "a" and "b" is one page). */
+const pageKey = (url) => { try { const u = new URL(url); return u.origin + u.pathname + (u.hash || '').split('?')[0]; } catch (_) { return url; } };
+
+function read(workDir) {
+  try { return fs.readFileSync(navFile(workDir), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter(Boolean); }
+  catch (_) { return []; }
+}
+
+/**
+ * The numbers of one run. checks: the number of [aN] lines in the report.
+ * wasted = refused calls + failed calls (element not found, timeout) + "back" navigations: actions that moved nothing forward.
+ */
+function metrics(lines, { checks = 0 } = {}) {
+  if (!lines.length) return null;
+  const actions = lines.filter((l) => l.kind === 'action');
+  const reads = lines.filter((l) => l.kind === 'read');
+  const refused = { budget: 0, offsite: 0, repeat: 0 };
+  for (const l of lines) if (l.refused) refused[l.refused] = (refused[l.refused] || 0) + 1;
+  const errors = lines.filter((l) => l.error && !l.refused).length;
+  const back = lines.filter((l) => l.tool === 'browser_navigate_back').length;
+  const nRefused = refused.budget + refused.offsite + refused.repeat;
+  // Pages: every distinct address seen; returns: arriving again at a page already left (some are needed, many mean wandering).
+  const seen = new Set();
+  let cur = '', returns = 0;
+  for (const l of lines) {
+    if (!l.url) continue;
+    const k = pageKey(l.url);
+    if (k === cur) continue;
+    if (seen.has(k)) returns++;
+    seen.add(k); cur = k;
+  }
+  const first = lines[0].t, last = lines[lines.length - 1];
+  const seconds = Math.round(((last.t + (last.ms || 0)) - first) / 1000);
+  const browserSeconds = Math.round(lines.reduce((s, l) => s + (l.ms || 0), 0) / 1000);
+  const r1 = (x) => Math.round(x * 10) / 10;
+  return {
+    actions: actions.length, reads: reads.length, checks,
+    actionsPerCheck: checks ? r1(actions.length / checks) : null,
+    readsPerAction: actions.length ? r1(reads.length / actions.length) : null,
+    wasted: nRefused + errors + back, refused, errors, back,
+    pages: seen.size, returns, seconds, browserSeconds,
+  };
+}
+
+/** One line for the run log and the UI. */
+function text(m) {
+  if (!m) return '';
+  const parts = [`${m.actions} actions, ${m.reads} page reads`];
+  if (m.checks) parts.push(`${m.checks} checks (${m.actionsPerCheck} actions per check)`);
+  const ref = m.refused.budget + m.refused.offsite + m.refused.repeat;
+  parts.push(`${m.wasted} wasted (${ref} refused, ${m.errors} failed, ${m.back} back)`);
+  parts.push(`${m.pages} page${m.pages === 1 ? '' : 's'}, ${m.returns} return${m.returns === 1 ? '' : 's'}`);
+  parts.push(`${m.seconds} s (${m.browserSeconds} s in the browser)`);
+  return 'Navigation: ' + parts.join(', ');
+}
+
+module.exports = { FILE, describe, kindOf, metrics, navFile, pageKey, pageUrl, read, text };

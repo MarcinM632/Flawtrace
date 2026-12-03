@@ -217,7 +217,7 @@ function acceptBlocker(meta) {
 
 /** The text handed to the test-writing agent: goal, page, the verified report and the browser actions of the run. */
 function buildFlow(meta, events) {
-  const acts = (events || []).filter((e) => e.type === 'browser' && e.input && !/snapshot|screenshot|console|network|wait_for/.test(e.text || ''))
+  const acts = (events || []).filter((e) => e.type === 'browser' && e.input && !/snapshot|screenshot|console|network|wait_for|find|verify|generate_locator/.test(e.text || ''))
     .map((e, i) => `${i + 1}. ${e.text}${e.input ? '  ' + e.input : ''}`).join('\n');
   return [
     'A UI Tests run verified this scenario on the live page and the user accepted it. Write the Playwright test from it.',

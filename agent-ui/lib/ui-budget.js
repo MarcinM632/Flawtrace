@@ -1,7 +1,7 @@
 // The browser budget of one UI Tests run. Actions (click, type, navigate) and reads (snapshot, network, console, wait)
 // are counted apart. A used-up budget refuses the call and tells the agent to write its report, so the work already
 // done is kept and the run ends normally, with its real cost. Used by mcp/ui-budget-proxy.js.
-const READ = /^(browser_)?(snapshot|wait_for|take_screenshot|console_messages|network_requests?)$/;
+const READ = /^(browser_)?(snapshot|wait_for|take_screenshot|console_messages|network_requests?|find|verify_\w+|generate_locator)$/;
 const LAST_READS = 5; // reads still allowed after the last action, to see what it did
 
 const MAX_REPEAT = 5; // the same action this many times in a row is allowed (a quantity of 5); the next one is refused
@@ -18,7 +18,7 @@ const offSite = (input, origin) => {
 function budget({ actions, reads, exhausted = '', origin = '' }) {
   let last = '', repeat = 0;
   let a = 0, r = 0, lastReads = LAST_READS, why = exhausted;
-  const refuse = () => ({ ok: false, reason: why, text: `${why} ${WRAP_UP}` });
+  const refuse = () => ({ ok: false, kind: 'budget', reason: why, text: `${why} ${WRAP_UP}` });
   return {
     /** Counts one call. { ok, note } or { ok: false, text }, with a reason only when the whole budget is used up:
      *  a repeated or off-site call is refused alone and the run goes on. A refused call still costs one action. */
@@ -34,10 +34,10 @@ function budget({ actions, reads, exhausted = '', origin = '' }) {
       if (why) return refuse();
       a++;
       const site = offSite(input, origin);
-      if (site) return { ok: false, text: `[app] Refused, NOT performed: ${site} is outside the page under test. Stay on ${origin} and go on with the other checks.` };
+      if (site) return { ok: false, kind: 'offsite', text: `[app] Refused, NOT performed: ${site} is outside the page under test. Stay on ${origin} and go on with the other checks.` };
       const key = tool + JSON.stringify(input || {});
       repeat = key === last ? repeat + 1 : 1; last = key;
-      if (repeat > MAX_REPEAT) return { ok: false, text: `[app] Refused, NOT performed: the same action (${tool}) was already done ${MAX_REPEAT} times in a row. Take a snapshot to see what the page really did. If it did not react, report that; do not count this refusal as a FAIL.` };
+      if (repeat > MAX_REPEAT) return { ok: false, kind: 'repeat', text: `[app] Refused, NOT performed: the same action (${tool}) was already done ${MAX_REPEAT} times in a row. Take a snapshot to see what the page really did. If it did not react, report that; do not count this refusal as a FAIL.` };
       const left = actions - a;
       return { ok: true, note: left <= 15 && left % 5 === 0 ? `[app] ${left} browser action(s) left in this run. Do the most important remaining checks first; list the others under "## Not checked".` : '' };
     },

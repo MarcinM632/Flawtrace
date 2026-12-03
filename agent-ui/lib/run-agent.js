@@ -762,7 +762,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   const runAudit = () => {
     // UI Tests: the app checks the report against what the browser really returned in this run (lib/uitest.auditReport).
     if (auditKind === 'uitest') {
-      const actions = r.events.filter((e) => e.type === 'browser' && !/snapshot|screenshot|console|network|wait_for|tabs/.test(e.text || '')).length;
+      const actions = r.events.filter((e) => e.type === 'browser' && !/snapshot|screenshot|console|network|wait_for|tabs|find|verify|generate_locator/.test(e.text || '')).length;
       const inputs = r.events.filter((e) => e.type === 'browser' && e.input).map((e) => e.input);
       return { checked: null, issues: uiTest.auditReport(meta.report, meta.reportStatus, { seen: [...(r.seen || []), ...inputs], actions, seenRecorded: !!(r.seen && r.seen.length) }) };
     }
@@ -900,6 +900,12 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       await auditReport(res);
       if (isUi) meta.partial = uiTest.partialReason(workDir, meta.report) || meta.partial; // the correction turn may have added the section
       if (meta.partial) meta.reportStatus = uiTest.partialStatus(meta.reportStatus);
+      if (isUi) {
+        // How the agent moved through the page (lib/ui-nav.js): actions per check, wasted calls, pages, time.
+        const uiNav = require('./ui-nav');
+        meta.nav = uiNav.metrics(uiNav.read(workDir), { checks: uiTest.parseReport(meta.report).checks });
+        if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });
+      }
       // Pliki, sprawdzenie pytestem i uruchomienie testów są częścią wyniku, więc status zmienia się dopiero po nich —
       // inaczej ktoś odpytujący API w tej szczelinie widzi "done" bez listy plików.
       if (stack) {
