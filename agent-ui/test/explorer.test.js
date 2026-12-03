@@ -43,3 +43,37 @@ test('defekty z mapy: 401 i zablokowane zapisy to nie defekty; dostępność raz
   assert.equal(f.find((x) => x.kind === 'a11y').where, '/, /b');
   assert.match(f.find((x) => x.kind === 'broken-link').title, /Link "Old" on \/ leads to 404 \(\/old\)/);
 });
+
+test('model z eksploracji: OpenAPI z ruchu działa w silniku technik i w katalogu specyfikacji; baza wiedzy w kanonicznym kształcie', () => {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const em = require('../lib/explore-model');
+  const kb = require('../lib/knowledge-base');
+  const tech = require('../lib/test-techniques');
+  const map = {
+    origin: 'http://127.0.0.1:5000', start: 'http://127.0.0.1:5000/', mode: 'safe', finishedAt: '2026-12-03T10:00:00Z', stats: { pages: 2 },
+    pages: [{ route: '/', url: 'http://127.0.0.1:5000/', title: 'Shop', headings: [{ level: 1, text: 'Welcome' }] }, { route: '/signup', url: 'http://127.0.0.1:5000/signup', title: 'Shop', headings: [{ level: 1, text: 'Sign up' }] }],
+    api: [{ method: 'GET', path: '/api/products/{id}', calls: 2, statuses: { 200: 2 }, pages: ['/'], query: ['lang'], request: null, response: { status: 200, schema: { type: 'object', properties: { id: { type: 'integer', example: 1 }, price: { type: 'integer', example: 199 } } } } },
+      { method: 'POST', path: '/api/signup', calls: 1, statuses: { 201: 1 }, pages: ['/signup'], query: [], request: { type: 'object', properties: { username: { type: 'string' }, age: { type: 'integer' } } }, response: null }],
+    forms: [{ name: 'signup', page: '/signup', url: 'http://127.0.0.1:5000/signup', html: '<form><input name="age" type="number" min="18" max="120" required><input name="username" maxlength="20"></form>', submit: { text: 'Create account' } }],
+    blockedWrites: [{ method: 'POST', path: '/api/track', page: '/contact' }],
+  };
+  const spec = em.toOpenApi(map);
+  assert.deepEqual(Object.keys(spec.paths).sort(), ['/api/products/{id}', '/api/signup', '/api/track']);
+  assert.equal(spec.paths['/api/products/{id}'].get.responses['200'].content['application/json'].schema.properties.price.type, 'integer');
+  assert.ok(spec.paths['/api/track'].post['x-observed'].blocked);
+  // Silnik technik czyta tę specyfikację jak każdą inną (typy pól → partycje EP), a formularz daje granice.
+  const items = tech.build({ docs: [spec], endpoints: ['POST /api/signup'], models: em.formModels(map) }).items.map((x) => x.id);
+  assert.ok(items.includes('EP:post-api-signup:age:wrong-type'));
+  assert.ok(items.includes('BVA:form-signup:age:max+1') && items.includes('BVA:form-signup:username:len-max+1'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-'));
+  const file = em.saveSpec(map, dir);
+  assert.equal(path.basename(file), 'observed-127-0-0-1-5000.json');
+  assert.equal(tech.loadDocs(dir).length, 1);
+  const doc = kb.normalize(em.kbDoc(map, [{ title: 'GET /api/stats answers 500', severity: 'Critical', detail: 'x', where: '/api/stats' }]));
+  assert.deepEqual(Object.keys(doc.sections), kb.SECTION_KEYS);
+  assert.equal(doc.source, 'web-127-0-0-1-5000');
+  assert.ok(doc.sections.capabilities.some((c) => /Form "signup"/.test(c.name) && /age, username/.test(c.detail)));
+  assert.ok(doc.sections.surfaces.some((s) => s.value === 'GET /api/products/{id}'));
+  assert.ok(doc.sections.risks.some((r) => /answers 500/.test(r.name)));
+  assert.ok(doc.sections.dataModel.some((d) => /price: integer/.test(d.detail)));
+});
