@@ -18,6 +18,7 @@ const notes = new Map(); // request id -> text added to its answer
 // Navigation log (lib/ui-nav.js): one line per browser call, written when its answer comes back.
 const navLog = path.join(path.dirname(limitFile), nav.FILE);
 const pending = new Map(); // request id -> the line of a call that waits for its answer
+let lastUrl = ''; // the page the browser is on, from the last answer: the page an action starts from
 const logCall = (line) => { try { fs.appendFileSync(navLog, JSON.stringify(line) + '\n'); } catch (_) { /* the run goes on without it */ } };
 
 const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
@@ -32,7 +33,9 @@ input.on('line', (line) => {
   if (m && m.method === 'tools/call' && m.params) {
     const tool = String(m.params.name || '');
     const t = b.take(tool, m.params.arguments);
-    const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, m.params.arguments) };
+    const a = m.params.arguments || {};
+    // sel: a locator the agent passed as the target (not a run-local ref), so the memory of controls can forget one that fails.
+    const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, a), from: lastUrl || undefined, sel: typeof a.target === 'string' && !/^(fd+)?ed+$/.test(a.target) ? a.target.slice(0, 300) : undefined };
     if (!t.ok) {
       logCall({ ...entry, ms: 0, refused: t.kind || 'budget', error: true });
       if (t.reason) try { fs.writeFileSync(limitFile, JSON.stringify({ reason: t.reason })); } catch (_) { /* the refusal still reaches the agent */ }
@@ -52,7 +55,9 @@ readline.createInterface({ input: child.stdout }).on('line', (line) => {
   if (call) {
     pending.delete(m.id);
     const text = ((m.result && m.result.content) || []).map((c) => (c && c.type === 'text' ? c.text : '')).join('\n');
-    logCall({ ...call, ms: Date.now() - call.t, url: nav.pageUrl(text) || undefined, error: !!(m.error || (m.result && m.result.isError)) || undefined });
+    const url = nav.pageUrl(text);
+    if (url) lastUrl = url;
+    logCall({ ...call, ms: Date.now() - call.t, url: url || undefined, error: !!(m.error || (m.result && m.result.isError)) || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined });
   }
   const note = m.method === undefined && notes.get(m.id);
   if (!note) return toAgent(line);

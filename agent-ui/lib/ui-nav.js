@@ -27,6 +27,12 @@ function pageUrl(text) {
   return m ? m[1] : '';
 }
 
+/** The Playwright code an action ran ("### Ran Playwright code" section of the answer), or ''. Secrets are already names there. */
+function ranCode(text) {
+  const m = String(text || '').match(/### Ran Playwright code\s*\n```\w*\n([\s\S]*?)```/);
+  return m ? m[1].trim().slice(0, 600) : '';
+}
+
 /** A page as the agent moves between them: address without the query string (a search for "a" and "b" is one page). */
 const pageKey = (url) => { try { const u = new URL(url); return u.origin + u.pathname + (u.hash || '').split('?')[0]; } catch (_) { return url; } };
 
@@ -83,4 +89,4 @@ function text(m) {
   return 'Navigation: ' + parts.join(', ');
 }
 
-module.exports = { FILE, describe, kindOf, metrics, navFile, pageKey, pageUrl, read, text };
+module.exports = { FILE, describe, kindOf, metrics, navFile, pageKey, pageUrl, ranCode, read, text };

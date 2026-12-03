@@ -232,3 +232,34 @@ test('navigation numbers: actions per check, wasted calls, pages and returns; ty
   assert.match(nav.text(m), /6 actions.*3 wasted/);
   assert.strictEqual(nav.metrics([]), null);
 });
+
+test('memory of controls: locators of worked actions are kept per page, a failing one is forgotten, typed values never', () => {
+  const fs = require('fs'), path = require('path'), os = require('os');
+  const mem = require('../lib/ui-memory');
+  const nav = require('../lib/ui-nav');
+  assert.equal(nav.ranCode("### Ran Playwright code\n```js\nawait page.getByRole('link', { name: 'Cart' }).click();\n```\n### Page\n- Page URL: http://s.test/#/cart"), "await page.getByRole('link', { name: 'Cart' }).click();");
+  assert.deepEqual(mem.parseCode("await page.getByRole('textbox', { name: 'Code' }).fill('SAVE10');"), { locator: "getByRole('textbox', { name: 'Code' })", action: 'fill' });
+  assert.equal(mem.parseCode("await page.goto('http://s.test/');"), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-mem-'));
+  const o = 'http://s.test';
+  const run = [
+    { kind: 'action', tool: 'browser_navigate', from: '', code: "await page.goto('http://s.test/#/cart');" },
+    { kind: 'action', tool: 'browser_fill_form', from: 'http://s.test/#/cart?x=1', code: "await page.getByRole('textbox', { name: 'Code' }).fill('SAVE10');\nawait page.getByRole('textbox', { name: 'Password' }).fill(process.env['UI_PASSWORD']);" },
+    { kind: 'action', tool: 'browser_click', from: 'http://s.test/#/cart', code: "await page.getByRole('button', { name: 'Apply' }).click();" },
+    { kind: 'action', tool: 'browser_click', from: 'http://s.test/#/cart', error: true, code: "await page.getByRole('button', { name: 'Broken' }).click();" },
+    { kind: 'action', tool: 'browser_click', from: 'http://other.test/', code: "await page.getByRole('button', { name: 'Away' }).click();" },
+  ];
+  mem.learn(dir, o, run);
+  const t = mem.text(dir, o);
+  assert.match(t, /^- http:\/\/s\.test\/#\/cart: /);
+  assert.match(t, /getByRole\('button', \{ name: 'Apply' \}\) \(click\)/);
+  assert.doesNotMatch(t, /SAVE10|UI_PASSWORD|Broken|Away/, 'no values, no failed action, no other site');
+  // The agent used a known locator and it no longer matched, twice: forgotten.
+  const fail = { kind: 'action', tool: 'browser_click', from: 'http://s.test/#/cart', error: true, sel: "getByRole('button', { name: 'Apply' })" };
+  mem.learn(dir, o, [fail]);
+  assert.match(mem.text(dir, o), /Apply/, 'one failure against one success: kept');
+  mem.learn(dir, o, [fail]);
+  assert.doesNotMatch(mem.text(dir, o), /Apply/);
+  assert.equal(mem.text(dir, 'http://new.test'), '');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
