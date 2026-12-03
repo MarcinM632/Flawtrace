@@ -277,6 +277,7 @@ test('screenshots: allowed on request, a few per run, then refused alone without
   const s = ui.playwrightServer({ origin: 'http://s.test', workDir: 'w' });
   assert.equal(s.args[s.args.indexOf('--image-responses') + 1], 'allow');
   assert.match(ui.OVERRIDE_UITEST, /boxes: true/);
+  assert.match(ui.OVERRIDE_UITEST, /browser_find/, 'cheaper reads: a part of the page or one control');
   const m = require('../lib/ui-nav').metrics([{ t: 1, ms: 1, tool: 'browser_take_screenshot', kind: 'read' }, { t: 2, ms: 0, tool: 'browser_take_screenshot', kind: 'read', refused: 'shots', error: true }]);
   assert.deepEqual([m.shots, m.refused.shots, m.wasted], [1, 1, 1]);
 });

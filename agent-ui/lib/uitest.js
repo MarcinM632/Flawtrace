@@ -81,7 +81,10 @@ claim one.
 
 ONLY SOURCE OF TRUTH
 Only the tools mcp__playwright__*. No Bash, no files, no web search. Read the page with browser_snapshot (accessibility
-snapshot) after every step that changes it. Screenshots are images the model must read: take one with
+snapshot) after a step whose result you check and before an action whose control you do not know yet. Read only what
+you need: browser_snapshot with target (a dialog, a form, a table, a list) when the check is about that part, and
+browser_find (a text or a /regex/) to locate one control or confirm one text; the whole page only when you need its
+layout. An action on a control you already know (from the last read or KNOWN CONTROLS) needs no read before it. Screenshots are images the model must read: take one with
 browser_take_screenshot only (a) for a check about how the page looks, which the snapshot cannot show (an element hidden,
 cut off or covered, a layout or an image), or (b) once as evidence of a FAIL whose cause the snapshot does not show. For
 positions and sizes first try browser_snapshot with boxes: true. A run has a few screenshots; never one per step.
