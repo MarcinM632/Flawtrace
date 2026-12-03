@@ -15,6 +15,9 @@ const tech = require('./test-techniques');
 const { loadPlaywright } = require('./pentest-browser');
 
 const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+// Prefiks przebiegu z liter a–p (bez cyfr i bez litery dopełnienia "q"): wartości "q<RUN>qqq…<numer dziesiętny>"
+// są unikalne w przebiegu (numer to jedyne cyfry, zawsze na końcu) i rozróżnione między przebiegami.
+const RUN = Array.from({ length: 4 }, () => 'abcdefghijklmnop'[Math.floor(Math.random() * 16)]).join('');
 const ERROR_RE = /\b(error|invalid|must|required|not allowed|too (short|long|big|small|large)|at least|at most|between|failed|could not|cannot|can't|wrong|taken|niepoprawn\w*|wymagan\w*|błąd|nie można|musi)\b/i;
 const SUCCESS_RE = /\b(success\w*|saved|created|thank(s| you)|welcome|done|submitted|zapisano|dziękujemy|utworzono)\b/i;
 const MSG_SELECTORS = '[role=alert],[role=status],[aria-live],.error,.err,.errors,.invalid-feedback,.help-block,.alert,.toast,.notification,.message,.msg,.success,.ok';
@@ -27,9 +30,20 @@ function uniqueValue(f, n) {
   if (f.format === 'email') return `qa${Date.now().toString(36)}${n}@example.com`;
   if (f.format && f.format !== 'email') return tech.validValue(f);
   const min = f.minLength || 1, max = f.maxLength == null ? 30 : f.maxLength;
-  const base = `qa${n}${Date.now().toString(36).slice(-4)}`;
-  const want = Math.max(min, Math.min(max, 8));
-  return (base + 'x'.repeat(want)).slice(0, want);
+  // Stały prefiks przebiegu + licznik w base36: unikalne w przebiegu (brak kolizji "1"+"1x" z "11"), między przebiegami
+  // rozróżnia je losowy prefiks.
+  const digits = String(n);
+  const want = Math.max(min, Math.min(max, Math.max(8, 1 + RUN.length + digits.length)));
+  return (`q${RUN}${'q'.repeat(Math.max(0, want))}`).slice(0, Math.max(0, want - digits.length)) + digits;
+}
+
+/** Ta sama długość i ten sam rodzaj znaków, ale unikalna treść: powtórny test na tym samym środowisku nie trafi na
+ * "nazwa zajęta" (409), a testowana cecha — długość — zostaje. Wartości o znaczeniu (e-mail, format, liczby) bez zmian. */
+function sameLengthUnique(v, n, f = {}) {
+  if (f.enum || f.format || (f.type && f.type !== 'string')) return v; // wartości z listy, e-mail, liczby — bez zmian
+  if (typeof v !== 'string' || v.length < 3 || !/^[a-z0-9]+$/i.test(v)) return v;
+  // Zmieniające się znaki na początku (numer, potem przebieg), żeby skrócenie do długości ich nie ucięło.
+  return (`${n.toString(36)}${RUN}` + v).slice(0, v.length);
 }
 
 async function fill(page, formSel, f, value, omit) {
@@ -135,7 +149,7 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
         let prevented = null;
         for (const f of fields) {
           const isTarget = target && f.name === target;
-          const r = await fill(page, form.selector, f, isTarget ? value : uniqueValue(f, n), isTarget && omit);
+          const r = await fill(page, form.selector, f, isTarget ? sameLengthUnique(value, n, f) : uniqueValue(f, n), isTarget && omit);
           if (isTarget && (r.prevented || !r.ok)) prevented = r.why;
         }
         return { prevented, o: await submitAndObserve(page, form, origin) };
@@ -158,4 +172,4 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
   return out;
 }
 
-module.exports = { run, verdict, uniqueValue, ERROR_RE, SUCCESS_RE };
+module.exports = { run, verdict, uniqueValue, sameLengthUnique, ERROR_RE, SUCCESS_RE };

@@ -13,9 +13,13 @@ function updateSetupBanner(){
   const s=SRC.data&&SRC.data.status;
   let hidden=false;try{hidden=sessionStorage.getItem(SETUP_HIDE)==='1'}catch(_){}
   const onSources=!$('#view-sources').hidden;
-  b.hidden=!s||s.api||hidden||onSources;
+  const onQuick=$('#view-quicktest')&&!$('#view-quicktest').hidden;
+  b.hidden=!s||s.api||hidden||onSources||onQuick;
 }
-function srcFirstRun(){srcStatus.then(s=>{if(s&&!s.api&&!location.hash)showTab('sources')})}
+// Bez połączeń nowy użytkownik zaczyna od Quick test: wystarczy adres aplikacji (połączenia są opcjonalne).
+function srcFirstRun(){srcStatus.then(s=>{if(s&&!s.api&&!(location.hash||'').slice(1))showTab('quicktest')})}
+// 01-core.js ładuje się przed tym plikiem i nie widzi jeszcze srcFirstRun — wywołanie startowe jest tutaj.
+if(!(location.hash||'').slice(1))srcFirstRun();
 srcStatus.then(updateSetupBanner);
 $('#setupBannerX').onclick=()=>{try{sessionStorage.setItem(SETUP_HIDE,'1')}catch(_){}updateSetupBanner()};
 

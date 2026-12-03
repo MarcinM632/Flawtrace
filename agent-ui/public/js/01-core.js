@@ -386,8 +386,9 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* Light, dark or auto (follows the system). The saved choice is applied before first paint by the script in <head>; settings (23-settings.js) change it. */
 
 /* ---------- navigation ---------- */
-const VIEWS=['workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc'];
+const VIEWS=['quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc'];
 const PAGE={
+  quicktest:['Start','Quick test','Give the address of a web application. Flawtrace explores it in a real browser, finds defects, tests its forms and builds the knowledge the other agents use — no Jira, Confluence, repository or API specification needed.'],
   workspace:['Workspace','Workspace','Your assigned Jira tasks ranked by priority and service risk, with a testing checklist for each.'],
   structure:['Reference','Structure','Agents, their skills, the per-service knowledge base and the knowledge files — view the whole setup and edit the files the agents rely on.'],
   runs:['Agents','Ticket analyses','Run a QA agent on a ticket and review its findings.'],
@@ -441,6 +442,7 @@ function showTab(t){
   if(t==='runs')refreshAll();
   if(t==='tfmonitor')loadMonitor();
   if(t==='structure')loadStructure();
+  if(t==='quicktest')qtLoad();
   if(t==='runsummary')loadRunSummary();
   if(t==='tools')loadTools();
   if(t==='sources')loadSources();

@@ -1,0 +1,63 @@
+# Quick test: testowanie z samego adresu
+
+Tester podaje tylko adres aplikacji webowej (opcjonalnie login i hasło). Nie potrzeba Jiry, Confluence, repozytorium, specyfikacji API ani konfiguracji środowiska. Zakładka **Quick test** jest pierwsza w menu i otwiera się sama, gdy nic nie jest połączone.
+
+## Co się dzieje
+1. **Eksploracja w prawdziwej przeglądarce** (`agent-ui/lib/explorer.js`, Playwright). Eksplorator:
+   - odwiedza strony tego samego pochodzenia, także trasy SPA dostępne dopiero po kliknięciu;
+   - zapisuje nagłówki, linki i formularze z ich kodem;
+   - rejestruje wywołania API: metodę, szablon ścieżki, status i kształt JSON;
+   - zbiera błędy konsoli, wyjątki, nieudane żądania, czasy ładowania i zrzuty ekranu;
+   - sam znajduje formularz logowania.
+2. **Defekty bez źródeł** (`lib/explore-findings.js`), każdy z dowodem z przeglądarki:
+   - nieobsłużone wyjątki JS;
+   - 5xx z wywołań API samej aplikacji;
+   - martwe linki (z linkiem i stroną);
+   - brakujące skrypty, style i obrazki;
+   - błędy konsoli;
+   - podstawy WCAG (alt, etykieta pola, nazwa przycisku, lang);
+   - wolne strony i wolne API.
+3. **Wiedza dla reszty aplikacji** (`lib/explore-model.js`):
+   - specyfikacja OpenAPI z obserwowanego ruchu w katalogu specyfikacji (`observed-<host>.json`);
+   - baza wiedzy serwisu `web-<host>` w tym samym kształcie co z Jiry czy repo;
+   - modele formularzy dla silnika technik.
+
+   Test design, QA MCP i narzędzia źródeł działają na tym jak na wgranej specyfikacji.
+4. **Testy formularzy** (`lib/form-runner.js`, tylko w trybie środowiska testowego). Elementy EP/BVA silnika technik idą z ograniczeń w kodzie formularza. Wyrocznia patrzy na to, co widzi użytkownik i co dotarło do serwera:
+   - wartość niepoprawna nie może dać zapisu 2xx;
+   - odmowa serwera pokazana jako „Zapisano” to defekt;
+   - wartość poprawna musi przejść.
+
+   Najpierw idzie wysłanie kontrolne (wszystko poprawne). Gdy nie przejdzie, wynik formularza to „blocked”, a nie defekt. Wartości są unikalne przy każdym wysłaniu, więc „nazwa zajęta” nie udaje defektu.
+5. **Eksport testów Playwright** (`lib/quicktest-export.js`):
+   - test ładowania każdej strony;
+   - test każdego przypadku formularza.
+
+   Przypadki, które wykryły defekt, opisują poprawne zachowanie: padają, dopóki defekt jest, i pilnują go po poprawce.
+
+## Bezpieczeństwo
+- **Eksploracja zawsze jest bez zapisów.** Każde POST/PUT/PATCH/DELETE zostaje przerwane w przeglądarce, poza logowaniem. Kliknięcia omijają przyciski niszczące i wylogowanie.
+- **Tylko to samo pochodzenie.** Inne pochodzenia dostają wyłącznie zasoby GET. W chmurze każdy adres przechodzi przez strażnika SSRF.
+- **Tryb środowiska testowego wysyła dane przez formularze** i wymaga wyraźnego potwierdzenia.
+- **Hasło i sesja żyją tylko w pamięci.** Na dysk trafia wynik bez nich i bez tekstu stron.
+
+## Zmierzone na `agent-ui/bench/web-app.js`
+Aplikacja testowa to SPA z 6 problemami do znalezienia przy zwiedzaniu, 4 błędami walidacji formularza i 5 pułapkami (401 dla anonimowego, link zewnętrzny, „Delete account”, „Log out”, zapis wysyłany przez samą stronę).
+
+| | Wynik |
+|---|---|
+| Problemy przy zwiedzaniu | **6/6** |
+| Alarmy na pułapkach | **0** |
+| Usunięcia, wylogowania, zapisy w trybie bezpiecznym | **0** |
+| Błędy formularza | **4/4** |
+| Fałszywe alarmy na poprawnej wersji (22 przypadki) | **0** |
+| Eksport na wersji z błędami | 24/30 testów przechodzi; padają dokładnie wykryte defekty |
+| Eksport na wersji poprawnej | 29/30 (zostaje tylko wyjątek JS, którego ta wersja nie naprawia) |
+
+Pilnuje tego `agent-ui/test/explorer.test.js`.
+
+## Ograniczenia, uczciwie
+- Benchmark jest „przyjazny”: aplikację testową napisał ten sam zespół co eksplorator. Liczby wyżej dowodzą poprawności mechaniki, a nie skuteczności na obcej aplikacji.
+- Eksplorator nie wypełnia formularzy wielokrokowych (kreatorów) ani nie przechodzi ścieżek wymagających danych biznesowych, np. „kup produkt z koszyka”. Do tego służą agenci UI Tests z opisem scenariusza.
+- Ograniczeń pól, których nie ma w kodzie formularza (walidacja tylko na serwerze), silnik nie zna. Specyfikacja z ruchu zna typy, nie zakresy.
+- Logowanie przez zewnętrznego dostawcę tożsamości (Google, Microsoft, SSO) nie jest obsługiwane: eksplorator zostaje wtedy na tym, co widzi użytkownik anonimowy, i mówi o tym w wyniku.

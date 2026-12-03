@@ -183,10 +183,12 @@ $('#stBody').addEventListener('click',async e=>{
 /* ---------- welcome tour ---------- */
 // items: [name, what it does, tab to open]. The same data feeds the tour and the "Where is what" list in Settings > Help.
 const TOUR=[
-  {t:'Welcome to Flawtrace',p:'Flawtrace is a workbench for testers. AI agents read your tickets, specifications and code, design tests, run them on your test environment and write the reports. You stay in control: nothing runs until you press a button, and every report names the sources it is based on.',
-   items:[['1. Connect','Give Flawtrace the address of your test environment (and, optionally, Jira, Confluence and your code).','sources'],['2. Ask','Pick an agent, write in a sentence what to check and press Run.','runs'],['3. Read','The report appears on the same page. Defects can go to the bug registry.','bugs']]},
-  {t:'Workspace: where you start',p:'Two pages at the top of the menu. They are about you and your connections, not about one test.',
-   items:[['Workspace','Your Jira tasks ranked by priority and by how risky their service is, each with a testing checklist, so you know what to test first.','workspace'],['Sources','Everything the agents learn from: the test environment API (required), Jira, Confluence, code repositories and your team rules for testing. Connect it first.','sources']]},
+  {t:'Welcome to Flawtrace',p:'Flawtrace is a workbench for testers. Start with nothing but the address of your web application: it explores it in a real browser, finds defects, tests its forms and exports Playwright tests. Connect Jira, Confluence, your code or the API specification later, and the agents also read your tickets and design tests from them. You stay in control: nothing runs until you press a button, and every report names its evidence.',
+   items:[['1. Quick test','Give the address of your application. No connections needed.','quicktest'],['2. Connect (optional)','Add the API, Jira, Confluence and code for deeper, ticket-based testing.','sources'],['3. Ask','Pick an agent, write in a sentence what to check and press Run.','runs']]},
+  {t:'Quick test: just an address',p:'The first page of the menu. Flawtrace opens the application in a real browser, visits its pages (also those an app shows only after a click), records its API calls and forms, and reports what is broken: JavaScript errors, server errors, broken links, accessibility gaps, slow pages. In the safe mode nothing is sent to the application. In the test-environment mode it also tests every form with boundary values and partitions. The result feeds the other agents and downloads as Playwright tests.',
+   items:[['Quick test','Explore and test an application from its address.','quicktest']]},
+  {t:'Workspace: your work and connections',p:'Two pages about you and your connections, not about one test.',
+   items:[['Workspace','Your Jira tasks ranked by priority and by how risky their service is, each with a testing checklist, so you know what to test first.','workspace'],['Sources','Everything the agents learn from: the test environment API, Jira, Confluence, code repositories and your team rules for testing. Optional: Quick test works without them, the agents get more accurate with them.','sources']]},
   {t:'Agents: who does what',p:'Each agent has a different job. Pick the one that matches what you want to know.',
    items:[['Analyses (CORE, SVC, mcp-server)','Finds defects in one change before it reaches testing. It reads the ticket, the code before and after the change and the specification, then reports concrete failing cases with evidence. The three tabs use the same method, each on its own part of the code.','runs'],
           ['QA MCP','Runs a test process you describe on the live test environment, calling its API step by step. The report lists every call it made, so each value can be checked.','qamcp'],
@@ -199,7 +201,7 @@ const TOUR=[
    items:[['Bug registry','Record findings, see where defects concentrate. Defects found by agents can be added here.','bugs'],['Risk','Defect density by service, calculated from the bug registry. Tells you where to test more.','risk'],['Release monitoring','Progress, status and priority of each release, from Jira.','tfmonitor']]},
   {t:'Reference: the testing know-how',p:'Short, practical guides that the agents also follow. Read them when you want to know why a test was designed the way it was.',
    items:[['Tools','The endpoints of your test environment, imported from its API specification.','tools'],['Manual testing','Test levels, design techniques and how to choose between them.','doc'],['AI testing','Testing AI systems and testing with generative AI.','ai'],['Automated testing','How a test automation suite is structured.','autodoc'],['Tests procedure','The seven activities of the test process and the strategy behind them.','testproc']]},
-  {t:'Connect your product first',p:'To run any test Flawtrace needs the address of your test environment API: the base address, the authorization header if it needs a login, and the Swagger / OpenAPI page. The setup window guides you step by step. Jira, Confluence and repositories are optional and make the agents more accurate. Reports always separate what a source confirmed from what stays an open question.'},
+  {t:'Start with an address, connect more when you need it',p:'Quick test needs only the address of the application. Its observed API and knowledge base are saved for the other agents. When you want ticket-based testing, connect the test environment API (base address, authorization header, Swagger / OpenAPI page), Jira, Confluence and repositories in Sources: the agents then read your requirements and code too. Reports always separate what a source confirmed from what stays an open question.'},
   {t:'Settings are always at hand',p:'The gear at the bottom of the menu opens Settings.',
    items:[['Appearance','Light, dark or automatic theme.',null],['How to connect','Step by step: connect Flawtrace to your product, and connect Claude or ChatGPT to Flawtrace, with a connection test.',null],['Help','Replay this tour, see where everything is, or open the full guide.',null]]},
 ];
@@ -213,7 +215,7 @@ function tourRender(){
   $('#tourTitle').textContent=s.t;$('#tourText').innerHTML=s.p+(s.items?tourItems(s.items):'');$('#tourCount').textContent=`${TOUR_S.i+1} of ${TOUR.length}`;$('#tourBody').scrollTop=0;
   $('#tourDots').innerHTML=TOUR.map((_,i)=>`<i class="${i===TOUR_S.i?'on':''}"></i>`).join('');
   $('#tourBack').hidden=TOUR_S.i===0;$('#tourSkip').hidden=last;
-  $('#tourNext').textContent=last?(setupApiReady()?'Done':'Connect now'):'Next';
+  $('#tourNext').textContent=last?(setupApiReady()?'Done':'Try Quick test'):'Next';
 }
 function tourStart(force){
   if(TOUR_S.open||(!force&&tourSeen()))return false;
@@ -222,7 +224,7 @@ function tourStart(force){
 function tourEnd(openWizard){
   TOUR_S.open=false;$('#tourModal').hidden=true;document.body.classList.remove('modal-open');
   try{localStorage.setItem('tour.seen','1')}catch(_){}
-  if(openWizard&&!setupApiReady())openSetup(0);
+  if(openWizard&&!setupApiReady())showTab('quicktest');
 }
 $('#tourNext').onclick=()=>{if(TOUR_S.i===TOUR.length-1)return tourEnd(true);TOUR_S.i++;tourRender()};
 $('#tourBack').onclick=()=>{TOUR_S.i--;tourRender()};

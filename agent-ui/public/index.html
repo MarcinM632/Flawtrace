@@ -55,6 +55,8 @@
     <div><div class="b-name">Flawtrace</div></div>
   </div>
   <nav class="nav" aria-label="Main">
+    <div class="nav-group">Start</div>
+    <button data-tab="quicktest"><svg width="16" height="16"><use href="#i-bolt"/></svg><span class="lbl">Quick test</span><span class="live" id="nb-quicktest" hidden></span></button>
     <div class="nav-group">Workspace</div>
     <button data-tab="workspace"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Workspace</span><span class="live" id="nb-workspace" hidden></span></button>
     <button data-tab="sources"><svg width="16" height="16"><use href="#i-plug"/></svg><span class="lbl">Sources</span><span class="count" id="srcCount" hidden></span></button>
@@ -97,7 +99,7 @@
   <p class="tb-desc" id="pageDesc"></p>
 </header>
 
-<div class="setup-banner" id="setupBanner" hidden><span>Connect the test environment to start.</span><a href="#sources" data-tab-link="sources">Open Sources</a><button type="button" class="btn icon sm" id="setupBannerX" title="Hide until the next visit" aria-label="Hide"><svg width="12" height="12"><use href="#i-x"/></svg></button></div>
+<div class="setup-banner" id="setupBanner" hidden><span>Agents that read tickets and code need connections. Testing from an address works without them.</span><a href="#quicktest" data-tab-link="quicktest">Quick test</a><a href="#sources" data-tab-link="sources">Connect sources</a><button type="button" class="btn icon sm" id="setupBannerX" title="Hide until the next visit" aria-label="Hide"><svg width="12" height="12"><use href="#i-x"/></svg></button></div>
 <div class="relwatch" id="relwatch" hidden></div>
 
 <div class="pipe" id="pipe" hidden></div>
@@ -683,6 +685,34 @@ Log in, open Settings, change the display name and save. The new name must appea
       </div>
     </section>
   </div>
+</main>
+
+<main id="view-quicktest" class="wide" hidden>
+  <section class="panel qt-start">
+    <form id="qtForm" class="qt-form" autocomplete="off">
+      <label class="qt-url"><span>Application address</span><input id="qtUrl" type="url" required placeholder="https://test.your-app.com" inputmode="url"></label>
+      <details class="qt-more"><summary>Sign-in and options</summary>
+        <div class="qt-grid">
+          <label><span>User name or e-mail</span><input id="qtUser" autocomplete="off"></label>
+          <label><span>Password</span><input id="qtPass" type="password" autocomplete="new-password"></label>
+          <label><span>Pages to explore</span><input id="qtPages" type="number" min="1" max="60" value="25"></label>
+        </div>
+        <p class="muted-note">The password is used only during this test and is never saved.</p>
+      </details>
+      <fieldset class="qt-mode">
+        <label><input type="radio" name="qtMode" value="safe" checked> <b>Safe</b> — explore and find defects; nothing is sent to the application (every write is blocked)</label>
+        <label><input type="radio" name="qtMode" value="test"> <b>Test environment</b> — also test the forms with boundary values; <em>this submits data</em></label>
+        <label class="qt-confirm" hidden><input type="checkbox" id="qtConfirm"> This address is a test environment, data may be created there</label>
+      </fieldset>
+      <button class="btn" type="submit" id="qtGo"><svg width="14" height="14"><use href="#i-play"/></svg> Test this application</button>
+      <div id="qtErr" class="chk bad" hidden></div>
+    </form>
+  </section>
+  <section id="qtCurrent"></section>
+  <section class="panel">
+    <h3 class="qt-h">Earlier tests</h3>
+    <div id="qtList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
+  </section>
 </main>
 
 <main id="view-structure" class="wide" hidden>
@@ -2701,6 +2731,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/24-fulltest.js"></script>
 <script src="/js/25-onboarding.js"></script>
 <script src="/js/26-pentest-engine.js"></script>
+<script src="/js/31-quicktest.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

@@ -1,0 +1,91 @@
+// "Quick test": testowanie aplikacji webowej z samego adresu (bez Jiry, Confluence, repozytorium i specyfikacji).
+// Jedno zadanie = eksploracja w przeglądarce (zawsze w trybie bezpiecznym, bez zapisów) → defekty z mapy →
+// specyfikacja z obserwacji i baza wiedzy serwisu (dla reszty aplikacji) → w trybie środowiska testowego testy
+// formularzy z technik ISTQB → eksport testów Playwright. Zadania idą po kolei (przeglądarka jest ciężka), stan
+// i zrzuty w <data>/quicktests/<id>/. Hasło i sesja żyją tylko w pamięci, nigdy w pliku.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const explorer = require('./explorer');
+const xf = require('./explore-findings');
+const em = require('./explore-model');
+const formRunner = require('./form-runner');
+const kb = require('./knowledge-base');
+const guard = require('./net-guard');
+
+function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore = explorer.explore, runForms = formRunner.run } = {}) {
+  const root = path.join(dataDir, 'quicktests');
+  const jobs = new Map();
+  let chain = Promise.resolve();
+  const dirOf = (id) => path.join(root, id);
+  const save = (j) => { try { fs.mkdirSync(dirOf(j.id), { recursive: true }); const tmp = path.join(dirOf(j.id), 'job.json.tmp'); fs.writeFileSync(tmp, JSON.stringify(j)); fs.renameSync(tmp, path.join(dirOf(j.id), 'job.json')); } catch (_) { /* zapis najlepszym wysiłkiem */ } };
+  // Wczytanie poprzednich zadań; przerwane restartem serwera oznaczamy jako przerwane.
+  try {
+    for (const id of fs.readdirSync(root)) {
+      try { const j = JSON.parse(fs.readFileSync(path.join(root, id, 'job.json'), 'utf8')); if (j.status === 'running' || j.status === 'queued') { j.status = 'failed'; j.error = 'the server restarted during the test'; } jobs.set(j.id, j); } catch (_) { /* uszkodzone */ }
+    }
+  } catch (_) { /* brak katalogu */ }
+
+  const log = (j, text) => { j.log.push({ at: new Date().toISOString(), text: String(text).slice(0, 300) }); if (j.log.length > 300) j.log.shift(); j.progress = text; };
+
+  async function runJob(j, secret) {
+    j.status = 'running'; j.startedAt = new Date().toISOString(); save(j);
+    try {
+      const map = await explore({
+        url: j.url, maxPages: j.maxPages, login: secret.username ? { username: secret.username, password: secret.password } : null,
+        allowWrites: false, screenshotDir: dirOf(j.id),
+        onProgress: (p) => { if (j.cancel) throw new Error('cancelled'); log(j, p.text); },
+      });
+      const findings = xf.findings(map);
+      j.map = { ...map, pages: map.pages.map((p) => ({ ...p, text: undefined })) };
+      j.findings = findings;
+      // Wiedza dla reszty aplikacji: specyfikacja z obserwacji i baza wiedzy serwisu.
+      try { const f = specsDir() && em.saveSpec(map, specsDir()); if (f) { j.spec = path.basename(f); log(j, `Observed API saved as ${j.spec} (${map.api.length} endpoint(s))`); } } catch (e) { log(j, 'Could not save the observed API: ' + e.message); }
+      try { if (knowledgeDir()) { const d = kb.store(knowledgeDir()).writeDoc(em.kbDoc(map, findings)); j.kb = d.source; log(j, `Knowledge base "${d.source}" updated`); } } catch (e) { log(j, 'Could not update the knowledge base: ' + e.message); }
+      j.models = em.formModels(map).map((m) => ({ ...m, html: undefined }));
+      save(j);
+      if (j.mode === 'test' && map.forms.length) {
+        if (j.cancel) throw new Error('cancelled');
+        log(j, `Testing ${map.forms.length} form(s) with boundary values and partitions`);
+        const r = await runForms({ forms: map.forms, origin: map.origin, storageState: map.storageState || null, onProgress: (p) => { if (j.cancel) throw new Error('cancelled'); log(j, p.text); } });
+        j.forms = r;
+        for (const f of r.forms) for (const it of f.items.filter((x) => x.verdict === 'fail')) {
+          findings.push({ id: `X${findings.length + 1}`, kind: 'form', severity: 'Major', title: `Form "${f.name}" on ${f.page}: ${it.field} = ${JSON.stringify(it.value)} — ${it.expect === 'reject' ? 'must be refused' : 'must be accepted'}`, where: f.page, detail: it.why, evidence: `${it.id}${it.writes && it.writes.length ? ' · ' + it.writes.map((w) => `${w.method} ${w.path} → ${w.status}`).join(', ') : ''}${it.message ? ` · page: "${it.message}"` : ''}`, item: it.id });
+        }
+      } else if (j.mode === 'safe' && map.forms.length) log(j, `${map.forms.length} form(s) found; their boundary tests need the test-environment mode (they send data)`);
+      j.status = 'done';
+      log(j, `Done: ${map.pages.length} page(s), ${map.api.length} API endpoint(s), ${findings.length} finding(s)`);
+    } catch (e) {
+      j.status = e && e.message === 'cancelled' ? 'cancelled' : 'failed';
+      j.error = j.status === 'cancelled' ? null : String(e && e.message || e).split('\n')[0];
+      log(j, j.status === 'cancelled' ? 'Stopped' : 'Failed: ' + j.error);
+    }
+    j.finishedAt = new Date().toISOString();
+    save(j);
+  }
+
+  async function start({ url, username = '', password = '', mode = 'safe', maxPages = 25, confirmTestEnvironment = false } = {}) {
+    let u;
+    try { u = new URL(String(url || '').trim()); } catch (_) { throw Object.assign(new Error('Give the full address of the application, e.g. https://test.example.com'), { status: 400 }); }
+    if (!/^https?:$/.test(u.protocol)) throw Object.assign(new Error('Only http(s) addresses can be tested.'), { status: 400 });
+    if (guard.hosted()) await guard.assertPublicUrl(u.toString()).catch((e) => { throw Object.assign(new Error(e.message), { status: 400 }); });
+    if (mode !== 'safe' && mode !== 'test') throw Object.assign(new Error('mode is "safe" or "test"'), { status: 400 });
+    if (mode === 'test' && !confirmTestEnvironment) throw Object.assign(new Error('The test-environment mode sends data through the forms. Confirm that this address is a test environment.'), { status: 400 });
+    const j = { id: crypto.randomBytes(6).toString('hex'), url: u.toString(), origin: u.origin, mode, maxPages: Math.max(1, Math.min(60, Number(maxPages) || 25)), signedIn: !!username, status: 'queued', createdAt: new Date().toISOString(), log: [], progress: 'Queued', findings: [], map: null, forms: null };
+    jobs.set(j.id, j); save(j);
+    const secret = { username: String(username || '').slice(0, 200), password: String(password || '').slice(0, 200) };
+    chain = chain.then(() => runJob(j, secret), () => runJob(j, secret));
+    return summary(j);
+  }
+  const summary = (j) => ({ id: j.id, url: j.url, mode: j.mode, status: j.status, progress: j.progress, createdAt: j.createdAt, finishedAt: j.finishedAt, error: j.error, signedIn: j.signedIn,
+    stats: j.map ? j.map.stats : null, findings: (j.findings || []).length, critical: (j.findings || []).filter((f) => f.severity === 'Critical').length, forms: j.forms ? j.forms.summary : null });
+  const list = () => [...jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50).map(summary);
+  const get = (id) => { const j = jobs.get(id); if (!j) throw Object.assign(new Error('Not found'), { status: 404 }); return j; };
+  function cancel(id) { const j = get(id); if (j.status === 'queued' || j.status === 'running') { j.cancel = true; if (j.status === 'queued') { j.status = 'cancelled'; save(j); } } return summary(j); }
+  function remove(id) { const j = get(id); if (j.status === 'running') throw Object.assign(new Error('Stop it first.'), { status: 409 }); jobs.delete(id); fs.rmSync(dirOf(id), { recursive: true, force: true }); }
+  function screenshot(id, file) { get(id); if (!/^p\d{1,3}\.jpg$/.test(file)) throw Object.assign(new Error('Not found'), { status: 404 }); return fs.readFileSync(path.join(dirOf(id), file)); }
+  const idle = () => chain;
+  return { start, list, get, summary, cancel, remove, screenshot, idle };
+}
+
+module.exports = { create };

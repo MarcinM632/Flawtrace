@@ -108,6 +108,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   const deadline = () => Date.now() - t0 > timeoutMs;
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', ignoreHTTPSErrors: false });
+    let current = '';
     await ctx.route('**/*', async (route) => {
       const req = route.request();
       const u = req.url();
@@ -120,7 +121,9 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         if (req.isNavigationRequest() || req.method() !== 'GET') return route.abort('blockedbyclient');
       }
       if (WRITE.has(req.method()) && !allowWrites && phase !== 'login') {
-        map.blockedWrites.push({ method: req.method(), path: template(new URL(u).pathname), page: phase });
+        let pg = current || phase;
+        try { const fu = new URL(req.frame().url()); if (fu.origin === origin) pg = template(fu.pathname) + (/^#\//.test(fu.hash) ? fu.hash : ''); } catch (_) { /* bez ramki */ }
+        map.blockedWrites.push({ method: req.method(), path: template(new URL(u).pathname), page: pg });
         return route.abort('blockedbyclient');
       }
       if (guard.hosted()) { try { await guard.assertPublicUrl(u); } catch (e) { return route.abort('blockedbyclient'); } }
@@ -128,7 +131,6 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     });
     const page = await ctx.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
-    let current = '';
     // Błąd należy do strony, na której przeglądarka JEST w chwili błędu (kliknięcie mogło już przejść na inną trasę SPA).
     const here = () => { try { const x = new URL(page.url()); return template(x.pathname) + (/^#\//.test(x.hash) ? x.hash : ''); } catch (_) { return current; } };
     const seenErr = new Set();
@@ -143,10 +145,12 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     page.on('pageerror', (err) => {
       if (map.pageErrors.length >= 100) return;
       const e = { page: here(), text: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').split('\n').slice(0, 3).join(' | ').slice(0, 400) };
+      // Odrzucony fetch, który SAMI zablokowaliśmy w trybie bezpiecznym, to nie defekt aplikacji.
+      if (/failed to fetch|networkerror when attempting to fetch|load failed|err_blocked_by_client/i.test(e.text) && map.blockedWrites.some((b) => b.page === e.page)) return;
       const k = 'x' + e.page + e.text; if (seenErr.has(k)) return; seenErr.add(k);
       map.pageErrors.push(e);
     });
-    page.on('requestfailed', (r) => { const f = r.failure(); if (f && !/blockedbyclient|ERR_ABORTED/i.test(f.errorText) && r.url().startsWith(origin)) map.failed.push({ page: current, url: r.url(), method: r.method(), error: f.errorText }); });
+    page.on('requestfailed', (r) => { const f = r.failure(); if (f && !/blocked_?by_?client|ERR_ABORTED/i.test(f.errorText) && r.url().startsWith(origin)) map.failed.push({ page: current, url: r.url(), method: r.method(), error: f.errorText }); });
     page.on('response', async (res) => {
       try {
         const req = res.request();
@@ -278,6 +282,8 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     }
     if (queue.length && map.pages.length >= maxPages) map.notes.push(`Stopped at ${maxPages} pages; ${queue.length} more address(es) were found but not visited.`);
     if (deadline()) map.notes.push('Stopped at the time limit.');
+    // Sesja po zalogowaniu dla testów formularzy — tylko w pamięci, pole nienumerowalne: JSON.stringify jej nie zapisze.
+    if (map.login && map.login.ok) Object.defineProperty(map, 'storageState', { value: await ctx.storageState().catch(() => null), enumerable: false });
     await ctx.close();
   } finally { await browser.close().catch(() => {}); }
   map.external = [...map.external];

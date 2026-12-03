@@ -41,6 +41,8 @@ const lessonsLib = require('./lib/lessons');
 const onboarding = require('./lib/onboarding').create({ sources, llm: require('./lib/llm'), knowledgeDir: () => sources.knowledgeDir(), dataDir: DATA_DIR, runs: () => [...runs.values()] });
 const knowledgeBase = require('./lib/kb-init').create({ sources, knowledgeDir: () => sources.knowledgeDir() });
 const structure = require('./lib/structure');
+// Quick test: testowanie aplikacji z samego adresu (eksplorator w przeglądarce, bez żadnych źródeł).
+const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir() });
 const agentsLib = require('./lib/agents');
 /** The call log of an API run (WORK_DIR/calls.jsonl of the qa MCP server) as ref -> entry, the evidence of its errors. */
 function callsOf(runId) {
@@ -415,7 +417,26 @@ const server = http.createServer(async (req, res) => {
       knowledgeBase.initConnected({ only: b.source ? [b.source] : null }).catch(() => {});
       return json(res, 202, knowledgeBase.status());
     }
-    // Zakładka Struktura: pełny obraz (agenci, skille, baza per serwis, pliki wiedzy) i edycja plików wiedzy.
+    // Quick test: start, lista, wynik, zrzuty ekranu, eksport testów Playwright.
+    if (p === '/api/quicktest' || p.startsWith('/api/quicktest/')) try {
+      if (req.method === 'GET' && p === '/api/quicktest') return json(res, 200, { items: quickTest.list() });
+      if (req.method === 'POST' && p === '/api/quicktest') return json(res, 201, await quickTest.start(await body(req, 16 * 1024)));
+      let qm;
+      if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})$/))) {
+        if (req.method === 'GET') { const j = quickTest.get(qm[1]); return json(res, 200, { ...quickTest.summary(j), job: { ...j, log: j.log.slice(-60) } }); }
+        if (req.method === 'DELETE') { quickTest.remove(qm[1]); return json(res, 200, { ok: true }); }
+      }
+      if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})\/cancel$/)) && req.method === 'POST') return json(res, 200, quickTest.cancel(qm[1]));
+      if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})\/shot\/(p\d{1,3}\.jpg)$/)) && req.method === 'GET') {
+        const buf = quickTest.screenshot(qm[1], qm[2]);
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' }); return res.end(buf);
+      }
+      if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})\/playwright\.spec\.ts$/)) && req.method === 'GET') {
+        const text = require('./lib/quicktest-export').spec(quickTest.get(qm[1]));
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="flawtrace-quick.spec.ts"' }); return res.end(text);
+      }
+      return json(res, 404, { error: 'Not found' });
+    } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }
     if (req.method === 'GET' && p === '/api/structure') return json(res, 200, structure.build({ agentsLib, agentsRoot: require('./lib/config').AGENTS_ROOT, knowledgeDir: sources.knowledgeDir(), kbStatus: knowledgeBase.status }));
     if (p === '/api/knowledge/file') {
       const kdir = sources.knowledgeDir();

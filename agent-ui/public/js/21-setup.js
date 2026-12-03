@@ -103,4 +103,5 @@ $('#srcTry').addEventListener('click',()=>{if(SETUP.open&&setupApiReady())closeS
 
 /* First visit: the wizard replaces the old redirect to Sources. */
 srcFirstRun=function(){};
-srcStatus.then(s=>{let seen=false;try{seen=!!localStorage.getItem('setup.seen')}catch(_){}if(s&&!s.api&&!seen&&!(window.tourStart&&tourStart()))openSetup(0)});
+// Kreator połączeń nie otwiera się już sam: testowanie działa z samego adresu (Quick test), a połączenia dodaje się, gdy są potrzebne.
+srcStatus.then(s=>{if(s&&!s.api&&window.tourStart)tourStart()});

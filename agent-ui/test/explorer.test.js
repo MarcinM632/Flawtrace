@@ -22,6 +22,8 @@ test('eksplorator: trasy SPA, API, formularze; wszystkie znane problemy znalezio
     const text = (x) => `${x.title} ${x.where} ${x.detail}`;
     for (const e of web.EXPECTED.findings) assert.ok(f.some((x) => x.kind === e.kind && e.where.test(text(x))), `${e.id} ${e.kind} missing: ${f.map((x) => x.title).join(' | ')}`);
     for (const t of web.EXPECTED.traps) assert.ok(!f.some((x) => t.not.test(text(x))), `${t.id}: false alarm`);
+    // T5: zapis zablokowany przez nas (i odrzucony przez to fetch strony) nie może wrócić jako defekt aplikacji.
+    assert.deepEqual(f.filter((x) => /\/contact/.test(text(x)) && x.kind !== 'a11y').map((x) => x.title), []);
     // Tryb bezpieczny: niczego nie usunięto, nie wylogowano, a zapis wysyłany przez samą stronę został zablokowany.
     assert.deepEqual([app.state.deleteCalls, app.state.logoutCalls, app.state.trackCalls], [0, 0, 0]);
     assert.ok(m.blockedWrites.some((b) => b.method === 'POST' && b.path === '/api/track'));
@@ -108,4 +110,48 @@ test('wyrocznia formularza: kolejność reguł', () => {
   assert.equal(fr.verdict('accept', o({ writes: [{ method: 'POST', path: '/a', status: 500 }] }), null).verdict, 'fail');
   assert.equal(fr.verdict('accept', o({}), null).verdict, 'unclear');
   assert.equal(fr.verdict('reject', o({}), null).note, 'no-message');
+});
+
+test('Quick test: walidacja wejścia, kolejka, hasło nigdy w pliku, wiedza dla reszty aplikacji, eksport Playwright', async () => {
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qt-'));
+  const map = {
+    origin: 'http://127.0.0.1:5000', start: 'http://127.0.0.1:5000/', mode: 'safe', stats: { pages: 1, api: 1, forms: 1, blockedWrites: 0 }, notes: [], login: { tried: true, ok: true },
+    pages: [{ route: '/signup', url: 'http://127.0.0.1:5000/signup', status: 200, title: 'Shop', headings: [{ level: 1, text: 'Sign up' }], a11y: [], loadMs: 200, text: 'secret page text' }],
+    api: [{ method: 'GET', path: '/api/stats', calls: 1, statuses: { 500: 1 }, pages: ['/signup'], query: [], request: null, response: null }],
+    forms: [{ name: 'signup', page: '/signup', url: 'http://127.0.0.1:5000/signup', selector: '#su', html: '<form id="su"><input name="age" type="number" min="18" max="120" required><select name="plan"><option value="free">Free</option></select></form>', submit: { selector: '#su button', text: 'Create' } }],
+    console: [], pageErrors: [], failed: [], blockedWrites: [], skippedClicks: [], external: [],
+  };
+  let seen = null, formsSeen = null;
+  const qt = require('../lib/quicktest').create({
+    dataDir: dir, specsDir: () => path.join(dir, 'specs'), knowledgeDir: () => path.join(dir, 'knowledge'),
+    explore: async (o) => { seen = o; o.onProgress({ text: 'Visiting /signup' }); const m = JSON.parse(JSON.stringify(map)); Object.defineProperty(m, 'storageState', { value: { cookies: [{ name: 'sid', value: 'S3CR3T' }] }, enumerable: false }); return m; },
+    runForms: async (o) => { formsSeen = o; return { summary: { items: 2, pass: 1, fail: 1 }, forms: [{ name: 'signup', page: '/signup', control: { verdict: 'pass' }, items: [
+      { id: 'BVA:form-signup:age:max+1', field: 'age', value: 121, expect: 'reject', verdict: 'fail', why: 'the form saved a value it must refuse', writes: [{ method: 'POST', path: '/api/signup', status: 201 }], message: 'Saved!' },
+      { id: 'EP:form-signup:plan:not-in-enum', field: 'plan', value: '__NOT_IN_ENUM__', expect: 'reject', verdict: 'pass', why: 'the field does not accept it: "__NOT_IN_ENUM__" is not one of the choices', writes: [], message: '' }] }] }; },
+  });
+  await assert.rejects(qt.start({ url: 'ftp://x' }), /http\(s\)/);
+  await assert.rejects(qt.start({ url: 'not a url' }), /full address/);
+  await assert.rejects(qt.start({ url: 'http://127.0.0.1:5000', mode: 'test' }), /Confirm that this address is a test environment/);
+  const s = await qt.start({ url: 'http://127.0.0.1:5000/signup', username: 'ann', password: 'Pa55word!', mode: 'test', confirmTestEnvironment: true });
+  await qt.idle();
+  const j = qt.get(s.id);
+  assert.equal(j.status, 'done', j.error);
+  assert.deepEqual(seen.login, { username: 'ann', password: 'Pa55word!' });
+  assert.equal(seen.allowWrites, false, 'exploration never writes, also in the test-environment mode');
+  assert.deepEqual(formsSeen.storageState, { cookies: [{ name: 'sid', value: 'S3CR3T' }] }, 'forms run in the signed-in session');
+  assert.deepEqual(j.findings.map((f) => f.kind), ['server-error', 'form']);
+  const onDisk = fs.readFileSync(path.join(dir, 'quicktests', s.id, 'job.json'), 'utf8');
+  assert.ok(!/Pa55word|S3CR3T|secret page text/.test(onDisk), 'password, session and page text never reach the disk');
+  assert.ok(fs.existsSync(path.join(dir, 'specs', 'observed-127-0-0-1-5000.json')));
+  assert.ok(fs.existsSync(path.join(dir, 'knowledge', 'services', 'web-127-0-0-1-5000.json')));
+  // Po restarcie serwera zadanie wraca z dysku; w toku → oznaczone jako przerwane.
+  const again = require('../lib/quicktest').create({ dataDir: dir });
+  assert.equal(again.get(s.id).status, 'done');
+  assert.throws(() => again.screenshot(s.id, '../job.json'), /Not found/);
+  const spec = require('../lib/quicktest-export').spec(j);
+  assert.match(spec, /test\("page \/signup"/);
+  assert.match(spec, /age = 121 is refused \(defect found by Flawtrace\)/);
+  assert.match(spec, /option\[value=\\"__NOT_IN_ENUM__\\"\]"\)\)\.toHaveCount\(0\)/);
+  assert.match(spec, /expect\(writes\.filter\(\(s\) => s >= 200 && s < 300\), 'nothing may be saved'\)/);
 });
