@@ -461,6 +461,10 @@ async function open(id){
   if(m.dataFiles&&m.dataFiles.length)req.push([m.dataFiles.length===1?'Data file':'Data files',m.dataFiles.map(f=>`<span class="mono">${esc(f)}</span>`).join(', ')]);
   if(m.brief)req.push(['Brief',esc(m.brief)]);
   if(m.source)req.push(['Source','<button class="linkbtn" data-open-run="'+esc(m.source)+'">Open the QA MCP run this was made from</button>']);
+  /* UI Tests split into parts (lib/ui-split.js): the whole run lists its parts, a part links back to the whole. */
+  if(m.parts&&m.parts.length)req.push(['Parts',m.parts.map((p,i)=>`<button class="linkbtn" data-tab="uitest" data-open-run="${esc(p.id||'')}">${i+1}. ${esc(p.title)}</button> <span class="mono">${esc(p.status||'')}</span>`).join('<br>')]);
+  if(m.parent)req.push(['Part of','<button class="linkbtn" data-tab="uitest" data-open-run="'+esc(m.parent)+'">Open the whole UI run</button>']);
+  if(m.nav)req.push(['Navigation',esc(`${m.nav.actions} actions, ${m.nav.reads} reads${m.nav.checks?`, ${m.nav.actionsPerCheck} actions per check`:''}, ${m.nav.wasted} wasted, ${m.nav.pages} pages, ${m.nav.seconds} s`)]);
   $(panel).innerHTML=`
     <div class="detail-head">
       <div class="dh-main">

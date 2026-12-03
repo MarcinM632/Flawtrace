@@ -153,7 +153,7 @@ function bindStaging(m){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-open-run]');
-  if(b){showTab('qamcp');open(b.dataset.openRun)}
+  if(b){showTab(b.dataset.tab||'qamcp');open(b.dataset.openRun)}
 });
 function toast(msg,kind){
   const t=document.createElement('div');t.className='toast'+(kind?' '+kind:'');t.textContent=msg;t.setAttribute('role','status');

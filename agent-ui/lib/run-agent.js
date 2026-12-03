@@ -960,8 +960,15 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
     // Before the agent starts, in parallel: the form constraints of the start page (technique engine, at most 8 s) and
     // the pre-flight (lib/ui-preflight.js): sign-in without a model and the site map, at most about a minute.
     const hints = process.env.QA_UI_FORM_HINTS !== '0' ? uiTest.formHints(extra.url) : Promise.resolve('');
-    if (process.env.QA_UI_PREFLIGHT !== '0') emit(r, { type: 'status', text: cred && cred.username ? 'Pre-flight: signing in and reading the site map' : 'Pre-flight: reading the site map' });
-    const pre = process.env.QA_UI_PREFLIGHT !== '0'
+    // A part of a split run (lib/ui-split.js) gets the parent's sign-in and map: a copy of the session in its own folder.
+    const inherited = extra.uiPre ? (() => {
+      const p = { ...extra.uiPre, notes: [] };
+      if (p.storageFile) { const f = path.join(workDir, 'ui-session.json'); try { fs.copyFileSync(p.storageFile, f); p.storageFile = f; } catch (_) { p.storageFile = ''; p.signedIn = false; } }
+      return p;
+    })() : null;
+    if (extra.uiPart) meta.parent = extra.uiPart.parent;
+    if (!inherited && process.env.QA_UI_PREFLIGHT !== '0') emit(r, { type: 'status', text: cred && cred.username ? 'Pre-flight: signing in and reading the site map' : 'Pre-flight: reading the site map' });
+    const pre = inherited ? Promise.resolve(inherited) : process.env.QA_UI_PREFLIGHT !== '0'
       ? require('./ui-preflight').preflight({ url: extra.url, credentials: cred, goal: ticket, workDir, cacheDir: path.join(DATA_DIR, 'ui-maps') }).catch((e) => ({ storageFile: '', signedIn: false, map: '', notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }))
       : Promise.resolve(null);
     Promise.all([hints, pre]).then(([h, p]) => {
@@ -973,7 +980,9 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         meta.preflight = { signedIn: p.signedIn, mapPages: p.map ? p.map.split('\n').filter((l) => l.startsWith('- ')).length : 0 };
         for (const n of p.notes) emit(r, { type: 'status', text: 'Pre-flight: ' + n });
       }
-      begin(null, null);
+      if (extra.uiPart || meta.status === 'cancelled' || !require('./ui-split').wantsSplit(ticket)) return begin(null, null);
+      splitUi(r, { cred, extra, workDir }).then((done) => { if (!done) begin(null, null); })
+        .catch((e) => { emit(r, { type: 'status', text: 'Split failed (' + String(e && e.message || e).slice(0, 200) + '); one agent verifies the whole scenario.' }); begin(null, null); });
     });
     return meta;
   }
@@ -988,6 +997,51 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       begin(null, why);
     }).catch((e) => { meta.status = 'failed'; meta.error = 'Could not start after reading Jira: ' + (e && e.message || e); finish(r); });
   return meta;
+}
+
+/**
+ * UI Tests, long scenario: plans parts and runs one UI agent per part (lib/ui-split.js); this run only coordinates and
+ * ends with the joined report. Resolves false when the scenario stays in one part (the caller starts the agent).
+ */
+async function splitUi(r, { cred, extra }) {
+  const meta = r.meta;
+  const pre = r.uiPre || null;
+  const cancelPart = (cid) => { const c = runs.get(cid); if (c && !c.meta.finishedAt) { c.meta.status = 'cancelled'; if (c.proc) require('./kill-tree').killTree(c.proc); } };
+  const wait = (cid) => new Promise((resolve) => {
+    const tick = () => {
+      const c = runs.get(cid);
+      if (!c) return resolve(null);
+      if (c.meta.finishedAt) return resolve(c.meta);
+      if (meta.status === 'cancelled' && c.meta.status !== 'cancelled') cancelPart(cid); // stopping the whole run stops its parts
+      setTimeout(tick, 1500);
+    };
+    tick();
+  });
+  const res = await require('./ui-split').run({
+    goal: meta.ticket, url: meta.url, siteMap: (pre && pre.map) || '',
+    deps: {
+      complete: (system, input) => require('./llm').complete(system, input, { timeoutMs: 180000 }),
+      start: (goal, url, k) => startRun(meta.agent, goal, meta.notes, { url, device: meta.device, credentials: cred || undefined, uiPart: { parent: meta.id, k }, uiPre: pre ? { signedIn: pre.signedIn, map: pre.map, storageFile: pre.storageFile } : null }).id,
+      wait,
+      cancel: cancelPart,
+      cancelled: () => meta.status === 'cancelled',
+      status: (text) => emit(r, { type: 'status', text }),
+    },
+  });
+  if (!res) return false;
+  // The browser actions of every part, in plan order: the test writer builds the Playwright test from them.
+  for (const p of res.parts) { const c = p.id && runs.get(p.id); if (c) for (const ev of c.events.filter((e) => e.type === 'browser')) emit(r, { ...ev, who: 'part ' + p.id }); }
+  meta.parts = res.parts;
+  meta.report = res.report;
+  meta.reportStatus = res.partial ? require('./uitest').partialStatus(res.status) : res.status;
+  meta.finalText = `STATUS: ${meta.reportStatus}\n--- TREŚĆ ---\n${res.report}\n--- KONIEC TREŚCI ---`;
+  if (res.partial) meta.partial = res.partial;
+  meta.costUsd = res.costUsd;
+  if (res.costUnknown) meta.costUnknown = true;
+  if (res.nav) { meta.nav = res.nav; emit(r, { type: 'status', text: require('./ui-nav').text(res.nav) + ' (all parts)' }); }
+  if (meta.status !== 'cancelled') meta.status = 'done';
+  finish(r);
+  return true;
 }
 
 function finish(r) {
