@@ -77,3 +77,35 @@ test('model z eksploracji: OpenAPI z ruchu działa w silniku technik i w katalog
   assert.ok(doc.sections.risks.some((r) => /answers 500/.test(r.name)));
   assert.ok(doc.sections.dataModel.some((d) => /price: integer/.test(d.detail)));
 });
+
+test('testy formularza w przeglądarce: U1–U4 wykryte na wersji z błędami, zero fałszywych alarmów na poprawnej', { skip: noBrowser, timeout: 300000 }, async () => {
+  const ex = require('../lib/explorer');
+  const fr = require('../lib/form-runner');
+  for (const bugs of [true, false]) {
+    const app = await web.start({ bugs });
+    try {
+      const m = await ex.explore({ url: app.url + '/signup', maxPages: 2 });
+      const r = await fr.run({ forms: m.forms.filter((f) => f.name === 'signup'), origin: m.origin });
+      const form = r.forms[0];
+      assert.equal(form.control.verdict, 'pass');
+      const failed = form.items.filter((x) => x.verdict === 'fail').map((x) => x.id).sort();
+      if (bugs) {
+        const expected = web.EXPECTED.form.flatMap((u) => [u.item, ...(u.also || [])]).sort();
+        assert.deepEqual(failed, expected);
+        assert.match(form.items.find((x) => x.id === 'EP:form-signup:email:missing').why, /refused it \(POST \/api\/signup → 400\) but the page says "Saved!/);
+      } else assert.deepEqual(failed, [], 'false alarms on the correct application');
+    } finally { await app.close(); }
+  }
+});
+
+test('wyrocznia formularza: kolejność reguł', () => {
+  const fr = require('../lib/form-runner');
+  const o = (x) => ({ writes: [], message: '', navigated: false, browserBlocked: false, invalid: [], error: false, success: false, ...x });
+  assert.equal(fr.verdict('reject', o({ writes: [{ method: 'POST', path: '/a', status: 201 }] }), 'is not one of the choices').verdict, 'pass');
+  assert.equal(fr.verdict('reject', o({ writes: [{ method: 'POST', path: '/a', status: 201 }] }), null).verdict, 'fail');
+  assert.equal(fr.verdict('reject', o({ writes: [{ method: 'POST', path: '/a', status: 422 }], message: 'Saved!', success: true }), null).verdict, 'fail');
+  assert.equal(fr.verdict('reject', o({ writes: [{ method: 'POST', path: '/a', status: 422 }], message: 'Email is invalid', error: true }), null).verdict, 'pass');
+  assert.equal(fr.verdict('accept', o({ writes: [{ method: 'POST', path: '/a', status: 500 }] }), null).verdict, 'fail');
+  assert.equal(fr.verdict('accept', o({}), null).verdict, 'unclear');
+  assert.equal(fr.verdict('reject', o({}), null).note, 'no-message');
+});

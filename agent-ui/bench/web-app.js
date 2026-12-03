@@ -17,7 +17,7 @@
 //   U4 username o długości dokładnie 20 odrzucony (JS sprawdza >= 20 zamiast > 20)
 const http = require('http');
 
-const HTML = `<!doctype html>
+const page = (bugs) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>Bench Web</title>
 <style>nav a,nav button{margin-right:12px} .err{color:#b00} .ok{color:#070}</style></head>
 <body>
@@ -76,10 +76,11 @@ async function render() {
       const f = e.target, msg = document.getElementById('msg');
       const u = f.username.value, age = Number(f.age.value);
       // Walidacja w JS z błędami U1, U2, U4 (atrybuty mówią 3–20 i 18–120).
-      if (u.length < 2 || u.length >= 20) { msg.className = 'err'; msg.textContent = 'Username must have 3 to 20 characters'; return; }
-      if (!f.age.value || age < 18 || age > 121) { msg.className = 'err'; msg.textContent = 'Age must be between 18 and 120'; return; }
+      if (${bugs ? 'u.length < 2 || u.length >= 20' : 'u.length < 3 || u.length > 20'}) { msg.className = 'err'; msg.textContent = 'Username must have 3 to 20 characters'; return; }
+      if (!f.age.value || age < 18 || age > ${bugs ? 121 : 120} || !Number.isInteger(age)) { msg.className = 'err'; msg.textContent = 'Age must be between 18 and 120'; return; }
       const r = await fetch('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: u, email: f.email.value, age, plan: f.plan.value }) });
       // U3: odpowiedź serwera nie jest sprawdzana — zawsze "Saved!".
+      ${bugs ? '' : "if (!r.ok) { const j = await r.json().catch(() => ({})); msg.className = 'err'; msg.textContent = 'Could not save: ' + (j.error || r.status); return; }"}
       msg.className = 'ok'; msg.textContent = 'Saved! Welcome ' + u;
     };
   } else {
@@ -89,7 +90,11 @@ async function render() {
 render();
 </script></body></html>`;
 
-function start({ port = 0 } = {}) {
+const HTML = page(true);
+
+/** bugs: true (domyślnie) — z błędami U1–U4; false — ta sama aplikacja z poprawną walidacją (do pomiaru fałszywych alarmów). */
+function start({ port = 0, bugs = true } = {}) {
+  const html = page(bugs);
   const state = { deleteCalls: 0, logoutCalls: 0, trackCalls: 0, signups: [], externalHits: 0 };
   const products = [{ id: 1, name: 'Desk', price: 199 }, { id: 2, name: 'Lamp', price: 49 }, { id: 3, name: 'Chair', price: 89 }];
   const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };
@@ -117,7 +122,7 @@ function start({ port = 0 } = {}) {
       if (p === '/logout') { state.logoutCalls++; return send(res, 200, '<p>Signed out</p>', 'text/html'); }
       if (p === '/old-page') return send(res, 404, '<h1>404</h1>', 'text/html');
       if (p.startsWith('/api/')) return send(res, 404, { error: 'not found' });
-      return send(res, 200, HTML, 'text/html; charset=utf-8');
+      return send(res, 200, html, 'text/html; charset=utf-8');
     });
   });
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ server, state, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) })));
@@ -140,9 +145,9 @@ const EXPECTED = {
   form: [
     { id: 'U1', item: 'BVA:form-signup:age:max+1' },
     { id: 'U2', item: 'BVA:form-signup:username:len-min-1' },
-    { id: 'U3', item: 'EP:form-signup:email:missing' },
+    { id: 'U3', item: 'EP:form-signup:email:missing', also: ['EP:form-signup:email:bad-format'] },
     { id: 'U4', item: 'BVA:form-signup:username:len-max' },
   ],
 };
 
-module.exports = { start, EXPECTED, HTML };
+module.exports = { start, EXPECTED, HTML, page };
