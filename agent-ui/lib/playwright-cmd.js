@@ -13,4 +13,27 @@ function playwrightCommand(extra) {
   return { command: win ? 'cmd' : 'npx', args: win ? ['/c', 'npx', ...npx] : npx };
 }
 
-module.exports = { VERSION, playwrightCommand };
+/**
+ * The Playwright library that npx installed together with the browser MCP server (same version, browser already
+ * downloaded), or ''. It lets the explorer and the UI pre-flight drive a browser on a developer machine that has no
+ * playwright package of its own.
+ */
+function npxPlaywrightDir() {
+  const fs = require('fs');
+  const path = require('path');
+  const cache = process.env.npm_config_cache || (process.platform === 'win32'
+    ? path.join(process.env.LOCALAPPDATA || path.join(require('os').homedir(), 'AppData', 'Local'), 'npm-cache')
+    : path.join(require('os').homedir(), '.npm'));
+  let dirs = [];
+  try { dirs = fs.readdirSync(path.join(cache, '_npx')); } catch (_) { return ''; }
+  for (const d of dirs) {
+    const nm = path.join(cache, '_npx', d, 'node_modules');
+    try {
+      if (JSON.parse(fs.readFileSync(path.join(nm, '@playwright', 'mcp', 'package.json'), 'utf8')).version !== VERSION) continue;
+      if (fs.existsSync(path.join(nm, 'playwright', 'package.json'))) return path.join(nm, 'playwright');
+    } catch (_) { /* another npx package */ }
+  }
+  return '';
+}
+
+module.exports = { VERSION, npxPlaywrightDir, playwrightCommand };

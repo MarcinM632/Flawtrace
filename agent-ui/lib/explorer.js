@@ -190,6 +190,8 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
           const entry = page.locator('a, button').filter({ hasText: /log ?in|sign ?in|zaloguj/i }).first();
           if (await entry.count()) { await entry.click({ timeout: 5000 }).catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); }
         }
+        // An SPA draws the form after the route change, a moment after the click: wait for the field, not for the network.
+        await page.locator('input[type=password]').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
         const pass = page.locator('input[type=password]').first();
         if (await pass.count()) {
           const form = pass.locator('xpath=ancestor::form[1]');
@@ -201,6 +203,8 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
           const submit = scope.locator('button[type=submit], input[type=submit], button:not([type])').first();
           if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => {}); else await pass.press('Enter');
           await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+          // Signed in = the page left the form (another address, or the password field is gone); an SPA does it after its own call.
+          await page.waitForFunction((b) => location.href !== b || !document.querySelector('input[type=password]'), before, { timeout: 8000 }).catch(() => {});
           const still = await page.locator('input[type=password]').count();
           map.login.ok = !still || page.url() !== before;
           if (!map.login.ok) map.notes.push('Sign-in did not succeed (the password field is still on the page): the map shows what an anonymous user sees.');
@@ -246,7 +250,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (screenshotDir) {
         try { fs.mkdirSync(screenshotDir, { recursive: true }); shot = `p${map.pages.length + 1}.jpg`; await page.screenshot({ path: path.join(screenshotDir, shot), type: 'jpeg', quality: 55 }); } catch (_) { shot = ''; }
       }
-      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, reachedBy: [] };
+      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
       map.pages.push(pg);
       // Nazwa formularza z trasy strony ("signup"), bo id elementu bywa przypadkowe ("su", "form-1").
       const slug = tpl.replace(/\{id\}/g, 'item').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'home';
@@ -273,6 +277,8 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
           await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
           const after = page.url();
           if (after !== before) {
+            // How a user gets there: the page and the button (the UI Tests agent reads it from its site map).
+            try { const n = normUrl(after); map.lastFrom = map.lastFrom || {}; if (!map.lastFrom[n]) map.lastFrom[n] = { page: tpl, text: c.text, click: true }; } catch (_) { /* bad address */ }
             enqueue(after, before);
             await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 });
             await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});

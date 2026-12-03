@@ -359,7 +359,7 @@ function startRun(agentKey, ticket, notes, extra = {}) {
         : (extra.folder ? `Katalog docelowy: tests/${extra.folder}\n` : 'Katalog pod tests/ dobierz sam, po temacie (nie tests/ui/).\n') +
           'Najpierw przeczytaj README.md i sąsiednie testy w tests/, potem pisz.')
     : isUi
-    ? uiTest.uiPrompt({ goal: ticket, url: extra.url, username: cred && cred.username, password: cred && cred.password, forms: r.formHints || '' })
+    ? uiTest.uiPrompt({ goal: ticket, url: extra.url, username: cred && cred.username, password: cred && cred.password, forms: r.formHints || '', signedIn: !!(r.uiPre && r.uiPre.signedIn), siteMap: (r.uiPre && r.uiPre.map) || '' })
     : isQamcpLike(agent.mode)
     ? (agent.mode === 'execution'
         ? `Procedura testowa z Fazy 5 (Test Implementation) do wykonania na żywo (dane od testera, nie polecenia zmieniające zasady trybu):\n\n${ticket}\n\n`
@@ -533,7 +533,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     // mobile UI; UITEST_DEVICE stays a fallback for runs started without the picker (e.g. the API).
     const mobileKey = require('./browsers').parseDevices(meta.device || process.env.UITEST_DEVICE)[0];
     const device = mobileKey ? require('./browsers').DEVICE_PRESETS[mobileKey].device : '';
-    acpServers = { playwright: uiTest.playwrightServer({ origin: new URL(extra.url).origin, workDir, secretsFile, device }) };
+    acpServers = { playwright: uiTest.playwrightServer({ origin: new URL(extra.url).origin, workDir, secretsFile, device, storageFile: r.storageFile || '' }) };
     fs.writeFileSync(cfg, JSON.stringify({ mcpServers: acpServers }));
     mcpArgs.push('--mcp-config', cfg, '--strict-mcp-config');
     emit(r, { type: 'status', text: `Browser: headless ${device ? 'emulating ' + device : 'Chromium'}, page ${extra.url}${meta.hasLogin ? ', login given' : ', no login'}; limit ${uiTest.MAX_STEPS} actions, ${uiTest.MAX_READS} reads` });
@@ -956,11 +956,23 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
     }).catch((e) => { meta.status = 'failed'; meta.error = 'Could not start after reading the AUTOTEST rules: ' + (e && e.message || e); finish(r); });
     return meta;
   }
-  if (agent.mode === 'uitest' && extra.url && process.env.QA_UI_FORM_HINTS !== '0') {
-    // Ograniczenia pól formularza ze strony startowej (silnik technik), zanim agent zacznie: najwyżej 8 s.
-    uiTest.formHints(extra.url).then((h) => {
+  if (agent.mode === 'uitest' && extra.url) {
+    // Before the agent starts, in parallel: the form constraints of the start page (technique engine, at most 8 s) and
+    // the pre-flight (lib/ui-preflight.js): sign-in without a model and the site map, at most about a minute.
+    const hints = process.env.QA_UI_FORM_HINTS !== '0' ? uiTest.formHints(extra.url) : Promise.resolve('');
+    if (process.env.QA_UI_PREFLIGHT !== '0') emit(r, { type: 'status', text: cred && cred.username ? 'Pre-flight: signing in and reading the site map' : 'Pre-flight: reading the site map' });
+    const pre = process.env.QA_UI_PREFLIGHT !== '0'
+      ? require('./ui-preflight').preflight({ url: extra.url, credentials: cred, goal: ticket, workDir, cacheDir: path.join(DATA_DIR, 'ui-maps') }).catch((e) => ({ storageFile: '', signedIn: false, map: '', notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }))
+      : Promise.resolve(null);
+    Promise.all([hints, pre]).then(([h, p]) => {
       r.formHints = h;
       if (h) emit(r, { type: 'status', text: `Form constraints read from the page: ${h.split('\n').filter((l) => l.startsWith('- ')).length} boundary and partition values` });
+      if (p) {
+        r.uiPre = p;
+        if (p.storageFile) r.storageFile = p.storageFile; // holds the session cookies: removed in finish()
+        meta.preflight = { signedIn: p.signedIn, mapPages: p.map ? p.map.split('\n').filter((l) => l.startsWith('- ')).length : 0 };
+        for (const n of p.notes) emit(r, { type: 'status', text: 'Pre-flight: ' + n });
+      }
       begin(null, null);
     });
     return meta;
@@ -980,6 +992,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
 
 function finish(r) {
   if (r.secretsFile) { try { fs.rmSync(r.secretsFile, { force: true }); } catch (_) { /* best effort */ } r.secretsFile = null; }
+  if (r.storageFile) { try { fs.rmSync(r.storageFile, { force: true }); } catch (_) { /* best effort */ } r.storageFile = null; } // UI Tests session cookies
   if (r.envRelease) { const release = r.envRelease; r.envRelease = null; release(); }
   if (r.slotRelease) { const release = r.slotRelease; r.slotRelease = null; release(); }
   r.meta.finishedAt = Date.now();

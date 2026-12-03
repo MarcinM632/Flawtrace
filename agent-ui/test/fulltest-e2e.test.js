@@ -33,7 +33,7 @@ before(async () => {
   const port = await freePort();
   base = 'http://127.0.0.1:' + port;
   proc = spawn(process.execPath, ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dataDir, QA_SOURCES_FILE: '', QA_API_KEY: 'k', JIRA_SYNC_MINUTES: '999999', QA_HEDGE_GUARD: '0',
-    QA_CLAUDE_CMD: path.join(__dirname, 'fixtures', 'fake-claude.js'), FAKE_CLAUDE_LOG: promptLog, QA_VERIFIER: '0', QA_UI_FORM_HINTS: '0', QA_OSV: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    QA_CLAUDE_CMD: path.join(__dirname, 'fixtures', 'fake-claude.js'), FAKE_CLAUDE_LOG: promptLog, QA_VERIFIER: '0', QA_UI_FORM_HINTS: '0', QA_UI_PREFLIGHT: '0', QA_OSV: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('server did not start')), 20000);
     proc.stdout.on('data', (c) => { if (String(c).includes('Agent UI:')) { clearTimeout(t); resolve(); } });
