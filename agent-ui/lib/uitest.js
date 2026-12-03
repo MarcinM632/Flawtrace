@@ -10,6 +10,7 @@ const { READ, offSite } = require('./ui-budget');
 
 const MAX_STEPS = Number(process.env.QA_UI_MAX_STEPS) || 80;     // browser actions in one run; reads have their own limit
 const MAX_READS = Number(process.env.QA_UI_MAX_READS) || MAX_STEPS * 2;
+const MAX_SHOTS = process.env.QA_UI_MAX_SHOTS != null && process.env.QA_UI_MAX_SHOTS !== '' ? Number(process.env.QA_UI_MAX_SHOTS) : require('./ui-budget').MAX_SHOTS;
 const GRACE = 15;                                               // refused calls before an agent that ignores the limit is stopped
 
 /** Command line of the Playwright MCP server: fast (no images to the model) and bounded (timeouts, one origin). */
@@ -18,14 +19,15 @@ function playwrightServer({ origin, workDir, secretsFile, device, storageFile = 
     // Mobile: a device sets its own viewport, touch and user-agent, so the agent sees the mobile UI. Opt-in via
     // UITEST_DEVICE (default: desktop viewport, unchanged). Native iOS/Android apps are a separate engine.
     ...(device ? ['--device', device] : ['--viewport-size', '1280x720']),
-    '--image-responses', 'omit',              // the accessibility snapshot is enough; images only cost time and tokens
+    // Images only when the agent asks for a screenshot (looks, evidence); snapshots never carry one. A run has MAX_SHOTS.
+    '--image-responses', MAX_SHOTS > 0 ? 'allow' : 'omit',
     '--timeout-action', '8000', '--timeout-navigation', '30000',
     '--allowed-origins', origin,              // the page under test only (a guard rail, not a security boundary)
     '--output-dir', path.join(workDir, 'shots'),
     ...(secretsFile ? ['--secrets', secretsFile] : []),
     // The session of the pre-flight sign-in (lib/ui-preflight.js): the agent starts signed in.
     ...(storageFile ? ['--storage-state', storageFile] : [])]);
-  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), origin, '--', server.command, ...server.args] };
+  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), origin, String(MAX_SHOTS), '--', server.command, ...server.args] };
 }
 
 /** Written by the proxy when the browser budget ran out. Its reason makes the report a partial one. */
@@ -79,7 +81,10 @@ claim one.
 
 ONLY SOURCE OF TRUTH
 Only the tools mcp__playwright__*. No Bash, no files, no web search. Read the page with browser_snapshot (accessibility
-snapshot) after every step that changes it. Images are switched off on purpose; do not ask for screenshots.
+snapshot) after every step that changes it. Screenshots are images the model must read: take one with
+browser_take_screenshot only (a) for a check about how the page looks, which the snapshot cannot show (an element hidden,
+cut off or covered, a layout or an image), or (b) once as evidence of a FAIL whose cause the snapshot does not show. For
+positions and sizes first try browser_snapshot with boxes: true. A run has a few screenshots; never one per step.
 
 WORKING METHOD (fast and correct)
 1. Open the page with browser_navigate. When the task says the app already signed in before the run, do not log in

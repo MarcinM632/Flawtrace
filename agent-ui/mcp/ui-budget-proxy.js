@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sits between the agent and the Playwright MCP server (stdio, one JSON message per line) and applies lib/ui-budget.js.
-// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> -- <command> <args...>
+// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] -- <command> <args...>
 // limitFile is written when a call is first refused. When it already exists (the correction turn resumes the session
 // with a new process), the budget stays used up.
 const fs = require('fs');
@@ -10,10 +10,13 @@ const path = require('path');
 const { budget } = require('../lib/ui-budget');
 const nav = require('../lib/ui-nav');
 
-const [limitFile, actions, reads, origin, , command, ...args] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const sep = argv.indexOf('--');
+const [limitFile, actions, reads, origin, shots] = argv.slice(0, sep);
+const [command, ...args] = argv.slice(sep + 1);
 let exhausted = '';
 try { exhausted = JSON.parse(fs.readFileSync(limitFile, 'utf8')).reason || 'The browser budget is used up.'; } catch (_) { /* a fresh run */ }
-const b = budget({ actions: Number(actions), reads: Number(reads), exhausted, origin });
+const b = budget({ actions: Number(actions), reads: Number(reads), exhausted, origin, ...(shots ? { shots: Number(shots) } : {}) });
 const notes = new Map(); // request id -> text added to its answer
 // Navigation log (lib/ui-nav.js): one line per browser call, written when its answer comes back.
 const navLog = path.join(path.dirname(limitFile), nav.FILE);

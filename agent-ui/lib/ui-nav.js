@@ -49,11 +49,12 @@ function metrics(lines, { checks = 0 } = {}) {
   if (!lines.length) return null;
   const actions = lines.filter((l) => l.kind === 'action');
   const reads = lines.filter((l) => l.kind === 'read');
-  const refused = { budget: 0, offsite: 0, repeat: 0 };
+  const refused = { budget: 0, offsite: 0, repeat: 0, shots: 0 };
   for (const l of lines) if (l.refused) refused[l.refused] = (refused[l.refused] || 0) + 1;
   const errors = lines.filter((l) => l.error && !l.refused).length;
   const back = lines.filter((l) => l.tool === 'browser_navigate_back').length;
-  const nRefused = refused.budget + refused.offsite + refused.repeat;
+  const nRefused = Object.values(refused).reduce((s, n) => s + n, 0);
+  const shots = lines.filter((l) => l.tool === 'browser_take_screenshot' && !l.refused).length;
   // Pages: every distinct address seen; returns: arriving again at a page already left (some are needed, many mean wandering).
   const seen = new Set();
   let cur = '', returns = 0;
@@ -72,7 +73,7 @@ function metrics(lines, { checks = 0 } = {}) {
     actions: actions.length, reads: reads.length, checks,
     actionsPerCheck: checks ? r1(actions.length / checks) : null,
     readsPerAction: actions.length ? r1(reads.length / actions.length) : null,
-    wasted: nRefused + errors + back, refused, errors, back,
+    wasted: nRefused + errors + back, refused, errors, back, shots,
     pages: seen.size, returns, seconds, browserSeconds,
   };
 }
@@ -82,9 +83,10 @@ function text(m) {
   if (!m) return '';
   const parts = [`${m.actions} actions, ${m.reads} page reads`];
   if (m.checks) parts.push(`${m.checks} checks (${m.actionsPerCheck} actions per check)`);
-  const ref = m.refused.budget + m.refused.offsite + m.refused.repeat;
+  const ref = Object.values(m.refused).reduce((s, n) => s + n, 0);
   parts.push(`${m.wasted} wasted (${ref} refused, ${m.errors} failed, ${m.back} back)`);
   parts.push(`${m.pages} page${m.pages === 1 ? '' : 's'}, ${m.returns} return${m.returns === 1 ? '' : 's'}`);
+  if (m.shots) parts.push(`${m.shots} screenshot${m.shots === 1 ? '' : 's'}`);
   parts.push(`${m.seconds} s (${m.browserSeconds} s in the browser)`);
   return 'Navigation: ' + parts.join(', ');
 }

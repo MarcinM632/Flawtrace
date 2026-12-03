@@ -128,10 +128,10 @@ test('the prompt carries the login only when it was given', () => {
   assert.doesNotMatch(none, /password:/);
 });
 
-test('playwright server is fast and bounded: no images, timeouts, one origin, secrets file', () => {
+test('playwright server is fast and bounded: images on request only, timeouts, one origin, secrets file', () => {
   const s = ui.playwrightServer({ origin: 'https://t.example.com', workDir: 'w', secretsFile: 'w/secrets.env' });
   const a = s.args.join(' ');
-  assert.match(a, /--image-responses omit/);
+  assert.match(a, /--image-responses allow/); // images only for a requested screenshot, capped by the proxy
   assert.match(a, /--timeout-action 8000/);
   assert.match(a, /--allowed-origins https:\/\/t\.example\.com/);
   assert.match(a, /--secrets w[\\/]secrets\.env/);
@@ -262,4 +262,21 @@ test('memory of controls: locators of worked actions are kept per page, a failin
   assert.doesNotMatch(mem.text(dir, o), /Apply/);
   assert.equal(mem.text(dir, 'http://new.test'), '');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('screenshots: allowed on request, a few per run, then refused alone without ending the run', () => {
+  const { budget } = require('../lib/ui-budget');
+  const b = budget({ actions: 10, reads: 50, shots: 2 });
+  assert.equal(b.take('browser_take_screenshot').ok, true);
+  assert.equal(b.take('browser_take_screenshot').ok, true);
+  const no = b.take('browser_take_screenshot');
+  assert.equal(no.ok, false);
+  assert.equal(no.kind, 'shots');
+  assert.equal(no.reason, undefined, 'not the end of the budget');
+  assert.equal(b.take('browser_snapshot').ok, true);
+  const s = ui.playwrightServer({ origin: 'http://s.test', workDir: 'w' });
+  assert.equal(s.args[s.args.indexOf('--image-responses') + 1], 'allow');
+  assert.match(ui.OVERRIDE_UITEST, /boxes: true/);
+  const m = require('../lib/ui-nav').metrics([{ t: 1, ms: 1, tool: 'browser_take_screenshot', kind: 'read' }, { t: 2, ms: 0, tool: 'browser_take_screenshot', kind: 'read', refused: 'shots', error: true }]);
+  assert.deepEqual([m.shots, m.refused.shots, m.wasted], [1, 1, 1]);
 });

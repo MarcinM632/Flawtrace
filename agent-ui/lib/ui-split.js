@@ -135,7 +135,8 @@ function sumNav(list, { parallel = false } = {}) {
   const add = (k) => list.reduce((s, n) => s + (n[k] || 0), 0);
   const out = { actions: add('actions'), reads: add('reads'), checks: add('checks'), errors: add('errors'), back: add('back'), wasted: add('wasted'), pages: Math.max(...list.map((n) => n.pages || 0)), returns: add('returns'),
     browserSeconds: add('browserSeconds'), seconds: parallel ? Math.max(...list.map((n) => n.seconds || 0)) : add('seconds'),
-    refused: { budget: list.reduce((s, n) => s + ((n.refused || {}).budget || 0), 0), offsite: list.reduce((s, n) => s + ((n.refused || {}).offsite || 0), 0), repeat: list.reduce((s, n) => s + ((n.refused || {}).repeat || 0), 0) } };
+    shots: add('shots'),
+    refused: Object.fromEntries(['budget', 'offsite', 'repeat', 'shots'].map((k) => [k, list.reduce((s, n) => s + ((n.refused || {})[k] || 0), 0)])) };
   out.actionsPerCheck = out.checks ? Math.round((out.actions / out.checks) * 10) / 10 : null;
   out.readsPerAction = out.actions ? Math.round((out.reads / out.actions) * 10) / 10 : null;
   return out;
