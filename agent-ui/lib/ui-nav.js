@@ -45,7 +45,7 @@ function read(workDir) {
  * The numbers of one run. checks: the number of [aN] lines in the report.
  * wasted = refused calls + failed calls (element not found, timeout) + "back" navigations: actions that moved nothing forward.
  */
-function metrics(lines, { checks = 0 } = {}) {
+function metrics(lines, { checks = 0, known = null } = {}) {
   if (!lines.length) return null;
   const actions = lines.filter((l) => l.kind === 'action');
   const reads = lines.filter((l) => l.kind === 'read');
@@ -69,7 +69,11 @@ function metrics(lines, { checks = 0 } = {}) {
   const seconds = Math.round(((last.t + (last.ms || 0)) - first) / 1000);
   const browserSeconds = Math.round(lines.reduce((s, l) => s + (l.ms || 0), 0) / 1000);
   const r1 = (x) => Math.round(x * 10) / 10;
+  // Memory of controls (lib/ui-memory.js): actions aimed straight at a remembered locator, and how many of them failed.
+  const mem = known && known.size ? actions.filter((l) => l.sel && known.has(l.sel) && !l.refused) : [];
+  const memory = known && known.size ? { used: mem.filter((l) => !l.error).length, failed: mem.filter((l) => l.error).length, known: known.size } : null;
   return {
+    ...(memory ? { memory } : {}),
     actions: actions.length, reads: reads.length, checks,
     actionsPerCheck: checks ? r1(actions.length / checks) : null,
     readsPerAction: actions.length ? r1(reads.length / actions.length) : null,
@@ -86,6 +90,7 @@ function text(m) {
   const ref = Object.values(m.refused).reduce((s, n) => s + n, 0);
   parts.push(`${m.wasted} wasted (${ref} refused, ${m.errors} failed, ${m.back} back)`);
   parts.push(`${m.pages} page${m.pages === 1 ? '' : 's'}, ${m.returns} return${m.returns === 1 ? '' : 's'}`);
+  if (m.memory && (m.memory.used || m.memory.failed)) parts.push(`${m.memory.used} from remembered controls${m.memory.failed ? ` (${m.memory.failed} no longer matched)` : ''}`);
   if (m.shots) parts.push(`${m.shots} screenshot${m.shots === 1 ? '' : 's'}`);
   parts.push(`${m.seconds} s (${m.browserSeconds} s in the browser)`);
   return 'Navigation: ' + parts.join(', ');

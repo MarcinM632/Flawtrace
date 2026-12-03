@@ -261,6 +261,31 @@ test('memory of controls: locators of worked actions are kept per page, a failin
   mem.learn(dir, o, [fail]);
   assert.doesNotMatch(mem.text(dir, o), /Apply/);
   assert.equal(mem.text(dir, 'http://new.test'), '');
+  // How many actions of a run went straight to a remembered control, and how many of those no longer matched.
+  const known = mem.locators(dir, o);
+  assert.ok(known.has("getByRole('textbox', { name: 'Code' })"));
+  const m = nav.metrics([
+    { t: 1, kind: 'action', tool: 'browser_fill_form', sel: "getByRole('textbox', { name: 'Code' })" },
+    { t: 2, kind: 'action', tool: 'browser_click', sel: "getByRole('textbox', { name: 'Code' })", error: true },
+    { t: 3, kind: 'action', tool: 'browser_click', sel: "getByRole('button', { name: 'New' })" },
+  ], { known });
+  assert.deepEqual({ used: m.memory.used, failed: m.memory.failed }, { used: 1, failed: 1 });
+  assert.match(nav.text(m), /1 from remembered controls \(1 no longer matched\)/);
+  assert.equal(nav.metrics([{ t: 1, kind: 'action', tool: 'browser_click' }]).memory, undefined, 'no memory: no number');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('budget proxy: a snapshot ref is not logged as a locator, a locator is', async () => {
+  const fs = require('fs'), path = require('path'), os = require('os'), { spawn } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-sel-'));
+  const server = path.join(dir, 'server.js');
+  fs.writeFileSync(server, "require('readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'ok' }] } })); });");
+  const p = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), path.join(dir, 'ui-limit.json'), '9', '9', 'https://t.example.com', '--', process.execPath, server]);
+  ['e12', 'f1e3', "getByRole('button', { name: 'Apply' })"].forEach((target, i) => p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name: 'browser_click', arguments: { target } } }) + '\n'));
+  p.stdin.end();
+  await new Promise((r) => p.on('close', r));
+  const sels = require('../lib/ui-nav').read(dir).map((l) => l.sel);
+  assert.deepEqual(sels, [undefined, undefined, "getByRole('button', { name: 'Apply' })"]);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

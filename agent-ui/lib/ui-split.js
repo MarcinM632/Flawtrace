@@ -137,6 +137,8 @@ function sumNav(list, { parallel = false } = {}) {
     browserSeconds: add('browserSeconds'), seconds: parallel ? Math.max(...list.map((n) => n.seconds || 0)) : add('seconds'),
     shots: add('shots'),
     refused: Object.fromEntries(['budget', 'offsite', 'repeat', 'shots'].map((k) => [k, list.reduce((s, n) => s + ((n.refused || {})[k] || 0), 0)])) };
+  const mems = list.map((n) => n.memory).filter(Boolean);
+  if (mems.length) out.memory = { used: mems.reduce((s, m) => s + m.used, 0), failed: mems.reduce((s, m) => s + m.failed, 0), known: Math.max(...mems.map((m) => m.known)) };
   out.actionsPerCheck = out.checks ? Math.round((out.actions / out.checks) * 10) / 10 : null;
   out.readsPerAction = out.actions ? Math.round((out.reads / out.actions) * 10) / 10 : null;
   return out;

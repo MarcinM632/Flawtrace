@@ -65,6 +65,9 @@ function learn(dir, origin, lines, { now = Date.now() } = {}) {
   return mem;
 }
 
+/** The locators remembered for a site, as a Set (to count how many actions of a run used them). */
+const locators = (dir, origin) => new Set(Object.values(load(dir, origin).pages).flat().map((c) => c.locator));
+
 /** The known controls as lines for the prompt, or ''. */
 function text(dir, origin) {
   const mem = load(dir, origin);
@@ -76,4 +79,4 @@ function text(dir, origin) {
   return lines.join('\n');
 }
 
-module.exports = { learn, load, parseCode, text };
+module.exports = { learn, load, locators, parseCode, text };

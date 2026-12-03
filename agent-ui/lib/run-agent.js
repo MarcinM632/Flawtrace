@@ -904,7 +904,9 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         // How the agent moved through the page (lib/ui-nav.js): actions per check, wasted calls, pages, time.
         const uiNav = require('./ui-nav');
         const navLines = uiNav.read(workDir);
-        meta.nav = uiNav.metrics(navLines, { checks: uiTest.parseReport(meta.report).checks });
+        let known = null;
+        if (process.env.QA_UI_MEMORY !== '0') try { known = require('./ui-memory').locators(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin); } catch (_) { /* no memory yet */ }
+        meta.nav = uiNav.metrics(navLines, { checks: uiTest.parseReport(meta.report).checks, known });
         // Controls whose locators worked are remembered for the next run on this site (lib/ui-memory.js).
         if (process.env.QA_UI_MEMORY !== '0') try { require('./ui-memory').learn(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin, navLines); } catch (_) { /* the run's result does not depend on it */ }
         if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });

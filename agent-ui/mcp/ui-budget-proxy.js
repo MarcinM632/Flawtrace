@@ -38,7 +38,7 @@ input.on('line', (line) => {
     const t = b.take(tool, m.params.arguments);
     const a = m.params.arguments || {};
     // sel: a locator the agent passed as the target (not a run-local ref), so the memory of controls can forget one that fails.
-    const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, a), from: lastUrl || undefined, sel: typeof a.target === 'string' && !/^(fd+)?ed+$/.test(a.target) ? a.target.slice(0, 300) : undefined };
+    const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, a), from: lastUrl || undefined, sel: typeof a.target === 'string' && !/^(f\d+)?e\d+$/.test(a.target) ? a.target.slice(0, 300) : undefined };
     if (!t.ok) {
       logCall({ ...entry, ms: 0, refused: t.kind || 'budget', error: true });
       if (t.reason) try { fs.writeFileSync(limitFile, JSON.stringify({ reason: t.reason })); } catch (_) { /* the refusal still reaches the agent */ }

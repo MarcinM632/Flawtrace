@@ -99,6 +99,11 @@ WORKING METHOD (fast and correct)
    Moving around: when the task gives a SITE MAP, go to a page you need with browser_navigate to its address instead of
    clicking through menus, unless the scenario is about the menu or the path itself. The map can be incomplete or old:
    a page that is not there is not a finding by itself.
+   Start state: the account may keep data from earlier runs (items in a cart, an applied code, saved settings). When
+   the scenario expects a start state (an empty cart, no code applied) and the page shows leftovers, first bring the
+   page to that state through the page, as a user would (remove the items, remove the code), and write these as the
+   first steps, marked "setup". Leftovers are not a finding and not a reason to stop; report BLOCKED only when the page
+   gives no way to reach the start state.
 2. Do the scenario step by step. Prefer browser_fill_form for several fields at once. Do not repeat a step "to be
    sure"; one action, one snapshot, one conclusion.
 3. After every step write one note: [s1], [s2], ... what you did, named the way the user sees it (role and visible
