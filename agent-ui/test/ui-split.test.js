@@ -93,3 +93,16 @@ test('run: parts that share data run one after another, others at once; a failed
   const none = await split.run({ goal: 'long', url: 'http://s.test/', deps: { ...mk(true).deps, complete: async () => { throw new Error('no provider'); } } });
   assert.equal(none, null);
 });
+
+test('handoff: a later part on the same data learns the defects already reported and what was left on the account', () => {
+  const report = ['## Steps', '[s1] PASS — setup: removed the leftover row', '## Checks', '[a1] FAIL — x', '## Findings',
+    '1. SAVE10 takes off 11 PLN instead of 10% of 100 PLN (s9, a14, a15)', '   - Snapshot: "-11 PLN"',
+    '2. Codes stack instead of replacing each other (s11, a18)', '', 'The run left four items in the cart with SAVE10 applied.'].join('\n');
+  const h = split.handoff([{ title: 'Part A', meta: { report } }]);
+  assert.match(h, /ALREADY REPORTED[\s\S]*- SAVE10 takes off 11 PLN instead of 10% of 100 PLN \(Part A\)/);
+  assert.match(h, /- Codes stack instead of replacing each other \(Part A\)/);
+  assert.match(h, /LEFT ON THE ACCOUNT[\s\S]*four items in the cart/);
+  assert.doesNotMatch(h, /setup: removed/, 'step lines are not handed over');
+  assert.equal(split.handoff([{ title: 'A', meta: { report: '## Findings\nNone' } }]), '');
+  assert.match(split.partGoal({ goal: 'g', title: 't' }, 2, 3, h), /part 2 of 3[\s\S]*ALREADY REPORTED/);
+});

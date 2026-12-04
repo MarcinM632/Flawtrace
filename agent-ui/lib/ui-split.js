@@ -55,7 +55,31 @@ function parsePlan(text, { url } = {}) {
 }
 
 /** The goal a part's agent gets: its own text, and that the rest belongs to other agents. */
-const partGoal = (part, k, n) => `${part.goal}\n\n(This is part ${k} of ${n} of a longer scenario, "${part.title}". The other parts are verified by other agents: verify only the checks above.)`;
+const partGoal = (part, k, n, before = '') => `${part.goal}\n\n(This is part ${k} of ${n} of a longer scenario, "${part.title}". The other parts are verified by other agents: verify only the checks above.)${before ? '\n\n' + before : ''}`;
+
+/**
+ * What a later part must know about the parts that ran before it on the same data (shared plan): the defects they
+ * already reported, so the same cause is not reported again as a new item, and what they left on the account.
+ * Live BENCH-3 split, 2026-12-04: without it three parts reported the same wrong discount and the same order total
+ * as separate findings, and a part fought the codes an earlier part had left.
+ */
+function handoff(done) {
+  const found = [], left = [];
+  for (const { title, meta } of done) {
+    const rep = (meta && meta.report) || '';
+    const fi = section(rep, 'Findings');
+    if (fi && !isNone(fi)) for (const it of fi.split(/^(?=\s*\d+[.)]\s)/m)) {
+      const first = it.trim().split('\n')[0].replace(/^\d+[.)]\s*/, '').replace(/\s*\((?:[sa]\d+[,\s]*)+\)\.?\s*$/i, '').trim();
+      if (first) found.push(`- ${first.slice(0, 200)} (${title})`);
+    }
+    for (const l of rep.split('\n')) if (/\b(left (behind|on|in)|the run left|leftover)\b/i.test(l) && !/^\s*\[[sa]\d+\]/i.test(l)) left.push('- ' + l.trim().replace(/^[-*]\s*/, '').slice(0, 240));
+  }
+  if (!found.length && !left.length) return '';
+  return [
+    found.length ? 'ALREADY REPORTED by earlier parts (do not report the same cause again as a new finding; when you see it, write one line in Findings that names it, with your FAIL lines):\n' + found.slice(0, 15).join('\n') : '',
+    left.length ? 'LEFT ON THE ACCOUNT by earlier parts (expect it at the start):\n' + left.slice(0, 6).join('\n') : '',
+  ].filter(Boolean).join('\n\n');
+}
 
 /** Renumbers [sN]/[aN] of one part's report so the joined report has unique ids. Returns { text, steps, checks }. */
 function renumber(report, offS, offA) {
@@ -164,7 +188,8 @@ async function run({ goal, url, siteMap = '', deps }) {
   const one = async (k) => {
     if (deps.cancelled()) return;
     const c = children[k];
-    c.id = deps.start(partGoal(plan.parts[k], k + 1, n), plan.parts[k].start, k + 1);
+    const before = plan.shared ? handoff(children.slice(0, k).filter((x) => x.meta)) : '';
+    c.id = deps.start(partGoal(plan.parts[k], k + 1, n, before), plan.parts[k].start, k + 1);
     deps.status(`Part ${k + 1} started (run ${c.id}): ${c.title}`);
     c.meta = await deps.wait(c.id);
     deps.status(`Part ${k + 1} finished: ${(c.meta && (c.meta.reportStatus || c.meta.status)) || 'unknown'}`);
@@ -177,4 +202,4 @@ async function run({ goal, url, siteMap = '', deps }) {
   return { ...m, costUsd: Math.round((m.costUsd + plannerCost) * 10000) / 10000, parts: children.map((c) => ({ id: c.id, title: c.title, status: c.meta && (c.meta.reportStatus || c.meta.status) })), shared: plan.shared };
 }
 
-module.exports = { MAX_PARTS, PLANNER_SYSTEM, merge, parsePlan, partGoal, renumber, run, section, sumNav, wantsSplit };
+module.exports = { MAX_PARTS, PLANNER_SYSTEM, handoff, merge, parsePlan, partGoal, renumber, run, section, sumNav, wantsSplit };
