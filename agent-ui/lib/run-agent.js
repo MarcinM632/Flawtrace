@@ -1064,10 +1064,11 @@ async function verifyUi(r) {
     if (!v) return;
     if (meta.finalText && meta.finalText.includes(meta.report)) meta.finalText = meta.finalText.replace(meta.report, () => v.report);
     meta.report = v.report;
-    meta.verify = { doubted: v.doubted, verdicts: v.verdicts };
+    meta.verify = { doubted: v.doubted, duplicates: v.duplicates, verdicts: v.verdicts };
     if (v.costUsd && meta.costUsd != null) meta.costUsd = Math.round((meta.costUsd + v.costUsd) * 10000) / 10000;
-    const why = v.verdicts.filter((x) => x.verdict !== 'DEFECT').map((x) => `${x.n}. ${x.verdict.toLowerCase().replace('_', ' ')}`).join(', ');
-    emit(r, { type: 'status', text: `Verifier: ${v.verdicts.length - v.doubted} of ${v.verdicts.length} finding(s) confirmed against the scenario${v.doubted ? `; doubted: ${why}` : ''}.` });
+    const why = v.verdicts.filter((x) => x.verdict !== 'DEFECT' && x.verdict !== 'DUPLICATE').map((x) => `${x.n}. ${x.verdict.toLowerCase().replace('_', ' ')}`).join(', ');
+    const dups = v.verdicts.filter((x) => x.verdict === 'DUPLICATE').map((x) => `${x.n} into ${x.of}`).join(', ');
+    emit(r, { type: 'status', text: `Verifier: ${v.verdicts.length - v.doubted - v.duplicates} of ${v.verdicts.length} finding(s) confirmed against the scenario${v.doubted ? `; doubted: ${why}` : ''}${dups ? `; same cause joined: ${dups}` : ''}.` });
   } catch (e) {
     emit(r, { type: 'status', text: 'Verifier skipped: ' + String(e && e.message || e).slice(0, 160) });
   }

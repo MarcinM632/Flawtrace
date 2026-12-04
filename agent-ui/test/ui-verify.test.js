@@ -48,6 +48,28 @@ test('verifier: a doubted finding gets a Verifier line inside its own item; the 
   assert.ok(!v.doubted(F.uiItems(r.report)[0].text));
 });
 
+test('verifier: a DUPLICATE is joined to the earlier finding with its FAIL lines; a bad pointer stays a DEFECT', async () => {
+  const p = v.parse('{"items":[{"n":2,"verdict":"DUPLICATE","of":1},{"n":3,"verdict":"DUPLICATE","of":3}]}', 3);
+  assert.deepEqual(p.map((x) => [x.verdict, x.of]), [['DEFECT', undefined], ['DUPLICATE', 1], ['DEFECT', undefined]]);
+  const rep = [
+    '## Steps', '[s1] FAIL — "-14 PLN"', '[s2] FAIL — "-28 PLN"', '## Checks', '[a1] FAIL — "-14 PLN" (after s1)', '[a2] FAIL — "-28 PLN" (after s2)', '[a3] FAIL — "Code applied: NOPE1"',
+    '## Findings',
+    '### Part 1', // not a finding: parts headings are not numbered
+    '1. The discount amount is wrong (s1, a1)', '   - 14 instead of 13', '',
+    '2. Rejected codes are shown as applied (a3)', '',
+    '3. SAVE10 takes off 14 PLN instead of 13 PLN (s2, a2)', '   - seen in part 3',
+    '--- KONIEC TREŚCI ---'].join('\n');
+  const r = await v.verify({ goal: 'g', report: rep, complete: async () => ({ text: '{"items":[{"n":3,"verdict":"DUPLICATE","of":1}]}' }) });
+  assert.equal(r.duplicates, 1);
+  assert.equal(r.doubted, 0);
+  const fi = r.report.split('## Findings')[1];
+  assert.match(fi, /1\. The discount amount is wrong \(s1, a1, s2, a2\)\n   - 14 instead of 13\n   - Same cause, seen again: SAVE10 takes off 14 PLN instead of 13 PLN \(s2, a2\)\n     - seen in part 3\n2\. Rejected codes are shown as applied \(a3\)/);
+  assert.match(fi, /--- KONIEC TREŚCI ---$/);
+  const items = F.uiItems(r.report);
+  assert.equal(items.length, 2, 'every FAIL line still belongs to a finding');
+  assert.deepEqual(items[0].members.map((m) => m.ref).sort(), ['a1', 'a2', 's1', 's2']);
+});
+
 test('verifier: nothing to review, or switched off', async () => {
   let called = 0;
   const complete = async () => { called++; return { text: '{}' }; };

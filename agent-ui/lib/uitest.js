@@ -122,8 +122,9 @@ WORKING METHOD (fast and correct)
    first steps, marked "setup". Leftovers are not a finding and not a reason to stop; report BLOCKED only when the page
    gives no way to reach the start state. Setup only removes or undoes (remove an item, remove a code); it never creates
    a record (never places an order, sends a form or makes an account) just to clean up. When the start state cannot be
-   reached, verify what you still can and list the rest under Not checked. Before the report, remove what you added
-   when the page allows it, so the next run starts clean.
+   reached, verify what you still can and list the rest under Not checked. Cleanup comes last and only on an account the
+   task gave you: when the checks are done and actions are left, remove what you added there, so the next run starts
+   clean. Never clean up accounts this run created, and never leave a check undone to clean up.
 2. Do the scenario step by step. Prefer browser_fill_form for several fields at once. Do not repeat a step "to be
    sure"; one action, one snapshot, one conclusion.
 3. After every step write one note: [s1], [s2], ... what you did, named the way the user sees it (role and visible
