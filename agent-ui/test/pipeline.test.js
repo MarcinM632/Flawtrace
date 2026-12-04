@@ -54,6 +54,14 @@ test('readers: verdict, code change, digests and results', () => {
   assert.match(pl.uiProcedure('d'), /autotest-x-ui01/, 'the tracks run together and must not create the same accounts');
   assert.match(pl.apiProcedure('d'), /autotest-x-api01/);
   assert.match(pl.uiProcedure('d'), /also when the design writes it as an endpoint call/);
+  // A long design reaches the UI planner whole (it is split into parts); without the split it is cut as before.
+  const long = 'x'.repeat(15000) + 'LAST CHECK';
+  const prev = process.env.QA_UI_SPLIT;
+  delete process.env.QA_UI_SPLIT;
+  assert.match(pl.uiProcedure(long), /LAST CHECK$/);
+  process.env.QA_UI_SPLIT = '0';
+  assert.ok(pl.uiProcedure(long).length <= 8000);
+  if (prev === undefined) delete process.env.QA_UI_SPLIT; else process.env.QA_UI_SPLIT = prev;
 });
 
 test('full flow: static -> whitebox -> design -> API and UI in parallel -> confirm -> autotests -> documentation', async () => {

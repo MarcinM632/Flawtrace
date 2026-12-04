@@ -101,7 +101,10 @@ function uiProcedure(design) {
     + 'A check is yours when its result shows on the page, also when the design writes it as an endpoint call: do it the way a user does '
     + '(add the items, apply the code, place the order) and read the totals and messages on the page. '
     + 'Only a check whose result the page cannot show (a status code alone, a request without a token, the database, the clock) is not yours: '
-    + 'list it under Findings as SKIPPED (API) and go on. One pass, no repeats. ' + ownRecords('ui') + '\n\n' + String(design || ''), 8000);
+    + 'list it under Findings as SKIPPED (API) and go on. One pass, no repeats. ' + ownRecords('ui') + '\n\n' + String(design || ''),
+    // A long design is planned into parts (lib/ui-split.js), each verified by its own agent, so it is no longer cut at
+    // 8000 characters, where the last checks of a long design were lost without a note.
+    process.env.QA_UI_SPLIT === '0' ? 8000 : 24000);
 }
 
 /* ------------------------------------------------------------ documentation draft (pure) ------------------------------------------------------------ */
