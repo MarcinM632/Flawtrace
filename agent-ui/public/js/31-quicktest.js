@@ -43,7 +43,7 @@ function qtRender(j) {
     ['Critical', n('Critical'), n('Critical') ? 'bad' : ''], ['Major', n('Major'), n('Major') ? 'warn' : ''], ['Minor', n('Minor')],
     ...(m.stats.blockedWrites ? [['Writes blocked', m.stats.blockedWrites]] : []),
   ] : [];
-  const tabs = [['findings', `Findings (${f.length})`], ['pages', `Pages (${m ? m.pages.length : 0})`], ['api', `API (${m ? m.api.length : 0})`], ['forms', `Forms (${m ? m.forms.length : 0})`], ['log', 'Log']];
+  const tabs = [['findings', `Findings (${f.length})`], ...(j.scenarios && j.scenarios.length ? [['tests', `Suggested UI tests (${j.scenarios.length})`]] : []), ['pages', `Pages (${m ? m.pages.length : 0})`], ['api', `API (${m ? m.api.length : 0})`], ['forms', `Forms (${m ? m.forms.length : 0})`], ['log', 'Log']];
   el.innerHTML = `<div class="panel qt-job">
     <div class="qt-head">
       <div><div class="qt-title">${esc(j.url)}</div>
@@ -62,14 +62,25 @@ function qtRender(j) {
     ${m ? `<div class="qt-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-v="${k}" aria-selected="${QT_VIEW === k}">${esc(l)}</button>`).join('')}</div><div class="qt-body">${qtBody(j)}</div>` : ''}
   </div>`;
   el.querySelectorAll('.qt-tabs [data-v]').forEach((b) => { b.onclick = () => { QT_VIEW = b.dataset.v; qtRender(j); }; });
+  if (QT_VIEW === 'tests') qtWireScenarios(j);
   const stop = document.getElementById('qtStop'); if (stop) stop.onclick = async () => { await api(`/api/quicktest/${j.id}/cancel`, { method: 'POST' }).catch(() => {}); qtOpen(j.id); };
   const del = document.getElementById('qtDel'); if (del) del.onclick = async () => { if (!confirm('Delete this test and its screenshots?')) return; await api('/api/quicktest/' + j.id, { method: 'DELETE' }).catch(() => {}); QT_SEL = null; el.innerHTML = ''; qtLoad(); };
 }
 
 function qtShot(j, file, alt) { return file ? `<img class="qt-shot" loading="lazy" src="/api/quicktest/${esc(j.id)}/shot/${esc(file)}" alt="${esc(alt)}">` : ''; }
 
+const QT_KIND = { defect: 'confirms a defect', form: 'form', detail: 'list → item', navigation: 'navigation' };
 function qtBody(j) {
   const m = j.map;
+  if (QT_VIEW === 'tests') {
+    const sc = j.scenarios || [];
+    return `<p class="qt-lead">Scenarios from what the explorer saw. The UI agent runs each one in its own browser, step by step, with a live view and a replay; a run that fully passes can be accepted as a Playwright test. Edit a scenario before running it if you like.</p>
+      ${j.signedIn ? `<div class="qt-grid qt-cred"><label><span>User name (the app needs sign-in)</span><input id="qtsUser" autocomplete="off"></label><label><span>Password — not kept from the Quick test</span><input id="qtsPass" type="password" autocomplete="new-password"></label></div>` : ''}
+      <div class="qt-sc-actions"><button class="btn sm" id="qtsAll">Run all ${sc.length}</button></div>
+      <div class="qt-scs">${sc.map((x) => `<div class="qt-sc" data-sc="${esc(x.id)}"><div class="qt-sc-h"><b>${esc(x.title)}</b><span class="qt-kind">${esc(QT_KIND[x.kind] || x.kind)}</span></div>
+        <textarea class="qt-sc-goal" rows="3">${esc(x.goal)}</textarea>
+        <div class="qt-sc-f"><span class="qt-kind">${esc(x.url)}</span><button class="btn sm" data-run="${esc(x.id)}">Run with the UI agent</button></div></div>`).join('')}</div>`;
+  }
   if (QT_VIEW === 'findings') {
     const f = j.findings || [];
     if (!f.length) return '<div class="muted-note">No defects found on the explored pages.</div>';
@@ -114,3 +125,31 @@ function qtBody(j) {
     } catch (x) { err.textContent = x.message; err.hidden = false; } finally { btn.disabled = false; }
   };
 })();
+
+/* Podpowiedziany scenariusz → przebieg agenta UI Tests (ten sam, co z zakładki UI Tests): adres, cel, login. */
+async function qtRunScenario(j, id, { openIt = true } = {}) {
+  const card = document.querySelector(`.qt-sc[data-sc="${id}"]`);
+  const sc = (j.scenarios || []).find((x) => x.id === id);
+  if (!card || !sc) return null;
+  const goal = card.querySelector('.qt-sc-goal').value.trim();
+  const u = document.getElementById('qtsUser'), pw = document.getElementById('qtsPass');
+  if (j.signedIn && (!u.value || !pw.value)) { toast('This application needs sign-in: enter the user name and password above.', 'bad'); (u.value ? pw : u).focus(); return null; }
+  const btn = card.querySelector('[data-run]'); btn.disabled = true;
+  try {
+    const m = await post('/api/runs', { agent: 'uitest', url: sc.url, ticket: goal, username: u ? u.value : '', password: pw ? pw.value : '', device: '' });
+    btn.textContent = 'Started'; card.classList.add('started');
+    if (openIt) { showTab('uitest'); await open(m.id); }
+    return m;
+  } catch (e) { toast(e.message, 'bad'); btn.disabled = false; return null; }
+}
+function qtWireScenarios(j) {
+  document.querySelectorAll('.qt-sc [data-run]').forEach((b) => { b.onclick = () => qtRunScenario(j, b.dataset.run); });
+  const all = document.getElementById('qtsAll');
+  if (all) all.onclick = async () => {
+    all.disabled = true;
+    let n = 0;
+    for (const x of j.scenarios || []) if (await qtRunScenario(j, x.id, { openIt: false })) n++;
+    if (n) { toast(`${n} UI test run(s) started — they run one after another in UI Tests.`); showTab('uitest'); }
+    all.disabled = false;
+  };
+}

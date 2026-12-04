@@ -423,7 +423,12 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && p === '/api/quicktest') return json(res, 201, await quickTest.start(await body(req, 16 * 1024)));
       let qm;
       if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})$/))) {
-        if (req.method === 'GET') { const j = quickTest.get(qm[1]); return json(res, 200, { ...quickTest.summary(j), job: { ...j, log: j.log.slice(-60) } }); }
+        if (req.method === 'GET') {
+          const j = quickTest.get(qm[1]);
+          // Zadania sprzed podpowiedzi scenariuszy dostają je wyliczone na bieżąco (bez modelu, tanio).
+          const scenarios = j.scenarios || (j.status === 'done' ? require('./lib/explore-scenarios').scenarios(j) : []);
+          return json(res, 200, { ...quickTest.summary(j), job: { ...j, scenarios, log: j.log.slice(-60) } });
+        }
         if (req.method === 'DELETE') { quickTest.remove(qm[1]); return json(res, 200, { ok: true }); }
       }
       if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})\/cancel$/)) && req.method === 'POST') return json(res, 200, quickTest.cancel(qm[1]));

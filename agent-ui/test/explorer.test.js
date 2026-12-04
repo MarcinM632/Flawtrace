@@ -155,3 +155,29 @@ test('Quick test: walidacja wejścia, kolejka, hasło nigdy w pliku, wiedza dla 
   assert.match(spec, /option\[value=\\"__NOT_IN_ENUM__\\"\]"\)\)\.toHaveCount\(0\)/);
   assert.match(spec, /expect\(writes\.filter\(\(s\) => s >= 200 && s < 300\), 'nothing may be saved'\)/);
 });
+
+test('podpowiedziane scenariusze UI: potwierdzenie defektów, formularz z pękniętymi granicami, lista → szczegóły, menu; bez duplikatów', () => {
+  const { scenarios } = require('../lib/explore-scenarios');
+  const O = 'http://h';
+  const pg = (route, h, extra = {}) => ({ route, url: O + route.replace('{id}', '1'), status: 200, headings: [{ level: 1, text: h }], ...extra });
+  const job = {
+    map: { origin: O, pages: [pg('/', 'Welcome'), pg('/products', 'Products'), pg('/products/{id}', 'Desk'), { ...pg('/products/{id}', 'Lamp'), url: O + '/products/2' }, pg('/dashboard', 'Dashboard'), pg('/reports', 'Reports'), pg('/signup', 'Sign up')],
+      forms: [{ name: 'signup', page: '/signup', url: O + '/signup', html: '<form><input name="age" type="number" min="18" max="120" required><input name="email" type="email" required></form>', submit: { text: 'Create account' } }] },
+    findings: [
+      { kind: 'server-error', severity: 'Critical', title: 'GET /api/stats answers 500', detail: 'Called by /dashboard; statuses seen: {"500":2}', where: 'GET /api/stats' },
+      { kind: 'js-error', severity: 'Major', title: 'Uncaught JavaScript error on /reports', detail: 'x is undefined', where: '/reports' },
+      { kind: 'broken-link', severity: 'Major', title: 'Link "Archive" on / leads to 404 (/old-page)', where: '/old-page' },
+      { kind: 'a11y', severity: 'Major', title: 'Accessibility: image has no alt text', where: '/' },
+    ],
+    forms: { forms: [{ name: 'signup', items: [{ field: 'age', value: 121, expect: 'reject', verdict: 'fail' }, { field: 'email', value: '(empty)', expect: 'reject', verdict: 'fail' }, { field: 'age', value: 18, expect: 'accept', verdict: 'pass' }] }] },
+  };
+  const s = scenarios(job);
+  assert.deepEqual(s.map((x) => x.kind), ['defect', 'defect', 'defect', 'form', 'detail', 'navigation']);
+  assert.equal(s[0].url, O + '/dashboard');
+  assert.match(s[0].goal, /Flawtrace saw: GET \/api\/stats answers 500/);
+  assert.match(s[2].goal, /click the link "Archive"/);
+  assert.match(s[3].goal, /age = 121 .*must refuse it[\s\S]*email = empty .*must refuse it/);
+  assert.equal(s.filter((x) => x.kind === 'detail').length, 1, '/products/1 and /products/2 are one scenario');
+  assert.ok(s.every((x, i) => x.id === `S${i + 1}` && x.goal.length >= 10 && x.url.startsWith(O)));
+  assert.deepEqual(scenarios({ map: { pages: [] } }), []);
+});

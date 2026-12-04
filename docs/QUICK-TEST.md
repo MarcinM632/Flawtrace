@@ -35,6 +35,14 @@ Tester podaje tylko adres aplikacji webowej (opcjonalnie login i hasło). Nie po
 
    Przypadki, które wykryły defekt, opisują poprawne zachowanie: padają, dopóki defekt jest, i pilnują go po poprawce.
 
+6. **Podpowiedziane testy UI** (`lib/explore-scenarios.js`, zakładka „Suggested UI tests”). Scenariusze powstają z tego, co eksplorator zobaczył, bez modelu:
+   - potwierdzenie każdego poważnego defektu;
+   - formularz: poprawne wysłanie oraz wartości, które pękły w teście formularza;
+   - lista → szczegóły;
+   - przejście po menu.
+
+   Każdy można poprawić i jednym kliknięciem (albo „Run all”) oddać agentowi UI Tests. Agent wykonuje scenariusz z podglądem na żywo i odtworzeniem krok po kroku. Zaliczony przebieg można przyjąć jako test Playwright.
+
 ## Bezpieczeństwo
 - **Eksploracja zawsze jest bez zapisów.** Każde POST/PUT/PATCH/DELETE zostaje przerwane w przeglądarce, poza logowaniem. Kliknięcia omijają przyciski niszczące i wylogowanie.
 - **Tylko to samo pochodzenie.** Inne pochodzenia dostają wyłącznie zasoby GET. W chmurze każdy adres przechodzi przez strażnika SSRF.

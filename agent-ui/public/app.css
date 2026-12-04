@@ -2140,3 +2140,15 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 @keyframes rplive{50%{opacity:.25}}
 
 .rp-meta{color:var(--text-secondary);font-size:12px;margin-left:6px}
+
+.qt-lead{font-size:13px;color:var(--text-secondary);margin:0 0 10px}
+.qt-cred{margin:0 0 10px}
+.qt-sc-actions{margin-bottom:10px}
+.qt-scs{display:grid;gap:10px}
+.qt-sc{border:1px solid var(--border);border-radius:var(--r-sm, 8px);padding:10px;display:grid;gap:8px}
+.qt-sc.started{border-color:color-mix(in srgb,var(--success) 50%,transparent)}
+.qt-sc-h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.qt-sc-goal{width:100%;font:inherit;font-size:13px;resize:vertical;min-height:64px}
+.qt-sc-f{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.qt-sc-f .qt-kind{margin-left:0;word-break:break-all}
+.qt-notes .mono{display:inline}

@@ -53,8 +53,10 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
           findings.push({ id: `X${findings.length + 1}`, kind: 'form', severity: 'Major', title: `Form "${f.name}" on ${f.page}: ${it.field} = ${JSON.stringify(it.value)} — ${it.expect === 'reject' ? 'must be refused' : 'must be accepted'}`, where: f.page, detail: it.why, evidence: `${it.id}${it.writes && it.writes.length ? ' · ' + it.writes.map((w) => `${w.method} ${w.path} → ${w.status}`).join(', ') : ''}${it.message ? ` · page: "${it.message}"` : ''}`, item: it.id });
         }
       } else if (j.mode === 'safe' && map.forms.length) log(j, `${map.forms.length} form(s) found; their boundary tests need the test-environment mode (they send data)`);
+      // Scenariusze dla agenta UI Tests z tego, co eksplorator zobaczył (jeden klik w zakładce wyniku).
+      try { j.scenarios = require('./explore-scenarios').scenarios(j); } catch (_) { j.scenarios = []; }
       j.status = 'done';
-      log(j, `Done: ${map.pages.length} page(s), ${map.api.length} API endpoint(s), ${findings.length} finding(s)`);
+      log(j, `Done: ${map.pages.length} page(s), ${map.api.length} API endpoint(s), ${findings.length} finding(s), ${j.scenarios.length} suggested UI test(s)`);
     } catch (e) {
       j.status = e && e.message === 'cancelled' ? 'cancelled' : 'failed';
       j.error = j.status === 'cancelled' ? null : String(e && e.message || e).split('\n')[0];
