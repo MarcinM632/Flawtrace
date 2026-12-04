@@ -135,7 +135,23 @@ function merge(children) {
     if (fi && !isNone(fi)) {
       // Findings keep their numbered items; numbers continue across parts.
       const items = fi.split(/^(?=\s*\d+[.)]\s)/m).map((x) => x.trim()).filter(Boolean);
-      for (const it of items) findings.push(/^\d+[.)]\s/.test(it) ? it.replace(/^\d+[.)]\s*/, () => `${++nF}. `) : `${++nF}. ${it}`);
+      for (const it of items) {
+        // "Already reported: "<first line of an earlier finding>" (a18, a26)" (see handoff): joined to that finding.
+        const body = it.replace(/^\d+[.)]\s*/, '');
+        const ref = body.match(/^already reported:?\s*((?:"[^"]+"(?:\s*(?:,|and)\s*)?)+)/i);
+        if (ref) {
+          const ids = (body.split('\n')[0].match(/\(((?:[sa]\d+[,\s]*)+)\)\s*\.?\s*$/i) || [])[1];
+          const titles = [...ref[1].matchAll(/"([^"]+)"/g)].map((m) => m[1].trim().toLowerCase());
+          const hits = findings.map((f, j) => [f, j]).filter(([f]) => titles.some((t) => f.replace(/^\d+\.\s*/, '').toLowerCase().startsWith(t.slice(0, 60))));
+          if (hits.length) {
+            const more = body.split('\n').slice(1).map((l) => l.trim().replace(/^[-*]\s*/, '')).filter(Boolean).map((l) => `     ${l}`).join('\n');
+            findings[hits[0][1]] += `\n   - Seen again in ${label}${ids ? ` (${ids.trim()})` : ''}.${more ? '\n' + more : ''}`;
+            for (const [, j] of hits.slice(1)) findings[j] += `\n   - Seen again in ${label}${ids ? ` (${ids.trim()})` : ''}.`;
+            continue;
+          }
+        }
+        findings.push(`${++nF}. ${body}`);
+      }
     }
   });
   const anyFail = statuses.some((s) => /^FAILED/.test(s));

@@ -106,3 +106,13 @@ test('handoff: a later part on the same data learns the defects already reported
   assert.equal(split.handoff([{ title: 'A', meta: { report: '## Findings\nNone' } }]), '');
   assert.match(split.partGoal({ goal: 'g', title: 't' }, 2, 3, h), /part 2 of 3[\s\S]*ALREADY REPORTED/);
 });
+
+test('joined report: an "Already reported" item of a later part is joined to the earlier finding, not counted again', () => {
+  const a = '## Steps\n[s1] FAIL — x\n## Checks\n[a1] FAIL — discount 11\n## Findings\n1. The SAVE10 discount amount is wrong (s1, a1).\n   - 11 instead of 10\n2. Codes stack (a1)';
+  const b = '## Steps\n[s1] FAIL — y\n## Checks\n[a1] FAIL — discount 14\n## Findings\n1. Already reported: "The SAVE10 discount amount is wrong" (a1)\n   - 14 instead of 13 at 129.99\n2. Free shipping is missing (s1)';
+  const m = split.merge([{ title: 'A', meta: { report: a, reportStatus: 'FAILED' } }, { title: 'B', meta: { report: b, reportStatus: 'FAILED' } }]);
+  const fi = split.section(m.report, 'Findings');
+  assert.match(fi, /1\. The SAVE10 discount amount is wrong[\s\S]*Seen again in Part 2: B \(a2\)\.\n\s+14 instead of 13 at 129\.99/);
+  assert.match(fi, /\n3\. Free shipping is missing/);
+  assert.doesNotMatch(fi, /Already reported/);
+});
