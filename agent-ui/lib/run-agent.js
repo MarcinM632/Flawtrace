@@ -910,6 +910,8 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         // Controls whose locators worked are remembered for the next run on this site (lib/ui-memory.js).
         if (process.env.QA_UI_MEMORY !== '0') try { require('./ui-memory').learn(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin, navLines); } catch (_) { /* the run's result does not depend on it */ }
         if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });
+        // Odtworzenie przebiegu krok po kroku (lib/ui-replay.js): zrzuty z katalogu roboczego do trwałego miejsca.
+        try { const rp = require('./ui-replay').persist(workDir, path.join(DATA_DIR, 'replays'), meta.id); if (rp) meta.replay = rp; } catch (_) { /* przebieg nie zależy od odtworzenia */ }
         // A part of a split run is reviewed together with the others, in the joined report (splitUi).
         if (!extra.uiPart && meta.report) await verifyUi(r);
       }

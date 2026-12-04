@@ -476,10 +476,12 @@ async function open(id){
     </div>
     <div class="body">
       ${req.length?`<div class="section"><div class="sec-head"><h4>Request</h4></div><dl class="reqkv">${req.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div>`:''}
+      ${m.agent==='uitest'?`<div class="section rp-sec" id="replay" hidden></div>`:''}
       <div class="section"><div class="sec-head"><h4>Activity log</h4><span class="sec-meta" id="evCount"></span></div><div class="feed" id="feed"></div></div>
       <div class="section" id="result"></div>
     </div>`;
   $('#closeRun').onclick=()=>{if(es){es.close();es=null}current=null;refreshAll()};
+  if(m.agent==='uitest')replayLoad(m.id);
   const feed=$('#feed'); let n=0, live=false;
   const add=ev=>{
     if(ev.type==='end')return reload(id);
@@ -515,3 +517,37 @@ if(!(window.CSS&&CSS.supports('field-sizing','content')))document.querySelectorA
   const fit=()=>{t.style.height='auto';if(!t.scrollHeight)return;t.style.height=Math.min(t.scrollHeight,Math.round(innerHeight*.5))+'px'};
   t.addEventListener('input',fit);fit();
 });
+
+
+/* UI Tests: odtworzenie przebiegu krok po kroku (zrzut po każdej akcji agenta). W trakcie przebiegu podgląd na żywo:
+   co 2 s nowe kroki, widok podąża za ostatnim, dopóki użytkownik sam nie wybierze kroku. */
+const RP={id:null,steps:[],i:0,follow:true,t:null};
+async function replayLoad(id){
+  if(RP.id!==id){RP.id=id;RP.steps=[];RP.i=0;RP.follow=true}
+  clearTimeout(RP.t);
+  const box=document.getElementById('replay');if(!box)return;
+  let r;try{r=await api('/api/runs/'+id+'/replay')}catch(_){return}
+  if(RP.id!==id||!document.getElementById('replay'))return;
+  RP.steps=r.steps||[];
+  if(RP.follow||RP.i>=RP.steps.length)RP.i=Math.max(0,RP.steps.length-1);
+  replayRender(r.running);
+  if(r.running)RP.t=setTimeout(()=>replayLoad(id),2000);
+}
+function replayRender(running){
+  const box=document.getElementById('replay');if(!box)return;
+  const st=RP.steps;
+  if(!st.length){box.hidden=!running;box.innerHTML=running?'<div class="sec-head"><h4>Live view</h4></div><div class="rp-meta">Waiting for the first browser action…</div>':'';return}
+  box.hidden=false;
+  const s=st[RP.i]||st[0];
+  const img=(x,cls)=>x.shot?`<img class="${cls}" src="/api/runs/${esc(RP.id)}/replay/${esc(x.shot)}" alt="${esc('Step '+x.n+': '+x.what)}">`:`<div class="${cls} rp-noshot">no screenshot</div>`;
+  box.innerHTML=`<div class="sec-head"><h4>${running?'<span class="rp-live"></span>Live view':'Replay'}</h4><span class="sec-meta">step ${s.n} of ${st.length}${running?' · following':''}</span></div>
+    <div class="rp-stage">${img(s,'rp-main')}</div>
+    <div class="rp-cap${s.error?' bad':''}"><b>${s.n}.</b> ${esc(s.what)}${s.error?' — <b>failed</b>':''}<span class="rp-meta"> ${esc(s.url||'')} · ${s.at}s</span></div>
+    <div class="rp-ctl"><button class="btn sm ghost" id="rpPrev" ${RP.i?'':'disabled'}>‹ Previous</button><button class="btn sm ghost" id="rpNext" ${RP.i<st.length-1?'':'disabled'}>Next ›</button></div>
+    <div class="rp-strip">${st.map((x,i)=>`<button class="rp-th${i===RP.i?' on':''}${x.error?' bad':''}" data-i="${i}" title="${esc(x.n+'. '+x.what)}">${img(x,'rp-mini')}<span>${x.n}</span></button>`).join('')}</div>`;
+  const go=(i)=>{RP.i=Math.max(0,Math.min(st.length-1,i));RP.follow=RP.i===st.length-1;replayRender(running)};
+  box.querySelector('#rpPrev').onclick=()=>go(RP.i-1);
+  box.querySelector('#rpNext').onclick=()=>go(RP.i+1);
+  box.querySelectorAll('.rp-th').forEach(b=>{b.onclick=()=>go(Number(b.dataset.i))});
+  const on=box.querySelector('.rp-th.on');if(on)on.scrollIntoView({block:'nearest',inline:'center'});
+}

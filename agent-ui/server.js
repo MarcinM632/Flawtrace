@@ -664,6 +664,20 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, summary: chk.summary || '' });
       }
     }
+    // UI Tests: odtworzenie przebiegu krok po kroku — w trakcie z katalogu roboczego (podgląd na żywo), potem z zapisanego.
+    if ((m = p.match(/^\/api\/runs\/([\w-]+)\/replay$/)) && req.method === 'GET') {
+      const src = runs.get(m[1]); if (!src) return json(res, 404, { error: 'Not found' });
+      const running = src.meta.status === 'running';
+      const steps = !running && src.meta.replay ? src.meta.replay : require('./lib/ui-replay').live(path.join(RUNS_DIR, 'work', m[1]));
+      return json(res, 200, { running, steps });
+    }
+    if ((m = p.match(/^\/api\/runs\/([\w-]+)\/replay\/(replay-\d{1,4}\.jpeg)$/)) && req.method === 'GET') {
+      const src = runs.get(m[1]); if (!src) return json(res, 404, { error: 'Not found' });
+      const f = require('./lib/ui-replay').file(path.join(DATA_DIR, 'replays'), path.join(RUNS_DIR, 'work', m[1]), m[1], m[2]);
+      if (!f) return json(res, 404, { error: 'Not found' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+      return fs.createReadStream(f).pipe(res);
+    }
     // UI Tests: run the written Playwright project on the page and keep the evidence (HTML report with screenshots, video, trace).
     if ((m = p.match(/^\/api\/runs\/([\w-]+)\/test-run$/)) && ['POST', 'DELETE'].includes(req.method)) {
       const src = runs.get(m[1]); if (!src) return json(res, 404, { error: 'Not found' });

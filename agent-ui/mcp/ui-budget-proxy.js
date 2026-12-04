@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Sits between the agent and the Playwright MCP server (stdio, one JSON message per line) and applies lib/ui-budget.js.
-// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] -- <command> <args...>
+// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] -- <command> <args...>
+// replay: after each successful action the proxy itself asks the browser for a JPEG screenshot saved to a file
+// (replay-<n>.jpeg in the output folder) and swallows the answer — the model never sees it and it does not use the
+// agent's screenshot budget. The file name goes on the action's line of the navigation log, which makes the replay.
 // limitFile is written when a call is first refused. When it already exists (the correction turn resumes the session
 // with a new process), the budget stays used up.
 const fs = require('fs');
@@ -12,7 +15,9 @@ const nav = require('../lib/ui-nav');
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
-const [limitFile, actions, reads, origin, shots] = argv.slice(0, sep);
+const [limitFile, actions, reads, origin, shots, replay] = argv.slice(0, sep);
+const REPLAY = Math.max(0, Number(replay) || 0);
+let replayN = 0;
 const [command, ...args] = argv.slice(sep + 1);
 let exhausted = '';
 try { exhausted = JSON.parse(fs.readFileSync(limitFile, 'utf8')).reason || 'The browser budget is used up.'; } catch (_) { /* a fresh run */ }
@@ -52,6 +57,8 @@ input.on('line', (line) => {
 input.on('close', () => child.stdin.end());
 
 readline.createInterface({ input: child.stdout }).on('line', (line) => {
+  // Odpowiedź na zrzut zlecony przez proxy nie trafia do agenta.
+  if (replayN && line.includes('"fxr-')) { try { const x = JSON.parse(line); if (typeof x.id === 'string' && x.id.startsWith('fxr-')) return; } catch (_) { /* nie JSON */ } }
   if (!notes.size && !pending.size) return toAgent(line);
   let m = null; try { m = JSON.parse(line); } catch (_) { return toAgent(line); }
   const call = m.method === undefined && m.id != null && pending.get(m.id);
@@ -60,7 +67,11 @@ readline.createInterface({ input: child.stdout }).on('line', (line) => {
     const text = ((m.result && m.result.content) || []).map((c) => (c && c.type === 'text' ? c.text : '')).join('\n');
     const url = nav.pageUrl(text);
     if (url) lastUrl = url;
-    logCall({ ...call, ms: Date.now() - call.t, url: url || undefined, error: !!(m.error || (m.result && m.result.isError)) || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined });
+    const failed = !!(m.error || (m.result && m.result.isError));
+    const shot = call.kind === 'action' && !failed && replayN < REPLAY ? `replay-${++replayN}.jpeg` : undefined;
+    logCall({ ...call, ms: Date.now() - call.t, url: url || undefined, error: failed || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined, shot });
+    // Zrzut do odtworzenia przebiegu: żądanie proxy (id "fxr-…"), odpowiedź połykana niżej.
+    if (shot) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: `fxr-${replayN}`, method: 'tools/call', params: { name: 'browser_take_screenshot', arguments: { type: 'jpeg', filename: shot } } }) + '\n');
   }
   const note = m.method === undefined && notes.get(m.id);
   if (!note) return toAgent(line);

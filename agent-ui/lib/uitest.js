@@ -11,6 +11,8 @@ const { READ, offSite } = require('./ui-budget');
 const MAX_STEPS = Number(process.env.QA_UI_MAX_STEPS) || 80;     // browser actions in one run; reads have their own limit
 const MAX_READS = Number(process.env.QA_UI_MAX_READS) || MAX_STEPS * 2;
 const MAX_SHOTS = process.env.QA_UI_MAX_SHOTS != null && process.env.QA_UI_MAX_SHOTS !== '' ? Number(process.env.QA_UI_MAX_SHOTS) : require('./ui-budget').MAX_SHOTS;
+// Zrzuty do odtworzenia przebiegu (po każdej udanej akcji, poza limitem agenta i poza modelem). 0 wyłącza.
+const REPLAY_SHOTS = process.env.QA_UI_REPLAY != null && process.env.QA_UI_REPLAY !== '' ? Math.max(0, Number(process.env.QA_UI_REPLAY) || 0) : 60;
 const GRACE = 15;                                               // refused calls before an agent that ignores the limit is stopped
 
 /** Command line of the Playwright MCP server: fast (no images to the model) and bounded (timeouts, one origin). */
@@ -27,7 +29,7 @@ function playwrightServer({ origin, workDir, secretsFile, device, storageFile = 
     ...(secretsFile ? ['--secrets', secretsFile] : []),
     // The session of the pre-flight sign-in (lib/ui-preflight.js): the agent starts signed in.
     ...(storageFile ? ['--storage-state', storageFile] : [])]);
-  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), origin, String(MAX_SHOTS), '--', server.command, ...server.args] };
+  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), origin, String(MAX_SHOTS), String(REPLAY_SHOTS), '--', server.command, ...server.args] };
 }
 
 /** Written by the proxy when the browser budget ran out. Its reason makes the report a partial one. */
