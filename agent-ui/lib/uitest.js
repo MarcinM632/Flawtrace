@@ -259,6 +259,10 @@ function auditReport(report, status, { seen = [], actions = null, seenRecorded =
     const page = normText(seen.join('\n'));
     const unseen = [];
     for (const x of rows.filter((r) => /pass/i.test(r.m[2]))) for (const q of quoted(x.line)) if (!page.includes(normText(q))) unseen.push(`[${x.m[1]}] "${q}"`);
+    // A FAIL line quotes what was expected and what the page showed; at least one of its quotes must have been shown.
+    const baseless = [];
+    for (const x of fails) { const qs = quoted(x.line); if (qs.length && !qs.some((q) => page.includes(normText(q)))) baseless.push(`[${x.m[1]}] ${qs.slice(0, 3).map((q) => `"${q}"`).join(', ')}`); }
+    if (baseless.length) issues.push({ code: 'ui-fail-not-seen', items: baseless.slice(0, 8), text: `${baseless.length} FAIL line(s) quote nothing the browser returned in this run, so what the page showed is not in evidence:\n  ${baseless.slice(0, 8).join('\n  ')}\nQuote the text the page really showed, or drop the FAIL when you did not see it` });
     if (unseen.length) issues.push({ code: 'ui-text-not-seen', items: unseen.slice(0, 8), text: `${unseen.length} quoted text(s) in PASS lines never appeared in what the browser returned in this run:\n  ${unseen.slice(0, 8).join('\n  ')}` });
   }
   return issues;

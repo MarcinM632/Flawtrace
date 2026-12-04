@@ -195,10 +195,15 @@ test('auditReport: status must follow the lines, FAIL needs Findings, sections a
 
 test('auditReport: quoted texts of PASS lines must have been shown by the browser or typed by the agent', () => {
   const r = '## Steps\n[s1] PASS — fill textbox "Email" with "a@b.test" → heading "Welcome"\n[s2] FAIL — click "Next" → page "Nowhere"\n## Checks\n[a1] PASS — text "Order 42 placed" (after s1)\n## Findings\n- Next is broken';
-  const seen = ['- textbox "Email" [ref=e2]\n- heading "Welcome" [level=1]', '{"element":"Email","text":"a@b.test"}'];
+  const seen = ['- textbox "Email" [ref=e2]\n- heading "Welcome" [level=1]\n- button "Next"', '{"element":"Email","text":"a@b.test"}'];
   const iss = ui.auditReport(r, 'FAILED', { seen, actions: 3 });
   assert.deepEqual(iss.map((i) => i.code), ['ui-text-not-seen']);
-  assert.deepEqual(iss[0].items, ['[a1] "Order 42 placed"'], 'FAIL lines are not checked: they quote what was expected');
+  assert.deepEqual(iss[0].items, ['[a1] "Order 42 placed"'], 'a FAIL line may quote what was expected, when one of its quotes was shown');
+  // A FAIL line none of whose quotes the browser ever returned: what the page showed is not in evidence.
+  const bad = ui.auditReport(r.replace('click "Next" → page "Nowhere"', 'expected "Saved" → it showed "Error 500"'), 'FAILED', { seen, actions: 3 });
+  assert.deepEqual(bad.map((i) => i.code), ['ui-fail-not-seen', 'ui-text-not-seen']);
+  assert.deepEqual(bad[0].items, ['[s2] "Saved", "Error 500"']);
+  assert.deepEqual(ui.auditReport('## Steps\n[s1] FAIL — the request returned 404\n## Checks\n## Findings\n1. x (s1)', 'FAILED', { seen, actions: 1 }).map((i) => i.code), [], 'a FAIL line without quotes is not judged');
   assert.deepEqual(ui.auditReport(r, 'FAILED', { seen: [], actions: 3, seenRecorded: false }), [], 'no snapshots recorded (older runner): no claim check');
 });
 

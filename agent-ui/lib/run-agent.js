@@ -910,6 +910,8 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         // Controls whose locators worked are remembered for the next run on this site (lib/ui-memory.js).
         if (process.env.QA_UI_MEMORY !== '0') try { require('./ui-memory').learn(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin, navLines); } catch (_) { /* the run's result does not depend on it */ }
         if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });
+        // A part of a split run is reviewed together with the others, in the joined report (splitUi).
+        if (!extra.uiPart && meta.report) await verifyUi(r);
       }
       // Pliki, sprawdzenie pytestem i uruchomienie testów są częścią wyniku, więc status zmienia się dopiero po nich —
       // inaczej ktoś odpytujący API w tej szczelinie widzi "done" bez listy plików.
@@ -1044,9 +1046,31 @@ async function splitUi(r, { cred, extra }) {
   meta.costUsd = res.costUsd;
   if (res.costUnknown) meta.costUnknown = true;
   if (res.nav) { meta.nav = res.nav; emit(r, { type: 'status', text: require('./ui-nav').text(res.nav) + ' (all parts)' }); }
+  await verifyUi(r);
   if (meta.status !== 'cancelled') meta.status = 'done';
   finish(r);
   return true;
+}
+
+/**
+ * UI Tests: a second model reviews the findings against the scenario (lib/ui-verify.js). Doubted findings get a
+ * "Verifier:" line; nothing is removed. A failure of the review leaves the report as it was.
+ */
+async function verifyUi(r) {
+  const meta = r.meta;
+  if (!meta.report || meta.status === 'cancelled') return;
+  try {
+    const v = await require('./ui-verify').verify({ goal: meta.ticket, report: meta.report, complete: (s, i) => require('./llm').complete(s, i, { timeoutMs: 120000 }) });
+    if (!v) return;
+    if (meta.finalText && meta.finalText.includes(meta.report)) meta.finalText = meta.finalText.replace(meta.report, () => v.report);
+    meta.report = v.report;
+    meta.verify = { doubted: v.doubted, verdicts: v.verdicts };
+    if (v.costUsd && meta.costUsd != null) meta.costUsd = Math.round((meta.costUsd + v.costUsd) * 10000) / 10000;
+    const why = v.verdicts.filter((x) => x.verdict !== 'DEFECT').map((x) => `${x.n}. ${x.verdict.toLowerCase().replace('_', ' ')}`).join(', ');
+    emit(r, { type: 'status', text: `Verifier: ${v.verdicts.length - v.doubted} of ${v.verdicts.length} finding(s) confirmed against the scenario${v.doubted ? `; doubted: ${why}` : ''}.` });
+  } catch (e) {
+    emit(r, { type: 'status', text: 'Verifier skipped: ' + String(e && e.message || e).slice(0, 160) });
+  }
 }
 
 function finish(r) {

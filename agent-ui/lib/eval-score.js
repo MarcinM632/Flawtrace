@@ -130,10 +130,15 @@ function score(reports, expected) {
   // Problems: a real defect is real whichever phase reports it, so every defect of the ticket counts here.
   // The patterns were written for the defect's own phases; on another phase's long text they match too easily, so there
   // only the headline counts.
-  const review = { problems: 0, matched: 0, extra: [] };
+  // doubted: UI problems the verifier marked (lib/ui-verify.js); doubtedMatched: of those, the ones about a seeded
+  // defect. A doubt may hide a problem only once doubtedMatched stays at 0 over several evals.
+  const review = { problems: 0, matched: 0, doubted: 0, doubtedMatched: 0, extra: [] };
+  const doubted = require('./ui-verify').doubted;
   for (const t of tickets) for (const l of LAYERS) for (const p of problems(l, reports[t][l])) {
     review.problems += 1;
-    if (expected.DEFECTS.some((d) => d.ticket === t && matches(d, d.layers.includes(l) ? p : p.split('\n')[0]))) review.matched += 1;
+    const hit = expected.DEFECTS.some((d) => d.ticket === t && matches(d, d.layers.includes(l) ? p : p.split('\n')[0]));
+    if (l === 'ui' && doubted(p)) { review.doubted += 1; if (hit) review.doubtedMatched += 1; }
+    if (hit) review.matched += 1;
     else review.extra.push({ ticket: t, layer: l, problem: p.slice(0, 300) });
   }
   const total = found.length + missed.length;
@@ -155,6 +160,7 @@ function summary(s, meta = {}) {
   lines.push('Phase      found by its own phase   findings  matched');
   for (const l of LAYERS) { const p = s.phase[l]; if (p.ran) lines.push(`${l.padEnd(10)} ${String(p.found + '/' + p.expected).padEnd(6)} ${pct(p.found, p.expected).padEnd(17)} ${String(p.findings).padEnd(9)} ${p.matched}`); }
   if (s.review) lines.push(`Problems to read: ${s.review.problems}, about a seeded defect ${s.review.matched} (${pct(s.review.matched, s.review.problems)}), other ${s.review.extra.length} (may be real: read score.json)`);
+  if (s.review && s.review.doubted) lines.push(`UI verifier doubted: ${s.review.doubted}, of them about a seeded defect ${s.review.doubtedMatched} (must stay 0 before a doubt may hide anything)`);
   if (s.missedList.length) lines.push('Missed:', ...s.missedList.map((d) => `  ${d.id} [${d.primary}] ${d.what}`));
   if (s.falseAlarmList.length) lines.push('False alarms:', ...s.falseAlarmList.map((f) => `  ${f.id} [${f.layer}] ${f.what}`));
   return lines.join('\n');

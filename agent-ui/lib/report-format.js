@@ -604,6 +604,9 @@ function correctionPrompt(mode, issues) {
       + (issues.some((i) => i.code === 'ui-text-not-seen')
         ? 'For each quoted text that the browser never showed: take a snapshot now and quote the real text, or mark the line FAIL with what the page showed instead, or remove the claim. '
         : '')
+      + (issues.some((i) => i.code === 'ui-fail-not-seen')
+        ? 'For each FAIL line whose quotes the browser never showed: take a snapshot now and quote what the page really shows; keep the FAIL when the fault is there, drop it when it is not. '
+        : '')
       + (issues.some((i) => i.code === 'status-mismatch' || i.code === 'ui-findings-empty')
         ? 'STATUS follows the lines: one FAIL makes it FAILED, VERIFIED needs every line PASS and at least one check. Every FAIL is described under ## Findings. '
         : '')
