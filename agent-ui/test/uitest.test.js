@@ -75,6 +75,15 @@ test('a partial run cannot be VERIFIED or accepted', () => {
   assert.match(ui.acceptBlocker(meta({ partial: 'used up' })), /partial/);
 });
 
+test('Not checked: only [skipped] or untagged items make a run partial; [UI cannot] and [other part] do not', () => {
+  const rep = (nc) => `## Checks\n[a1] PASS — x\n## Not checked\n${nc}\n## Findings\nNone`;
+  assert.equal(ui.partialReason('no-such-dir', rep('- [UI cannot] SAVE10 on 2026-12-31: the page cannot set the date\n- [other part] the order total')), '');
+  assert.match(ui.partialReason('no-such-dir', rep('- [UI cannot] the date\n- [skipped] FIXED20 minimum: budget')), /1 planned check that was not performed/);
+  assert.match(ui.partialReason('no-such-dir', rep('- the 200.00 order')), /not performed/, 'no tag counts as skipped');
+  assert.deepEqual(ui.notChecked(rep('- [UI cannot] a\n  more about a\n- [skipped] b')).map((n) => n.kind), ['ui-cannot', 'skipped']);
+  assert.match(ui.OVERRIDE_UITEST, /\[UI cannot\]/);
+});
+
 test('adding the same product several times does not stop the run (BENCH-3, 2026-12-01)', () => {
   const g = ui.guard('https://t.example.com');
   for (let i = 0; i < 10; i++) assert.strictEqual(g.check('browser_click', { target: 'li button' }), '');

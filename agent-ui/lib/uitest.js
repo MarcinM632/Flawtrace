@@ -37,9 +37,26 @@ const limitReason = (workDir) => { try { return JSON.parse(fs.readFileSync(limit
 const partialReason = (workDir, report) => {
   const why = limitReason(workDir);
   if (why) return why;
-  const s = (String(report || '').split(/^##\s*Not checked\b.*$/im)[1] || '').split(/^##\s/m)[0].replace(/^--- KONIEC.*$/m, '').trim();
-  return s && !/^[-*\s]*(none|nothing|n\/a)\.?$/i.test(s) ? 'The report lists planned checks that were not performed.' : '';
+  const skipped = notChecked(report).filter((n) => n.kind === 'skipped');
+  return skipped.length ? `The report lists ${skipped.length} planned check${skipped.length === 1 ? '' : 's'} that ${skipped.length === 1 ? 'was' : 'were'} not performed.` : '';
 };
+/**
+ * The items of "## Not checked", each with its kind from the tag the agent puts first:
+ * [UI cannot] the page cannot show or do it (the clock, a status code alone, the database): not a gap of this run;
+ * [other part] another part of a split scenario verifies it; [skipped] (or no tag) budget, a defect in the way, a start
+ * state that could not be reached: a gap, the run is partial. Live BENCH-3 split, 2026-12-04: every part ended partial
+ * only because "SAVE10 still works on 2026-12-31" cannot be checked through the page.
+ */
+function notChecked(report) {
+  const s = (String(report || '').split(/^##\s*Not checked\b.*$/im)[1] || '').split(/^##\s/m)[0].replace(/^--- KONIEC.*$/m, '').trim();
+  if (!s || /^[-*\s]*(none|nothing|n\/a)\.?$/i.test(s)) return [];
+  const items = s.split(/\n(?=\s*[-*•]\s|\s*\d+[.)]\s)/).map((x) => x.trim()).filter(Boolean);
+  return items.map((text) => {
+    const tag = (text.replace(/^[-*•]\s*|^\d+[.)]\s*/, '').match(/^\[([^\]]+)\]/) || [])[1] || '';
+    const kind = /^ui\s*cannot|^not\s*(observable|in)\s*(the\s*)?ui/i.test(tag) ? 'ui-cannot' : /^other\s*part/i.test(tag) ? 'other-part' : 'skipped';
+    return { kind, text };
+  });
+}
 /** A partial run never counts as fully verified, whatever the agent wrote. */
 const partialStatus = (status) => (/^VERIFIED\b/i.test(status || '') ? 'BLOCKED (partial: not every planned check was performed)' : status);
 
@@ -129,7 +146,11 @@ STATUS: VERIFIED | FAILED | BLOCKED
 [a1] PASS | FAIL — <one observable fact that was true or false on the page> (after s3)
 ...
 ## Not checked
-<planned checks visible on the page that you did not perform and why (budget, or a tool that cannot do it: never a FAIL); leave this section out when there are none>
+- [skipped] <a planned check you did not perform and why: budget, a defect in the way, a start state you could not reach>
+- [UI cannot] <a planned check the page cannot show or do: the date or clock, a status code alone, the database>
+- [other part] <a check that belongs to another part of a split scenario>
+<one line per check, never a FAIL, the tag first; leave this section out when there are none. Only [skipped] lines make
+ the run partial, so use [UI cannot] only when no user could check it on the page>
 ## Findings
 <only what is wrong or unclear; "None" when everything passed. One numbered item per cause, its first line ending with
  every FAIL line it explains, e.g. "1. Rejected codes are shown as applied (s8, a6, a7, a10)". Every FAIL line belongs to
@@ -282,4 +303,4 @@ function buildFlow(meta, events) {
   ].join('\n');
 }
 
-module.exports = { MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, partialReason, partialStatus, parseReport, playwrightServer, scrub, skillsText, uiPrompt };
+module.exports = { MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, playwrightServer, scrub, skillsText, uiPrompt };

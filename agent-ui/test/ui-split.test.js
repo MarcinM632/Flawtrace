@@ -116,3 +116,11 @@ test('joined report: an "Already reported" item of a later part is joined to the
   assert.match(fi, /\n3\. Free shipping is missing/);
   assert.doesNotMatch(fi, /Already reported/);
 });
+
+test('joined report: "[other part]" items are dropped, the rest keep their tag and part', () => {
+  const r = '## Steps\n[s1] PASS — x\n## Checks\n[a1] PASS — "y" shown\n## Not checked\n- [other part] the order total\n- [UI cannot] the last day of the code\n## Findings\nNone';
+  const m = split.merge([{ title: 'A', meta: { report: r, reportStatus: 'VERIFIED' } }]);
+  const nc = split.section(m.report, 'Not checked');
+  assert.doesNotMatch(nc, /other part/);
+  assert.match(nc, /- \[UI cannot\] the last day of the code \(Part 1: A\)/);
+});

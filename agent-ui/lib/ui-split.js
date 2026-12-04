@@ -131,7 +131,11 @@ function merge(children) {
     const st = section(r.text, 'Steps'), ch = section(r.text, 'Checks'), nc = section(r.text, 'Not checked'), fi = section(r.text, 'Findings');
     if (st) steps.push(`### ${label}\n${st}`);
     if (ch) checks.push(`### ${label}\n${ch}`);
-    if (nc && !isNone(nc)) notChecked.push(nc.split('\n').map((l) => (l.trim() ? `${l} (${label})` : l)).join('\n'));
+    // "[other part]" items are checked by another part of this run: not repeated in the joined report.
+    if (nc && !isNone(nc)) {
+      const own = nc.split(/\n(?=\s*[-*•]\s|\s*\d+[.)]\s)/).filter((it) => !/^\s*(?:[-*•]|\d+[.)])?\s*\[other\s*part\]/i.test(it));
+      if (own.length) notChecked.push(own.map((it) => `${it.trimEnd()} (${label})`).join('\n'));
+    }
     if (fi && !isNone(fi)) {
       // Findings keep their numbered items; numbers continue across parts.
       const items = fi.split(/^(?=\s*\d+[.)]\s)/m).map((x) => x.trim()).filter(Boolean);
