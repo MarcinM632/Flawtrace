@@ -2152,3 +2152,58 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .qt-sc-f{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .qt-sc-f .qt-kind{margin-left:0;word-break:break-all}
 .qt-notes .mono{display:inline}
+
+/* ---------- CI/CD ---------- */
+#view-cicd{display:grid;gap:14px}
+#view-cicd[hidden]{display:none}
+.ci-sec{padding:18px 20px}
+.ci-sec .qt-h{margin-bottom:6px}
+.ci-lead{margin:0 0 12px;color:var(--text-secondary);max-width:78ch;line-height:1.5}
+.ci-note{padding:10px 12px;border:1px solid color-mix(in srgb,#d98a00 45%,transparent);background:color-mix(in srgb,#d98a00 8%,transparent);border-radius:var(--r-sm,8px);line-height:1.5}
+.ci-steps{display:grid;gap:14px}
+.ci-step{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start}
+.ci-step>div{min-width:0}
+.ci-n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:12px;border:1px solid var(--border);color:var(--text-secondary)}
+.ci-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.ci-row input:not([type=radio]):not([type=checkbox]){flex:1 1 220px;min-width:0}
+.ci-opts label{display:inline-flex;gap:6px;align-items:center;font-size:13px}
+.ci-fail{margin-left:auto}
+.ci-toks{display:grid;gap:6px;margin-top:8px}
+.ci-tok{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:6px 10px;border:1px solid var(--border);border-radius:var(--r-sm,8px)}
+.ci-tok .muted-note{margin-left:auto;border:0;padding:0;background:none}
+.ci-secret{margin-top:10px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--success) 50%,transparent);background:color-mix(in srgb,var(--success) 7%,transparent);border-radius:var(--r-sm,8px)}
+.ci-file{margin-top:10px;border:1px solid var(--border);border-radius:var(--r-sm,8px);overflow:hidden}
+.ci-file-h{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.ci-pre{margin:0;padding:10px 12px;max-height:340px;overflow:auto;font-size:12px;line-height:1.45;white-space:pre}
+.ci-how{margin:8px 0 0;color:var(--text-secondary);line-height:1.5;font-size:13px}
+.ci-diff{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:12px;resize:vertical}
+.ci-detail{margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:grid;gap:10px}
+.ci-detail p{margin:0;line-height:1.5}
+.ci-dh{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ci-del{margin-left:auto}
+.ci-stats{display:flex;flex-wrap:wrap;gap:6px}
+.ci-stats span{font-size:12px;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--text-secondary) 10%,transparent)}
+.ci-f{border:1px solid var(--border);border-left-width:3px;border-radius:var(--r-sm,8px);padding:10px 12px;display:grid;gap:6px}
+.ci-f.bad{border-left-color:var(--danger,#d33)}
+.ci-f.warn{border-left-color:#d98a00}
+.ci-fh{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.ci-fh .muted-note{border:0;padding:0;background:none}
+.ci-loc{font-size:12px;color:var(--text-secondary)}
+.ci-q{margin:0;padding:6px 10px;font-size:12px;border-radius:6px;background:color-mix(in srgb,var(--text-secondary) 9%,transparent);white-space:pre-wrap;word-break:break-word}
+.ci-more summary{cursor:pointer;color:var(--text-secondary);font-size:13px}
+.ci-more>div{font-size:12px;padding:2px 0}
+.ci-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.ci-grid label{display:grid;gap:4px;font-size:13px}
+.ci-grid label[hidden]{display:none}
+.ci-grid .ci-tokhelp,.ci-grid .ci-row{grid-column:1/-1;margin:0}
+.ci-msg{font-size:13px}
+.ci-msg.ok{color:var(--success)}
+.ci-msg.bad{color:var(--danger,#d33)}
+.ci-send{margin-top:14px}
+.ci-send .muted-note{border:0;padding:0;background:none}
+@media (max-width:640px){.ci-fail{margin-left:0}.ci-tok .muted-note{margin-left:0}}
+.ci-opts label{display:inline-flex;flex-direction:row;align-items:center;gap:6px;cursor:pointer;margin:0}
+.ci-opts input[type=radio]{width:auto;height:auto;margin:0;flex:none;transform:none}
+.ci-opts select{width:auto;display:inline-block}
+#view-cicd>*{min-width:0}
+.ci-file,.ci-detail,.ci-f{min-width:0}

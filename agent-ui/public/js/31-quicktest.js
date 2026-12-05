@@ -50,7 +50,7 @@ function qtRender(j) {
         <div class="qt-sub"><span class="qt-chip ${qtSt(j.status)}">${esc(j.status)}</span> ${esc(j.mode === 'test' ? 'Test environment' : 'Safe mode')}${j.signedIn ? ' · signed in' + (m && m.login && !m.login.ok ? ' (failed)' : '') : ' · anonymous'} · ${esc(qtWhen(j.createdAt))}</div></div>
       <div class="qt-actions">
         ${live ? `<button class="btn ghost sm" id="qtStop">Stop</button>` : ''}
-        ${j.status === 'done' ? `<a class="btn sm" href="/api/quicktest/${esc(j.id)}/playwright.spec.ts" download>Download Playwright tests</a>` : ''}
+        ${j.status === 'done' ? `<a class="btn sm" href="/api/quicktest/${esc(j.id)}/playwright.spec.ts" download>Download Playwright tests</a> <button class="btn sm ghost" type="button" data-ci-send="quicktest" data-id="${esc(j.id)}" title="A new branch and a pull/merge request in your repository (set up in CI/CD)">Send to repository</button>` : ''}
         ${!live ? `<button class="btn ghost sm" id="qtDel">Delete</button>` : ''}
       </div>
     </div>

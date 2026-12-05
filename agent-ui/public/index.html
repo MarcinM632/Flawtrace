@@ -32,6 +32,7 @@
   <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v16H6.5A2.5 2.5 0 0 0 4 20.5V4.5Z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v4H6.5A2.5 2.5 0 0 1 4 20.5Z"/></symbol>
   <symbol id="i-chip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M9 1.8v1.7M15 1.8v1.7M9 20.5v1.7M15 20.5v1.7M1.8 9h1.7M1.8 15h1.7M20.5 9h1.7M20.5 15h1.7"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m8.5 8-4.5 4 4.5 4M15.5 8l4.5 4-4.5 4M13.5 4.5l-3 15"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.5" r="2.2"/><circle cx="6" cy="18.5" r="2.2"/><circle cx="18" cy="8.5" r="2.2"/><path d="M6 7.7v8.6M18 10.7c0 4-6 3-11 6.3"/></symbol>
   <symbol id="i-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 18a9 9 0 1 1 17 0"/><path d="M12 18l4.2-5.4"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M11 20V4M18 20v-7"/><path d="M3 20h18"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/><path d="M19 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z"/></symbol>
@@ -70,6 +71,7 @@
     <div class="nav-group">Test Flow</div>
     <button data-tab="fulltest"><svg width="16" height="16"><use href="#i-bolt"/></svg><span class="lbl">Full tests</span></button>
     <button data-tab="flow"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Test Flow</span><span class="live" id="nb-flow" hidden></span></button>
+    <button data-tab="cicd"><svg width="16" height="16"><use href="#i-git"/></svg><span class="lbl">CI/CD</span><span class="live" id="nb-cicd" hidden></span></button>
     <div class="nav-group">Metrics</div>
     <button data-tab="bugs"><svg width="16" height="16"><use href="#i-bug"/></svg><span class="lbl">Bug registry</span><span class="count" id="bugCount">0</span></button>
     <button data-tab="risk"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Risk</span></button>
@@ -712,6 +714,54 @@ Log in, open Settings, change the display name and save. The new name must appea
   <section class="panel">
     <h3 class="qt-h">Earlier tests</h3>
     <div id="qtList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
+  </section>
+</main>
+
+<main id="view-cicd" class="wide" hidden>
+  <div class="ci-note" id="ciReach" hidden></div>
+  <section class="panel ci-sec">
+    <h3 class="qt-h">1. Change review on every pull request</h3>
+    <p class="ci-lead">When someone opens or updates a pull/merge request, the white-box tester reads <b>only the added lines</b> (with a little context), and reports on those lines what does not work or is a risk. Small input, so it is fast and precise. Every finding is checked against the diff before it is shown.</p>
+    <div class="ci-steps">
+      <div class="ci-step"><span class="ci-n">a</span><div><b>Create a CI token</b><div class="ci-row"><input id="ciTokName" placeholder="Name, e.g. GitHub shop-api" maxlength="60"><button class="btn sm" id="ciTokGo" type="button">Create token</button></div>
+        <div id="ciTokNew" hidden></div><div id="ciToks" class="ci-toks"></div></div></div>
+      <div class="ci-step"><span class="ci-n">b</span><div><b>Add the pipeline file to your repository</b>
+        <div class="ci-row ci-opts">
+          <label><input type="radio" name="ciProv" value="github" checked> GitHub Actions</label>
+          <label><input type="radio" name="ciProv" value="gitlab"> GitLab CI</label>
+          <label class="ci-fail">Fail the check on <select id="ciFailOn"><option value="critical">critical findings</option><option value="major">major and above</option><option value="minor">any finding</option><option value="never">never (only report)</option></select></label>
+        </div>
+        <div class="ci-file"><div class="ci-file-h"><code id="ciWfPath"></code><span><button class="btn sm ghost" id="ciWfCopy" type="button"><svg width="13" height="13"><use href="#i-copy"/></svg> Copy</button> <button class="btn sm ghost" id="ciWfDl" type="button">Download</button></span></div><pre id="ciWf" class="ci-pre"></pre></div>
+        <p class="ci-how" id="ciHow"></p></div></div>
+      <div class="ci-step"><span class="ci-n">c</span><div><b>Open a pull request</b> — the result appears as notes on the changed lines and one comment on the pull request, updated on every push. Reviews also appear below.</div></div>
+    </div>
+  </section>
+  <section class="panel ci-sec">
+    <h3 class="qt-h">Try it now</h3>
+    <p class="ci-lead">Paste the output of <code>git diff main...HEAD</code> and review it without a pipeline.</p>
+    <textarea id="ciDiff" class="ci-diff" rows="6" placeholder="diff --git a/src/orders.js b/src/orders.js&#10;…" spellcheck="false"></textarea>
+    <div class="ci-row"><input id="ciDiffTitle" placeholder="What the change should do (optional, helps the review)"><button class="btn" id="ciDiffGo" type="button"><svg width="14" height="14"><use href="#i-play"/></svg> Review this change</button></div>
+  </section>
+  <section class="panel ci-sec">
+    <h3 class="qt-h">Change reviews</h3>
+    <div id="ciReviews" class="qt-list"><div class="muted-note">No reviews yet.</div></div>
+    <div id="ciReview"></div>
+  </section>
+  <section class="panel ci-sec">
+    <h3 class="qt-h">2. Tests in your repository</h3>
+    <p class="ci-lead">Generated tests go to your repository the way a colleague would add them: a new branch with one commit in the folder you choose, and a pull/merge request for review. Nothing on an existing branch is changed.</p>
+    <form id="ciPub" class="ci-grid" autocomplete="off">
+      <label><span>Where</span><select id="ciPubProv"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label>
+      <label><span>Repository</span><input id="ciPubRepo" placeholder="owner/name or its address"></label>
+      <label><span>Folder for tests</span><input id="ciPubFolder" placeholder="tests/flawtrace"></label>
+      <label><span>Target branch</span><input id="ciPubBase" placeholder="the default branch"></label>
+      <label class="ci-gl" hidden><span>GitLab address (self-managed)</span><input id="ciPubApi" placeholder="https://gitlab.com"></label>
+      <label><span>Access token</span><input id="ciPubTok" type="password" autocomplete="new-password" placeholder=""></label>
+      <p class="muted-note ci-tokhelp" id="ciPubHelp"></p>
+      <div class="ci-row"><button class="btn sm" type="submit">Save</button><button class="btn sm ghost" type="button" id="ciPubTest">Check access</button><span id="ciPubMsg" class="ci-msg"></span></div>
+    </form>
+    <div class="ci-row ci-send"><button class="btn" type="button" id="ciSendSaved"><svg width="14" height="14"><use href="#i-git"/></svg> Send all saved tests as a pull request</button><span class="muted-note">Single runs and Quick tests also have a "Send to repository" button.</span></div>
+    <div id="ciLast"></div>
   </section>
 </main>
 
@@ -2732,6 +2782,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/25-onboarding.js"></script>
 <script src="/js/26-pentest-engine.js"></script>
 <script src="/js/31-quicktest.js"></script>
+<script src="/js/32-cicd.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

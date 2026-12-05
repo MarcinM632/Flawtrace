@@ -23,6 +23,7 @@ function savedBlock(m){
     h+='<div class="sec-head" style="margin-top:20px"><h4>Run on the environment</h4><span class="sec-meta">the app ran these tests itself'+((v.attempts||[]).some(a=>a.note)?' and sent failures back to the agent':'')+'</span></div>'
       +'<div class="chk '+cls+' vf"><b>'+lab+'</b> · '+esc(v.summary||'')+att+(v.output?'<details><summary>pytest output</summary><pre>'+esc(v.output)+'</pre></details>':'')+'</div>';
   }
+  if(st==='saved'&&f.length)h+='<div class="stg"><div class="stg-act"><button class="btn sm" data-ci-send="run" data-id="'+esc(m.id)+'" title="A new branch and a pull/merge request in your repository (set up in CI/CD)">Send to repository as PR</button></div></div>';
   if(!m.stack&&st==='pending')h+=mutationBlock(m);
   h+=tsRunBlock(m);
   if(st==='pending'){
@@ -30,6 +31,7 @@ function savedBlock(m){
     const ok=proj?f.length>0:v&&v.state==='passed';
     h+='<div class="stg"><div class="stg-act">'
       +(ok?'<button class="btn" id="stSave">'+ico('check',13)+' Save to repo</button>':'')
+      +(ok?'<button class="btn sm" data-ci-send="run" data-id="'+esc(m.id)+'" title="A new branch and a pull/merge request in your repository (set up in CI/CD)">Send to repository as PR</button>':'')
       +'<button class="btn sm" id="stDiscard">Discard</button></div>'
       +'<div class="stg-note">'+(ok?proj?'This is a ready project folder. The app does not run it, so run it yourself with the command above. It is added to autotests/ only when you click Save.':'These tests passed twice on the environment. They are added to autotests/ only when you click Save.'
         :'Only tests that pass on the environment can be saved, so there is no Save button for this result. Nothing was added to autotests/.')+'</div></div>';
