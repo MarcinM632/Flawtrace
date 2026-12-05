@@ -15,9 +15,10 @@ function ciPushRender() {
   // Rules
   const box = document.getElementById('ciRules');
   box.innerHTML = P.rules.length ? P.rules.map((r) => {
-    const on = CIP_CHECKS.filter(([k]) => r.checks[k]).map(([, l]) => l).join(' · ');
+    const at = r.autotests || {};
+    const on = [...CIP_CHECKS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' + (at.apiFiles && at.apiFiles.length ? ` (${at.apiFiles.length} file(s))` : '') : '', at.ui ? 'UI autotests' : ''].filter(Boolean).join(' · ');
     return `<div class="ci-tok${r.enabled ? '' : ' off'}"><span><b>${esc(r.name)}</b> <span class="muted-note">${esc(r.repo || 'any repository')} @ ${esc(r.branches || 'all branches')}${r.provider !== 'any' ? ' · ' + esc(r.provider) : ''}</span></span>
-      <span class="ci-agents">${esc(on)}${r.statusTokenSet ? ' · status on commit' : ''}${r.budgetUsd ? ' · $' + r.budgetUsd + ' max' : ''}</span>
+      <span class="ci-agents">${esc(on)}${r.statusTokenSet ? ' · status on commit' : ''}${r.waitFor && r.waitFor !== 'review' ? ' · pipeline waits for ' + (r.waitFor === 'all' ? 'everything' : 'autotests') : ''}${r.budgetUsd ? ' · $' + r.budgetUsd + ' max' : ''}</span>
       <span class="ci-tok-acts"><label class="ci-inline" title="Switch the rule on or off"><input type="checkbox" data-cr-on="${esc(r.id)}"${r.enabled ? ' checked' : ''}> on</label>
       <button class="btn sm ghost" type="button" data-cr-edit="${esc(r.id)}">Edit</button><button class="btn sm ghost" type="button" data-cr-del="${esc(r.id)}">Delete</button></span></div>`;
   }).join('') : '<div class="muted-note">No rules yet: pushes are not checked. Add one.</div>';
@@ -28,7 +29,7 @@ function ciPushRender() {
   }; });
   box.querySelectorAll('[data-cr-on]').forEach((c) => { c.onchange = async () => {
     const r = P.rules.find((x) => x.id === c.dataset.crOn);
-    try { CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: r.id, enabled: c.checked, checks: r.checks }) }); ciPushRender(); } catch (e) { toast(e.message, 'bad'); c.checked = !c.checked; }
+    try { CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: r.id, enabled: c.checked }) }); ciPushRender(); } catch (e) { toast(e.message, 'bad'); c.checked = !c.checked; }
   }; });
   // Sources repositories for the rule form, rules for "Run now"
   const src = document.getElementById('crSrc'), keep = src.value;
@@ -55,6 +56,7 @@ function cipEvents() {
         ${e.status !== 'running' ? `<button class="btn sm ghost ci-del" type="button" data-cip-del="${esc(e.id)}" title="Remove from the list">×</button>` : ''}</div>
       ${e.message ? `<div class="ci-push-msg">${esc(e.message)}</div>` : ''}
       <div class="ci-push-meta">${e.ruleName ? 'Rule <b>' + esc(e.ruleName) + '</b>' : ''}${acts ? ' · ' + acts : ''}${e.base ? ` · range <span class="mono">${esc(e.base.slice(0, 8))}..${esc(e.after.slice(0, 8))}</span>` : ''}${e.sourceRepo ? ' · code: ' + esc(e.sourceRepo) : ''}${e.compareUrl ? ` · <a href="${esc(e.compareUrl)}" target="_blank" rel="noopener">compare</a>` : ''}</div>
+      ${cipAutotests(e)}
       ${e.summary ? `<div class="ci-push-meta">${esc(e.summary)}</div>` : ''}
       ${e.note ? `<div class="ci-push-meta warn">${esc(e.note)}</div>` : ''}
       ${(e.skipped || []).length ? `<div class="ci-push-meta warn">Not run: ${e.skipped.map((s) => esc(s.check) + ' — ' + esc(s.why)).join('; ')}</div>` : ''}
@@ -70,11 +72,25 @@ function cipEvents() {
   const nb = document.getElementById('nb-cicd');
   if (nb && P.events.some((e) => e.status === 'running')) nb.hidden = false;
 }
+function cipAutotests(e) {
+  const a = e.autotests;
+  if (!a) return '';
+  const part = (k, p) => {
+    if (!p) return '';
+    const cls = p.state === 'failed' ? ' bad' : p.state === 'passed' ? ' ok' : p.state === 'error' ? ' warn' : '';
+    const head = p.state === 'waiting' ? (a.state === 'waiting' && a.notBefore > Date.now() ? `waits for the deploy until ${new Date(a.notBefore).toLocaleTimeString()}` : 'waiting')
+      : p.state === 'running' ? (p.note || 'running') : p.text || p.state;
+    const fails = (p.failures || []).map((x) => `<div class="ci-at bad">✗ ${esc(x.test)}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('');
+    return `<div class="ci-at${cls}"><b>${k} autotests:</b> ${esc(head)}</div>${fails}`;
+  };
+  return `<div class="ci-push-meta">${part('API', a.api)}${part('UI', a.ui)}</div>`;
+}
 async function cipRefresh() { try { const d = await api('/api/cicd'); CI.push = d.push; CI.reviews = d.reviews; ciPushRender(); ciReviews(); } catch (_) { /* next time */ } }
 
 /* ---- rule form ---- */
 function cipFormUi() {
-  const ui = document.querySelector('#crChecks [data-ck="ui"]').checked;
+  const ui = document.querySelector('#crChecks [data-ck="ui"]').checked || document.getElementById('crAtUi').checked;
+  document.querySelector('#ciRuleForm .cr-atapi').hidden = !document.getElementById('crAtApi').checked;
   document.querySelectorAll('#ciRuleForm .cr-ui').forEach((l) => { l.hidden = !ui; });
   const prov = document.getElementById('crProv').value;
   document.querySelector('#ciRuleForm .cr-gl').hidden = prov !== 'gitlab';
@@ -102,6 +118,15 @@ function cipEdit(r) {
   document.getElementById('crTok').value = ''; document.getElementById('crTok').placeholder = r.statusTokenSet ? `saved (${r.statusTokenHint}) — type to replace` : 'paste a token';
   document.getElementById('crApi').value = (r.apiUrl || '').replace(/\/api\/v4$/, '');
   document.getElementById('crFailProb').checked = r.failOnProblems !== false;
+  const at = r.autotests || { api: false, apiFiles: [], ui: false, delayMin: 0 };
+  const L = (CI.push && CI.push.autotests) || { api: [], ui: false, uiSpecs: 0 };
+  document.getElementById('crAtApi').checked = !!at.api;
+  document.getElementById('crAtUi').checked = !!at.ui;
+  document.getElementById('crAtApiInfo').textContent = L.api.length ? `Python suite (${L.api.length} file(s) in autotests/tests), on the environment selected in the app` : 'no saved API tests yet (autotests/tests is empty)';
+  document.getElementById('crAtUiInfo').textContent = L.ui ? `Playwright project autotests/${L.uiFolder} (${L.uiSpecs} spec file(s)), on the page address below` : `no saved UI test project yet (accept a UI Tests run into autotests/${L.uiFolder || 'ts-playwright'})`;
+  document.getElementById('crAtFiles').innerHTML = L.api.length ? L.api.map((p) => `<label><input type="checkbox" value="${esc(p)}"${(at.apiFiles || []).includes(p) ? ' checked' : ''}>${esc(p.replace(/^tests\//, ''))}</label>`).join('') : '<span class="ci-at">no files saved yet</span>';
+  document.getElementById('crAtDelay').value = at.delayMin || 0;
+  document.getElementById('crWait').value = r.waitFor || 'review';
   document.getElementById('crMsg').textContent = '';
   cipFormUi();
   f.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -111,6 +136,8 @@ document.getElementById('ciRuleAdd').onclick = () => cipEdit(null);
 document.getElementById('crCancel').onclick = () => { document.getElementById('ciRuleForm').hidden = true; };
 document.getElementById('crProv').onchange = cipFormUi;
 document.querySelectorAll('#crChecks [data-ck]').forEach((c) => { c.onchange = cipFormUi; });
+document.getElementById('crAtApi').onchange = cipFormUi;
+document.getElementById('crAtUi').onchange = cipFormUi;
 document.getElementById('ciRuleForm').onsubmit = async (ev) => {
   ev.preventDefault();
   const checks = {};
@@ -121,7 +148,9 @@ document.getElementById('ciRuleForm').onsubmit = async (ev) => {
     repo: document.getElementById('crRepo').value, branches: document.getElementById('crBranches').value, sourceRepo: document.getElementById('crSrc').value, checks,
     family: document.getElementById('crFam').value, budgetUsd: document.getElementById('crBudget').value, failOn: document.getElementById('crFailOn').value,
     url: document.getElementById('crUrl').value, username: document.getElementById('crUser').value, apiUrl: document.getElementById('crApi').value,
-    failOnProblems: document.getElementById('crFailProb').checked, ...(pass ? { password: pass } : {}), ...(tok ? { statusToken: tok } : {}),
+    failOnProblems: document.getElementById('crFailProb').checked, waitFor: document.getElementById('crWait').value,
+    autotests: { api: document.getElementById('crAtApi').checked, ui: document.getElementById('crAtUi').checked, delayMin: document.getElementById('crAtDelay').value, apiFiles: [...document.querySelectorAll('#crAtFiles input:checked')].map((c) => c.value) },
+    ...(pass ? { password: pass } : {}), ...(tok ? { statusToken: tok } : {}),
   };
   const msg = document.getElementById('crMsg');
   try {
@@ -143,7 +172,7 @@ document.querySelectorAll('#ciPushSec [data-copy-from]').forEach((b) => { b.oncl
 document.getElementById('ciRunGo').onclick = async (ev) => {
   const btn = ev.currentTarget, ruleId = document.getElementById('ciRunRule').value;
   if (!ruleId) return;
-  if (!confirm('Run this rule now on the newest commit of the branch? The agents it selects start (and cost) as on a real push.')) return;
+  if (!confirm('Run this rule now on the newest commit of the branch? The agents and autotests it selects start (and the agents cost) as on a real push.')) return;
   btn.disabled = true;
   try {
     const e = await api('/api/cicd/push/run', { method: 'POST', body: JSON.stringify({ ruleId, branch: document.getElementById('ciRunBranch').value }) });

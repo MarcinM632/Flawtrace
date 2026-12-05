@@ -31,7 +31,7 @@ function repoFixture() {
   return { root, up, clone, before, after };
 }
 
-function harness({ repoUrl = 'https://github.com/acme/shop-api.git', clone, reviewStatus = 'done', verdict = 'pass' } = {}) {
+function harness({ repoUrl = 'https://github.com/acme/shop-api.git', clone, reviewStatus = 'done', verdict = 'pass', autotests = null, repos = null } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-push-data-'));
   const calls = { submit: [], cases: [], statuses: [] };
   const reviews = new Map();
@@ -41,9 +41,9 @@ function harness({ repoUrl = 'https://github.com/acme/shop-api.git', clone, revi
     get: (id) => reviews.get(id),
   };
   const fullTests = { createCase: (ticket, details, opts) => { const id = 'case' + calls.cases.length; calls.cases.push({ ticket, details, opts }); cases.set(id, { status: 'running', problems: 0, text: 'agents running' }); return { id }; } };
-  const sources = { repoList: () => (clone ? [{ name: 'shop-api', url: repoUrl, path: clone, ready: true, local: false }] : []) };
+  const sources = { repoList: () => repos || (clone ? [{ name: 'shop-api', url: repoUrl, path: clone, ready: true, local: false }] : []) };
   const fetchImpl = async (url, o) => { calls.statuses.push({ url, body: JSON.parse(o.body), headers: o.headers }); return { ok: true, status: 201 }; };
-  const m = pc.create({ dataDir, workspaceId: 'local', ci, fullTests, sources, publicUrl: () => 'https://flawtrace.example', caseSummary: (id) => cases.get(id), fetchImpl });
+  const m = pc.create({ dataDir, workspaceId: 'local', ci, fullTests, sources, autotests, retryMs: 5, publicUrl: () => 'https://flawtrace.example', caseSummary: (id) => cases.get(id), fetchImpl });
   const finishReview = (id, v = verdict) => reviews.set(id, { status: reviewStatus, result: { verdict: v, counts: { critical: v === 'fail' ? 1 : 0, major: 0, minor: 0 } } });
   return { m, calls, reviews, cases, finishReview, dataDir };
 }
@@ -206,4 +206,175 @@ test('workflow files gain the push trigger only when asked', () => {
   assert.ok(!/\n  push:/.test(ci.githubWorkflow({ url: 'https://x' })));
   assert.match(ci.githubWorkflow({ url: 'https://x', push: true }), /\n  push:\n    branches: \['\*\*'\]/);
   assert.match(ci.gitlabJob({ url: 'https://x', push: true }), /CI_PIPELINE_SOURCE == "push"/);
+});
+
+test('each repository gets its own agents: a push starts only the rules of its repository', async () => {
+  const fx = repoFixture();
+  const fx2 = repoFixture();
+  const h = harness({ repos: [
+    { name: 'shop-api', url: 'https://github.com/acme/shop-api.git', path: fx.clone, ready: true, local: false },
+    { name: 'pay-svc', url: 'https://gitlab.com/acme/pay-svc.git', path: fx2.clone, ready: true, local: false },
+  ] });
+  h.m.saveRule({ name: 'shop', repo: 'acme/shop-api', checks: { whitebox: true } });
+  h.m.saveRule({ name: 'pay', repo: 'https://gitlab.com/acme/pay-svc', checks: { static: true, api: true } });
+  const shop = await h.m.onPush({ ...pc.fromGithub(ghPush(fx)), via: 'webhook' });
+  assert.equal(shop.events.length, 1);
+  assert.equal(shop.event.ruleName, 'shop');
+  assert.equal(shop.event.sourceRepo, 'shop-api');
+  assert.deepEqual(h.calls.cases[0].opts.stages, { static: false, whitebox: true, design: false, api: false, ui: false });
+  assert.ok(h.calls.cases[0].details.includes('qa-git.sh prepare shop-api'));
+  const pay = await h.m.onPush({ provider: 'gitlab', repo: 'acme/pay-svc', branch: 'main', before: fx2.before, after: fx2.after, commits: [], via: 'webhook' });
+  assert.equal(pay.events.length, 1);
+  assert.equal(pay.event.ruleName, 'pay');
+  assert.equal(pay.event.sourceRepo, 'pay-svc', 'the code comes from the clone of that repository');
+  assert.deepEqual(h.calls.cases[1].opts.stages, { static: true, whitebox: false, design: false, api: true, ui: false });
+  const other = await h.m.onPush({ provider: 'github', repo: 'acme/other', branch: 'main', before: fx.before, after: 'c'.repeat(40), commits: [], via: 'webhook' });
+  assert.equal(other.event.status, 'no rule');
+  assert.equal(h.calls.cases.length, 2);
+});
+
+function fakeAutotests({ api = [{ state: 'failed', passed: 3, failed: 1, total: 4, text: 'API autotests: 3 passed, 1 failed', failures: [{ test: 'tests/test_cart.py::test_total', why: 'Total is 90, expected 100' }] }], ui = [{ state: 'passed', passed: 2, failed: 0, total: 2, text: 'UI autotests: 2 passed, 0 failed' }] } = {}) {
+  const calls = { api: [], ui: [] };
+  return {
+    calls,
+    list: () => ({ api: ['tests/test_cart.py', 'tests/test_login.py'], ui: true, uiSpecs: 2, uiFolder: 'ts-playwright' }),
+    runApi: async (files) => { calls.api.push(files); return api.length > 1 ? api.shift() : api[0]; },
+    runUi: async (o) => { calls.ui.push(o); return ui.length > 1 ? ui.shift() : ui[0]; },
+  };
+}
+const settle = async (h, n = 20) => { for (let i = 0; i < n; i++) { await new Promise((r) => setTimeout(r, 10)); await h.m.tick(); } };
+
+test('saved autotests run on every push of the rule, fail the commit when a test fails, and the pipeline sees them', async () => {
+  const fx = repoFixture();
+  const at = fakeAutotests();
+  const h = harness({ clone: fx.clone, autotests: at });
+  assert.throws(() => h.m.saveRule({ name: 'x', checks: {}, autotests: { ui: true } }), /address of the page/);
+  assert.throws(() => h.m.saveRule({ name: 'x', checks: {}, autotests: { api: true, apiFiles: ['../etc/passwd'] } }), /autotests\/tests/);
+  const v = h.m.saveRule({ name: 'shop autotests', repo: 'acme/shop-api', checks: {}, url: 'https://test.example.com', username: 'qa', password: 'pw', waitFor: 'autotests',
+    autotests: { api: true, apiFiles: ['tests/test_cart.py'], ui: true, delayMin: 5 }, statusToken: 'ghp_x' });
+  assert.deepEqual(v.rules[0].autotests, { api: true, apiFiles: ['tests/test_cart.py'], ui: true, delayMin: 5 });
+  assert.equal(v.rules[0].waitFor, 'autotests');
+  assert.equal(v.autotests.api.length, 2, 'the form lists the saved test files');
+  // From the pipeline: the job runs after the deploy, so the delay does not apply.
+  const r = await h.m.fromPipeline({ provider: 'github', repo: 'acme/shop-api', branch: 'feature/x', before: fx.before, after: fx.after, commits: [{ id: fx.after, message: 'SHOP-12 x' }] });
+  assert.ok(['running', 'done'].includes(r.event.status), r.event.status); // the fake tests end at once
+  assert.equal(r.event.waitFor, 'autotests');
+  await settle(h);
+  assert.deepEqual(at.calls.api, [['tests/test_cart.py']]);
+  assert.deepEqual(at.calls.ui, [{ url: 'https://test.example.com/', username: 'qa', password: 'pw' }]);
+  const e = h.m.events()[0];
+  assert.equal(e.status, 'done');
+  assert.equal(e.verdict, 'fail');
+  assert.equal(e.autotests.api.state, 'failed');
+  assert.equal(e.autotests.api.failures[0].why, 'Total is 90, expected 100');
+  assert.equal(e.autotests.ui.state, 'passed');
+  assert.match(e.summary, /API autotests: 3 passed, 1 failed; UI autotests: 2 passed/);
+  assert.equal(h.calls.statuses.at(-1).body.state, 'failure');
+  assert.ok(!JSON.stringify(h.m.events()).includes('"pw"'), 'the password is not in the push list');
+});
+
+test('webhook pushes wait for the deploy; a busy environment is retried; the agents and autotests are both awaited', async () => {
+  const fx = repoFixture();
+  const at = fakeAutotests({ api: [{ busy: 'The environment is busy' }, { state: 'passed', passed: 4, failed: 0, total: 4, text: 'API autotests: 4 passed, 0 failed' }] });
+  const h = harness({ clone: fx.clone, autotests: at });
+  h.m.saveRule({ name: 'delay', checks: { whitebox: true }, autotests: { api: true, delayMin: 10 } });
+  const r = await h.m.onPush({ ...pc.fromGithub(ghPush(fx)), via: 'webhook' });
+  assert.equal(r.event.autotests.state, 'waiting');
+  assert.ok(r.event.autotests.notBefore > Date.now() + 9 * 60000, 'waits ten minutes for the deploy');
+  await settle(h, 3);
+  assert.equal(at.calls.api.length, 0, 'not started before the delay');
+  // Run now (no deploy to wait for): starts at once, retries while the environment is busy.
+  const h2 = harness({ clone: fx.clone, autotests: at });
+  G(fx.clone, 'fetch', '-q', 'origin');
+  const v = h2.m.saveRule({ name: 'now', branches: 'main', checks: { whitebox: true }, autotests: { api: true, delayMin: 10 } });
+  await h2.m.runNow(v.rules[0].id, 'main');
+  await settle(h2);
+  assert.equal(at.calls.api.length, 2, 'tried again after "busy"');
+  assert.equal(h2.m.events()[0].status, 'running', 'the agents still work');
+  h2.cases.set('case0', { status: 'done', problems: 0, text: 'clean' });
+  await h2.m.tick();
+  const e = h2.m.events()[0];
+  assert.equal(e.status, 'done');
+  assert.equal(e.verdict, 'pass');
+  assert.equal(e.autotests.api.passed, 4);
+});
+
+test('push-autotests: lists the saved tests and runs the chosen API files through the suite runner', async () => {
+  const pa = require('../lib/push-autotests');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-at-'));
+  fs.mkdirSync(path.join(repo, 'tests', 'cart'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'tests', 'cart', 'test_total.py'), 'def test_a(): pass\n');
+  fs.writeFileSync(path.join(repo, 'tests', 'conftest.py'), '');
+  fs.mkdirSync(path.join(repo, 'ts-playwright', 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'ts-playwright', 'playwright.config.ts'), '');
+  fs.writeFileSync(path.join(repo, 'ts-playwright', 'tests', 'login.spec.ts'), '');
+  let got = null;
+  const suiteLib = { startSuiteRun: async (t) => { got = t; return { id: 'r1', status: 'done', finishedAt: Date.now(), results: { 'tests/cart/test_total.py::test_a': 'passed', 'tests/cart/test_total.py::test_b': 'failed' }, messages: { 'tests/cart/test_total.py::test_b': 'E  assert 1 == 2\nmore' }, error: null }; } };
+  const m = pa.create({ autotestRepo: repo, dataDir: repo, suiteLib, uiRun: {} });
+  assert.deepEqual(m.list(), { api: ['tests/cart/test_total.py'], ui: true, uiSpecs: 1, uiFolder: 'ts-playwright' });
+  const r = await m.runApi([]);
+  assert.deepEqual(got, ['tests/']);
+  assert.equal(r.state, 'failed'); assert.equal(r.passed, 1); assert.equal(r.failed, 1);
+  assert.equal(r.failures[0].test, 'tests/cart/test_total.py::test_b');
+  await m.runApi(['tests/cart/test_total.py', 'tests/gone.py']);
+  assert.deepEqual(got, ['tests/cart/test_total.py'], 'files no longer saved are left out');
+  const busy = pa.create({ autotestRepo: repo, dataDir: repo, suiteLib: { startSuiteRun: async () => { throw Object.assign(new Error('A test run is already in progress'), { code: 409 }); } }, uiRun: {} });
+  assert.ok((await busy.runApi([])).busy);
+  assert.equal((await m.runUi({ url: '' })).state, 'error');
+});
+
+test('the pipeline client on a push waits for the autotests and fails the job when one fails', async () => {
+  const http = require('http');
+  const { spawn } = require('child_process');
+  let gets = 0;
+  const ev = { id: 'abcdef012345', ruleName: 'shop', status: 'running', waitFor: 'autotests', skipped: [], autotests: { state: 'running', api: { state: 'running' } } };
+  const srv = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      res.setHeader('content-type', 'application/json');
+      if (req.method === 'POST' && req.url === '/api/ci/push') { const j = JSON.parse(b); assert.equal(j.branch, 'feature/x'); return res.end(JSON.stringify({ event: ev, events: [ev] })); }
+      if (req.url === '/api/ci/push/' + ev.id) {
+        gets++;
+        const done = gets >= 2;
+        return res.end(JSON.stringify({ ...ev, autotests: done ? { state: 'done', api: { state: 'failed', text: 'API autotests: 3 passed, 1 failed', failures: [{ test: 'tests/test_cart.py::test_total', why: 'Total is 90' }] } } : ev.autotests }));
+      }
+      res.statusCode = 404; res.end('{}');
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-cli-'));
+  const evFile = path.join(dir, 'event.json');
+  fs.writeFileSync(evFile, JSON.stringify({ ref: 'refs/heads/feature/x', before: '', after: 'b'.repeat(40), commits: [], repository: { html_url: 'https://github.com/acme/shop-api' } }));
+  // The client sleeps 10 s between polls; shorten it for the test.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'flawtrace-ci.js'), 'utf8').replace('await sleep(10000);', 'await sleep(50);');
+  const script = path.join(dir, 'client.js'); fs.writeFileSync(script, src);
+  const out = await new Promise((ok) => {
+    const p = spawn(process.execPath, [script], { cwd: dir, env: { ...process.env, GITHUB_ACTIONS: 'true', GITHUB_EVENT_NAME: 'push', GITHUB_EVENT_PATH: evFile, GITHUB_REPOSITORY: 'acme/shop-api', FLAWTRACE_URL: `http://127.0.0.1:${srv.address().port}`, FLAWTRACE_TOKEN: 'ftci_x', GITHUB_STEP_SUMMARY: '' } });
+    let o = ''; p.stdout.on('data', (c) => { o += c; }); p.stderr.on('data', (c) => { o += c; });
+    p.on('close', (code) => ok({ code, o }));
+  });
+  srv.close();
+  assert.equal(out.code, 1, out.o);
+  assert.match(out.o, /API autotests: failed/);
+  assert.match(out.o, /FAILED tests\/test_cart\.py::test_total: Total is 90/);
+  assert.ok(gets >= 2, 'it polled until the autotests were done');
+});
+
+test('a push is not judged while it is still being set up (slow git fetch)', async () => {
+  const fx = repoFixture();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-push-data-'));
+  let release; const gate = new Promise((r) => { release = r; });
+  const realGit = (args, cwd) => new Promise((ok) => require('child_process').execFile('git', args, { cwd, encoding: 'utf8' }, (e, out, er) => ok({ code: e ? 1 : 0, out: String(out || ''), err: String(er || '') })));
+  const gitImpl = async (args, cwd) => { if (args.includes('fetch')) await gate; return realGit(args, cwd); };
+  const reviews = new Map();
+  const ci = { submit: () => { reviews.set('r1', { status: 'running' }); return { id: 'r1' }; }, get: (id) => reviews.get(id) };
+  const m = pc.create({ dataDir, ci, fullTests: { createCase: () => ({ id: 'c' }) }, sources: { repoList: () => [{ name: 'shop-api', url: 'https://github.com/acme/shop-api.git', path: fx.clone, ready: true, local: false }] }, gitImpl, caseSummary: () => null });
+  m.saveRule({ name: 'r', checks: { review: true } });
+  const p = m.onPush({ ...pc.fromGithub(ghPush(fx)), via: 'webhook' });
+  await new Promise((r) => setTimeout(r, 30));
+  await m.tick();
+  assert.equal(m.events()[0].status, 'running', 'not closed as "pass" before the review exists');
+  release(); await p;
+  assert.equal(m.events()[0].reviewId, 'r1');
+  await m.tick();
+  assert.equal(m.events()[0].status, 'running', 'waits for the review');
 });

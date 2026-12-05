@@ -9,6 +9,7 @@
 //   FLAWTRACE_FAIL_ON                critical (default) | major | minor | never — the lowest severity that fails the job
 //   FLAWTRACE_BASE                   compare against this ref (default: the PR/MR target, else origin/main)
 //   FLAWTRACE_STRICT=1               fail the job when Flawtrace cannot be reached (default: warn and pass)
+//   FLAWTRACE_WAIT_MIN               on a push whose rule makes the pipeline wait (autotests / everything): how long (default 90)
 //   GITHUB_TOKEN / GITLAB_TOKEN      optional: post or update one comment on the PR/MR
 'use strict';
 const { execFileSync } = require('child_process');
@@ -173,6 +174,35 @@ async function pushMain(pc) {
     if (j.result.verdict === 'fail') failed = true;
   }
   if (failed) { log('Failing because of the change review findings (the rule\'s "fail on" setting).'); process.exit(1); }
+  // Rules that say "the pipeline waits for the autotests" (or for everything): follow the push until that part is done.
+  const waits = list.filter((e) => e.id && (e.waitFor === 'all' || (e.waitFor === 'autotests' && e.autotests)));
+  const limit = Date.now() + Math.max(1, Number(env.FLAWTRACE_WAIT_MIN) || 90) * 60000;
+  for (const first of waits) {
+    let e = first;
+    const ready = (x) => x.status !== 'running' && x.status !== 'queued' || (x.waitFor === 'autotests' && x.autotests && x.autotests.state === 'done');
+    let said = '';
+    while (!ready(e)) {
+      if (Date.now() > limit) soft(`Rule "${e.ruleName}" is still running after FLAWTRACE_WAIT_MIN minutes; see ${URL_}/#cicd.`);
+      const now = e.status === 'queued' ? 'waits for the previous push' : e.autotests && e.autotests.state === 'waiting' && e.autotests.notBefore > Date.now() ? 'autotests wait for the deploy' : 'running';
+      if (now !== said) { log(`Rule "${e.ruleName}": ${now}…`); said = now; }
+      await sleep(10000);
+      e = await call('GET', `/api/ci/push/${e.id}`);
+    }
+    for (const k of ['api', 'ui']) {
+      const p = e.autotests && e.autotests[k];
+      if (!p) continue;
+      log(`${k.toUpperCase()} autotests: ${p.state} — ${p.text}`);
+      for (const f of p.failures || []) log(`  FAILED ${f.test}${f.why ? ': ' + f.why : ''}`);
+      if (p.state === 'failed') failed = true;
+      else if (p.state !== 'passed') { if (STRICT) failed = true; else log(`  (not a test failure: ${p.text}; FLAWTRACE_STRICT=1 fails the job on it)`); }
+    }
+    if (e.waitFor === 'all' && e.status === 'done') {
+      log(`Rule "${e.ruleName}": ${e.verdict} — ${e.summary}`);
+      if (e.verdict === 'fail') failed = true;
+      else if (e.verdict === 'error' && STRICT) failed = true;
+    }
+  }
+  if (failed) { log('Failing: see the results above and Flawtrace > CI/CD > Recent pushes.'); process.exit(1); }
 }
 
 async function main() {

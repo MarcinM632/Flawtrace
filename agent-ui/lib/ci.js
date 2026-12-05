@@ -148,8 +148,10 @@ const yamlStr = (s) => JSON.stringify(String(s)); // a JSON string is a valid YA
 function githubWorkflow({ url, failOn = 'critical', push = false }) {
   return `# Flawtrace change review: on every pull request, a white-box review of the ADDED lines only.
 # Findings appear as annotations on the changed lines and as one PR comment (updated on each push).${push ? `
-# On a push to a branch, Flawtrace runs the agents its rules choose (Flawtrace > CI/CD > Checks on push);
-# they report back as the commit status "Flawtrace" (when the rule has a token for statuses).` : ''}
+# On a push to a branch, Flawtrace runs the agents and saved autotests its rules choose (Flawtrace > CI/CD > Agents on
+# every push); they report back as the commit status "Flawtrace". When a rule says "the pipeline waits", this job waits
+# for the autotests (or everything) and fails with them. Autotests test the deployed app: if this workflow deploys,
+# add "needs: <your deploy job>" to the job below.` : ''}
 # Setup: Settings > Secrets and variables > Actions > New repository secret: FLAWTRACE_TOKEN (from Flawtrace > CI/CD).
 name: Flawtrace change review
 on:
@@ -167,7 +169,7 @@ jobs:
   review:
     if: \${{ github.event_name == 'push' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: ${push ? 120 : 20}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -180,7 +182,7 @@ jobs:
         env:
           FLAWTRACE_URL: ${yamlStr(url)}
           FLAWTRACE_TOKEN: \${{ secrets.FLAWTRACE_TOKEN }}
-          FLAWTRACE_FAIL_ON: ${failOn}
+          FLAWTRACE_FAIL_ON: ${failOn}${push ? '\n          FLAWTRACE_WAIT_MIN: 110' : ''}
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
         run: |
           curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o "$RUNNER_TEMP/flawtrace-ci.js"
@@ -191,20 +193,22 @@ jobs:
 function gitlabJob({ url, failOn = 'critical', push = false }) {
   return `# Flawtrace change review: on every merge request, a white-box review of the ADDED lines only.
 # Findings appear in the merge request's Code Quality widget and diff, and (with GITLAB_TOKEN) as one MR comment.${push ? `
-# On a push to a branch, Flawtrace runs the agents its rules choose (Flawtrace > CI/CD > Checks on push);
-# they report back as the commit status "Flawtrace" (when the rule has a token for statuses).` : ''}
+# On a push to a branch, Flawtrace runs the agents and saved autotests its rules choose (Flawtrace > CI/CD > Agents on
+# every push); they report back as the commit status "Flawtrace". When a rule says "the pipeline waits", this job waits
+# for the autotests (or everything) and fails with them. Autotests test the deployed app: if this pipeline deploys,
+# put this job in a stage after the deploy (for example "stage: .post").` : ''}
 # Setup: Settings > CI/CD > Variables: FLAWTRACE_TOKEN (masked) from Flawtrace > CI/CD.
 # Optional: GITLAB_TOKEN = a project access token with the "api" scope, to post the comment.
 flawtrace-review:
   stage: test
-  image: node:20
+  image: node:20${push ? '\n  timeout: 2h' : ''}
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"${push ? `
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH` : ''}
   variables:
     GIT_DEPTH: "0"
     FLAWTRACE_URL: ${yamlStr(url)}
-    FLAWTRACE_FAIL_ON: ${failOn}
+    FLAWTRACE_FAIL_ON: ${failOn}${push ? '\n    FLAWTRACE_WAIT_MIN: "110"' : ''}
   script:
     - curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o /tmp/flawtrace-ci.js
     - node /tmp/flawtrace-ci.js

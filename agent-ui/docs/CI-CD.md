@@ -44,6 +44,25 @@ CI/CD › *Agents on every push*. A **rule** says which pushes (provider, reposi
 | Whitebox | exactly the pushed commits (`before..after`), their callers and risks | minutes |
 | Test design, API tests, UI tests | as in Full tests (API on the environment from Sources, UI on the page address of the rule) | minutes |
 
+A rule also runs the **saved autotests** (the tests already accepted into `autotests/`) on every push it matches:
+
+| Autotests | What runs | Where |
+|---|---|---|
+| API autotests | the Python suite in `autotests/tests`: all files, or the files ticked in the rule | the environment selected in the app (same secrets, lock and guards as Test suite › Run) |
+| UI autotests | the Playwright project `autotests/ts-playwright` | the page address of the rule (`BASE_URL`), with the rule's login |
+
+Autotests test the **deployed** app. A webhook arrives before the deploy, so a rule can wait N minutes (*Wait for the
+deploy*). The pipeline file does not wait: put its job after your deploy (GitHub `needs:`, GitLab a later stage). When the
+environment is busy (another run holds it), the autotests wait their turn (up to an hour). A failed autotest marks the
+commit as failed; an autotest that could not run marks it as error.
+
+*The pipeline job waits for*: the quick review only (default), the review and the autotests, or everything (agents too).
+The job then prints each failed test and fails with them (`FLAWTRACE_WAIT_MIN`, default 90; the generated file sets 110
+and a 2 h job timeout).
+
+So one repository can have its own agents and its own autotests: add a rule per repository (`owner/name`), each with its
+branches, checks and autotests. A push starts only the rules of its repository.
+
 The agents run as one Full test of the push (budget per push in the rule; the case shows up in Full tests). Whitebox and
 Static read the code from the repository **connected in Sources** (found by its address, or chosen in the rule); Flawtrace
 fetches it and prepares the exact range with `qa-git.sh prepare <repo> <KEY> <WORK_DIR> <before>..<after>`. For a new

@@ -2236,3 +2236,12 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 #ciRunRule{width:auto;flex:0 1 260px}
 #ciPushSec .ci-checks label{flex-wrap:nowrap;border:1px solid var(--border);padding:8px 10px;border-radius:var(--r-sm,8px)}
 #ciPushSec .ci-checks label>span{flex:1 1 auto;min-width:0;width:auto}
+.ci-sub2{margin:10px 0 6px;font-size:13px}
+.ci-sub2 small{color:var(--text-secondary);font-size:12px;margin-left:6px}
+.ci-k2{display:block;font-size:12px;color:var(--text-secondary);margin:6px 0 4px}
+.ci-files{display:flex;flex-wrap:wrap;gap:4px 14px;max-height:150px;overflow:auto;padding:6px 8px;border:1px solid var(--border);border-radius:var(--r-sm,8px);margin-bottom:6px}
+#ciPushSec .ci-files label{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;font-size:12px;font-family:var(--mono,monospace)}
+#ciPushSec .ci-files input{width:auto;height:auto;margin:0}
+.ci-at{font-size:12px;overflow-wrap:anywhere}
+.ci-at.bad{color:var(--bad,#c0392b)}
+.ci-at.ok{color:var(--ok,#1e7d46)}

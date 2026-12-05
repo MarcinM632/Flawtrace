@@ -67,6 +67,7 @@ const fullTests = require('./lib/pipeline').create({
 // Checks on push: a push to GitHub/GitLab (webhook or the pipeline file) starts the agents a rule in CI/CD selects.
 const pushChecks = require('./lib/push-checks').create({
   dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
+  autotests: require('./lib/push-autotests').create({ autotestRepo: AUTOTEST_REPO, dataDir: DATA_DIR, suiteLib, uiRun: require('./lib/ui-run'), scrub: require('./lib/uitest').scrub }),
   publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
   caseSummary: (id) => {
     const c = fullTests.cases.get(id);

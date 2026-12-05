@@ -98,6 +98,17 @@ function verifyGitlab(secret, header) {
   return !!secret && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/** The saved autotests a rule runs on a push (API suite files, the UI project) and how long it waits for the deploy. */
+function autotestsOf(r) {
+  const a = (r && r.autotests) || {};
+  return { api: !!a.api, apiFiles: Array.isArray(a.apiFiles) ? a.apiFiles : [], ui: !!a.ui, delayMin: a.delayMin || 0 };
+}
+const wantsAutotests = (r) => { const a = autotestsOf(r); return a.api || a.ui; };
+function publicAutotests(a) {
+  const part = (p) => p && { state: p.state, passed: p.passed || 0, failed: p.failed || 0, total: p.total || 0, text: p.text || '', note: p.note || '', failures: p.failures || [], files: p.files || [], tail: p.tail || '' };
+  return { state: a.state, notBefore: a.notBefore || null, startedAt: a.startedAt || null, finishedAt: a.finishedAt || null, api: part(a.api), ui: part(a.ui) };
+}
+
 /** The Full test task: what was pushed, and exactly how the agents get that change. */
 function taskFor(ev, repoName) {
   const keys = ticketKeys(ev.commits);
@@ -124,7 +135,7 @@ function taskFor(ev, repoName) {
 
 /* ------------------------------------------------------- module ------------------------------------------------------- */
 
-function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, publicUrl = () => '', caseSummary = () => null, fetchImpl = (...a) => fetch(...a), gitImpl } = {}) {
+function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, publicUrl = () => '', caseSummary = () => null, fetchImpl = (...a) => fetch(...a), gitImpl, retryMs = 15000 } = {}) {
   const dir = path.join(dataDir, 'ci');
   fs.mkdirSync(dir, { recursive: true });
   const cfgFile = path.join(dir, 'push.json');
@@ -155,6 +166,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
       family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, budgetUsd: r.budgetUsd || 0,
       failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
+      autotests: autotestsOf(r), waitFor: r.waitFor || 'review',
     };
   }
   function view() {
@@ -164,6 +176,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       hooks: { github: hookUrl('github'), gitlab: hookUrl('gitlab') }, secret: s,
       rules: c.rules.map(publicRule),
       repos: (sources.repoList() || []).map((r) => ({ name: r.name, url: r.url, ready: !!r.ready, local: !!r.local })),
+      autotests: autotests ? autotests.list() : null,
       events: events.slice(0, 40).map(publicEvent),
     };
   }
@@ -179,13 +192,20 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (b.sourceRepo !== undefined) r.sourceRepo = String(b.sourceRepo || '').trim().slice(0, 80);
     const ch = b.checks || old.checks || {};
     r.checks = { review: !!ch.review }; for (const k of STAGES) r.checks[k] = !!ch[k];
-    if (!Object.values(r.checks).some(Boolean)) throw err('Choose at least one check to run on a push.');
+    if (b.autotests !== undefined) {
+      const a = b.autotests || {};
+      const files = (Array.isArray(a.apiFiles) ? a.apiFiles : String(a.apiFiles || '').split(/[\n,]/)).map((x) => String(x).trim()).filter(Boolean);
+      if (files.length > 200 || files.some((x) => !/^tests\/[\w\-\/]+\.py$/.test(x) || x.includes('..'))) throw err('API autotests: pick files from autotests/tests (tests/....py).');
+      r.autotests = { api: !!a.api, apiFiles: files, ui: !!a.ui, delayMin: Math.max(0, Math.min(60, Math.round(Number(a.delayMin) || 0))) };
+    }
+    if (!Object.values(r.checks).some(Boolean) && !(r.autotests && (r.autotests.api || r.autotests.ui))) throw err('Choose at least one check or autotests to run on a push.');
+    if (b.waitFor !== undefined) r.waitFor = ['review', 'autotests', 'all'].includes(b.waitFor) ? b.waitFor : 'review';
     r.family = ['core', 'svc', 'mcp'].includes(b.family) ? b.family : (old.family || 'core');
     if (b.url !== undefined) {
       const v = String(b.url || '').trim();
       if (v) { let u; try { u = new URL(v); } catch (_) { throw err('The page address is not valid. Use https://host/path.'); } if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw err('Use an http(s) page address without a user name or password in it.'); r.url = u.href; } else r.url = '';
     }
-    if (r.checks.ui && !r.url) throw err('UI tests need the address of the page to test (the environment the push is deployed to).');
+    if ((r.checks.ui || (r.autotests && r.autotests.ui)) && !r.url) throw err('UI tests need the address of the page to test (the environment the push is deployed to).');
     if (b.username !== undefined) r.username = clip(String(b.username || ''), 200);
     if (typeof b.password === 'string' && b.password) r.password = secrets.seal(b.password.slice(0, 200));
     if (b.password === null) delete r.password;
@@ -272,6 +292,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       message: clip(((e.commits || [])[(e.commits || []).length - 1] || {}).message || '', 160).split('\n')[0], pusher: e.pusher, compareUrl: e.compareUrl,
       ruleId: e.ruleId || '', ruleName: e.ruleName || '', status: e.status, note: e.note || '', reviewId: e.reviewId || '', caseId: e.caseId || '',
       verdict: e.verdict || '', summary: e.summary || '', statusNote: e.statusNote || '', finishedAt: e.finishedAt || null, sourceRepo: e.sourceRepo || '', skipped: e.skipped || [],
+      autotests: e.autotests ? publicAutotests(e.autotests) : null, waitFor: e.waitFor || 'review',
     };
   }
 
@@ -297,7 +318,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     ev.commits = Array.isArray(ev.commits) ? ev.commits : [];
     if (ev.deleted) return { ignored: 'branch deleted' };
     if (ev.commits.length && ev.commits.every((c) => SKIP_MARK.test(c.message))) return { ignored: 'every commit asks to skip Flawtrace ([skip flawtrace])' };
-    const dup = events.find((e) => e.after === ev.after && repoKey(e.repo) === repoKey(ev.repo) && e.status !== 'no rule');
+    const dup = events.find((e) => e.after === ev.after && repoKey(e.repo) === repoKey(ev.repo) && e.status !== 'no rule' && e.via !== 'app');
     if (dup) return { duplicate: true, event: publicEvent(dup) };
     const rules = cfg().rules.filter((r) => matches(r, ev));
     const base = { at: now(), via: ev.via || 'webhook', provider: ev.provider, repo: ev.repo, branch: ev.branch, before: ev.before || '', after: ev.after, commits: ev.commits, urls: ev.urls || [], webUrl: ev.webUrl || '', compareUrl: ev.compareUrl || '', pusher: ev.pusher || '', projectId: ev.projectId || null, forced: !!ev.forced };
@@ -313,7 +334,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       events.unshift(e);
       // A push to the same branch while the agents of an earlier one still work waits; a newer push replaces a waiting one.
       const busy = events.find((x) => x !== e && x.ruleId === rule.id && repoKey(x.repo) === repoKey(e.repo) && x.branch === e.branch && x.status === 'running' && x.caseId);
-      const agentsWanted = STAGES.some((k) => rule.checks[k]);
+      const agentsWanted = STAGES.some((k) => rule.checks[k]) || wantsAutotests(rule);
       if (busy && agentsWanted) {
         for (const x of events) if (x !== e && x.ruleId === rule.id && x.branch === e.branch && repoKey(x.repo) === repoKey(e.repo) && x.status === 'queued') { x.status = 'superseded'; x.note = `A newer push (${e.after.slice(0, 8)}) replaced this one before it started.`; x.finishedAt = now(); }
         e.pendingDiff = ev.diff || '';
@@ -330,7 +351,13 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     return { event: out[0], events: out };
   }
 
+  // Events still being set up (git fetch, review, Full test): tick() must not judge them before their checks exist.
+  const starting = new Set();
   async function start(e, rule, inlineDiff) {
+    starting.add(e.id);
+    try { await startInner(e, rule, inlineDiff); } catch (x) { e.status = 'failed'; e.finishedAt = now(); e.note = 'Could not start: ' + clip(x && x.message, 200); saveEvents(); } finally { starting.delete(e.id); }
+  }
+  async function startInner(e, rule, inlineDiff) {
     e.status = 'running'; e.startedAt = now(); e.note = '';
     const src = sourceRepoFor(rule, e);
     let diff = inlineDiff, stat = '';
@@ -377,10 +404,60 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
         e.caseId = c.id;
       } catch (x) { e.skipped.push({ check: 'agents', why: clip(x.message, 200) }); }
     }
-    if (!e.reviewId && !e.caseId) { e.status = 'failed'; e.finishedAt = now(); e.note = e.note || 'Nothing could start: ' + e.skipped.map((s) => `${s.check}: ${s.why}`).join('; '); }
+    // 3. The saved autotests (API suite, UI project): tick() starts them, after the delay for the deploy (webhook pushes).
+    e.waitFor = rule.waitFor || 'review';
+    if (wantsAutotests(rule)) {
+      const a = rule.autotests;
+      if (!autotests) e.skipped.push({ check: 'autotests', why: 'autotests cannot run in this installation' });
+      else {
+        const delay = e.via === 'webhook' ? (a.delayMin || 0) * 60000 : 0; // the pipeline step and Run now come after the deploy
+        e.autotests = { state: 'waiting', notBefore: now() + delay, api: a.api ? { state: 'waiting', files: a.apiFiles || [] } : null, ui: a.ui ? { state: 'waiting' } : null };
+      }
+    }
+    if (!e.reviewId && !e.caseId && !e.autotests) { e.status = 'failed'; e.finishedAt = now(); e.note = e.note || 'Nothing could start: ' + e.skipped.map((s) => `${s.check}: ${s.why}`).join('; '); }
     saveEvents();
-    await postStatus(e, e.status === 'failed' ? 'error' : 'pending', e.status === 'failed' ? clip(e.note, 139) : `Checking: ${[e.reviewId ? 'change review' : '', ...STAGES.filter((k) => stages[k])].filter(Boolean).join(', ')}`);
+    if (e.autotests) driveAutotests(e, rule);
+    await postStatus(e, e.status === 'failed' ? 'error' : 'pending', e.status === 'failed' ? clip(e.note, 139) : `Checking: ${[e.reviewId ? 'change review' : '', ...STAGES.filter((k) => stages[k]), e.autotests && e.autotests.api ? 'API autotests' : '', e.autotests && e.autotests.ui ? 'UI autotests' : ''].filter(Boolean).join(', ')}`);
     saveEvents();
+  }
+
+  /* -------------------------------- saved autotests -------------------------------- */
+  const autoRunning = new Set(); // event ids whose autotests run in this process
+  function driveAutotests(e, rule) {
+    const a = e.autotests;
+    if (!a || a.state === 'done') return;
+    if (a.state === 'running') {
+      if (autoRunning.has(e.id)) return;
+      for (const k of ['api', 'ui']) if (a[k] && !['passed', 'failed'].includes(a[k].state)) Object.assign(a[k], { state: 'error', text: `${k.toUpperCase()} autotests: Flawtrace restarted while they ran` });
+      a.state = 'done'; a.finishedAt = now(); saveEvents(); return;
+    }
+    if (now() < a.notBefore) return;
+    a.state = 'running'; a.startedAt = now(); autoRunning.add(e.id); saveEvents();
+    const password = rule.password ? secrets.open(rule.password) : '';
+    (async () => {
+      for (const k of ['api', 'ui']) {
+        const part = a[k];
+        if (!part || part.state !== 'waiting') continue;
+        part.state = 'running'; saveEvents();
+        const giveUp = now() + 60 * 60000;
+        let r;
+        try {
+          for (;;) {
+            r = k === 'api' ? await autotests.runApi(part.files || []) : await autotests.runUi({ url: rule.url || '', username: rule.username || '', password });
+            if (!r || !r.busy) break;
+            if (now() > giveUp) { r = { state: 'error', text: `${k.toUpperCase()} autotests: waited an hour for a free environment (${r.busy})` }; break; }
+            part.note = 'waiting: ' + clip(r.busy, 160); saveEvents();
+            await new Promise((ok) => setTimeout(ok, retryMs));
+          }
+        } catch (x) { r = { state: 'error', text: `${k.toUpperCase()} autotests: ${clip(x && x.message, 200)}` }; }
+        const { busy, tail, ...keep } = r || { state: 'error', text: 'no result' };
+        Object.assign(part, keep, { note: '', failures: (keep.failures || []).slice(0, 10) });
+        if (part.state === 'error' && tail) part.tail = clip(tail, 1500);
+        saveEvents();
+      }
+      a.state = 'done'; a.finishedAt = now(); autoRunning.delete(e.id); saveEvents();
+      tick().catch(() => {});
+    })();
   }
 
   /** Follows the running events: finishes them, posts the final commit status, starts a waiting push. */
@@ -388,14 +465,16 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
   async function tick() {
     if (ticking) return; ticking = true;
     try {
-      for (const e of events.filter((x) => x.status === 'running')) {
+      for (const e of events.filter((x) => x.status === 'running' && !starting.has(x.id))) {
         let rv = null, cs = null;
         if (e.reviewId) { try { rv = ci.get(e.reviewId); } catch (_) { rv = { status: 'error', error: 'review lost' }; } }
         if (e.caseId) { try { cs = caseSummary(e.caseId); } catch (_) { cs = null; } if (!cs) cs = { status: 'failed', problems: 0, text: 'the Full test was deleted' }; }
+        const rule = cfg().rules.find((r) => r.id === e.ruleId) || {};
+        driveAutotests(e, rule);
         const reviewDone = !rv || ['done', 'error'].includes(rv.status);
         const caseDone = !cs || ['done', 'waiting', 'failed', 'cancelled', 'paused'].includes(cs.status);
-        if (!reviewDone || !caseDone) continue;
-        const rule = cfg().rules.find((r) => r.id === e.ruleId) || {};
+        const autoDone = !e.autotests || e.autotests.state === 'done';
+        if (!reviewDone || !caseDone || !autoDone) continue;
         const parts = [];
         let fail = false, broken = false;
         if (rv) {
@@ -407,6 +486,12 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
           if (cs.status === 'failed' || cs.status === 'cancelled') broken = true;
           if (cs.status === 'paused') broken = true;
           if (cs.problems > 0 && rule.failOnProblems !== false) fail = true;
+        }
+        for (const k of ['api', 'ui']) {
+          const part = e.autotests && e.autotests[k];
+          if (!part) continue;
+          parts.push(part.text || `${k.toUpperCase()} autotests ${part.state}`);
+          if (part.state === 'failed') fail = true; else if (part.state !== 'passed') broken = true;
         }
         e.status = 'done'; e.finishedAt = now();
         e.verdict = fail ? 'fail' : broken ? 'error' : 'pass';

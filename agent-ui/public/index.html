@@ -772,11 +772,21 @@ Log in, open Settings, change the display name and save. The new name must appea
             <label><input type="checkbox" data-ck="api"><span><b>API tests</b><small>on the test environment from Sources</small></span></label>
             <label><input type="checkbox" data-ck="ui"><span><b>UI tests</b><small>on the page where the push is deployed</small></span></label>
           </div>
+          <div class="ci-sub2"><b>Saved autotests</b> <small>the tests already accepted into autotests/ run on every push this rule matches, on the deployed app</small></div>
+          <div class="ci-checks" id="crAuto">
+            <label><input type="checkbox" id="crAtApi"><span><b>API autotests</b><small id="crAtApiInfo">Python suite, on the environment selected in the app</small></span></label>
+            <label><input type="checkbox" id="crAtUi"><span><b>UI autotests</b><small id="crAtUiInfo">Playwright project, on the page address below</small></span></label>
+          </div>
+          <div class="cr-atapi" hidden><span class="ci-k2">API test files <span class="opt">none ticked = all of them</span></span><div id="crAtFiles" class="ci-files"></div></div>
+          <div class="ci-grid">
+            <label><span>Wait for the deploy <span class="opt">webhook pushes, minutes</span></span><input id="crAtDelay" type="number" min="0" max="60" step="1" value="0"></label>
+            <label><span>The pipeline job waits for</span><select id="crWait"><option value="review">the quick review only</option><option value="autotests">the quick review and the autotests</option><option value="all">everything (agents too)</option></select></label>
+          </div>
           <div class="ci-grid">
             <label><span>Code family (Whitebox)</span><select id="crFam"><option value="core">CORE</option><option value="svc">SVC</option><option value="mcp">mcp-server</option></select></label>
             <label><span>Budget per push, USD <span class="opt">0 = none</span></span><input id="crBudget" type="number" min="0" step="0.5" value="5"></label>
             <label><span>Quick review fails on</span><select id="crFailOn"><option value="critical">critical findings</option><option value="major">major and above</option><option value="minor">any finding</option><option value="never">never (only report)</option></select></label>
-            <label class="cr-ui" hidden><span>Page address (UI)</span><input id="crUrl" placeholder="https://test.example.com"></label>
+            <label class="cr-ui" hidden><span>Page address (UI tests)</span><input id="crUrl" placeholder="https://test.example.com"></label>
             <label class="cr-ui" hidden><span>UI login <span class="opt">optional</span></span><input id="crUser" placeholder="user name"></label>
             <label class="cr-ui" hidden><span>UI password</span><input id="crPass" type="password" autocomplete="new-password"></label>
             <label><span>Token for commit statuses <span class="opt">optional</span></span><input id="crTok" type="password" autocomplete="new-password"></label>
