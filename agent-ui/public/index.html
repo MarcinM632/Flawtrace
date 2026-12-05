@@ -729,6 +729,7 @@ Log in, open Settings, change the display name and save. The new name must appea
         <div class="ci-row ci-opts">
           <label><input type="radio" name="ciProv" value="github" checked> GitHub Actions</label>
           <label><input type="radio" name="ciProv" value="gitlab"> GitLab CI</label>
+          <label title="The same job also sends every push to Flawtrace; the rules in section 2 choose the agents"><input type="checkbox" id="ciWfPush"> Also on push (section 2)</label>
           <label class="ci-fail">Fail the check on <select id="ciFailOn"><option value="critical">critical findings</option><option value="major">major and above</option><option value="minor">any finding</option><option value="never">never (only report)</option></select></label>
         </div>
         <div class="ci-file"><div class="ci-file-h"><code id="ciWfPath"></code><span><button class="btn sm ghost" id="ciWfCopy" type="button"><svg width="13" height="13"><use href="#i-copy"/></svg> Copy</button> <button class="btn sm ghost" id="ciWfDl" type="button">Download</button></span></div><pre id="ciWf" class="ci-pre"></pre></div>
@@ -747,8 +748,61 @@ Log in, open Settings, change the display name and save. The new name must appea
     <div id="ciReviews" class="qt-list"><div class="muted-note">No reviews yet.</div></div>
     <div id="ciReview"></div>
   </section>
+  <section class="panel ci-sec" id="ciPushSec">
+    <h3 class="qt-h">2. Agents on every push</h3>
+    <p class="ci-lead">When a developer pushes to GitHub or GitLab, the agents you choose check <b>that push</b> at once: the quick change review, Static, Whitebox, Test design, API and UI tests. Whitebox reads exactly the pushed commits (<code>before..after</code>) from the repository connected in Sources. The result comes back on the commit as the status <b>Flawtrace</b>, and is listed below.</p>
+    <div class="ci-steps">
+      <div class="ci-step"><span class="ci-n">a</span><div><b>Rules: which pushes, which agents</b>
+        <div id="ciRules" class="ci-toks"></div>
+        <div class="ci-row"><button class="btn sm" type="button" id="ciRuleAdd">Add a rule</button></div>
+        <form id="ciRuleForm" class="ci-rule" autocomplete="off" hidden>
+          <input type="hidden" id="crId">
+          <div class="ci-grid">
+            <label><span>Name</span><input id="crName" maxlength="60" placeholder="e.g. shop-api, every branch"></label>
+            <label><span>Where</span><select id="crProv"><option value="any">GitHub or GitLab</option><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label>
+            <label><span>Repository <span class="opt">empty = any</span></span><input id="crRepo" placeholder="owner/name or its address"></label>
+            <label><span>Branches <span class="opt">empty = all</span></span><input id="crBranches" placeholder="main, develop, feature/**, !wip/*"></label>
+            <label><span>Code from Sources</span><select id="crSrc"></select></label>
+          </div>
+          <div class="ci-checks" id="crChecks">
+            <label><input type="checkbox" data-ck="review" checked><span><b>Quick change review</b><small>added lines only · seconds · can fail the pipeline</small></span></label>
+            <label><input type="checkbox" data-ck="static"><span><b>Static review</b><small>requirements of the tickets named in the commits vs the code</small></span></label>
+            <label><input type="checkbox" data-ck="whitebox" checked><span><b>Whitebox</b><small>the pushed commits, their callers and risks · minutes</small></span></label>
+            <label><input type="checkbox" data-ck="design"><span><b>Test design</b><small>blackbox cases for the change</small></span></label>
+            <label><input type="checkbox" data-ck="api"><span><b>API tests</b><small>on the test environment from Sources</small></span></label>
+            <label><input type="checkbox" data-ck="ui"><span><b>UI tests</b><small>on the page where the push is deployed</small></span></label>
+          </div>
+          <div class="ci-grid">
+            <label><span>Code family (Whitebox)</span><select id="crFam"><option value="core">CORE</option><option value="svc">SVC</option><option value="mcp">mcp-server</option></select></label>
+            <label><span>Budget per push, USD <span class="opt">0 = none</span></span><input id="crBudget" type="number" min="0" step="0.5" value="5"></label>
+            <label><span>Quick review fails on</span><select id="crFailOn"><option value="critical">critical findings</option><option value="major">major and above</option><option value="minor">any finding</option><option value="never">never (only report)</option></select></label>
+            <label class="cr-ui" hidden><span>Page address (UI)</span><input id="crUrl" placeholder="https://test.example.com"></label>
+            <label class="cr-ui" hidden><span>UI login <span class="opt">optional</span></span><input id="crUser" placeholder="user name"></label>
+            <label class="cr-ui" hidden><span>UI password</span><input id="crPass" type="password" autocomplete="new-password"></label>
+            <label><span>Token for commit statuses <span class="opt">optional</span></span><input id="crTok" type="password" autocomplete="new-password"></label>
+            <label class="cr-gl" hidden><span>GitLab address (self-managed)</span><input id="crApi" placeholder="https://gitlab.com"></label>
+          </div>
+          <label class="ci-inline"><input type="checkbox" id="crFailProb" checked> Mark the commit as failed when the agents find problems (not only when they break)</label>
+          <p class="muted-note ci-tokhelp" id="crTokHelp"></p>
+          <div class="ci-row"><button class="btn sm" type="submit">Save rule</button><button class="btn sm ghost" type="button" id="crCancel">Cancel</button><span id="crMsg" class="ci-msg"></span></div>
+        </form></div></div>
+      <div class="ci-step"><span class="ci-n">b</span><div><b>Let pushes reach Flawtrace</b> — one of the two:
+        <div class="ci-hook">
+          <div><b>Webhook</b> <span class="muted-note">nothing to add to the repository</span></div>
+          <div class="ci-row"><span class="ci-k">GitHub</span><input class="mono" readonly id="ciHookGh"><button class="btn sm ghost" type="button" data-copy-from="ciHookGh"><svg width="13" height="13"><use href="#i-copy"/></svg></button></div>
+          <div class="ci-row"><span class="ci-k">GitLab</span><input class="mono" readonly id="ciHookGl"><button class="btn sm ghost" type="button" data-copy-from="ciHookGl"><svg width="13" height="13"><use href="#i-copy"/></svg></button></div>
+          <div class="ci-row"><span class="ci-k">Secret</span><input class="mono" readonly id="ciHookSecret" type="password"><button class="btn sm ghost" type="button" id="ciHookShow">Show</button><button class="btn sm ghost" type="button" data-copy-from="ciHookSecret"><svg width="13" height="13"><use href="#i-copy"/></svg></button><button class="btn sm ghost" type="button" id="ciHookNew">New secret</button></div>
+          <p class="ci-how"><b>GitHub:</b> Settings › Webhooks › Add webhook: the GitHub address, content type <code>application/json</code>, the secret, "Just the push event". <b>GitLab:</b> Settings › Webhooks: the GitLab address, the secret as "Secret token", trigger "Push events".</p>
+        </div>
+        <p class="ci-how"><b>Or the pipeline file</b> from step 1 with "Also on push" ticked: it also sends the diff, so the quick review works without connecting the repository.</p></div></div>
+      <div class="ci-step"><span class="ci-n">c</span><div><b>Push</b> — or try a rule now on the newest commit of a branch:
+        <div class="ci-row"><select id="ciRunRule"></select><input id="ciRunBranch" placeholder="branch (default branch if empty)"><button class="btn sm" type="button" id="ciRunGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run now</button></div></div></div>
+    </div>
+    <h4 class="ci-sub">Recent pushes</h4>
+    <div id="ciPushes" class="qt-list"><div class="muted-note">No pushes yet.</div></div>
+  </section>
   <section class="panel ci-sec">
-    <h3 class="qt-h">2. Tests in your repository</h3>
+    <h3 class="qt-h">3. Tests in your repository</h3>
     <p class="ci-lead">Generated tests go to your repository the way a colleague would add them: a new branch with one commit in the folder you choose, and a pull/merge request for review. Nothing on an existing branch is changed.</p>
     <form id="ciPub" class="ci-grid" autocomplete="off">
       <label><span>Where</span><select id="ciPubProv"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label>
@@ -2783,6 +2837,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/26-pentest-engine.js"></script>
 <script src="/js/31-quicktest.js"></script>
 <script src="/js/32-cicd.js"></script>
+<script src="/js/33-cicd-push.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

@@ -32,7 +32,41 @@ passes, unless `FLAWTRACE_STRICT=1`. Pull requests from forks get no secrets, so
 A local install must be reachable from the CI runner: set `QA_PUBLIC_URL` (e.g. a tunnel). In Flawtrace Cloud the
 address is set for you; the gateway routes a CI token to its own workspace only, and the token opens `/api/ci/*` only.
 
-## 2. Tests into the repository
+## 2. Agents on every push
+
+CI/CD › *Agents on every push*. A **rule** says which pushes (provider, repository `owner/name`, branch patterns such as
+`main, release/*, feature/**, !wip/*`) start which checks:
+
+| Check | What it does on the push | Time |
+|---|---|---|
+| Quick change review | the review of section 1 on the pushed diff; can fail the pipeline | seconds |
+| Static review | requirements of the tickets named in the commit messages vs the code | minutes |
+| Whitebox | exactly the pushed commits (`before..after`), their callers and risks | minutes |
+| Test design, API tests, UI tests | as in Full tests (API on the environment from Sources, UI on the page address of the rule) | minutes |
+
+The agents run as one Full test of the push (budget per push in the rule; the case shows up in Full tests). Whitebox and
+Static read the code from the repository **connected in Sources** (found by its address, or chosen in the rule); Flawtrace
+fetches it and prepares the exact range with `qa-git.sh prepare <repo> <KEY> <WORK_DIR> <before>..<after>`. For a new
+branch the range starts where it forked from the default branch.
+
+How a push reaches Flawtrace — one of the two:
+- **Webhook** (nothing in the repository): GitHub *Settings › Webhooks* with the GitHub address and the secret from the
+  page (content type `application/json`, push events); GitLab *Settings › Webhooks* with the GitLab address, the secret as
+  *Secret token*, *Push events*. GitHub requests are checked by their HMAC signature, GitLab ones by the token.
+- **The pipeline file** of section 1 with *Also on push*: it posts the push and its diff to `/api/ci/push`, waits for the
+  quick review only (and fails on it as set), and leaves the agents to report on the commit.
+
+Result: the commit status **Flawtrace** (pending → success / failure / error) when the rule has a token for statuses
+(GitHub: fine-grained token with *Commit statuses: write*; GitLab: project token with `api`; the token of section 3 is used
+when it is for the same repository), and the list *Recent pushes* with links to the review and the Full test.
+"failure" = the quick review failed, or (unless switched off) the agents found problems; "error" = a check broke or a Full
+test waits for a decision (budget, BLOCKED).
+
+A second push to a branch whose agents still work waits; a newer push replaces the waiting one. A webhook retry of the
+same commit starts nothing. Commits that all say `[skip flawtrace]` are not checked. *Run now* starts a rule on the newest
+commit of a branch of the connected repository, to try it without pushing.
+
+## 3. Tests into the repository
 
 CI/CD › *Tests in your repository*: provider, repository, folder (default `tests/flawtrace`), target branch and a token
 with write access (stored encrypted, never written to the repo). "Send to repository" (on an autotest run, a Quick test,
@@ -42,4 +76,6 @@ existing branch is changed; the team reviews the tests like any other change.
 ## API
 - `POST /api/ci/review` (Bearer CI token) `{ diff, files?, title?, description?, failOn?, blobUrl? }` → `{ id, status }`
 - `GET /api/ci/review/:id` → status, `result`, `markdown`, `annotations`, `codequality`
+- `POST /api/ci/push` (Bearer CI token) `{ provider, repo, branch, before, after, commits, diff? }` → the push and what it started
+- `POST /api/ci/hook/<workspace>/github|gitlab` → webhooks (signature / secret token, no CI token)
 - `GET /api/ci/script` → the CI client (`lib/flawtrace-ci.js`, no dependencies, Node 18+ and git)

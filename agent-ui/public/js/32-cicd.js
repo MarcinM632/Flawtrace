@@ -15,6 +15,7 @@ async function ciLoad() {
   ciWorkflow();
   ciReviews();
   ciPubFill();
+  ciPushRender();
 }
 
 function ciTokens() {
@@ -46,7 +47,7 @@ document.getElementById('ciTokGo').onclick = async () => {
 async function ciWorkflow() {
   const prov = ciProv(), failOn = document.getElementById('ciFailOn').value;
   let w;
-  try { w = await api(`/api/cicd/workflow?provider=${prov}&failOn=${failOn}`); } catch (e) { toast(e.message, 'bad'); return; }
+  try { w = await api(`/api/cicd/workflow?provider=${prov}&failOn=${failOn}&push=${document.getElementById('ciWfPush').checked ? 1 : 0}`); } catch (e) { toast(e.message, 'bad'); return; }
   document.getElementById('ciWfPath').textContent = w.path;
   document.getElementById('ciWf').textContent = w.text;
   document.getElementById('ciHow').innerHTML = prov === 'gitlab'
@@ -62,6 +63,7 @@ async function ciWorkflow() {
 }
 document.querySelectorAll('input[name="ciProv"]').forEach((r) => { r.onchange = ciWorkflow; });
 document.getElementById('ciFailOn').onchange = ciWorkflow;
+document.getElementById('ciWfPush').onchange = ciWorkflow;
 
 /* ------------------------------------------------ reviews ------------------------------------------------ */
 function ciReviews() {

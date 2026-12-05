@@ -15,6 +15,7 @@ agent-ui/api-key.txt
 agent-ui/llm.json
 
 agent-ui/fulltests/
+agent-ui/ci/
 
 knowledge/product/
 knowledge/lessons/

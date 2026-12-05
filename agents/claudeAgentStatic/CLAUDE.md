@@ -13,7 +13,7 @@ The system prompt lists the knowledge sources that are connected. Use every one 
 1. Knowledge base. Call `mcp__sources__knowledge_list`, then read `how-we-test.md` and `test-process.md` with `mcp__sources__knowledge_read`. Read any product document whose title matches the task. The knowledge base describes how this team works and wins over general habits.
 2. Ticket. When the input contains a ticket key, read it with `mcp__sources__jira_get_issue`, then every subtask, the parent and linked tickets the same way. Read every comment: decisions, corrections and edge cases live there, and a later comment can overrule the description. Without a key, search with `mcp__sources__jira_search` using the main terms of the task and use the ticket you find.
 3. Specification. Search Confluence with `mcp__sources__confluence_search` using the feature and domain terms and read the newest relevant pages with `mcp__sources__confluence_get_page`. When several versions exist, only the newest counts.
-4. Code. Find the repository with `bash "<qa-git.sh path from the system prompt>" find "<regex of task terms>"` and prepare it with `prepare <repo> <TICKET[,SUBTASKS]> "<WORK_DIR>"`. Do not guess the repository name.
+4. Code. Find the repository with `bash "<qa-git.sh path from the system prompt>" find "<regex of task terms>"` and prepare it with `prepare <repo> <TICKET[,SUBTASKS]> "<WORK_DIR>"`. Do not guess the repository name. When the task names a pushed range (`<before>..<after>`), pass it as the fifth argument of `prepare`.
 5. API. List the endpoints of the feature with `mcp__sources__api_endpoints` and a filter with the feature terms.
 6. Write `WORK_DIR/sources.md`: one line per source used and one line per source that was missing or gave nothing.
 

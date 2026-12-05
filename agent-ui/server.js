@@ -64,6 +64,23 @@ const fullTests = require('./lib/pipeline').create({
   sources, parseAnalysis, parseDesign, parseReport,
   cancelRun: (r) => { r.meta.status = 'cancelled'; if (r.proc) { killTree(r.proc); } },
 });
+// Checks on push: a push to GitHub/GitLab (webhook or the pipeline file) starts the agents a rule in CI/CD selects.
+const pushChecks = require('./lib/push-checks').create({
+  dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
+  publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
+  caseSummary: (id) => {
+    const c = fullTests.cases.get(id);
+    if (!c) return null;
+    const v = fullTests.view(c);
+    const wr = v.stages.whitebox.runId && runs.get(v.stages.whitebox.runId);
+    const white = wr && wr.meta.report ? parseAnalysis(String(wr.meta.report), '').cases.length : 0;
+    const confirm = (v.confirm.items || []).length;
+    const parts = [];
+    for (const k of ['static', 'whitebox', 'design', 'api', 'ui']) { const s = v.stages[k]; if (s.status !== 'skipped') parts.push(`${k} ${s.status}${s.note ? ' (' + s.note + ')' : ''}`); }
+    const text = (v.status === 'paused' ? `needs a decision in Flawtrace: ${(v.pause && v.pause.reason) || ''}; ` : '') + `agents: ${white} whitebox finding(s), ${confirm} result(s) to confirm; ` + parts.join(', ');
+    return { status: v.status, problems: white + confirm, text, costUsd: v.costUsd };
+  },
+});
 const releaseWatch = require('./lib/release-watch');
 releaseWatch.start(); // co godzinę: nowe taski w bieżącym wydaniu -> auto static test + powiadomienie w UI
 const coverage = require('./lib/coverage');
@@ -156,6 +173,14 @@ const server = http.createServer(async (req, res) => {
         || !!onboarding.view().running || [...bgJobs.values()].some((j) => j && j.status === 'running');
       return json(res, 200, { busy });
     }
+    // Checks on push: GitHub/GitLab webhooks. They carry no CI token; the signature (GitHub) or secret (GitLab) is checked instead.
+    if ((m = p.match(/^\/api\/ci\/hook\/([A-Za-z0-9_-]{1,40})\/(github|gitlab)$/))) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'Use POST' });
+      if (m[1] !== ci.workspaceId) return json(res, 404, { error: 'Not found' });
+      const raw = await new Promise((ok) => { const ch = []; let n = 0; req.on('data', (c) => { n += c.length; if (n <= 25e6) ch.push(c); }); req.on('end', () => ok(n > 25e6 ? null : Buffer.concat(ch))); req.on('error', () => ok(null)); });
+      if (!raw) return json(res, 413, { error: 'The webhook body is too large.' });
+      try { return json(res, 202, await pushChecks.webhook(m[2], req.headers, raw)); } catch (e) { return json(res, e.code || 500, { error: e.message }); }
+    }
     // CI/CD: called by a pipeline with a CI token (Bearer), never with a browser session.
     if (p.startsWith('/api/ci/')) {
       const tok = ci.authenticate(req);
@@ -168,6 +193,15 @@ const server = http.createServer(async (req, res) => {
         if (!b || b.__tooLarge) return json(res, 413, { error: 'The change is too large to review (over 12 MB of diff).' });
         try { const r = ci.submit(b, tok); seen.push(now); ciLimit.set(tok.id, seen); return json(res, 202, r); } catch (e) { return json(res, e.code || 500, { error: e.message }); }
       }
+      if (req.method === 'POST' && p === '/api/ci/push') {
+        const b = await body(req, 12e6);
+        if (!b || b.__tooLarge) return json(res, 413, { error: 'The push is too large (over 12 MB of diff).' });
+        try { return json(res, 202, await pushChecks.fromPipeline(b)); } catch (e) { return json(res, e.code || 500, { error: e.message }); }
+      }
+      if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/push\/([a-f0-9]{12})$/))) {
+        const ev = pushChecks.events().find((x) => x.id === m[1]);
+        return ev ? json(res, 200, ev) : json(res, 404, { error: 'No such push' });
+      }
       if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/review\/([a-f0-9]{12})$/))) { try { return json(res, 200, ci.get(m[1], { reportUrl: ciPublicUrl(req) + '/#cicd' })); } catch (e) { return json(res, e.code || 500, { error: e.message }); } }
       return json(res, 404, { error: 'Not found' });
     }
@@ -175,14 +209,21 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/cicd' || p.startsWith('/api/cicd/')) try {
       if (req.method === 'GET' && p === '/api/cicd') {
         const url = ciPublicUrl(req);
-        return json(res, 200, { url, reachable: !/^http:\/\/(localhost|127\.|\[::1\])/.test(url), tokens: ci.listTokens(), reviews: ci.list(), publish: require('./lib/repo-publish').view() });
+        return json(res, 200, { url, reachable: !/^http:\/\/(localhost|127\.|\[::1\])/.test(url), tokens: ci.listTokens(), reviews: ci.list(), publish: require('./lib/repo-publish').view(), push: pushChecks.view() });
       }
+      // Checks on push: rules, the webhook secret, a run from the app, the list of pushes.
+      if (req.method === 'PUT' && p === '/api/cicd/push/rules') return json(res, 200, pushChecks.saveRule(await body(req, 16384) || {}));
+      if (req.method === 'DELETE' && (m = p.match(/^\/api\/cicd\/push\/rules\/([a-f0-9]{12})$/))) return json(res, 200, pushChecks.removeRule(m[1]));
+      if (req.method === 'POST' && p === '/api/cicd/push/secret') return json(res, 200, pushChecks.regenerateSecret());
+      if (req.method === 'POST' && p === '/api/cicd/push/run') { const b = await body(req, 4096) || {}; return json(res, 202, await pushChecks.runNow(String(b.ruleId || ''), String(b.branch || ''))); }
+      if (req.method === 'DELETE' && (m = p.match(/^\/api\/cicd\/push\/events\/([a-f0-9]{12})$/))) return json(res, 200, pushChecks.removeEvent(m[1]));
       if (req.method === 'POST' && p === '/api/cicd/tokens') return json(res, 201, ci.createToken((await body(req, 4096) || {}).name));
       if (req.method === 'DELETE' && (m = p.match(/^\/api\/cicd\/tokens\/([a-f0-9]{12})$/))) return json(res, 200, ci.revokeToken(m[1]));
       if (req.method === 'GET' && p === '/api/cicd/workflow') {
         const provider = url.searchParams.get('provider') === 'gitlab' ? 'gitlab' : 'github';
         const failOn = ['critical', 'major', 'minor', 'never'].includes(url.searchParams.get('failOn')) ? url.searchParams.get('failOn') : 'critical';
-        const text = provider === 'gitlab' ? ciLib.gitlabJob({ url: ciPublicUrl(req), failOn }) : ciLib.githubWorkflow({ url: ciPublicUrl(req), failOn });
+        const push = url.searchParams.get('push') === '1';
+        const text = provider === 'gitlab' ? ciLib.gitlabJob({ url: ciPublicUrl(req), failOn, push }) : ciLib.githubWorkflow({ url: ciPublicUrl(req), failOn, push });
         return json(res, 200, { provider, path: provider === 'gitlab' ? '.gitlab-ci.yml' : '.github/workflows/flawtrace-review.yml', text });
       }
       if ((m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})$/))) {
@@ -1023,6 +1064,7 @@ function listenWithRetry(srv, port, host, cb, triesLeft = 15, optional = false) 
 
 loadAll();
 fullTests.start();
+pushChecks.startTimer();
 pruneWork();
 listenWithRetry(server, PORT, HOST, () => {
   console.log(`Agent UI: http://${HOST === '0.0.0.0' ? '<server-host>' : 'localhost'}:${PORT}`);

@@ -344,7 +344,9 @@ async function product(req, res, p) {
 // The token names its workspace (ftci_<org>_<secret>), so the call can be routed here; the workspace process checks
 // the secret itself (only it holds the hashes). Nothing else is reachable this way.
 async function ciPass(req, res, p) {
-  const m = /^Bearer\s+ftci_([a-f0-9]{24})_[A-Za-z0-9_-]{20,}\s*$/.exec(String(req.headers.authorization || ''));
+  // A GitHub/GitLab webhook (checks on push) names its workspace in the path; the workspace checks the signature itself.
+  const hook = /^\/api\/ci\/hook\/([a-f0-9]{24})\/(github|gitlab)$/.exec(p);
+  const m = hook || /^Bearer\s+ftci_([a-f0-9]{24})_[A-Za-z0-9_-]{20,}\s*$/.exec(String(req.headers.authorization || ''));
   if (!m) return json(res, 401, { error: 'A valid CI token is required (Authorization: Bearer ftci_…).' });
   if (!auth.allow('ci-ip:' + clientIp(req), 600, 3600000)) return json(res, 429, { error: 'Too many requests.' });
   const org = db.one('select * from orgs where id = ?', m[1]);

@@ -2,7 +2,7 @@
 # Tylko-do-odczytu opakowanie git dla agentów QA. Nie ma tu żadnej ścieżki zapisu do zdalnego repo:
 # brak push/commit/merge/checkout/reset/rebase/tag/branch/config, a `fetch` aktualizuje wyłącznie lokalny cache w ~/qa/repos.
 #
-#   qa-git.sh prepare <repo> <TICKET[,TICKET2,...]> <WORK_DIR> [<commit>]   kroki 2-3 z CLAUDE.md (klon --no-checkout gdy brak, fetch, tryb, diff);
+#   qa-git.sh prepare <repo> <TICKET[,TICKET2,...]> <WORK_DIR> [<commit> | <before>..<after>]   kroki 2-3 z CLAUDE.md (klon --no-checkout gdy brak, fetch, tryb, diff);
 #                                                    <commit> = merge/commit zmiany, gdy nie nosi klucza ticketu (tryb static mimo zmiany)
 #   qa-git.sh find <regex>                           w którym repo (cache ~/qa/repos) siedzi dany termin: treść kodu na bazie i komunikaty commitów
 #   qa-git.sh refs <regex>                           every use of a term in ALL cached repos on the base branch, as repo:file:line:text (consumers, callers, producers; tests included)
@@ -50,7 +50,8 @@ group_for() {
 
 prepare() {
   local repo="$1" tickets="$2" work="$3" ref="${4:-}"
-  [ -z "$ref" ] || [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]] || die "niepoprawny commit: $ref"
+  # <commit> albo zakres <przed>..<po> (push: dokładnie wypchnięte commity, także kilka naraz).
+  [ -z "$ref" ] || [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]] || [[ "$ref" =~ ^[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$ ]] || die "niepoprawny commit: $ref"
   [[ "$repo" =~ ^[a-z0-9._-]+$ ]] || die "niepoprawna nazwa repo"
   # Jeden klucz albo lista po przecinku (np. ticket nadrzędny + podzadania Backend/Frontend):
   # merge i gałąź noszą zwykle klucz PODZADANIA, więc samo PRJ-615 nie znajdzie zmiany z PRJ-616.
@@ -77,7 +78,13 @@ prepare() {
   local branch mode range="" m after before=""
   branch=$(git -C "$dir" for-each-ref --format='%(refname:short)' refs/remotes/origin \
     | sed 's|^origin/||' | grep -vxE 'HEAD' | grep -E "(^|[-_/])($keyre)([-_/]|$)" | head -n1 || true)
-  if [ -n "$ref" ]; then
+  if [[ "$ref" == *..* ]]; then
+    before="${ref%%..*}"; after="${ref##*..}"
+    git -C "$dir" cat-file -e "$after^{commit}" 2>/dev/null || git -C "$dir" fetch origin "$after" >&2 || true
+    git -C "$dir" cat-file -e "$after^{commit}" 2>/dev/null || die "nie ma commita $after w $repo"
+    git -C "$dir" cat-file -e "$before^{commit}" 2>/dev/null || die "nie ma commita $before w $repo"
+    mode=whitebox; range="$before $after"
+  elif [ -n "$ref" ]; then
     # Zmiana wskazana wprost (merge albo commit bez klucza w nazwie, np. "Merge branch 'feature/lp_reject_cooldown'").
     git -C "$dir" cat-file -e "$ref^{commit}" 2>/dev/null || die "nie ma commita $ref w $repo"
     mode=whitebox; range="$ref^1 $ref"; after="$ref"; before="$ref^1"

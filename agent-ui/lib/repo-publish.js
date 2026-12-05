@@ -171,4 +171,7 @@ function filesUnder(root, { prefix = '' } = {}) {
   return out;
 }
 
-module.exports = { view, update, test, publish, filesUnder, repoPath, safeRel, FILE };
+/** The saved token, for other server-side uses on the same repository (commit statuses of push checks). Never sent to the browser. */
+const rawToken = () => { const c = read(); return c.token ? secrets.open(c.token) : ''; };
+
+module.exports = { view, update, test, publish, filesUnder, repoPath, safeRel, rawToken, FILE };

@@ -1,0 +1,498 @@
+// Checks on push: when a developer pushes to GitHub or GitLab, the agents the team chose check that change at once.
+//
+// How a push arrives (both end in onPush):
+//  - a webhook: GitHub/GitLab call /api/ci/hook/<workspace>/<provider> (HMAC signature on GitHub, secret token on GitLab);
+//    nothing has to be added to the repository;
+//  - the pipeline file from CI/CD: on a push it posts the push and its diff to /api/ci/push with a CI token.
+//
+// What happens: the push is matched against the rules set in the app (repository, branches). A matching rule starts
+//  - the quick change review (added lines only, seconds), and/or
+//  - a Full test with the phases the rule selects (Static, Whitebox, Test design, API, UI). The Whitebox gets the exact
+//    pushed range (before..after) of the repository connected in Sources, not a branch guessed from a ticket key.
+// The result goes back as a commit status ("Flawtrace") on GitHub/GitLab when the rule has a token, and is listed in
+// CI/CD > Recent pushes. A second push to the same branch while the agents still work waits; a third replaces the second.
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { execFile } = require('child_process');
+const secrets = require('./secrets');
+
+const ZERO = /^0+$/;
+const KEEP_EVENTS = 100;
+const MAX_RULES = 30;
+const STAGES = ['static', 'whitebox', 'design', 'api', 'ui'];
+const SKIP_MARK = /\[(skip flawtrace|flawtrace skip)\]/i;
+const err = (msg, code = 400) => Object.assign(new Error(msg), { code });
+const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+const now = () => Date.now();
+
+/* ---------------------------------------------------- pure helpers ---------------------------------------------------- */
+
+/** "owner/name" (GitLab groups nest) from an address or a path; '' when it is not one. */
+function repoKey(input) {
+  let s = String(input || '').trim().replace(/\.git$/, '').replace(/\/+$/, '');
+  const ssh = /^(?:ssh:\/\/)?git@[^:/]+[:/](.+)$/.exec(s);
+  if (ssh) s = ssh[1];
+  else if (/^[a-z]+:\/\//i.test(s)) { try { s = new URL(s).pathname.replace(/^\/+/, '').replace(/\/-\/.*$/, ''); } catch (_) { return ''; } }
+  s = s.replace(/\.git$/, '');
+  return /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)+$/.test(s) ? s.toLowerCase() : '';
+}
+
+/** Glob for branch names: "*" is any text without "/", "**" any text. A list is comma or newline separated. */
+function branchMatches(patterns, branch) {
+  const list = String(patterns || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+  const glob = (p) => new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*').replace(/\?/g, '.') + '$').test(branch);
+  const pos = list.filter((p) => !p.startsWith('!')), neg = list.filter((p) => p.startsWith('!')).map((p) => p.slice(1));
+  return (!pos.length || pos.some(glob)) && !neg.some(glob);
+}
+
+/** Ticket keys named in the commit messages (PRJ-123), in order, unique. */
+function ticketKeys(commits) {
+  const out = [];
+  for (const c of commits || []) for (const m of String(c.message || '').matchAll(/\b([A-Z][A-Z0-9]{1,9}-\d{1,7})\b/g)) if (!out.includes(m[1])) out.push(m[1]);
+  return out.slice(0, 5);
+}
+
+/** A push from a GitHub webhook or the push event a GitHub Action reads; null when it is not a branch push. */
+function fromGithub(p) {
+  if (!p || typeof p !== 'object' || !p.repository) return null;
+  const ref = String(p.ref || '');
+  if (!ref.startsWith('refs/heads/')) return null;
+  return {
+    provider: 'github', repo: String(p.repository.full_name || ''), branch: ref.slice(11), before: String(p.before || ''), after: String(p.after || ''),
+    deleted: !!p.deleted || ZERO.test(String(p.after || '')), forced: !!p.forced,
+    urls: [p.repository.clone_url, p.repository.ssh_url, p.repository.html_url, p.repository.git_url].filter(Boolean).map(String),
+    webUrl: String(p.repository.html_url || ''), compareUrl: String(p.compare || ''),
+    commits: (Array.isArray(p.commits) ? p.commits : []).slice(-50).map((c) => ({ id: String(c.id || ''), message: clip(c.message, 2000), author: clip((c.author && (c.author.name || c.author.username)) || '', 80) })),
+    pusher: clip((p.pusher && (p.pusher.name || p.pusher.email)) || (p.sender && p.sender.login) || '', 80),
+  };
+}
+
+/** A push from a GitLab webhook ("Push Hook"); null when it is not a branch push. */
+function fromGitlab(p) {
+  if (!p || typeof p !== 'object' || !p.project) return null;
+  if (p.object_kind && p.object_kind !== 'push') return null;
+  const ref = String(p.ref || '');
+  if (!ref.startsWith('refs/heads/')) return null;
+  const web = String(p.project.web_url || '');
+  const before = String(p.before || ''), after = String(p.after || p.checkout_sha || '');
+  return {
+    provider: 'gitlab', repo: String(p.project.path_with_namespace || ''), projectId: p.project_id || p.project.id || null, branch: ref.slice(11), before, after,
+    deleted: ZERO.test(after), forced: false,
+    urls: [p.project.git_http_url, p.project.git_ssh_url, web, p.project.http_url, p.project.ssh_url].filter(Boolean).map(String),
+    webUrl: web, compareUrl: web && before && after && !ZERO.test(before) ? `${web}/-/compare/${before}...${after}` : '',
+    commits: (Array.isArray(p.commits) ? p.commits : []).slice(-50).map((c) => ({ id: String(c.id || ''), message: clip(c.message, 2000), author: clip((c.author && c.author.name) || '', 80) })),
+    pusher: clip(p.user_name || p.user_username || '', 80),
+  };
+}
+
+function verifyGithub(secret, raw, header) {
+  const sig = String(header || '');
+  if (!secret || !/^sha256=[a-f0-9]{64}$/.test(sig)) return false;
+  const want = Buffer.from('sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex'));
+  const got = Buffer.from(sig);
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+function verifyGitlab(secret, header) {
+  const a = Buffer.from(String(header || '')), b = Buffer.from(String(secret || ''));
+  return !!secret && a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/** The Full test task: what was pushed, and exactly how the agents get that change. */
+function taskFor(ev, repoName) {
+  const keys = ticketKeys(ev.commits);
+  const first = (ev.commits[ev.commits.length - 1] || {}).message || '';
+  const head = clip(first.split('\n')[0], 140);
+  const ticket = keys.length ? `${keys.join(', ')}: ${head || 'push to ' + ev.branch}` : `Push ${ev.after.slice(0, 8)} to ${ev.branch} of ${ev.repo}${head ? ': ' + head : ''}`;
+  const prepKey = keys[0] || 'PUSH-1';
+  const lines = [
+    `# A push to check (sent by ${ev.via === 'pipeline' ? 'the pipeline' : 'a webhook'} of ${ev.provider === 'gitlab' ? 'GitLab' : 'GitHub'})`,
+    `Repository: ${ev.repo}  Branch: ${ev.branch}  Pushed by: ${ev.pusher || 'unknown'}`,
+    `Range: ${ev.base}..${ev.after} (${ev.commits.length} commit(s))${ev.forced ? ' — a forced push' : ''}`,
+    ev.compareUrl ? `Compare: ${ev.compareUrl}` : '',
+    '',
+    repoName
+      ? `## The code change\nThe change is exactly this range of the repository "${repoName}" (connected in Sources). Prepare it with\n\`qa-git.sh prepare ${repoName} ${prepKey} "<WORK_DIR>" ${ev.base}..${ev.after}\`\nDo not look for a branch or a merge by ticket key: this range is the change.`
+      : '## The code change\nThe repository is not connected in Sources, so the code cannot be read. Work from the commit messages and the task.',
+    keys.length ? `\n## Tickets named in the commits\n${keys.join(', ')} — read them for the requirements.` : '\n## Requirements\nNo ticket key in the commits: the commit messages below are the only statement of intent. Say so where it limits the check.',
+    '\n## Commits (oldest first)',
+    ...ev.commits.map((c) => `- ${c.id.slice(0, 8)} ${c.author ? '(' + c.author + ') ' : ''}${clip(c.message, 600).replace(/\n+/g, ' / ')}`),
+    ev.stat ? '\n## Files changed\n```\n' + clip(ev.stat, 3000) + '\n```' : '',
+  ];
+  return { ticket, details: lines.filter((l) => l !== null).join('\n').trim(), keys };
+}
+
+/* ------------------------------------------------------- module ------------------------------------------------------- */
+
+function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, publicUrl = () => '', caseSummary = () => null, fetchImpl = (...a) => fetch(...a), gitImpl } = {}) {
+  const dir = path.join(dataDir, 'ci');
+  fs.mkdirSync(dir, { recursive: true });
+  const cfgFile = path.join(dir, 'push.json');
+  const evFile = path.join(dir, 'push-events.json');
+  const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) || d; } catch (_) { return d; } };
+  const writeJson = (f, v) => { const tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(tmp, f); };
+  let events = readJson(evFile, []);
+  if (!Array.isArray(events)) events = [];
+  const saveEvents = () => { events = events.slice(0, KEEP_EVENTS); try { writeJson(evFile, events); } catch (_) { /* in memory still */ } };
+
+  const git = gitImpl || ((args, cwd) => new Promise((ok) => execFile('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+    (e, out, er) => ok({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: String(out || ''), err: String(er || '') }))));
+
+  /* -------------------------------- settings -------------------------------- */
+  function cfg() {
+    const c = readJson(cfgFile, {});
+    if (!c.secret) { c.secret = secrets.seal(crypto.randomBytes(24).toString('base64url')); c.rules = c.rules || []; writeJson(cfgFile, c); }
+    if (!Array.isArray(c.rules)) c.rules = [];
+    return c;
+  }
+  const secretOf = () => secrets.open(cfg().secret);
+  const hookUrl = (provider) => `${publicUrl()}/api/ci/hook/${workspaceId}/${provider}`;
+
+  function publicRule(r) {
+    const tok = r.statusToken ? secrets.open(r.statusToken) : '';
+    return {
+      id: r.id, name: r.name, enabled: r.enabled !== false, provider: r.provider || 'any', repo: r.repo || '', branches: r.branches || '', sourceRepo: r.sourceRepo || '',
+      checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
+      family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, budgetUsd: r.budgetUsd || 0,
+      failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
+    };
+  }
+  function view() {
+    const c = cfg();
+    const s = secrets.open(c.secret);
+    return {
+      hooks: { github: hookUrl('github'), gitlab: hookUrl('gitlab') }, secret: s,
+      rules: c.rules.map(publicRule),
+      repos: (sources.repoList() || []).map((r) => ({ name: r.name, url: r.url, ready: !!r.ready, local: !!r.local })),
+      events: events.slice(0, 40).map(publicEvent),
+    };
+  }
+  function regenerateSecret() { const c = cfg(); c.secret = secrets.seal(crypto.randomBytes(24).toString('base64url')); writeJson(cfgFile, c); return view(); }
+
+  function cleanRule(b, old = {}) {
+    const r = { ...old };
+    r.name = clip(String(b.name ?? old.name ?? '').trim(), 60) || 'Push checks';
+    r.enabled = b.enabled === undefined ? old.enabled !== false : !!b.enabled;
+    r.provider = ['any', 'github', 'gitlab'].includes(b.provider) ? b.provider : (old.provider || 'any');
+    if (b.repo !== undefined) { const v = String(b.repo || '').trim(); r.repo = v ? repoKey(v) : ''; if (v && !r.repo) throw err('Give the repository as owner/name or its address, or leave it empty for any repository.'); }
+    if (b.branches !== undefined) { const v = String(b.branches || '').trim(); if (v.length > 400 || /[^A-Za-z0-9._\/*?!,\s-]/.test(v)) throw err('Branches: names or patterns like main, release/*, feature/** separated by commas.'); r.branches = v; }
+    if (b.sourceRepo !== undefined) r.sourceRepo = String(b.sourceRepo || '').trim().slice(0, 80);
+    const ch = b.checks || old.checks || {};
+    r.checks = { review: !!ch.review }; for (const k of STAGES) r.checks[k] = !!ch[k];
+    if (!Object.values(r.checks).some(Boolean)) throw err('Choose at least one check to run on a push.');
+    r.family = ['core', 'svc', 'mcp'].includes(b.family) ? b.family : (old.family || 'core');
+    if (b.url !== undefined) {
+      const v = String(b.url || '').trim();
+      if (v) { let u; try { u = new URL(v); } catch (_) { throw err('The page address is not valid. Use https://host/path.'); } if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw err('Use an http(s) page address without a user name or password in it.'); r.url = u.href; } else r.url = '';
+    }
+    if (r.checks.ui && !r.url) throw err('UI tests need the address of the page to test (the environment the push is deployed to).');
+    if (b.username !== undefined) r.username = clip(String(b.username || ''), 200);
+    if (typeof b.password === 'string' && b.password) r.password = secrets.seal(b.password.slice(0, 200));
+    if (b.password === null) delete r.password;
+    if (b.budgetUsd !== undefined) r.budgetUsd = Math.max(0, Math.min(500, Number(b.budgetUsd) || 0));
+    r.failOn = ['critical', 'major', 'minor', 'never'].includes(b.failOn) ? b.failOn : (old.failOn || 'critical');
+    r.failOnProblems = b.failOnProblems === undefined ? old.failOnProblems !== false : !!b.failOnProblems;
+    if (typeof b.statusToken === 'string' && b.statusToken.trim()) r.statusToken = secrets.seal(b.statusToken.trim().slice(0, 400));
+    if (b.statusToken === null) delete r.statusToken;
+    if (b.apiUrl !== undefined) {
+      const v = String(b.apiUrl || '').trim().replace(/\/+$/, '');
+      if (v) { let u; try { u = new URL(v); } catch (_) { throw err('The GitLab address is not a valid URL.'); } if (u.protocol !== 'https:' || u.username || u.password) throw err('The GitLab address must be https, without a user name or password.'); r.apiUrl = /\/api\/v4$/.test(u.pathname) ? v : v + '/api/v4'; } else r.apiUrl = '';
+    }
+    return r;
+  }
+  function saveRule(b) {
+    const c = cfg();
+    if (b && b.id) {
+      const i = c.rules.findIndex((r) => r.id === b.id);
+      if (i < 0) throw err('No such rule', 404);
+      c.rules[i] = cleanRule(b, c.rules[i]);
+    } else {
+      if (c.rules.length >= MAX_RULES) throw err(`At most ${MAX_RULES} rules.`, 409);
+      c.rules.push({ id: crypto.randomBytes(6).toString('hex'), ...cleanRule(b || {}) });
+    }
+    writeJson(cfgFile, c);
+    return view();
+  }
+  function removeRule(id) {
+    const c = cfg();
+    const next = c.rules.filter((r) => r.id !== id);
+    if (next.length === c.rules.length) throw err('No such rule', 404);
+    c.rules = next; writeJson(cfgFile, c); return view();
+  }
+
+  /* -------------------------------- matching -------------------------------- */
+  function matches(rule, ev) {
+    if (rule.enabled === false) return false;
+    if (rule.provider && rule.provider !== 'any' && rule.provider !== ev.provider) return false;
+    if (rule.repo && rule.repo !== repoKey(ev.repo)) return false;
+    return branchMatches(rule.branches, ev.branch);
+  }
+  /** The repository connected in Sources that holds this push: the one the rule names, else the one with the same address. */
+  function sourceRepoFor(rule, ev) {
+    const list = sources.repoList() || [];
+    if (rule.sourceRepo) return list.find((r) => r.name === rule.sourceRepo) || null;
+    const want = repoKey(ev.repo);
+    return list.find((r) => repoKey(r.url) === want) || list.find((r) => (ev.urls || []).some((u) => repoKey(u) && repoKey(u) === repoKey(r.url))) || null;
+  }
+
+  /* -------------------------------- status on the commit -------------------------------- */
+  function statusClient(rule, ev) {
+    let token = rule.statusToken ? secrets.open(rule.statusToken) : '';
+    let apiUrl = rule.apiUrl || '';
+    if (!token && repoPublish) { // the token of "Tests in your repository" when it is for the same repository
+      try { const p = repoPublish.view(); const raw = repoPublish.rawToken && repoPublish.rawToken(); if (raw && p.provider === ev.provider && repoKey(p.repo) === repoKey(ev.repo)) { token = raw; apiUrl = apiUrl || p.apiUrl; } } catch (_) { /* none */ }
+    }
+    if (!token) return null;
+    const gh = ev.provider === 'github';
+    return async (state, description) => {
+      const target = publicUrl() + '/#cicd';
+      const desc = clip(description, 139);
+      const url = gh ? `https://api.github.com/repos/${ev.repo}/statuses/${ev.after}` : `${apiUrl || 'https://gitlab.com/api/v4'}/projects/${encodeURIComponent(ev.projectId || ev.repo)}/statuses/${ev.after}`;
+      const glState = { pending: 'running', success: 'success', failure: 'failed', error: 'failed' }[state];
+      const body = gh ? { state, description: desc, context: 'Flawtrace', target_url: /^https:/.test(target) ? target : undefined } : { state: glState, description: desc, name: 'Flawtrace', target_url: /^https?:/.test(target) ? target : undefined };
+      const headers = gh ? { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'flawtrace', 'content-type': 'application/json' } : { 'private-token': token, 'content-type': 'application/json' };
+      const r = await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}${r.status === 404 || r.status === 403 ? ' (the token cannot set commit statuses on this repository)' : ''}`);
+    };
+  }
+  async function postStatus(e, state, description) {
+    const c = cfg();
+    const rule = c.rules.find((r) => r.id === e.ruleId);
+    if (!rule) return;
+    const send = statusClient(rule, e);
+    if (!send) { e.statusNote = 'No token for commit statuses: the result is only in Flawtrace.'; return; }
+    if (e.statusSent === state + description) return;
+    try { await send(state, description); e.statusSent = state + description; e.statusNote = ''; } catch (x) { e.statusNote = 'Commit status not set: ' + clip(x.message, 160); }
+  }
+
+  /* -------------------------------- the event -------------------------------- */
+  function publicEvent(e) {
+    return {
+      id: e.id, at: e.at, via: e.via, provider: e.provider, repo: e.repo, branch: e.branch, before: e.before, after: e.after, base: e.base || '', commits: (e.commits || []).length,
+      message: clip(((e.commits || [])[(e.commits || []).length - 1] || {}).message || '', 160).split('\n')[0], pusher: e.pusher, compareUrl: e.compareUrl,
+      ruleId: e.ruleId || '', ruleName: e.ruleName || '', status: e.status, note: e.note || '', reviewId: e.reviewId || '', caseId: e.caseId || '',
+      verdict: e.verdict || '', summary: e.summary || '', statusNote: e.statusNote || '', finishedAt: e.finishedAt || null, sourceRepo: e.sourceRepo || '', skipped: e.skipped || [],
+    };
+  }
+
+  /** Base of the range: the "before" of the push, or for a new branch where it forked from the default branch. */
+  async function rangeFor(ev, repoDir) {
+    if (ev.before && !ZERO.test(ev.before)) {
+      const ok = await git(['-C', repoDir, 'cat-file', '-e', ev.before + '^{commit}']);
+      if (ok.code === 0) return ev.before;
+    }
+    const head = (await git(['-C', repoDir, 'rev-parse', '--abbrev-ref', 'origin/HEAD'])).out.trim() || 'origin/main';
+    const mb = (await git(['-C', repoDir, 'merge-base', head, ev.after])).out.trim();
+    if (mb && mb !== ev.after) return mb;
+    return (await git(['-C', repoDir, 'rev-parse', ev.after + '^1'])).out.trim() || '';
+  }
+
+  /**
+   * One push. ev: { provider, repo, branch, before, after, commits, urls?, webUrl?, compareUrl?, pusher?, projectId?, diff?, via }
+   * Returns the recorded event (one per rule that matched; the first when several did).
+   */
+  async function onPush(ev) {
+    if (!ev || !ev.repo || !ev.branch) throw err('Not a branch push.');
+    if (!/^[0-9a-f]{40}$/.test(ev.after || '') && !ev.deleted) throw err('The push has no valid "after" commit.');
+    ev.commits = Array.isArray(ev.commits) ? ev.commits : [];
+    if (ev.deleted) return { ignored: 'branch deleted' };
+    if (ev.commits.length && ev.commits.every((c) => SKIP_MARK.test(c.message))) return { ignored: 'every commit asks to skip Flawtrace ([skip flawtrace])' };
+    const dup = events.find((e) => e.after === ev.after && repoKey(e.repo) === repoKey(ev.repo) && e.status !== 'no rule');
+    if (dup) return { duplicate: true, event: publicEvent(dup) };
+    const rules = cfg().rules.filter((r) => matches(r, ev));
+    const base = { at: now(), via: ev.via || 'webhook', provider: ev.provider, repo: ev.repo, branch: ev.branch, before: ev.before || '', after: ev.after, commits: ev.commits, urls: ev.urls || [], webUrl: ev.webUrl || '', compareUrl: ev.compareUrl || '', pusher: ev.pusher || '', projectId: ev.projectId || null, forced: !!ev.forced };
+    if (!rules.length) {
+      const e = { id: crypto.randomBytes(6).toString('hex'), ...base, status: 'no rule', note: `No rule in CI/CD > Checks on push matches ${ev.repo} @ ${ev.branch}.` };
+      events.unshift(e); saveEvents();
+      return { event: publicEvent(e) };
+    }
+    const out = [];
+    for (const rule of rules) {
+      const e = { id: crypto.randomBytes(6).toString('hex'), ...base, ruleId: rule.id, ruleName: rule.name, status: 'queued', skipped: [] };
+      if (ev.diff) e.diffInline = true;
+      events.unshift(e);
+      // A push to the same branch while the agents of an earlier one still work waits; a newer push replaces a waiting one.
+      const busy = events.find((x) => x !== e && x.ruleId === rule.id && repoKey(x.repo) === repoKey(e.repo) && x.branch === e.branch && x.status === 'running' && x.caseId);
+      const agentsWanted = STAGES.some((k) => rule.checks[k]);
+      if (busy && agentsWanted) {
+        for (const x of events) if (x !== e && x.ruleId === rule.id && x.branch === e.branch && repoKey(x.repo) === repoKey(e.repo) && x.status === 'queued') { x.status = 'superseded'; x.note = `A newer push (${e.after.slice(0, 8)}) replaced this one before it started.`; x.finishedAt = now(); }
+        e.pendingDiff = ev.diff || '';
+        e.note = `Waits for the checks of ${busy.after.slice(0, 8)} on the same branch.`;
+        saveEvents();
+        postStatus(e, 'pending', 'Waiting for the checks of the previous push').then(saveEvents);
+        out.push(publicEvent(e));
+        continue;
+      }
+      saveEvents();
+      await start(e, rule, ev.diff || '');
+      out.push(publicEvent(e));
+    }
+    return { event: out[0], events: out };
+  }
+
+  async function start(e, rule, inlineDiff) {
+    e.status = 'running'; e.startedAt = now(); e.note = '';
+    const src = sourceRepoFor(rule, e);
+    let diff = inlineDiff, stat = '';
+    if (src && src.ready) {
+      e.sourceRepo = src.name;
+      const p = src.path;
+      if (!src.local) {
+        const f = await git(['-C', p, 'fetch', '--prune', 'origin']);
+        if (f.code !== 0) e.note = 'git fetch failed: ' + clip(f.err.split('\n').filter(Boolean).pop() || '', 160);
+        const has = await git(['-C', p, 'cat-file', '-e', e.after + '^{commit}']);
+        if (has.code !== 0) await git(['-C', p, 'fetch', 'origin', e.after]);
+      }
+      const have = await git(['-C', p, 'cat-file', '-e', e.after + '^{commit}']);
+      if (have.code === 0) {
+        e.base = await rangeFor(e, p);
+        if (e.base) {
+          if (!diff) diff = (await git(['-C', p, 'diff', '--no-color', '--no-ext-diff', '-U12', '--find-renames', e.base, e.after])).out;
+          stat = (await git(['-C', p, 'diff', '--stat', e.base, e.after])).out;
+          if (!e.commits.length) e.commits = (await git(['-C', p, 'log', '--reverse', '--format=%H%x1f%an%x1f%B%x1e', `${e.base}..${e.after}`])).out.split('\x1e').map((s) => s.trim()).filter(Boolean).slice(-50).map((s) => { const [id, author, message] = s.split('\x1f'); return { id, author, message: clip(message, 2000) }; });
+        }
+      } else e.note = `Commit ${e.after.slice(0, 8)} is not in the local copy of "${src.name}" (check the address and access in Sources).`;
+    }
+    if (!e.base) e.base = e.before && !ZERO.test(e.before) ? e.before : '';
+    const codeOk = !!(src && src.ready && e.base);
+
+    // 1. Quick change review: the added lines only.
+    if (rule.checks.review) {
+      if (diff && diff.trim()) {
+        try {
+          const first = (e.commits[e.commits.length - 1] || {}).message || '';
+          const r = ci.submit({ diff, title: clip(first.split('\n')[0] || `Push to ${e.branch}`, 300), description: e.commits.map((c) => c.message).join('\n\n').slice(0, 4000), repo: e.repo, ref: e.branch, base: e.base, head: e.after, provider: e.provider, failOn: rule.failOn, blobUrl: e.webUrl ? (e.provider === 'gitlab' ? `${e.webUrl}/-/blob/${e.after}/` : `${e.webUrl}/blob/${e.after}/`) : '', prUrl: e.compareUrl }, { name: 'push' });
+          e.reviewId = r.id;
+        } catch (x) { e.skipped.push({ check: 'review', why: clip(x.message, 200) }); }
+      } else e.skipped.push({ check: 'review', why: src ? 'the diff could not be read from the local copy' : 'no diff: connect the repository in Sources, or use the pipeline file (it sends the diff)' });
+    }
+
+    // 2. The agents, as one Full test of this push.
+    const stages = {}; for (const k of STAGES) stages[k] = !!rule.checks[k];
+    if (stages.whitebox && !codeOk) { stages.whitebox = false; e.skipped.push({ check: 'whitebox', why: src ? 'the pushed commits are not in the local copy' : 'the repository is not connected in Sources (Whitebox reads the code from there)' }); }
+    if (STAGES.some((k) => stages[k])) {
+      const t = taskFor({ ...e, stat }, codeOk ? src.name : '');
+      try {
+        const c = fullTests.createCase(t.ticket, t.details, { stages, family: rule.family, url: rule.url, budgetUsd: rule.budgetUsd || 0, username: rule.username || '', password: rule.password ? secrets.open(rule.password) : '' });
+        e.caseId = c.id;
+      } catch (x) { e.skipped.push({ check: 'agents', why: clip(x.message, 200) }); }
+    }
+    if (!e.reviewId && !e.caseId) { e.status = 'failed'; e.finishedAt = now(); e.note = e.note || 'Nothing could start: ' + e.skipped.map((s) => `${s.check}: ${s.why}`).join('; '); }
+    saveEvents();
+    await postStatus(e, e.status === 'failed' ? 'error' : 'pending', e.status === 'failed' ? clip(e.note, 139) : `Checking: ${[e.reviewId ? 'change review' : '', ...STAGES.filter((k) => stages[k])].filter(Boolean).join(', ')}`);
+    saveEvents();
+  }
+
+  /** Follows the running events: finishes them, posts the final commit status, starts a waiting push. */
+  let ticking = false;
+  async function tick() {
+    if (ticking) return; ticking = true;
+    try {
+      for (const e of events.filter((x) => x.status === 'running')) {
+        let rv = null, cs = null;
+        if (e.reviewId) { try { rv = ci.get(e.reviewId); } catch (_) { rv = { status: 'error', error: 'review lost' }; } }
+        if (e.caseId) { try { cs = caseSummary(e.caseId); } catch (_) { cs = null; } if (!cs) cs = { status: 'failed', problems: 0, text: 'the Full test was deleted' }; }
+        const reviewDone = !rv || ['done', 'error'].includes(rv.status);
+        const caseDone = !cs || ['done', 'waiting', 'failed', 'cancelled', 'paused'].includes(cs.status);
+        if (!reviewDone || !caseDone) continue;
+        const rule = cfg().rules.find((r) => r.id === e.ruleId) || {};
+        const parts = [];
+        let fail = false, broken = false;
+        if (rv) {
+          if (rv.status === 'error') { broken = true; parts.push('review failed'); }
+          else { const c = rv.result.counts; parts.push(`review ${rv.result.verdict} (${c.critical} critical, ${c.major} major, ${c.minor} minor)`); if (rv.result.verdict === 'fail') fail = true; }
+        }
+        if (cs) {
+          parts.push(cs.text);
+          if (cs.status === 'failed' || cs.status === 'cancelled') broken = true;
+          if (cs.status === 'paused') broken = true;
+          if (cs.problems > 0 && rule.failOnProblems !== false) fail = true;
+        }
+        e.status = 'done'; e.finishedAt = now();
+        e.verdict = fail ? 'fail' : broken ? 'error' : 'pass';
+        e.summary = clip(parts.join('; '), 400);
+        saveEvents();
+        await postStatus(e, fail ? 'failure' : broken ? 'error' : 'success', e.summary);
+        saveEvents();
+        // A push of the same branch that waited for this one.
+        const next = events.filter((x) => x.status === 'queued' && x.ruleId === e.ruleId && x.branch === e.branch && repoKey(x.repo) === repoKey(e.repo)).sort((a, b) => b.at - a.at)[0];
+        if (next) { const r = cfg().rules.find((x) => x.id === next.ruleId); if (r) { const d = next.pendingDiff || ''; delete next.pendingDiff; await start(next, r, d); } else { next.status = 'failed'; next.note = 'The rule was deleted.'; saveEvents(); } }
+      }
+    } finally { ticking = false; }
+  }
+  let timer = null;
+  function startTimer(ms = 10000) { if (!timer) { timer = setInterval(() => { tick().catch(() => {}); }, ms); if (timer.unref) timer.unref(); } }
+  function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+  // Events that were running when the process stopped keep their review/case ids, so tick() can still finish them.
+
+  /* -------------------------------- entry points -------------------------------- */
+  /** A webhook call. raw: the body as received (the signature is over the exact bytes). */
+  async function webhook(provider, headers, raw) {
+    const secret = secretOf();
+    if (provider === 'github') {
+      if (!verifyGithub(secret, raw, headers['x-hub-signature-256'])) throw err('The signature does not match. Use the secret shown in Flawtrace > CI/CD > Checks on push.', 401);
+      const kind = String(headers['x-github-event'] || '');
+      if (kind === 'ping') return { ok: true, pong: true };
+      if (kind !== 'push') return { ignored: `event "${kind}" (only push is used)` };
+      let p; try { p = JSON.parse(raw.toString('utf8')); } catch (_) { throw err('The body is not JSON. Set the content type of the webhook to application/json.'); }
+      const ev = fromGithub(p);
+      if (!ev) return { ignored: 'not a branch push (a tag?)' };
+      return onPush({ ...ev, via: 'webhook' });
+    }
+    if (provider === 'gitlab') {
+      if (!verifyGitlab(secret, headers['x-gitlab-token'])) throw err('The secret token does not match. Use the secret shown in Flawtrace > CI/CD > Checks on push.', 401);
+      const kind = String(headers['x-gitlab-event'] || '');
+      if (kind && kind !== 'Push Hook') return { ignored: `event "${kind}" (only Push Hook is used)` };
+      let p; try { p = JSON.parse(raw.toString('utf8')); } catch (_) { throw err('The body is not JSON.'); }
+      const ev = fromGitlab(p);
+      if (!ev) return { ignored: 'not a branch push (a tag?)' };
+      return onPush({ ...ev, via: 'webhook' });
+    }
+    throw err('Unknown provider', 404);
+  }
+
+  /** A push sent by the pipeline file (CI token). b: { provider, repo, branch, before, after, commits, diff, compareUrl, webUrl, projectId, pusher } */
+  async function fromPipeline(b) {
+    if (!b || typeof b !== 'object') throw err('Send the push as JSON.');
+    const ev = {
+      provider: b.provider === 'gitlab' ? 'gitlab' : 'github', repo: clip(b.repo, 200), branch: clip(b.branch, 200), before: /^[0-9a-f]{40}$/.test(b.before || '') ? b.before : '',
+      after: String(b.after || ''), commits: (Array.isArray(b.commits) ? b.commits : []).slice(-50).map((c) => ({ id: clip(c && c.id, 40), message: clip(c && c.message, 2000), author: clip(c && c.author, 80) })),
+      diff: typeof b.diff === 'string' ? b.diff : '', compareUrl: /^https:\/\//.test(b.compareUrl || '') ? clip(b.compareUrl, 400) : '', webUrl: /^https:\/\//.test(b.webUrl || '') ? clip(b.webUrl, 300) : '',
+      urls: [b.webUrl].filter(Boolean), projectId: b.projectId || null, pusher: clip(b.pusher, 80), forced: !!b.forced, via: 'pipeline',
+    };
+    if (!ev.repo || !/^[A-Za-z0-9._\/-]+$/.test(ev.branch)) throw err('"repo" and "branch" are required.');
+    return onPush(ev);
+  }
+
+  /** "Run now" from the app: the newest commit of a branch of the connected repository, as if it had just been pushed. */
+  async function runNow(ruleId, branch) {
+    const rule = cfg().rules.find((r) => r.id === ruleId);
+    if (!rule) throw err('No such rule', 404);
+    const list = sources.repoList() || [];
+    const src = rule.sourceRepo ? list.find((r) => r.name === rule.sourceRepo) : (rule.repo ? list.find((r) => repoKey(r.url) === rule.repo) : list[0]);
+    if (!src || !src.ready) throw err('Connect the repository in Sources first (and let it clone), or pick it in the rule.', 409);
+    if (!src.local) await git(['-C', src.path, 'fetch', '--prune', 'origin']);
+    const br = String(branch || '').trim() || ((await git(['-C', src.path, 'rev-parse', '--abbrev-ref', 'origin/HEAD'])).out.trim().replace(/^origin\//, '') || 'main');
+    if (!/^[A-Za-z0-9._\/-]+$/.test(br)) throw err('That branch name is not valid.');
+    const ref = src.local ? br : 'origin/' + br;
+    const after = (await git(['-C', src.path, 'rev-parse', ref])).out.trim();
+    if (!/^[0-9a-f]{40}$/.test(after)) throw err(`No branch "${br}" in "${src.name}".`, 404);
+    const before = (await git(['-C', src.path, 'rev-parse', after + '^1'])).out.trim();
+    const repo = repoKey(src.url) || rule.repo || src.name;
+    const msg = (await git(['-C', src.path, 'log', '-1', '--format=%an%x1f%B', after])).out.split('\x1f');
+    const prov = rule.provider === 'gitlab' ? 'gitlab' : rule.provider === 'github' ? 'github' : (/gitlab/i.test(src.url) ? 'gitlab' : 'github');
+    const ev = { provider: prov, repo, branch: br, before, after, commits: [{ id: after, author: msg[0] || '', message: (msg[1] || '').trim() }], urls: [src.url], via: 'app' };
+    if (!matches({ ...rule, enabled: true }, ev)) throw err(`Branch "${br}" of ${repo} does not match this rule (repository/branches).`, 409);
+    // Only this rule: the others are not started by a test.
+    const e = { id: crypto.randomBytes(6).toString('hex'), at: now(), via: 'app', provider: prov, repo, branch: br, before, after, commits: ev.commits, urls: ev.urls, webUrl: '', compareUrl: '', pusher: 'run from Flawtrace', ruleId: rule.id, ruleName: rule.name, status: 'queued', skipped: [] };
+    events.unshift(e); saveEvents();
+    await start(e, rule, '');
+    return publicEvent(e);
+  }
+
+  function removeEvent(id) { const n = events.length; events = events.filter((e) => e.id !== id || e.status === 'running'); if (events.length === n) throw err('No such push, or it is still running.', 404); saveEvents(); return { ok: true }; }
+
+  return { view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
+}
+
+module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor };

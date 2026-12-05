@@ -145,23 +145,27 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
 /* ------------------------------------------- pipeline files (pure) ------------------------------------------- */
 const yamlStr = (s) => JSON.stringify(String(s)); // a JSON string is a valid YAML double-quoted scalar
 
-function githubWorkflow({ url, failOn = 'critical' }) {
+function githubWorkflow({ url, failOn = 'critical', push = false }) {
   return `# Flawtrace change review: on every pull request, a white-box review of the ADDED lines only.
-# Findings appear as annotations on the changed lines and as one PR comment (updated on each push).
+# Findings appear as annotations on the changed lines and as one PR comment (updated on each push).${push ? `
+# On a push to a branch, Flawtrace runs the agents its rules choose (Flawtrace > CI/CD > Checks on push);
+# they report back as the commit status "Flawtrace" (when the rule has a token for statuses).` : ''}
 # Setup: Settings > Secrets and variables > Actions > New repository secret: FLAWTRACE_TOKEN (from Flawtrace > CI/CD).
 name: Flawtrace change review
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]${push ? `
+  push:
+    branches: ['**']` : ''}
 permissions:
   contents: read
   pull-requests: write
 concurrency:
-  group: flawtrace-review-\${{ github.event.pull_request.number }}
+  group: flawtrace-review-\${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   review:
-    if: \${{ !github.event.pull_request.draft }}
+    if: \${{ github.event_name == 'push' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -184,16 +188,19 @@ jobs:
 `;
 }
 
-function gitlabJob({ url, failOn = 'critical' }) {
+function gitlabJob({ url, failOn = 'critical', push = false }) {
   return `# Flawtrace change review: on every merge request, a white-box review of the ADDED lines only.
-# Findings appear in the merge request's Code Quality widget and diff, and (with GITLAB_TOKEN) as one MR comment.
+# Findings appear in the merge request's Code Quality widget and diff, and (with GITLAB_TOKEN) as one MR comment.${push ? `
+# On a push to a branch, Flawtrace runs the agents its rules choose (Flawtrace > CI/CD > Checks on push);
+# they report back as the commit status "Flawtrace" (when the rule has a token for statuses).` : ''}
 # Setup: Settings > CI/CD > Variables: FLAWTRACE_TOKEN (masked) from Flawtrace > CI/CD.
 # Optional: GITLAB_TOKEN = a project access token with the "api" scope, to post the comment.
 flawtrace-review:
   stage: test
   image: node:20
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"${push ? `
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH` : ''}
   variables:
     GIT_DEPTH: "0"
     FLAWTRACE_URL: ${yamlStr(url)}

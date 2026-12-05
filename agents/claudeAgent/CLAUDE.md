@@ -28,7 +28,7 @@ When two sources disagree, the newer and more specific one wins, and the differe
 
 ### 1. Repository and change
 
-Find the repository with `qa-git.sh find` and prepare it with `qa-git.sh prepare <repo> <TICKET> "<WORK_DIR>"`. MODE whitebox gives the diff; MODE static gives the code of the base branch.
+Find the repository with `qa-git.sh find` and prepare it with `qa-git.sh prepare <repo> <TICKET> "<WORK_DIR>"`. MODE whitebox gives the diff; MODE static gives the code of the base branch. When the task names a pushed range (`<before>..<after>`), pass it as the fifth argument: that range is the change, do not look for a branch.
 
 - A ticket with subtasks (Backend, Frontend, Migration) is prepared with all keys: `prepare <repo> KEY1,KEY2,KEY3 "<WORK_DIR>"`. A subtask in another repository gets its own `prepare` and the same analysis. Skipping a repository silently is a defect of the report.
 - MODE static for a ticket that changes code is an error signal, not a working mode. Find the merge with `git -C <REPO_DIR> log origin/<BASE> --oneline --grep=<term> -i` and prepare again with its commit as the fifth argument.

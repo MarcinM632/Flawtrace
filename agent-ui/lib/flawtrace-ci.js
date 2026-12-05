@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Flawtrace CI client: sends the diff of this pull/merge request to Flawtrace for a change review, waits for the
+// Flawtrace CI client. On a pull/merge request: sends its diff for a change review, waits for the
 // result, and reports it where the team looks: annotations on the changed lines and a PR comment (GitHub), the Code
-// Quality widget and an MR comment (GitLab), and flawtrace-review.md everywhere. No dependencies; Node 18+ and git.
+// Quality widget and an MR comment (GitLab), and flawtrace-review.md everywhere. On a push: hands the push to Flawtrace,
+// whose rules (CI/CD > Checks on push) choose the agents; they report back as the commit status. No dependencies; Node 18+ and git.
 //
 // Environment:
 //   FLAWTRACE_URL, FLAWTRACE_TOKEN   where Flawtrace is and the CI token (Flawtrace > CI/CD)
@@ -122,7 +123,61 @@ async function gitlabComment(c, markdown) {
   } catch (e) { log('Could not post the MR comment:', e.message); }
 }
 
+/** A push (not a pull/merge request): hand it to Flawtrace, which runs the agents its rules choose for this branch. */
+function pushContext() {
+  if (env.GITHUB_ACTIONS && env.GITHUB_EVENT_NAME === 'push') {
+    let ev = {}; try { ev = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); } catch (_) { /* below */ }
+    if (!String(ev.ref || '').startsWith('refs/heads/')) return { skip: 'not a branch push' };
+    return { provider: 'github', repo: env.GITHUB_REPOSITORY || '', branch: ev.ref.slice(11), before: ev.before || '', after: ev.after || env.GITHUB_SHA || '', forced: !!ev.forced,
+      compareUrl: ev.compare || '', webUrl: (ev.repository && ev.repository.html_url) || '', pusher: (ev.pusher && ev.pusher.name) || env.GITHUB_ACTOR || '',
+      commits: (ev.commits || []).slice(-50).map((c) => ({ id: c.id, message: c.message, author: c.author && c.author.name })) };
+  }
+  if (env.GITLAB_CI && env.CI_PIPELINE_SOURCE === 'push' && env.CI_COMMIT_BRANCH) {
+    const before = /^0+$/.test(env.CI_COMMIT_BEFORE_SHA || '0') ? '' : env.CI_COMMIT_BEFORE_SHA;
+    let commits = [];
+    try {
+      const range = before ? `${before}..${env.CI_COMMIT_SHA}` : `-1 ${env.CI_COMMIT_SHA}`;
+      commits = git('log', '--reverse', '--format=%H%x1f%an%x1f%B%x1e', ...range.split(' ')).split('\x1e').map((x) => x.trim()).filter(Boolean).slice(-50).map((x) => { const [id, author, message] = x.split('\x1f'); return { id, author, message }; });
+    } catch (_) { /* shallow clone: Flawtrace reads them from its copy */ }
+    return { provider: 'gitlab', repo: env.CI_PROJECT_PATH || '', projectId: env.CI_PROJECT_ID || null, branch: env.CI_COMMIT_BRANCH, before, after: env.CI_COMMIT_SHA || '',
+      compareUrl: before && env.CI_PROJECT_URL ? `${env.CI_PROJECT_URL}/-/compare/${before}...${env.CI_COMMIT_SHA}` : '', webUrl: env.CI_PROJECT_URL || '', pusher: env.GITLAB_USER_LOGIN || '', commits };
+  }
+  return null;
+}
+
+async function pushMain(pc) {
+  if (pc.skip) { log(`Skipping: ${pc.skip}.`); return; }
+  let diff = '';
+  if (pc.before) { try { diff = git('diff', '--no-color', '--no-ext-diff', '-U12', '--find-renames', pc.before, pc.after); } catch (_) { log('The diff of the push could not be read here (shallow clone?); Flawtrace reads it from its own copy of the repository.'); } }
+  if (diff.length > 11e6) diff = '';
+  log(`Push of ${pc.commits.length || 'the'} commit(s) to ${pc.branch}: sending it to Flawtrace…`);
+  const r = await call('POST', '/api/ci/push', { ...pc, diff });
+  if (r.ignored) { log(`Not checked: ${r.ignored}.`); return; }
+  const list = r.events || (r.event ? [r.event] : []);
+  if (!list.length || list.every((e) => e.status === 'no rule')) { log((list[0] && list[0].note) || 'No rule in Flawtrace > CI/CD > Checks on push matches this branch.'); return; }
+  for (const e of list) log(`Rule "${e.ruleName}": ${e.status}${e.note ? ' — ' + e.note : ''}${e.skipped && e.skipped.length ? ' (not run: ' + e.skipped.map((s) => s.check + ': ' + s.why).join('; ') + ')' : ''}`);
+  log(`The agents report on this commit as the status "Flawtrace" and in ${URL_}/#cicd.`);
+  // The quick review takes seconds: wait for it so the job can fail on its findings. The agents (minutes) are not waited for.
+  const reviewIds = list.map((e) => e.reviewId).filter(Boolean);
+  let failed = false;
+  for (const id of reviewIds) {
+    let j = { status: 'queued' };
+    const until = Date.now() + 10 * 60000;
+    while (j.status === 'queued' || j.status === 'running') { if (Date.now() > until) { log('The change review is still running; see Flawtrace.'); break; } await sleep(3000); j = await call('GET', `/api/ci/review/${id}`); }
+    if (j.status !== 'done') continue;
+    fs.writeFileSync('flawtrace-review.md', j.markdown);
+    if (pc.provider === 'github') { if (j.annotations) console.log(j.annotations); if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, j.markdown + '\n'); }
+    else fs.writeFileSync('gl-code-quality-report.json', JSON.stringify(j.codequality || []));
+    for (const f of j.result.findings) log(`${f.severity.toUpperCase()} ${f.file}:${f.line} ${f.title}`);
+    log(`Change review: ${j.result.verdict}`);
+    if (j.result.verdict === 'fail') failed = true;
+  }
+  if (failed) { log('Failing because of the change review findings (the rule\'s "fail on" setting).'); process.exit(1); }
+}
+
 async function main() {
+  const pc = pushContext();
+  if (pc) { if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.'); return pushMain(pc); }
   if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set (pull requests from forks do not get secrets). Skipping the review.');
   const c = context();
   const { diff, files, changed } = collect(c);
