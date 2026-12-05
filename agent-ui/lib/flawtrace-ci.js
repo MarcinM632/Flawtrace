@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+// Flawtrace CI client: sends the diff of this pull/merge request to Flawtrace for a change review, waits for the
+// result, and reports it where the team looks: annotations on the changed lines and a PR comment (GitHub), the Code
+// Quality widget and an MR comment (GitLab), and flawtrace-review.md everywhere. No dependencies; Node 18+ and git.
+//
+// Environment:
+//   FLAWTRACE_URL, FLAWTRACE_TOKEN   where Flawtrace is and the CI token (Flawtrace > CI/CD)
+//   FLAWTRACE_FAIL_ON                critical (default) | major | minor | never — the lowest severity that fails the job
+//   FLAWTRACE_BASE                   compare against this ref (default: the PR/MR target, else origin/main)
+//   FLAWTRACE_STRICT=1               fail the job when Flawtrace cannot be reached (default: warn and pass)
+//   GITHUB_TOKEN / GITLAB_TOKEN      optional: post or update one comment on the PR/MR
+'use strict';
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+
+const env = process.env;
+const URL_ = String(env.FLAWTRACE_URL || '').replace(/\/+$/, '');
+const TOKEN = env.FLAWTRACE_TOKEN || '';
+const STRICT = env.FLAWTRACE_STRICT === '1';
+const MARKER = '<!-- flawtrace-review -->';
+const log = (...a) => console.log('[flawtrace]', ...a);
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).toString();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function soft(msg) { // a problem on our side must not block a merge unless the team asks for that
+  console.log(env.GITHUB_ACTIONS ? `::warning title=Flawtrace::${String(msg).replace(/\r?\n/g, ' ')}` : `[flawtrace] warning: ${msg}`);
+  process.exit(STRICT ? 1 : 0);
+}
+
+function context() {
+  const c = { provider: 'other', base: env.FLAWTRACE_BASE || '', head: '', title: '', description: '', repo: '', ref: '', blobUrl: '', prUrl: '' };
+  if (env.GITHUB_ACTIONS) {
+    c.provider = 'github';
+    let ev = {};
+    try { ev = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8')); } catch (_) { /* not a PR event */ }
+    const pr = ev.pull_request || {};
+    c.repo = env.GITHUB_REPOSITORY || '';
+    c.title = pr.title || ''; c.description = pr.body || '';
+    c.head = (pr.head && pr.head.sha) || env.GITHUB_SHA || '';
+    c.ref = env.GITHUB_HEAD_REF || env.GITHUB_REF_NAME || '';
+    c.pr = pr.number || null; c.prUrl = pr.html_url || '';
+    if (!c.base && env.GITHUB_BASE_REF) c.base = `origin/${env.GITHUB_BASE_REF}`;
+    c.blobUrl = `${env.GITHUB_SERVER_URL || 'https://github.com'}/${c.repo}/blob/${c.head}/`;
+  } else if (env.GITLAB_CI) {
+    c.provider = 'gitlab';
+    c.repo = env.CI_PROJECT_PATH || '';
+    c.title = env.CI_MERGE_REQUEST_TITLE || ''; c.description = env.CI_MERGE_REQUEST_DESCRIPTION || '';
+    c.head = env.CI_COMMIT_SHA || '';
+    c.ref = env.CI_MERGE_REQUEST_SOURCE_BRANCH_NAME || env.CI_COMMIT_REF_NAME || '';
+    c.mr = env.CI_MERGE_REQUEST_IID || null;
+    if (env.CI_PROJECT_URL && c.mr) c.prUrl = `${env.CI_PROJECT_URL}/-/merge_requests/${c.mr}`;
+    if (!c.base) c.base = env.CI_MERGE_REQUEST_DIFF_BASE_SHA || (env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME ? `origin/${env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME}` : '');
+    if (env.CI_PROJECT_URL) c.blobUrl = `${env.CI_PROJECT_URL}/-/blob/${c.head}/`;
+  }
+  if (!c.base) c.base = 'origin/main';
+  if (!c.head) { try { c.head = git('rev-parse', 'HEAD').trim(); } catch (_) { /* not a git checkout */ } }
+  return c;
+}
+
+const DEP_FILE = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*\.txt|poetry\.lock|Pipfile\.lock|go\.sum|go\.mod|Cargo\.lock|composer\.lock|Gemfile\.lock|pom\.xml|build\.gradle(\.kts)?|gradle\.lockfile|package\.json)$/;
+
+function collect(c) {
+  // A plain SHA (GitLab's merge base) is compared directly; a branch is compared from the merge base (three dots).
+  const range = /^[0-9a-f]{40}$/.test(c.base) ? [c.base, 'HEAD'] : [`${c.base}...HEAD`];
+  let diff;
+  try { diff = git('diff', '--no-color', '--no-ext-diff', '-U12', '--find-renames', ...range); }
+  catch (e) {
+    try { if (!/^[0-9a-f]{40}$/.test(c.base)) { git('fetch', '--no-tags', '--depth=200', 'origin', c.base.replace(/^origin\//, '')); diff = git('diff', '--no-color', '--no-ext-diff', '-U12', '--find-renames', ...range); } }
+    catch (_) { /* below */ }
+    if (diff === undefined) soft(`Could not compare with ${c.base}. Check out with full history (fetch-depth: 0 / GIT_DEPTH: "0"). ${String(e.message || e).split('\n')[0]}`);
+  }
+  const files = {};
+  const names = git('diff', '--name-only', '--diff-filter=AMR', ...range).split('\n').filter(Boolean);
+  let size = 0;
+  for (const n of names) {
+    if (!DEP_FILE.test(n)) continue;
+    try { const t = fs.readFileSync(n, 'utf8'); if (size + t.length > 2.5e6) continue; files[n] = t; size += t.length; } catch (_) { /* deleted or unreadable */ }
+  }
+  return { diff, files, changed: names.length };
+}
+
+async function call(method, p, body) {
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const r = await fetch(URL_ + p, { method, headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json', accept: 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60000) });
+      const text = await r.text();
+      let j = {}; try { j = JSON.parse(text); } catch (_) { /* not JSON */ }
+      if (r.status === 401 || r.status === 403) soft(`Flawtrace refused the token (${r.status}): ${j.error || 'check FLAWTRACE_TOKEN'}`);
+      if (r.status >= 500 || r.status === 429) { last = new Error(`HTTP ${r.status} ${j.error || ''}`); await sleep(3000 * (i + 1)); continue; }
+      if (!r.ok) soft(`Flawtrace answered ${r.status}: ${j.error || text.slice(0, 200)}`);
+      return j;
+    } catch (e) { last = e; await sleep(3000 * (i + 1)); }
+  }
+  soft(`Flawtrace is not reachable at ${URL_}: ${last && last.message}`);
+}
+
+async function githubComment(c, markdown) {
+  if (!env.GITHUB_TOKEN || !c.pr) return;
+  const api = env.GITHUB_API_URL || 'https://api.github.com';
+  const h = { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'flawtrace-ci' };
+  try {
+    const list = await (await fetch(`${api}/repos/${c.repo}/issues/${c.pr}/comments?per_page=100`, { headers: h })).json();
+    const mine = Array.isArray(list) ? list.find((x) => String(x.body || '').includes(MARKER)) : null;
+    const r = mine
+      ? await fetch(`${api}/repos/${c.repo}/issues/comments/${mine.id}`, { method: 'PATCH', headers: h, body: JSON.stringify({ body: markdown }) })
+      : await fetch(`${api}/repos/${c.repo}/issues/${c.pr}/comments`, { method: 'POST', headers: h, body: JSON.stringify({ body: markdown }) });
+    if (!r.ok) log(`Could not post the PR comment (HTTP ${r.status}). Pull requests from forks get a read-only token.`);
+  } catch (e) { log('Could not post the PR comment:', e.message); }
+}
+
+async function gitlabComment(c, markdown) {
+  if (!env.GITLAB_TOKEN || !c.mr || !env.CI_API_V4_URL) return;
+  const base = `${env.CI_API_V4_URL}/projects/${env.CI_PROJECT_ID}/merge_requests/${c.mr}/notes`;
+  const h = { 'private-token': env.GITLAB_TOKEN, 'content-type': 'application/json' };
+  try {
+    const list = await (await fetch(`${base}?per_page=100&sort=desc`, { headers: h })).json();
+    const mine = Array.isArray(list) ? list.find((x) => String(x.body || '').includes(MARKER)) : null;
+    const r = mine ? await fetch(`${base}/${mine.id}`, { method: 'PUT', headers: h, body: JSON.stringify({ body: markdown }) })
+      : await fetch(base, { method: 'POST', headers: h, body: JSON.stringify({ body: markdown }) });
+    if (!r.ok) log(`Could not post the MR comment (HTTP ${r.status}). GITLAB_TOKEN needs the "api" scope.`);
+  } catch (e) { log('Could not post the MR comment:', e.message); }
+}
+
+async function main() {
+  if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set (pull requests from forks do not get secrets). Skipping the review.');
+  const c = context();
+  const { diff, files, changed } = collect(c);
+  if (!diff.trim()) { log('No changes to review.'); return; }
+  log(`Reviewing ${changed} changed file(s) against ${c.base}…`);
+  const started = await call('POST', '/api/ci/review', { diff, files, title: c.title, description: c.description, repo: c.repo, ref: c.ref, base: c.base, head: c.head, provider: c.provider, failOn: env.FLAWTRACE_FAIL_ON || 'critical', blobUrl: c.blobUrl, prUrl: c.prUrl });
+  let j = started;
+  const until = Date.now() + 18 * 60000;
+  while (j && (j.status === 'queued' || j.status === 'running')) {
+    if (Date.now() > until) soft('The review took too long. It is still visible in Flawtrace > CI/CD.');
+    await sleep(3000);
+    j = await call('GET', `/api/ci/review/${started.id}`);
+  }
+  if (!j || j.status !== 'done') soft(`The review failed: ${(j && j.error) || 'unknown error'}`);
+  const r = j.result;
+  fs.writeFileSync('flawtrace-review.md', j.markdown);
+  if (c.provider === 'github') {
+    if (j.annotations) console.log(j.annotations);
+    if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, j.markdown + '\n');
+    await githubComment(c, j.markdown);
+  } else if (c.provider === 'gitlab') {
+    fs.writeFileSync('gl-code-quality-report.json', JSON.stringify(j.codequality || []));
+    await gitlabComment(c, j.markdown);
+  }
+  for (const f of r.findings) log(`${f.severity.toUpperCase()} ${f.file}:${f.line} ${f.title}`);
+  log(`Verdict: ${r.verdict} (${r.counts.critical} critical, ${r.counts.major} major, ${r.counts.minor} minor; ${r.stats.addedLines} added lines in ${Math.round(r.stats.ms / 1000)} s)`);
+  if (r.verdict === 'fail') { log(`Failing because of findings at or above "${r.failOn}". Set FLAWTRACE_FAIL_ON to change this.`); process.exit(1); }
+}
+
+main().catch((e) => soft(String(e && e.stack || e)));

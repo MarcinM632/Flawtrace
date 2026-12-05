@@ -1,14 +1,14 @@
 // The local app has no login, so the browser must not be able to lend it to another site:
 //  - a page on another origin could POST to http://localhost:4317 (start paid runs, change settings): checked by Origin,
 //  - a page that rebinds its own name to 127.0.0.1 could read everything, keys included: checked by Host.
-// /api/v1 is left out: it needs the API key and is meant to be called through a tunnel. Hosted: the gateway does this.
+// /api/v1 and /api/ci/ are left out: they need the API key or a CI token and is meant to be called through a tunnel. Hosted: the gateway does this.
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const nameOf = (host) => { try { return new URL('http://' + host).hostname.toLowerCase(); } catch (_) { return ''; } };
 const hostOfUrl = (u) => { try { return new URL(u).host.toLowerCase(); } catch (_) { return ''; } };
 
 /** Why a request must be refused, or '' when it is fine. opts: { bind: listening address, publicUrl, allowedHosts: 'a,b' } */
 function refusal(req, p, { bind = '127.0.0.1', publicUrl = '', allowedHosts = '' } = {}) {
-  if (!p.startsWith('/api/') || p === '/api/v1' || p.startsWith('/api/v1/')) return '';
+  if (!p.startsWith('/api/') || p === '/api/v1' || p.startsWith('/api/v1/') || p.startsWith('/api/ci/')) return '';
   const host = String(req.headers.host || '').toLowerCase();
   const pub = hostOfUrl(publicUrl);
   const extra = new Set(String(allowedHosts).toLowerCase().split(',').map((s) => s.trim()).filter(Boolean));

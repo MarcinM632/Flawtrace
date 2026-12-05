@@ -387,3 +387,31 @@ test('pricing: a Stripe price that differs from the price list is not sold; Ente
   me = (await req(APPH, 'GET', '/_gw/api/me', { cookie })).json;
   assert.equal(me.access.ok, false); assert.match(me.access.label, /Enterprise term has ended/);
 });
+
+test('CI/CD: a pipeline reaches its own workspace with a CI token only, and nothing else that way', async () => {
+  const a = await signedIn('ci-a@x.test'), b = await signedIn('ci-b@x.test');
+  const o = { origin: `http://${APPH()}` };
+  const tok = (await req(APPH, 'POST', '/api/cicd/tokens', { cookie: a, body: { name: 'gh' }, headers: o })).json;
+  assert.match(tok.token, /^ftci_[a-f0-9]{24}_/);
+  const tokB = (await req(APPH, 'POST', '/api/cicd/tokens', { cookie: b, body: { name: 'gh' }, headers: o })).json;
+  const bearer = (t) => ({ authorization: `Bearer ${t}` });
+  const diff = 'diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1,1 +1,2 @@\n a\n+const k = "' + 'ghp' + '_abcdefghijklmnopqrstuvwxyz0123456789AB";\n';
+  const sub = await req(APPH, 'POST', '/api/ci/review', { body: { diff }, headers: bearer(tok.token) });
+  assert.equal(sub.status, 202, sub.text);
+  let r;
+  for (let i = 0; i < 50; i++) { r = await req(APPH, 'GET', `/api/ci/review/${sub.json.id}`, { headers: bearer(tok.token) }); if (r.json.status === 'done') break; await new Promise((s) => setTimeout(s, 100)); }
+  assert.equal(r.json.result.findings[0].category, 'security');
+  assert.match(r.json.markdown, new RegExp(`http://${APPH().replace('.', '\\.')}/#cicd`));
+  // Workspace B's token cannot read A's review (it is routed to B), a forged secret for A is refused by A's process.
+  assert.equal((await req(APPH, 'GET', `/api/ci/review/${sub.json.id}`, { headers: bearer(tokB.token) })).status, 404);
+  const forged = tok.token.replace(/_[^_]+$/, '_' + 'x'.repeat(32));
+  assert.equal((await req(APPH, 'GET', `/api/ci/review/${sub.json.id}`, { headers: bearer(forged) })).status, 401);
+  assert.equal((await req(APPH, 'GET', '/api/ci/script', { headers: bearer('ftci_' + 'f'.repeat(24) + '_' + 'x'.repeat(32)) })).status, 401);
+  assert.equal((await req(APPH, 'GET', '/api/ci/script')).status, 401);
+  // The token opens /api/ci/* only: the rest of the product still wants a session.
+  assert.equal((await req(APPH, 'GET', '/api/cicd', { headers: bearer(tok.token) })).status, 401);
+  assert.equal((await req(APPH, 'GET', '/api/sources', { headers: bearer(tok.token) })).status, 401);
+  const list = (await req(APPH, 'GET', '/api/cicd', { cookie: a })).json;
+  assert.match(list.url, /^http:\/\/app\.localhost/);
+  assert.equal(list.reviews[0].id, sub.json.id);
+});

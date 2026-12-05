@@ -340,6 +340,24 @@ async function product(req, res, p) {
   forward(req, res, t, { inject: req.method === 'GET' && (p === '/' || p === '/index.html'), orgId: s.org.id });
 }
 
+// ---------- CI/CD: a pipeline calls /api/ci/* with a CI token instead of a browser session ----------
+// The token names its workspace (ftci_<org>_<secret>), so the call can be routed here; the workspace process checks
+// the secret itself (only it holds the hashes). Nothing else is reachable this way.
+async function ciPass(req, res, p) {
+  const m = /^Bearer\s+ftci_([a-f0-9]{24})_[A-Za-z0-9_-]{20,}\s*$/.exec(String(req.headers.authorization || ''));
+  if (!m) return json(res, 401, { error: 'A valid CI token is required (Authorization: Bearer ftci_…).' });
+  if (!auth.allow('ci-ip:' + clientIp(req), 600, 3600000)) return json(res, 429, { error: 'Too many requests.' });
+  const org = db.one('select * from orgs where id = ?', m[1]);
+  if (!org) return json(res, 401, { error: 'A valid CI token is required (Authorization: Bearer ftci_…).' });
+  const acc = auth.access(org);
+  if (!acc.ok) return json(res, 402, { error: acc.label, state: acc.state });
+  if (!auth.allow('ci:' + org.id, 900, 3600000)) return json(res, 429, { error: 'Too many requests from this workspace.' });
+  let t;
+  try { t = await tenants.ensure(org.id); } catch (e) { return json(res, e.code || 503, { error: e.message }); }
+  tenants.touch(org.id);
+  forward(req, res, t, { orgId: org.id });
+}
+
 // ---------- the app host ----------
 function serveApp(req, res, p) {
   if (p.startsWith('/_gw/static/')) { const f = fileFor('app/' + p.slice('/_gw/static/'.length)); return f ? serveFile(res, f, { immutable: true, req }) : send(res, 404, 'Not found'); }
@@ -372,6 +390,7 @@ const server = http.createServer(async (req, res) => {
     if (hostOf(req) !== cfg.APP_HOST) return serveSite(req, res, p);
     if (p.startsWith('/_gw/api/') || p === '/_gw/stripe/webhook') return await api(req, res, p);
     if (p.startsWith('/_gw/')) { if (serveApp(req, res, p) !== null) return; return send(res, 404, 'Not found'); }
+    if (p.startsWith('/api/ci/')) return await ciPass(req, res, p);
     return await product(req, res, p);
   } catch (e) {
     if (res.headersSent) return res.destroy();

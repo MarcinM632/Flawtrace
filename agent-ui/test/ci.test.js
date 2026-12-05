@@ -1,0 +1,314 @@
+// CI/CD: change review of a diff (only added lines, every finding checked against the diff), CI tokens, the pipeline
+// API, the CI client script end to end on a real git repository, and sending tests to GitHub/GitLab as a PR/MR.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { spawn, execFileSync } = require('child_process');
+const cr = require('../lib/change-review');
+
+const DIFF = `diff --git a/src/orders.js b/src/orders.js
+index 1111111..2222222 100644
+--- a/src/orders.js
++++ b/src/orders.js
+@@ -10,9 +10,12 @@ function total(items) {
+ function discount(order, user) {
+-  if (!user) return 0;
++  const limit = 100;
+   const base = order.total;
+-  if (base > 100) return base * 0.1;
++  if (base >= limit) return base * 0.1;
++  const q = "SELECT * FROM coupons WHERE code = '" + order.coupon + "'";
++  db.query(q);
++  const apiKey = "${'sk_' + 'live_'}51HabcdefGHIJKLMNOPqrstu";
+   return 0;
+ }
+
+diff --git a/README.md b/README.md
+new file mode 100644
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,2 @@
++# Shop
++Example key: ${'sk_' + 'live_'}example_placeholder
+diff --git a/old.js b/new.js
+similarity index 90%
+rename from old.js
+rename to new.js
+diff --git a/package-lock.json b/package-lock.json
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,3 +1,3 @@
+ {
+-  "x": 1
++  "x": 2
+ }
+`;
+
+test('parseDiff: new line numbers of added lines, new, renamed and lock files', () => {
+  const files = cr.parseDiff(DIFF);
+  assert.deepEqual(files.map((f) => [f.path, f.status]), [['src/orders.js', 'modified'], ['README.md', 'added'], ['new.js', 'renamed'], ['package-lock.json', 'modified']]);
+  const f = files[0];
+  assert.deepEqual([...f.added.keys()], [11, 13, 14, 15, 16]);
+  assert.equal(f.added.get(13).trim(), 'if (base >= limit) return base * 0.1;');
+  assert.equal(files[2].oldPath, 'old.js');
+  const pl = cr.plan(files);
+  assert.deepEqual(pl.chunks.flat().map((c) => c.f.path), ['src/orders.js', 'README.md']);
+  assert.ok(pl.skipped.some((s) => s.file === 'package-lock.json' && /lock file/.test(s.why)));
+  assert.match(cr.renderFile(f), /   13 \+   if \(base >= limit\)/);
+  assert.match(cr.renderFile(f), / - {3}if \(!user\) return 0;/);
+});
+
+test('verify: keeps findings on added lines, moves a wrong line to the quote, anchors removed code, drops the rest', () => {
+  const byPath = new Map(cr.parseDiff(DIFF).map((f) => [f.path, f]));
+  const v = (x) => cr.verify({ severity: 'major', category: 'bug', title: 't', ...x }, byPath);
+  assert.equal(v({ file: 'src/orders.js', line: 13, quote: 'base >= limit' }).finding.line, 13);
+  assert.equal(v({ file: 'orders.js', line: 40, quote: 'db.query(q)' }).finding.line, 15); // suffix path + snapped line
+  const rem = v({ file: 'src/orders.js', line: 11, quote: 'if (!user) return 0;' }).finding;
+  assert.deepEqual([rem.line, rem.removed], [11, true]);
+  assert.match(v({ file: 'src/orders.js', line: 13, quote: 'user.isAdmin()' }).drop, /not in the change/);
+  assert.match(v({ file: 'src/payments.js', line: 3, quote: 'x' }).drop, /file not in the change/);
+  assert.match(v({ file: 'src/orders.js', line: 12 }).drop, /not on a changed line/); // context line, no quote
+});
+
+test('secrets: a live key in code is found and masked; an example in docs is not', () => {
+  const s = cr.secrets(cr.parseDiff(DIFF));
+  assert.equal(s.length, 1);
+  assert.deepEqual([s[0].file, s[0].line, s[0].severity], ['src/orders.js', 16, 'critical']);
+  assert.ok(!s[0].why.includes('GHIJKLMNOPqrstu'));
+});
+
+test('review: model findings are verified, low confidence never fails, outputs for PR comment, GitHub and GitLab', async () => {
+  let calls = 0;
+  const complete = async (system, input) => {
+    calls++;
+    assert.match(system, /white-box tester/);
+    assert.match(input, /Title: Discount from 100/);
+    assert.ok(!/package-lock/.test(input));
+    return { text: 'Sure:\n' + JSON.stringify({ summary: 'Changes the discount threshold and adds coupons.', findings: [
+      { file: 'src/orders.js', line: 14, severity: 'critical', confidence: 'high', category: 'security', title: 'SQL injection via coupon code', why: "coupon = x' OR '1'='1", quote: "WHERE code = '\" + order.coupon", fix: 'Use a parameterised query.' },
+      { file: 'src/orders.js', line: 11, severity: 'major', confidence: 'high', category: 'bug', title: 'Missing user no longer returns 0', why: 'Anonymous users get a discount.', quote: 'if (!user) return 0;', removed: true },
+      { file: 'src/orders.js', line: 13, severity: 'critical', confidence: 'low', category: 'bug', title: 'Boundary moved to 100 inclusive', quote: 'base >= limit' },
+      { file: 'src/orders.js', line: 99, severity: 'critical', category: 'bug', title: 'Invented', quote: 'calculateTax(order)' },
+    ] }), costUsd: 0.01 };
+  };
+  const r = await cr.review({ diff: DIFF, title: 'Discount from 100', failOn: 'critical' }, { complete });
+  assert.equal(calls, 1);
+  assert.equal(r.stats.dropped, 1);
+  assert.equal(r.dropped[0].title, 'Invented');
+  const by = (t) => r.findings.find((f) => f.title === t);
+  assert.equal(by('SQL injection via coupon code').line, 14);
+  assert.equal(by('Boundary moved to 100 inclusive').severity, 'minor'); // low confidence capped
+  assert.ok(by('Missing user no longer returns 0').removed);
+  assert.ok(r.findings.some((f) => f.source === 'secret-scan'));
+  assert.equal(r.verdict, 'fail');
+  assert.deepEqual(r.counts, { critical: 2, major: 1, minor: 1 });
+  const md = cr.markdown(r, { link: (f, l) => `https://github.com/o/r/blob/abc/${f}#L${l}` });
+  assert.match(md, /^<!-- flawtrace-review -->/);
+  assert.match(md, /\[src\/orders\.js:14\]\(https:\/\/github\.com\/o\/r\/blob\/abc\/src\/orders\.js#L14\)/);
+  const ann = cr.githubAnnotations(r).split('\n');
+  assert.ok(ann.some((a) => a.startsWith('::error file=src/orders.js,line=14,title=critical%3A SQL injection via coupon code::')));
+  assert.ok(ann.every((a) => !a.includes('\n')));
+  const cq = cr.gitlabCodeQuality(r);
+  assert.deepEqual(cq[0].location, { path: r.findings[0].file, lines: { begin: r.findings[0].line } });
+  assert.equal(new Set(cq.map((x) => x.fingerprint)).size, cq.length);
+  // failOn never: findings are reported, the job passes.
+  assert.equal((await cr.review({ diff: DIFF, failOn: 'never' }, { complete })).verdict, 'warn');
+  // No model: the automatic checks still run and say why the rest did not.
+  const nm = await cr.review({ diff: DIFF }, {});
+  assert.equal(nm.findings.length, 1);
+  assert.match(nm.modelError, /No AI provider/);
+});
+
+test('dependencies: only versions this change adds are reported (OSV)', async () => {
+  const diff = `diff --git a/requirements.txt b/requirements.txt
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,2 +1,3 @@
+ flask==2.0.0
++requests==2.19.0
+ jinja2==3.1.4
+`;
+  const queried = [];
+  const fetchImpl = async (url, opt) => {
+    if (/querybatch/.test(url)) {
+      const q = JSON.parse(opt.body).queries;
+      queried.push(...q.map((x) => x.package.name));
+      return { ok: true, json: async () => ({ results: q.map((x) => ({ vulns: ['requests', 'flask'].includes(x.package.name) ? [{ id: 'GHSA-' + x.package.name }] : [] })) }) };
+    }
+    const id = decodeURIComponent(url.split('/').pop());
+    return { ok: true, json: async () => ({ id, aliases: [], summary: 'bad', database_specific: { severity: 'HIGH' }, affected: [{ package: { name: id.slice(5) }, ranges: [{ events: [{ fixed: '9.9.9' }] }] }] }) };
+  };
+  const r = await cr.review({ diff, files: { 'requirements.txt': 'flask==2.0.0\nrequests==2.19.0\njinja2==3.1.4\n' } }, { fetchImpl });
+  assert.ok(queried.includes('flask'));
+  assert.deepEqual(r.findings.map((f) => [f.source, f.line, f.title.split(' (')[0]]), [['osv', 2, 'Vulnerable dependency requests@2.19.0']]);
+  assert.match(r.findings[0].fix, /9\.9\.9/);
+});
+
+test('CI tokens: shown once, only a hash on disk, revocable; reviews survive a restart as interrupted', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-'));
+  const ci = require('../lib/ci').create({ dataDir: dir, workspaceId: 'a'.repeat(24) });
+  const t = ci.createToken('GitHub');
+  assert.match(t.token, /^ftci_a{24}_[A-Za-z0-9_-]{32}$/);
+  assert.ok(!fs.readFileSync(path.join(dir, 'ci', 'tokens.json'), 'utf8').includes(t.token.split('_').pop()));
+  assert.equal(ci.authenticate({ headers: { authorization: `Bearer ${t.token}` } }).name, 'GitHub');
+  assert.equal(ci.authenticate({ headers: { authorization: `Bearer ${t.token}x` } }), null);
+  assert.equal(ci.authenticate({ headers: { authorization: t.token } }), null);
+  assert.equal(ci.listTokens()[0].uses, 1);
+  ci.revokeToken(t.id);
+  assert.equal(ci.authenticate({ headers: { authorization: `Bearer ${t.token}` } }), null);
+  // A review that was running when the process stopped is reported as interrupted, not running forever.
+  fs.writeFileSync(path.join(dir, 'ci', 'reviews', 'abcdefabcdef.json'), JSON.stringify({ id: 'abcdefabcdef', status: 'running', created: 1 }));
+  const again = require('../lib/ci').create({ dataDir: dir });
+  assert.equal(again.get('abcdefabcdef').status, 'error');
+  assert.throws(() => again.submit({ diff: 'hello' }), /not a unified diff/);
+});
+
+test('pipeline files: GitHub workflow and GitLab job call the script with the token from a secret', () => {
+  const ci = require('../lib/ci');
+  const gh = ci.githubWorkflow({ url: 'https://app.flawtrace.dev', failOn: 'major' });
+  assert.match(gh, /on:\n {2}pull_request:/);
+  assert.match(gh, /pull-requests: write/);
+  assert.match(gh, /fetch-depth: 0/);
+  assert.match(gh, /FLAWTRACE_TOKEN: \$\{\{ secrets\.FLAWTRACE_TOKEN \}\}/);
+  assert.match(gh, /FLAWTRACE_FAIL_ON: major/);
+  assert.ok(!/ftci_/.test(gh));
+  const gl = ci.gitlabJob({ url: 'https://app.flawtrace.dev' });
+  assert.match(gl, /merge_request_event/);
+  assert.match(gl, /codequality: gl-code-quality-report\.json/);
+  assert.match(gl, /GIT_DEPTH: "0"/);
+});
+
+/* ------------------------------------------------ the app ------------------------------------------------ */
+function startApp(env = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-app-'));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const p = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_NO_BROWSER_OPEN: '1', QA_AUTOTEST_REPO: path.join(dir, 'autotests'), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = ''; p.stdout.on('data', (c) => { out += c; }); p.stderr.on('data', (c) => { out += c; });
+  const base = `http://127.0.0.1:${port}`;
+  const ready = (async () => { for (let i = 0; i < 100; i++) { try { const r = await fetch(base + '/api/cicd'); if (r.status) return; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); } throw new Error('app did not start: ' + out); })();
+  return { base, dir, ready, stop: () => p.kill(), out: () => out };
+}
+
+function gitRepo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-repo-'));
+  const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+  fs.mkdirSync(path.join(dir, 'src'));
+  fs.writeFileSync(path.join(dir, 'src', 'a.js'), 'function f(x) {\n  return x;\n}\n');
+  g('add', '.'); g('commit', '-qm', 'base');
+  g('checkout', '-qb', 'feature');
+  fs.writeFileSync(path.join(dir, 'src', 'a.js'), 'function f(x) {\n  const token = "' + 'ghp' + '_abcdefghijklmnopqrstuvwxyz0123456789AB";\n  return x;\n}\n');
+  g('commit', '-qam', 'feature');
+  return dir;
+}
+
+test('pipeline end to end: token from the app, the CI script reviews a real git diff, fails on a critical finding', { timeout: 60000 }, async () => {
+  const app = startApp();
+  try {
+    await app.ready;
+    const v = await (await fetch(app.base + '/api/cicd')).json();
+    assert.equal(v.reachable, false); // localhost: the app warns that a CI runner cannot reach it
+    assert.equal((await fetch(app.base + '/api/ci/review', { method: 'POST', body: '{}' })).status, 401);
+    const t = await (await fetch(app.base + '/api/cicd/tokens', { method: 'POST', body: JSON.stringify({ name: 'test' }) })).json();
+    const wf = await (await fetch(app.base + '/api/cicd/workflow?provider=gitlab&failOn=major')).json();
+    assert.equal(wf.path, '.gitlab-ci.yml');
+    assert.match(wf.text, new RegExp(`FLAWTRACE_URL: "${app.base}"`));
+    const sr = await fetch(app.base + '/api/ci/script', { headers: { authorization: `Bearer ${t.token}` } });
+    assert.equal(sr.status, 200);
+    const scriptFile = path.join(app.dir, 'flawtrace-ci.js');
+    fs.writeFileSync(scriptFile, await sr.text());
+    const repo = gitRepo();
+    const run = (env) => new Promise((resolve) => {
+      const p = spawn(process.execPath, [scriptFile], { cwd: repo, env: { PATH: process.env.PATH, HOME: os.tmpdir(), FLAWTRACE_URL: app.base, FLAWTRACE_TOKEN: t.token, FLAWTRACE_BASE: 'main', ...env } });
+      let out = ''; p.stdout.on('data', (c) => { out += c; }); p.stderr.on('data', (c) => { out += c; });
+      p.on('close', (code) => resolve({ code, out }));
+    });
+    const r = await run({});
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /CRITICAL src\/a\.js:2 GitHub token committed in code/);
+    assert.match(fs.readFileSync(path.join(repo, 'flawtrace-review.md'), 'utf8'), /flawtrace-review/);
+    // GitLab mode writes the Code Quality report.
+    const g = await run({ GITLAB_CI: 'true', CI_PROJECT_PATH: 'o/r', CI_COMMIT_SHA: 'x', FLAWTRACE_FAIL_ON: 'never' });
+    assert.equal(g.code, 0, g.out);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(repo, 'gl-code-quality-report.json'), 'utf8'))[0].location.lines.begin, 2);
+    // A wrong token or an unreachable server does not block the merge (unless FLAWTRACE_STRICT=1).
+    assert.equal((await run({ FLAWTRACE_TOKEN: 'ftci_x_' + 'a'.repeat(30) })).code, 0);
+    assert.equal((await run({ FLAWTRACE_TOKEN: 'ftci_x_' + 'a'.repeat(30), FLAWTRACE_STRICT: '1' })).code, 1);
+    const list = await (await fetch(app.base + '/api/cicd')).json();
+    assert.ok(list.reviews.length >= 2 && list.reviews[0].verdict);
+    assert.equal(list.tokens[0].name, 'test');
+    assert.ok(!JSON.stringify(list).includes(t.token));
+  } finally { app.stop(); }
+});
+
+/* --------------------------------------------- tests to the repository --------------------------------------------- */
+function fakeForge() {
+  const calls = [];
+  const fetchImpl = async (url, opt = {}) => {
+    const u = new URL(url);
+    const body = opt.body ? JSON.parse(opt.body) : null;
+    calls.push({ method: opt.method || 'GET', path: u.pathname + u.search, body, headers: opt.headers });
+    const ok = (j, status = 200) => ({ ok: true, status, text: async () => JSON.stringify(j) });
+    const p = u.pathname;
+    if (p === '/repos/o/r') return ok({ full_name: 'o/r', default_branch: 'main', permissions: { push: true }, html_url: 'https://github.com/o/r' });
+    if (p === '/repos/o/r/git/ref/heads/main') return ok({ object: { sha: 'p1' } });
+    if (p === '/repos/o/r/git/commits/p1') return ok({ tree: { sha: 't1' } });
+    if (p === '/repos/o/r/git/trees') return ok({ sha: 't2' }, 201);
+    if (p === '/repos/o/r/git/commits') return ok({ sha: 'c2' }, 201);
+    if (p === '/repos/o/r/git/refs') return ok({}, 201);
+    if (p === '/repos/o/r/pulls') return ok({ html_url: 'https://github.com/o/r/pull/7', number: 7 }, 201);
+    if (p === '/api/v4/projects/g%2Fsub%2Fr') return ok({ path_with_namespace: 'g/sub/r', default_branch: 'develop', web_url: 'https://gitlab.example.com/g/sub/r' });
+    if (p.startsWith('/api/v4/projects/g%2Fsub%2Fr/repository/files/')) return p.includes('existing') ? ok({}) : { ok: false, status: 404, text: async () => '{"message":"404 File Not Found"}' };
+    if (p === '/api/v4/projects/g%2Fsub%2Fr/repository/commits') return ok({ id: 'c' }, 201);
+    if (p === '/api/v4/projects/g%2Fsub%2Fr/merge_requests') return ok({ web_url: 'https://gitlab.example.com/g/sub/r/-/merge_requests/3', iid: 3 }, 201);
+    return { ok: false, status: 403, text: async () => JSON.stringify({ message: 'Resource not accessible by integration TOKENVALUE' }) };
+  };
+  return { calls, fetchImpl };
+}
+
+test('tests to the repository: GitHub branch + commit + PR in the chosen folder; GitLab MR with create/update', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pub-'));
+  const code = `process.env.QA_DATA_DIR=${JSON.stringify(dir)};` + `
+    const rp = require('./lib/repo-publish');
+    (async () => {
+      const out = {};
+      await assertRejects(() => rp.update({ folder: '../etc' }), /not a safe path/);
+      await assertRejects(() => rp.update({ apiUrl: 'http://gitlab.local' }), /https/);
+      await rp.update({ provider: 'github', repo: 'https://github.com/o/r.git', folder: '/tests/e2e/', token: 'TOKENVALUE' });
+      out.view = rp.view();
+      out.disk = require('fs').readFileSync(rp.FILE, 'utf8');
+      const f = (${fakeForge.toString()})();
+      out.test = await rp.test({ fetchImpl: f.fetchImpl });
+      out.gh = await rp.publish({ files: [{ path: 'ts-playwright/tests/login.spec.ts', content: 'test()' }], title: 'Add tests', branchHint: 'SHOP-12' }, { fetchImpl: f.fetchImpl, now: new Date('2026-12-05T10:20:00Z') });
+      out.ghCalls = f.calls.map((c) => c.method + ' ' + c.path);
+      out.tree = f.calls.find((c) => c.path === '/repos/o/r/git/trees').body;
+      out.pr = f.calls.find((c) => c.path === '/repos/o/r/pulls').body;
+      await assertRejects(() => rp.publish({ files: [{ path: '../x', content: '' }] }, { fetchImpl: f.fetchImpl }), /not a safe path/);
+      await rp.update({ repo: 'evil/x' });
+      try { await rp.publish({ files: [{ path: 'a.ts', content: '' }] }, { fetchImpl: f.fetchImpl }); } catch (e) { out.err = e.message; }
+      await rp.update({ provider: 'gitlab', repo: 'git@gitlab.example.com:g/sub/r.git', apiUrl: 'https://gitlab.example.com', folder: 'qa' });
+      const g = (${fakeForge.toString()})();
+      out.gl = await rp.publish({ files: [{ path: 'existing.spec.ts', content: 'a' }, { path: 'new.spec.ts', content: 'b' }] }, { fetchImpl: g.fetchImpl, now: new Date('2026-12-05T10:20:00Z') });
+      out.glCommit = g.calls.find((c) => /repository\\/commits$/.test(c.path)).body;
+      out.glHeaders = g.calls[0].headers;
+      console.log(JSON.stringify(out));
+    })().catch((e) => { console.error(e); process.exit(1); });
+    async function assertRejects(fn, re) { try { await fn(); } catch (e) { if (!re.test(e.message)) throw e; return; } throw new Error('did not reject: ' + re); }`;
+  const out = JSON.parse(execFileSync(process.execPath, ['-e', code], { cwd: path.join(__dirname, '..'), encoding: 'utf8', env: { ...process.env, QA_MASTER_KEY: 'k'.repeat(32) } }).trim().split('\n').pop());
+  assert.deepEqual([out.view.repo, out.view.folder, out.view.tokenSet, out.view.tokenHint], ['o/r', 'tests/e2e', true, '…ALUE']);
+  assert.ok(!out.disk.includes('TOKENVALUE'), 'token encrypted at rest');
+  assert.equal(out.test.canWrite, true);
+  assert.deepEqual(out.gh, { url: 'https://github.com/o/r/pull/7', number: 7, branch: 'flawtrace/shop-12-202612051020', base: 'main', files: ['tests/e2e/ts-playwright/tests/login.spec.ts'] });
+  assert.deepEqual(out.ghCalls.slice(-5), ['GET /repos/o/r/git/commits/p1', 'POST /repos/o/r/git/trees', 'POST /repos/o/r/git/commits', 'POST /repos/o/r/git/refs', 'POST /repos/o/r/pulls']);
+  assert.deepEqual(out.tree, { base_tree: 't1', tree: [{ path: 'tests/e2e/ts-playwright/tests/login.spec.ts', mode: '100644', type: 'blob', content: 'test()' }] });
+  assert.deepEqual([out.pr.head, out.pr.base], ['flawtrace/shop-12-202612051020', 'main']);
+  assert.match(out.err, /403/);
+  assert.ok(!out.err.includes('TOKENVALUE'), 'token never in an error');
+  assert.equal(out.gl.url, 'https://gitlab.example.com/g/sub/r/-/merge_requests/3');
+  assert.equal(out.glCommit.start_branch, 'develop');
+  assert.deepEqual(out.glCommit.actions.map((a) => [a.action, a.file_path]), [['update', 'qa/existing.spec.ts'], ['create', 'qa/new.spec.ts']]);
+  assert.equal(out.glHeaders['private-token'], 'TOKENVALUE');
+});

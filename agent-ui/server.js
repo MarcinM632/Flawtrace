@@ -42,6 +42,9 @@ const onboarding = require('./lib/onboarding').create({ sources, llm: require('.
 const knowledgeBase = require('./lib/kb-init').create({ sources, knowledgeDir: () => sources.knowledgeDir() });
 const structure = require('./lib/structure');
 // Quick test: testowanie aplikacji z samego adresu (eksplorator w przeglądarce, bez żadnych źródeł).
+const ciLib = require('./lib/ci');
+const ci = ciLib.create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
+const ciLimit = new Map(); // token id -> [timestamps]: reviews a pipeline may start per hour
 const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir() });
 const agentsLib = require('./lib/agents');
 /** The call log of an API run (WORK_DIR/calls.jsonl of the qa MCP server) as ref -> entry, the evidence of its errors. */
@@ -125,6 +128,11 @@ function reportForTask(t) {
     coverage: cov, autotestMatches, missing,
   };
 }
+/** The address a CI runner uses to reach this Flawtrace (the hosted app address, QA_PUBLIC_URL, or the one in the browser). */
+function ciPublicUrl(req) {
+  const u = process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://${req.headers.host || '127.0.0.1:' + PORT}`;
+  return String(u).replace(/\/+$/, '');
+}
 const runChatCache = new Map(); // run id -> { stamp, report, data }: wyniki czatu MCP w widoku runu
 
 const server = http.createServer(async (req, res) => {
@@ -148,6 +156,80 @@ const server = http.createServer(async (req, res) => {
         || !!onboarding.view().running || [...bgJobs.values()].some((j) => j && j.status === 'running');
       return json(res, 200, { busy });
     }
+    // CI/CD: called by a pipeline with a CI token (Bearer), never with a browser session.
+    if (p.startsWith('/api/ci/')) {
+      const tok = ci.authenticate(req);
+      if (!tok) return json(res, 401, { error: 'A valid CI token is required (Authorization: Bearer ftci_…). Create one in Flawtrace > CI/CD.' });
+      if (req.method === 'GET' && p === '/api/ci/script') { res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(ciLib.script()); }
+      if (req.method === 'POST' && p === '/api/ci/review') {
+        const now = Date.now(), seen = (ciLimit.get(tok.id) || []).filter((t) => now - t < 3600000);
+        if (seen.length >= 60) return json(res, 429, { error: 'Too many reviews from this token in the last hour.' });
+        const b = await body(req, 12e6);
+        if (!b || b.__tooLarge) return json(res, 413, { error: 'The change is too large to review (over 12 MB of diff).' });
+        try { const r = ci.submit(b, tok); seen.push(now); ciLimit.set(tok.id, seen); return json(res, 202, r); } catch (e) { return json(res, e.code || 500, { error: e.message }); }
+      }
+      if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/review\/([a-f0-9]{12})$/))) { try { return json(res, 200, ci.get(m[1], { reportUrl: ciPublicUrl(req) + '/#cicd' })); } catch (e) { return json(res, e.code || 500, { error: e.message }); } }
+      return json(res, 404, { error: 'Not found' });
+    }
+    // CI/CD settings in the app: tokens (shown once), pipeline files, recent reviews.
+    if (p === '/api/cicd' || p.startsWith('/api/cicd/')) try {
+      if (req.method === 'GET' && p === '/api/cicd') {
+        const url = ciPublicUrl(req);
+        return json(res, 200, { url, reachable: !/^http:\/\/(localhost|127\.|\[::1\])/.test(url), tokens: ci.listTokens(), reviews: ci.list(), publish: require('./lib/repo-publish').view() });
+      }
+      if (req.method === 'POST' && p === '/api/cicd/tokens') return json(res, 201, ci.createToken((await body(req, 4096) || {}).name));
+      if (req.method === 'DELETE' && (m = p.match(/^\/api\/cicd\/tokens\/([a-f0-9]{12})$/))) return json(res, 200, ci.revokeToken(m[1]));
+      if (req.method === 'GET' && p === '/api/cicd/workflow') {
+        const provider = url.searchParams.get('provider') === 'gitlab' ? 'gitlab' : 'github';
+        const failOn = ['critical', 'major', 'minor', 'never'].includes(url.searchParams.get('failOn')) ? url.searchParams.get('failOn') : 'critical';
+        const text = provider === 'gitlab' ? ciLib.gitlabJob({ url: ciPublicUrl(req), failOn }) : ciLib.githubWorkflow({ url: ciPublicUrl(req), failOn });
+        return json(res, 200, { provider, path: provider === 'gitlab' ? '.gitlab-ci.yml' : '.github/workflows/flawtrace-review.yml', text });
+      }
+      if ((m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})$/))) {
+        if (req.method === 'GET') return json(res, 200, ci.get(m[1]));
+        if (req.method === 'DELETE') return json(res, 200, ci.remove(m[1]));
+      }
+      // Tests into the team's repository as a branch + PR/MR.
+      if (req.method === 'PUT' && p === '/api/cicd/publish') return json(res, 200, await require('./lib/repo-publish').update(await body(req, 8192) || {}));
+      if (req.method === 'POST' && p === '/api/cicd/publish/test') return json(res, 200, await require('./lib/repo-publish').test());
+      if (req.method === 'POST' && p === '/api/cicd/publish') {
+        const b = await body(req, 8192) || {};
+        const rp = require('./lib/repo-publish');
+        let files = [], title = '', hint = 'tests', what = '';
+        if (b.source === 'run') {
+          const r = runs.get(String(b.id || ''));
+          if (!r) return json(res, 404, { error: 'No such run' });
+          const st = r.meta.staging;
+          if (r.meta.status === 'running') return json(res, 409, { error: 'Wait until the run has finished.' });
+          if (st && st.state === 'pending' && !r.meta.stack && !(r.meta.verify && r.meta.verify.state === 'passed')) return json(res, 409, { error: 'Only tests that passed on the environment can be sent.' });
+          const root = st && st.state === 'pending' && fs.existsSync(st.dir) ? st.dir : AUTOTEST_REPO;
+          for (const f of r.meta.files || []) {
+            const full = path.join(root, f.path);
+            if (!full.startsWith(root + path.sep) || !fs.existsSync(full)) continue;
+            files.push({ path: f.path, content: fs.readFileSync(full, 'utf8') });
+          }
+          title = `Add Flawtrace tests: ${String(r.meta.ticket || r.meta.title || r.meta.id).slice(0, 80)}`; hint = String(r.meta.ticket || 'tests');
+          what = `Generated by Flawtrace from run ${r.meta.id}${r.meta.verify && r.meta.verify.state === 'passed' ? ' and checked on the environment (passed)' : ''}.`;
+        } else if (b.source === 'saved') {
+          files = rp.filesUnder(AUTOTEST_REPO);
+          title = 'Add Flawtrace tests'; what = 'All tests saved in Flawtrace.';
+        } else if (b.source === 'quicktest') {
+          const j = quickTest.get(String(b.id || ''));
+          const host = (() => { try { return new URL(j.url).hostname; } catch (_) { return 'app'; } })();
+          files = [{ path: `quicktest/${host.replace(/[^a-z0-9.-]/gi, '_')}.spec.ts`, content: require('./lib/quicktest-export').spec(j) }];
+          title = `Add Flawtrace Quick test checks for ${host}`; hint = 'quicktest-' + host; what = `Playwright checks from a Quick test of ${j.url}.`;
+        } else return json(res, 400, { error: 'source is run, saved or quicktest' });
+        if (!files.length) return json(res, 409, { error: 'There are no test files to send.' });
+        const out = await rp.publish({ files, title, branchHint: hint, body: `${what}\n\nFiles are in \`${rp.view().folder}/\`. Review them like any other change before merging.\n\n<sub>Sent from Flawtrace</sub>` });
+        return json(res, 201, out);
+      }
+      if (req.method === 'POST' && p === '/api/cicd/review') { // a review started by hand from the app: paste a diff
+        const b = await body(req, 12e6);
+        if (!b || b.__tooLarge) return json(res, 413, { error: 'The change is too large to review (over 12 MB of diff).' });
+        return json(res, 202, ci.submit({ ...b, provider: 'other' }, { name: 'Flawtrace app' }));
+      }
+      return json(res, 404, { error: 'Not found' });
+    } catch (e) { return json(res, e.code || e.status || 500, { error: e.message }); }
     // Integration API for outside LLMs (Claude, ChatGPT, ...): /api/v1, always behind an API key.
     if (await integration.handle(req, res, p, { body, json })) return;
     // Restart the Node process itself — picks up a code change in server.js/lib/*.js, which (unlike
