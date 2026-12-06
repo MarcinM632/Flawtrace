@@ -194,6 +194,7 @@ async function pushMain(pc) {
       log(`${k.toUpperCase()} autotests: ${p.state} — ${p.text}`);
       for (const f of p.failures || []) log(`  FAILED ${f.test}${f.why ? ': ' + f.why : ''}`);
       if (p.state === 'failed') failed = true;
+      else if (p.state === 'skipped') { /* test impact: nothing this change affects */ }
       else if (p.state !== 'passed') { if (STRICT) failed = true; else log(`  (not a test failure: ${p.text}; FLAWTRACE_STRICT=1 fails the job on it)`); }
     }
     if (e.waitFor === 'all' && e.status === 'done') {

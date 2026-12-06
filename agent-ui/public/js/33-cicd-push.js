@@ -93,9 +93,9 @@ function cxAutotests(e) {
   if (!a) return [];
   return [['API', a.api], ['UI', a.ui]].filter(([, p]) => p).map(([k, p]) => {
     const head = p.state === 'waiting' ? (a.notBefore > Date.now() ? `starts at ${new Date(a.notBefore).toLocaleTimeString()} (after the deploy)` : 'waiting')
-      : p.state === 'running' ? (p.note || 'running') : p.state === 'passed' || p.state === 'failed' ? `${p.passed} passed, ${p.failed} failed` : p.text || p.state;
-    const cls = p.state === 'failed' ? 'bad' : p.state === 'passed' ? 'ok' : p.state === 'error' ? 'warn' : '';
-    return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail">✗ ${esc(x.test)}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}`;
+      : p.state === 'running' ? (p.note || 'running') : p.state === 'passed' || p.state === 'failed' ? `${p.passed} passed, ${p.failed} failed` : p.state === 'skipped' ? 'not needed: the change does not affect them' : p.text || p.state;
+    const cls = p.state === 'failed' ? 'bad' : p.state === 'passed' || p.state === 'skipped' ? 'ok' : p.state === 'error' ? 'warn' : '';
+    return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail">✗ ${esc(x.test)}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}${p.impact ? `<div class="ci-push-meta">${esc(p.impact)}</div>` : ''}`;
   });
 }
 function cxPushes() {
@@ -116,6 +116,7 @@ function cxPushes() {
       ${e.note ? `<div class="ci-push-meta warn">${esc(e.note)}</div>` : ''}
       ${(e.skipped || []).length ? `<div class="ci-push-meta warn">Not run: ${e.skipped.map((s) => esc(s.check) + ' (' + esc(s.why) + ')').join('; ')}</div>` : ''}
       ${e.statusNote ? `<div class="ci-push-meta">${esc(e.statusNote)}</div>` : ''}
+      ${e.notifyNote ? `<div class="ci-push-meta warn">${esc(e.notifyNote)}</div>` : ''}
     </div>`;
   }).join('') : '<div class="cx-empty-s">No pushes yet. They appear here as soon as a connected repository gets a push, or after "Run now".</div>';
   box.querySelectorAll('[data-cip-review]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); ciShowReview(a.dataset.cipReview); }; });
@@ -150,7 +151,9 @@ function cxOpen(r, step = 1) {
   document.querySelectorAll('#cxWiz [data-ck]').forEach((c) => { c.checked = !!r.checks[c.dataset.ck]; });
   $w('cxBudget').value = r.budgetUsd;
   const at = r.autotests || {};
-  $w('cxAtApi').checked = !!at.api; $w('cxAtUi').checked = !!at.ui;
+  $w('cxAtApi').checked = !!at.api; $w('cxAtUi').checked = !!at.ui; $w('cxAtImpact').checked = !!at.impact;
+  $w('cxNotify').value = ''; $w('cxNotify').placeholder = r.notifySet ? `saved (${r.notifyHint}), type to replace` : 'incoming webhook address (https://...)';
+  $w('cxNotifyOn').value = r.notifyOn || 'problems'; $w('cxNotifyMsg').textContent = '';
   $w('cxAtApiInfo').textContent = L.api.length ? `${L.api.length} saved test file(s), run on the environment selected in Flawtrace.` : 'None saved yet. Accept tests in Autotests first.';
   $w('cxAtUiInfo').textContent = L.ui ? `${L.uiSpecs} saved Playwright file(s), run on the deployed page.` : 'None saved yet. Accept a UI Tests run first.';
   $w('cxAtFiles').innerHTML = L.api.map((p) => `<label class="cx-radio"><input type="checkbox" value="${esc(p)}"${(at.apiFiles || []).includes(p) ? ' checked' : ''}> <span class="mono">${esc(p.replace(/^tests\//, ''))}</span></label>`).join('');
@@ -203,6 +206,7 @@ function cxForm() {
   $w('cxUrlRow').hidden = !ui; $w('cxUserRow').hidden = !ui; $w('cxPassRow').hidden = !ui;
   const n = document.querySelectorAll('#cxAtFiles input:checked').length;
   $w('cxAtFilesN').textContent = n ? `(${n} chosen)` : '(all of them now)';
+  $w('cxAtImpactRow').hidden = !$w('cxAtApi').checked;
 }
 document.querySelectorAll('#cxWiz input, #cxWiz select').forEach((el) => { el.addEventListener('change', cxForm); });
 $w('cxRepo').addEventListener('input', cxForm);
@@ -230,7 +234,7 @@ function cxBody() {
     branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value,
     budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, username: $w('cxUser').value,
     apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked,
-    autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
+    autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
     ...(pass ? { password: pass } : {}),
   };
 }
@@ -302,6 +306,21 @@ async function cxConnect() {
 }
 $w('cxWait').onchange = async () => {
   try { CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: W.id, waitFor: $w('cxWait').value }) }); toast('Saved'); } catch (e) { toast(e.message, 'bad'); }
+};
+function cxNotifyMsg(cls, text) { const m = $w('cxNotifyMsg'); m.className = 'ci-msg ' + cls; m.textContent = text; }
+$w('cxNotifySave').onclick = async () => {
+  const v = $w('cxNotify').value.trim(), r0 = CI.push.rules.find((x) => x.id === W.id) || {};
+  if (!v && !r0.notifySet) { cxNotifyMsg('bad', 'Paste the address first.'); return; }
+  try {
+    CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: W.id, notifyOn: $w('cxNotifyOn').value, ...(v ? { notifyUrl: v } : {}) }) });
+    const r = CI.push.rules.find((x) => x.id === W.id);
+    $w('cxNotify').value = ''; $w('cxNotify').placeholder = `saved (${r.notifyHint}), type to replace`;
+    cxNotifyMsg('ok', 'Saved');
+  } catch (e) { cxNotifyMsg('bad', e.message); }
+};
+$w('cxNotifyTest').onclick = async () => {
+  if ($w('cxNotify').value.trim()) await $w('cxNotifySave').onclick();
+  try { await api('/api/cicd/push/notify-test', { method: 'POST', body: JSON.stringify({ ruleId: W.id }) }); cxNotifyMsg('ok', 'Sent. Check the channel.'); } catch (e) { cxNotifyMsg('bad', e.message); }
 };
 $w('cxTokSave').onclick = async () => {
   const v = $w('cxTok').value.trim(), msg = $w('cxTokMsg');

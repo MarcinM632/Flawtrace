@@ -44,6 +44,8 @@ const structure = require('./lib/structure');
 // Quick test: testowanie aplikacji z samego adresu (eksplorator w przeglądarce, bez żadnych źródeł).
 const ciLib = require('./lib/ci');
 const ci = ciLib.create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
+const demo = require('./lib/demo').create({ dataDir: DATA_DIR, ci, hosted: require('./lib/hosted').HOSTED });
+process.on('exit', () => { try { demo.stop(); } catch (_) { /* gone */ } });
 const ciLimit = new Map(); // token id -> [timestamps]: reviews a pipeline may start per hour
 const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir() });
 const agentsLib = require('./lib/agents');
@@ -206,6 +208,14 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/review\/([a-f0-9]{12})$/))) { try { return json(res, 200, ci.get(m[1], { reportUrl: ciPublicUrl(req) + '/#cicd' })); } catch (e) { return json(res, e.code || 500, { error: e.message }); } }
       return json(res, 404, { error: 'Not found' });
     }
+    // Demo shop: the first result before anything is connected (local install only).
+    if (p === '/api/demo' || p.startsWith('/api/demo/')) try {
+      if (req.method === 'GET' && p === '/api/demo') return json(res, 200, demo.state());
+      if (req.method === 'POST' && p === '/api/demo/start') return json(res, 200, await demo.start());
+      if (req.method === 'POST' && p === '/api/demo/stop') return json(res, 200, demo.stop());
+      if (req.method === 'POST' && p === '/api/demo/review') return json(res, 202, demo.review());
+      return json(res, 404, { error: 'Not found' });
+    } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     // CI/CD settings in the app: tokens (shown once), pipeline files, recent reviews.
     if (p === '/api/cicd' || p.startsWith('/api/cicd/')) try {
       if (req.method === 'GET' && p === '/api/cicd') {
@@ -216,6 +226,7 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PUT' && p === '/api/cicd/push/rules') return json(res, 200, pushChecks.saveRule(await body(req, 16384) || {}));
       if (req.method === 'DELETE' && (m = p.match(/^\/api\/cicd\/push\/rules\/([a-f0-9]{12})$/))) return json(res, 200, pushChecks.removeRule(m[1]));
       if (req.method === 'POST' && p === '/api/cicd/push/secret') return json(res, 200, pushChecks.regenerateSecret());
+      if (req.method === 'POST' && p === '/api/cicd/push/notify-test') { const b = await body(req, 4096) || {}; return json(res, 200, await pushChecks.testNotify(String(b.ruleId || ''))); }
       if (req.method === 'POST' && p === '/api/cicd/push/run') { const b = await body(req, 4096) || {}; return json(res, 202, await pushChecks.runNow(String(b.ruleId || ''), String(b.branch || ''))); }
       if (req.method === 'DELETE' && (m = p.match(/^\/api\/cicd\/push\/events\/([a-f0-9]{12})$/))) return json(res, 200, pushChecks.removeEvent(m[1]));
       if (req.method === 'POST' && p === '/api/cicd/tokens') return json(res, 201, ci.createToken((await body(req, 4096) || {}).name));

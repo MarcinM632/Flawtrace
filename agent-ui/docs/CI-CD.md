@@ -56,6 +56,15 @@ deploy*). The pipeline file does not wait: put its job after your deploy (GitHub
 environment is busy (another run holds it), the autotests wait their turn (up to an hour). A failed autotest marks the
 commit as failed; an autotest that could not run marks it as error.
 
+*Run only the API tests the change can affect* (test impact): the files of the push are matched against the folders and
+names of the saved test files (`tests/orders/test_order_items.py` is about orders and items). A test whose name says
+nothing (`test_smoke.py`) always runs; a broad change (build files, lock files, CI) or an unknown change runs them all.
+When no test is affected, the API autotests are marked "not needed" and do not fail the commit.
+
+*Tell the team* (step 3 of the wizard): an https incoming-webhook address of your team chat gets a message after a push
+(only on a failure, or after every push). The body is JSON with a readable `text` and the fields `verdict`, `repo`,
+`branch`, `commit`, `summary`, `link`. The address is stored encrypted; *Send a test* checks it.
+
 *The pipeline job waits for*: the quick review only (default), the review and the autotests, or everything (agents too).
 The job then prints each failed test and fails with them (`FLAWTRACE_WAIT_MIN`, default 90; the generated file sets 110
 and a 2 h job timeout).

@@ -383,10 +383,22 @@ Log in, open Settings, change the display name and save. The new name must appea
   </div>
 </main>
 
-<main id="view-onboarding" hidden>
+<main id="view-onboarding" class="wide" hidden>
   <div class="phase-hero"><span class="ph-ico"><svg width="18" height="18"><use href="#i-book"/></svg></span>
     <div class="ph-tx"><b>Onboarding</b><span>One click and the app reads your Jira, Confluence, repositories and API, then writes what the agents need to know about your product: overview, glossary, business rules, key flows and known defects. Every statement names its source.</span></div></div>
   <div class="col">
+    <section class="panel demo-p" id="demoPanel" hidden>
+      <div class="panel-h"><h2>Nothing connected yet? Try it on a demo shop</h2></div>
+      <div class="panel-b">
+        <p class="hint">A small web shop with real defects runs on this computer. One developer has just changed it (discount codes in the cart). See what Flawtrace finds, then connect your own product below.</p>
+        <ol class="demo-steps">
+          <li><div><b>Start the shop</b><small>Runs on this computer only.</small></div><div class="demo-act"><button class="btn sm" type="button" id="demoStart">Start</button><a id="demoOpen" target="_blank" rel="noopener" hidden></a></div></li>
+          <li><div><b>Review the developer's change</b><small>The check every push gets: the added lines only. Seconds, a few cents.</small></div><div class="demo-act"><button class="btn sm" type="button" id="demoReview">Review the change</button></div></li>
+          <li><div><b>Test the running shop</b><small>Quick test explores the page in a browser and reports what does not work.</small></div><div class="demo-act"><button class="btn sm" type="button" id="demoQuick" disabled>Open Quick test</button></div></li>
+        </ol>
+        <div id="demoResult"></div>
+      </div>
+    </section>
     <section class="panel">
       <div class="panel-h"><h2>Learn the product</h2></div>
       <div class="panel-b">
@@ -776,6 +788,7 @@ Log in, open Settings, change the display name and save. The new name must appea
           <label class="cx-opt"><input type="checkbox" id="cxAtApi"><span><b>API autotests</b><small id="cxAtApiInfo"></small></span></label>
           <label class="cx-opt"><input type="checkbox" id="cxAtUi"><span><b>UI autotests</b><small id="cxAtUiInfo"></small></span></label>
         </div>
+        <label class="cx-radio" id="cxAtImpactRow"><input type="checkbox" id="cxAtImpact"> Run only the API tests the change can affect <small>(faster; when unsure, all of them run)</small></label>
         <details class="cx-more" id="cxAtFilesBox" hidden><summary>Only some API test files <span id="cxAtFilesN"></span></summary><div id="cxAtFiles" class="cx-files"></div></details>
       </div>
       <div class="cx-group" id="cxEnv" hidden>
@@ -814,6 +827,11 @@ Log in, open Settings, change the display name and save. The new name must appea
         <div class="cx-gh"><b>Show the result on the commit</b><small>optional</small></div>
         <div class="cx-inline"><input id="cxTok" type="password" autocomplete="new-password" placeholder="paste a token"><button class="btn sm" type="button" id="cxTokSave">Save token</button><span class="ci-msg" id="cxTokMsg"></span></div>
         <small class="cx-hint" id="cxTokHelp"></small>
+      </div>
+      <div class="cx-group">
+        <div class="cx-gh"><b>Tell the team</b><small>optional · a message in your team chat after each push</small></div>
+        <div class="cx-inline"><input id="cxNotify" type="password" autocomplete="off" placeholder="incoming webhook address (https://...)"><select id="cxNotifyOn"><option value="problems">only when something fails</option><option value="all">after every push</option></select><button class="btn sm" type="button" id="cxNotifySave">Save</button><button class="btn sm" type="button" id="cxNotifyTest">Send a test</button><span class="ci-msg" id="cxNotifyMsg"></span></div>
+        <small class="cx-hint">Create an incoming webhook in your team chat for the channel and paste its address. It is stored encrypted.</small>
       </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Try it now</b><small>runs the checks on the newest commit, as if it had just been pushed</small></div>
@@ -2887,6 +2905,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/31-quicktest.js"></script>
 <script src="/js/32-cicd.js"></script>
 <script src="/js/33-cicd-push.js"></script>
+<script src="/js/34-demo.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

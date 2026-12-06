@@ -434,7 +434,7 @@ function showTab(t){
   if(t==='bugs')loadBugs().catch(()=>{});
   if(t==='risk')loadBugs().then(renderRisk).catch(()=>{});
   if(t==='fulltest')loadFullTests();
-  if(t==='onboarding')loadOnboarding();
+  if(t==='onboarding'){loadOnboarding();if(typeof demoLoad==='function')demoLoad();}
   if(t==='qamcp'){loadPlatStatus();refreshAll();qPendingSync()}
   if(t==='pentest'){loadPlatStatus('#ptEnv');refreshAll()}
   if(t==='uitest')refreshAll();

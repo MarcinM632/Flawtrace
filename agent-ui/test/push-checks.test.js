@@ -252,7 +252,7 @@ test('saved autotests run on every push of the rule, fail the commit when a test
   assert.throws(() => h.m.saveRule({ name: 'x', checks: {}, autotests: { api: true, apiFiles: ['../etc/passwd'] } }), /autotests\/tests/);
   const v = h.m.saveRule({ name: 'shop autotests', repo: 'acme/shop-api', checks: {}, url: 'https://test.example.com', username: 'qa', password: 'pw', waitFor: 'autotests',
     autotests: { api: true, apiFiles: ['tests/test_cart.py'], ui: true, delayMin: 5 }, statusToken: 'ghp_x' });
-  assert.deepEqual(v.rules[0].autotests, { api: true, apiFiles: ['tests/test_cart.py'], ui: true, delayMin: 5 });
+  assert.deepEqual(v.rules[0].autotests, { api: true, apiFiles: ['tests/test_cart.py'], ui: true, delayMin: 5, impact: false });
   assert.equal(v.rules[0].waitFor, 'autotests');
   assert.equal(v.autotests.api.length, 2, 'the form lists the saved test files');
   // From the pipeline: the job runs after the deploy, so the delay does not apply.
@@ -377,4 +377,57 @@ test('a push is not judged while it is still being set up (slow git fetch)', asy
   assert.equal(m.events()[0].reviewId, 'r1');
   await m.tick();
   assert.equal(m.events()[0].status, 'running', 'waits for the review');
+});
+
+test('test impact: the files of a diff, what a test file checks, and the safe choice', () => {
+  const diff = ['diff --git a/src/cart/CartService.java b/src/cart/CartService.java', '--- a/src/cart/CartService.java', '+++ b/src/cart/CartService.java', '@@ -1 +1 @@', '-a', '+b', ''].join('\n');
+  assert.deepEqual(pc.changedFiles(diff), ['src/cart/CartService.java']);
+  assert.deepEqual(pc.changedFiles(''), []);
+  assert.ok(pc.areasOfTestFile('tests/orders/test_order_items.py').includes('order'));
+  assert.ok(pc.areasOfTestFile('tests/test_cart.py').includes('carts'));
+  assert.deepEqual(pc.areasOfTestFile('tests/test_smoke.py'), [], 'a name that says nothing maps to nothing');
+  const files = ['tests/test_cart.py', 'tests/test_login.py', 'tests/test_smoke.py'];
+  const one = pc.impactedApiFiles(['src/cart/CartService.java'], files);
+  assert.deepEqual(one.files, ['tests/test_cart.py', 'tests/test_smoke.py'], 'the cart test, and the unmapped one to be safe');
+  assert.deepEqual(one.skipped, ['tests/test_login.py']);
+  assert.ok(pc.impactedApiFiles(['package-lock.json'], files).all, 'a broad change runs everything');
+});
+
+test('a rule with test impact runs only the affected API tests; none affected is not a failure', async () => {
+  const fx = repoFixture();
+  const at = fakeAutotests({ api: [{ state: 'passed', passed: 1, failed: 0, total: 1, text: 'API autotests: 1 passed, 0 failed' }] });
+  const h = harness({ clone: fx.clone, autotests: at });
+  h.m.saveRule({ name: 'impact', checks: {}, autotests: { api: true, impact: true } });
+  const diff = (p) => [`diff --git a/${p} b/${p}`, `--- a/${p}`, `+++ b/${p}`, '@@ -1 +1 @@', '-a', '+b', ''].join('\n');
+  const push = (d, after) => h.m.fromPipeline({ provider: 'github', repo: 'acme/shop-api', branch: 'b' + after, before: fx.before, after, commits: [{ id: after, message: 'x' }], diff: d });
+  await push(diff('src/cart/CartService.java'), 'a'.repeat(40));
+  await settle(h);
+  assert.deepEqual(at.calls.api, [['tests/test_cart.py']], 'only the cart test ran');
+  assert.match(h.m.events()[0].autotests.api.impact, /1\/2 tests selected/);
+  await push(diff('src/payments/Pay.java'), 'b'.repeat(40));
+  await settle(h);
+  assert.equal(at.calls.api.length, 1, 'nothing ran for a change no test is about');
+  const e = h.m.events()[0];
+  assert.equal(e.autotests.api.state, 'skipped');
+  assert.equal(e.verdict, 'pass');
+});
+
+test('the team chat hears about a failed push (not a passed one, unless asked); a broken address does not change the result', async () => {
+  const fx = repoFixture();
+  const at = fakeAutotests({ ui: [] , api: [{ state: 'failed', passed: 0, failed: 1, total: 1, text: 'API autotests: 0 passed, 1 failed', failures: [{ test: 'tests/test_cart.py::test_total', why: 'Total is 90' }] }] });
+  const h = harness({ clone: fx.clone, autotests: at });
+  assert.throws(() => h.m.saveRule({ name: 'x', checks: { review: true }, notifyUrl: 'http://chat.example/hook' }), /https/);
+  const v = h.m.saveRule({ name: 'chat', checks: {}, autotests: { api: true }, notifyUrl: 'https://chat.example/hooks/abc' });
+  assert.equal(v.rules[0].notifySet, true);
+  assert.equal(v.rules[0].notifyHint, 'chat.example');
+  assert.ok(!JSON.stringify(v).includes('hooks/abc'), 'the address is a secret: not shown');
+  await h.m.fromPipeline({ provider: 'github', repo: 'acme/shop-api', branch: 'main', before: fx.before, after: fx.after, commits: [{ id: fx.after, message: 'SHOP-12 x' }] });
+  await settle(h);
+  const msg = h.calls.statuses.find((c) => c.url === 'https://chat.example/hooks/abc');
+  assert.ok(msg, 'a message was sent');
+  assert.match(msg.body.text, /FAILED - acme\/shop-api @ main/);
+  assert.match(msg.body.text, /failed: tests\/test_cart\.py::test_total - Total is 90/);
+  assert.equal(msg.body.verdict, 'fail');
+  await h.m.testNotify(v.rules[0].id);
+  assert.match(h.calls.statuses.at(-1).body.text, /Test message from Flawtrace/);
 });

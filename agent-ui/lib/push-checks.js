@@ -25,6 +25,7 @@ const SKIP_MARK = /\[(skip flawtrace|flawtrace skip)\]/i;
 const err = (msg, code = 400) => Object.assign(new Error(msg), { code });
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const now = () => Date.now();
+const hostOf = (u) => { try { return new URL(u).host; } catch (_) { return ''; } };
 
 /* ---------------------------------------------------- pure helpers ---------------------------------------------------- */
 
@@ -101,11 +102,53 @@ function verifyGitlab(secret, header) {
 /** The saved autotests a rule runs on a push (API suite files, the UI project) and how long it waits for the deploy. */
 function autotestsOf(r) {
   const a = (r && r.autotests) || {};
-  return { api: !!a.api, apiFiles: Array.isArray(a.apiFiles) ? a.apiFiles : [], ui: !!a.ui, delayMin: a.delayMin || 0 };
+  return { api: !!a.api, apiFiles: Array.isArray(a.apiFiles) ? a.apiFiles : [], ui: !!a.ui, delayMin: a.delayMin || 0, impact: !!a.impact };
 }
 const wantsAutotests = (r) => { const a = autotestsOf(r); return a.api || a.ui; };
+
+/** The files a unified diff changes (new path; the old one for a deletion). */
+function changedFiles(diff) {
+  const out = new Set();
+  for (const line of String(diff || '').split('\n')) {
+    const m = line.match(/^diff --git a\/(.+?) b\/(.+?)\s*$/);
+    if (m) { out.add(m[2]); continue; }
+    const p = line.match(/^\+\+\+ b\/(.+?)\s*$/);
+    if (p) out.add(p[1]);
+  }
+  return [...out];
+}
+
+// Words in a test file name that say nothing about the part of the product it checks.
+const GENERIC = new Set(['test', 'tests', 'api', 'e2e', 'smoke', 'basic', 'misc', 'common', 'general', 'all', 'main', 'get', 'post', 'put', 'patch', 'delete', 'create', 'update', 'list', 'read', 'crud', 'happy', 'path', 'negative', 'positive', 'flow', 'flows', 'endpoint', 'endpoints', 'regression', 'sanity', 'utils', 'helpers', 'conftest', 'init', 'v1', 'v2']);
+/** What a saved API test file checks, from its folders and name: tests/orders/test_order_items.py -> orders, order, items... */
+function areasOfTestFile(file) {
+  const parts = String(file).replace(/^tests\//, '').replace(/\.py$/, '').split('/');
+  const words = new Set();
+  for (const seg of parts) {
+    const name = seg.replace(/^test_|_test$/g, '').toLowerCase();
+    for (const w of [name, ...name.split(/[_\-]+/)]) {
+      if (!w || w.length < 3 || GENERIC.has(w)) continue;
+      words.add(w);
+      if (w.endsWith('s')) words.add(w.slice(0, -1)); else words.add(w + 's');
+    }
+  }
+  return [...words];
+}
+/**
+ * Which saved API test files a push needs (test impact). Safe by default: a broad change (build, lock file, CI) or a
+ * change of unknown files runs them all, and a test whose name says nothing about an area always runs.
+ * Returns { files, skipped, all, why }.
+ */
+function impactedApiFiles(changed, files) {
+  const impact = require('./test-impact');
+  const tests = files.map((f) => { const areas = areasOfTestFile(f); return { id: f, file: f, areas, always: !areas.length }; });
+  const sel = impact.select(changed, tests);
+  const run = sel.run.map((x) => x.id);
+  return { files: run, skipped: sel.skip.map((x) => x.id), all: sel.broad || run.length === files.length, why: sel.broad ? sel.reasonAll : impact.summary(sel) };
+}
+
 function publicAutotests(a) {
-  const part = (p) => p && { state: p.state, passed: p.passed || 0, failed: p.failed || 0, total: p.total || 0, text: p.text || '', note: p.note || '', failures: p.failures || [], files: p.files || [], tail: p.tail || '' };
+  const part = (p) => p && { state: p.state, passed: p.passed || 0, failed: p.failed || 0, total: p.total || 0, text: p.text || '', note: p.note || '', failures: p.failures || [], files: p.files || [], tail: p.tail || '', impact: p.impact || '' };
   return { state: a.state, notBefore: a.notBefore || null, startedAt: a.startedAt || null, finishedAt: a.finishedAt || null, api: part(a.api), ui: part(a.ui) };
 }
 
@@ -167,6 +210,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, budgetUsd: r.budgetUsd || 0,
       failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
       autotests: autotestsOf(r), waitFor: r.waitFor || 'review',
+      notifySet: !!r.notifyUrl, notifyHint: r.notifyUrl ? hostOf(secrets.open(r.notifyUrl)) : '', notifyOn: r.notifyOn || 'problems',
     };
   }
   function view() {
@@ -196,8 +240,13 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       const a = b.autotests || {};
       const files = (Array.isArray(a.apiFiles) ? a.apiFiles : String(a.apiFiles || '').split(/[\n,]/)).map((x) => String(x).trim()).filter(Boolean);
       if (files.length > 200 || files.some((x) => !/^tests\/[\w\-\/]+\.py$/.test(x) || x.includes('..'))) throw err('API autotests: pick files from autotests/tests (tests/....py).');
-      r.autotests = { api: !!a.api, apiFiles: files, ui: !!a.ui, delayMin: Math.max(0, Math.min(60, Math.round(Number(a.delayMin) || 0))) };
+      r.autotests = { api: !!a.api, apiFiles: files, ui: !!a.ui, delayMin: Math.max(0, Math.min(60, Math.round(Number(a.delayMin) || 0))), impact: !!a.impact };
     }
+    if (b.notifyUrl !== undefined) {
+      const v = String(b.notifyUrl || '').trim();
+      if (v) { let u; try { u = new URL(v); } catch (_) { throw err('The team notification address is not a valid URL.'); } if (u.protocol !== 'https:' || u.username || u.password) throw err('The team notification address must be https, without a user name or password.'); r.notifyUrl = secrets.seal(u.href.slice(0, 600)); } else delete r.notifyUrl;
+    }
+    if (b.notifyOn !== undefined) r.notifyOn = ['problems', 'all'].includes(b.notifyOn) ? b.notifyOn : 'problems';
     if (!Object.values(r.checks).some(Boolean) && !(r.autotests && (r.autotests.api || r.autotests.ui))) throw err('Choose at least one check or autotests to run on a push.');
     if (b.waitFor !== undefined) r.waitFor = ['review', 'autotests', 'all'].includes(b.waitFor) ? b.waitFor : 'review';
     r.family = ['core', 'svc', 'mcp'].includes(b.family) ? b.family : (old.family || 'core');
@@ -275,6 +324,37 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       if (!r.ok) throw new Error(`HTTP ${r.status}${r.status === 404 || r.status === 403 ? ' (the token cannot set commit statuses on this repository)' : ''}`);
     };
   }
+  /**
+   * The team hears about the push in its chat: an https "incoming webhook" address (most team chats give one) gets
+   * JSON with a readable `text` plus the fields for tools that format their own message. Never blocks the result.
+   */
+  async function notifyTeam(e, rule) {
+    if (!rule || !rule.notifyUrl) return;
+    if ((rule.notifyOn || 'problems') === 'problems' && e.verdict === 'pass') return;
+    const url = secrets.open(rule.notifyUrl);
+    const link = publicUrl() ? `${publicUrl()}/#cicd` : '';
+    const head = e.verdict === 'pass' ? 'Passed' : e.verdict === 'fail' ? 'FAILED' : 'Needs a look';
+    const msg = (((e.commits || [])[(e.commits || []).length - 1] || {}).message || '').split('\n')[0];
+    const lines = [`Flawtrace: ${head} - ${e.repo || 'repository'} @ ${e.branch} (${String(e.after || '').slice(0, 8)})`, msg ? `"${clip(msg, 140)}"${e.pusher ? ' by ' + clip(e.pusher, 60) : ''}` : '', e.summary];
+    for (const k of ['api', 'ui']) { const p = e.autotests && e.autotests[k]; if (p && p.failures && p.failures.length) lines.push(...p.failures.slice(0, 5).map((f) => `  failed: ${clip(f.test, 120)}${f.why ? ' - ' + clip(f.why, 160) : ''}`)); }
+    if (link) lines.push(link);
+    const body = { text: lines.filter(Boolean).join('\n'), verdict: e.verdict, repo: e.repo, branch: e.branch, commit: e.after, summary: e.summary, rule: e.ruleName, link };
+    try {
+      const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+      e.notifyNote = r.ok ? '' : `Team notification refused (HTTP ${r.status}).`;
+    } catch (x) { e.notifyNote = 'Team notification not sent: ' + clip(x && x.message, 120); }
+  }
+  /** A test message to the team chat address of a rule, so the address can be checked when it is set. */
+  async function testNotify(ruleId) {
+    const rule = cfg().rules.find((r) => r.id === ruleId);
+    if (!rule) throw err('No such repository rule.', 404);
+    if (!rule.notifyUrl) throw err('Set the team chat address first.');
+    const e = { verdict: 'fail', repo: rule.repo || 'owner/name', branch: 'main', after: '0000000000', commits: [{ message: 'Test message from Flawtrace' }], summary: 'This is a test. Real messages say what was checked and what failed.', ruleName: rule.name };
+    await notifyTeam(e, { ...rule, notifyOn: 'all' });
+    if (e.notifyNote) throw err(e.notifyNote, 502);
+    return { ok: true };
+  }
+
   async function postStatus(e, state, description) {
     const c = cfg();
     const rule = c.rules.find((r) => r.id === e.ruleId);
@@ -291,7 +371,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       id: e.id, at: e.at, via: e.via, provider: e.provider, repo: e.repo, branch: e.branch, before: e.before, after: e.after, base: e.base || '', commits: (e.commits || []).length,
       message: clip(((e.commits || [])[(e.commits || []).length - 1] || {}).message || '', 160).split('\n')[0], pusher: e.pusher, compareUrl: e.compareUrl,
       ruleId: e.ruleId || '', ruleName: e.ruleName || '', status: e.status, note: e.note || '', reviewId: e.reviewId || '', caseId: e.caseId || '',
-      verdict: e.verdict || '', summary: e.summary || '', statusNote: e.statusNote || '', finishedAt: e.finishedAt || null, sourceRepo: e.sourceRepo || '', skipped: e.skipped || [],
+      verdict: e.verdict || '', summary: e.summary || '', statusNote: e.statusNote || '', notifyNote: e.notifyNote || '', finishedAt: e.finishedAt || null, sourceRepo: e.sourceRepo || '', skipped: e.skipped || [],
       autotests: e.autotests ? publicAutotests(e.autotests) : null, waitFor: e.waitFor || 'review',
     };
   }
@@ -412,6 +492,18 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       else {
         const delay = e.via === 'webhook' ? (a.delayMin || 0) * 60000 : 0; // the pipeline step and Run now come after the deploy
         e.autotests = { state: 'waiting', notBefore: now() + delay, api: a.api ? { state: 'waiting', files: a.apiFiles || [] } : null, ui: a.ui ? { state: 'waiting' } : null };
+        // Test impact: only the API test files this change can affect (safe: anything unclear runs them all).
+        if (a.api && a.impact) {
+          const pool = a.apiFiles && a.apiFiles.length ? a.apiFiles : autotests.list().api;
+          const changed = changedFiles(diff);
+          if (!changed.length) e.autotests.api.impact = 'Test impact: the changed files are unknown, so all chosen tests run.';
+          else if (pool.length) {
+            const sel = impactedApiFiles(changed, pool);
+            if (sel.all) e.autotests.api.impact = sel.why;
+            else if (!sel.files.length) Object.assign(e.autotests.api, { state: 'skipped', impact: sel.why, text: `API autotests: none of the ${pool.length} test files is affected by this change` });
+            else Object.assign(e.autotests.api, { files: sel.files, impact: sel.why });
+          }
+        }
       }
     }
     if (!e.reviewId && !e.caseId && !e.autotests) { e.status = 'failed'; e.finishedAt = now(); e.note = e.note || 'Nothing could start: ' + e.skipped.map((s) => `${s.check}: ${s.why}`).join('; '); }
@@ -428,7 +520,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (!a || a.state === 'done') return;
     if (a.state === 'running') {
       if (autoRunning.has(e.id)) return;
-      for (const k of ['api', 'ui']) if (a[k] && !['passed', 'failed'].includes(a[k].state)) Object.assign(a[k], { state: 'error', text: `${k.toUpperCase()} autotests: Flawtrace restarted while they ran` });
+      for (const k of ['api', 'ui']) if (a[k] && !['passed', 'failed', 'skipped'].includes(a[k].state)) Object.assign(a[k], { state: 'error', text: `${k.toUpperCase()} autotests: Flawtrace restarted while they ran` });
       a.state = 'done'; a.finishedAt = now(); saveEvents(); return;
     }
     if (now() < a.notBefore) return;
@@ -491,13 +583,14 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
           const part = e.autotests && e.autotests[k];
           if (!part) continue;
           parts.push(part.text || `${k.toUpperCase()} autotests ${part.state}`);
-          if (part.state === 'failed') fail = true; else if (part.state !== 'passed') broken = true;
+          if (part.state === 'failed') fail = true; else if (!['passed', 'skipped'].includes(part.state)) broken = true;
         }
         e.status = 'done'; e.finishedAt = now();
         e.verdict = fail ? 'fail' : broken ? 'error' : 'pass';
         e.summary = clip(parts.join('; '), 400);
         saveEvents();
         await postStatus(e, fail ? 'failure' : broken ? 'error' : 'success', e.summary);
+        await notifyTeam(e, rule);
         saveEvents();
         // A push of the same branch that waited for this one.
         const next = events.filter((x) => x.status === 'queued' && x.ruleId === e.ruleId && x.branch === e.branch && repoKey(x.repo) === repoKey(e.repo)).sort((a, b) => b.at - a.at)[0];
@@ -577,7 +670,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
 
   function removeEvent(id) { const n = events.length; events = events.filter((e) => e.id !== id || e.status === 'running'); if (events.length === n) throw err('No such push, or it is still running.', 404); saveEvents(); return { ok: true }; }
 
-  return { view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
+  return { view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, testNotify, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
 }
 
-module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor };
+module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor, changedFiles, areasOfTestFile, impactedApiFiles };
