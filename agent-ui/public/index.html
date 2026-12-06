@@ -719,113 +719,152 @@ Log in, open Settings, change the display name and save. The new name must appea
 
 <main id="view-cicd" class="wide" hidden>
   <div class="ci-note" id="ciReach" hidden></div>
-  <section class="panel ci-sec">
-    <h3 class="qt-h">1. Change review on every pull request</h3>
-    <p class="ci-lead">When someone opens or updates a pull/merge request, the white-box tester reads <b>only the added lines</b> (with a little context), and reports on those lines what does not work or is a risk. Small input, so it is fast and precise. Every finding is checked against the diff before it is shown.</p>
-    <div class="ci-steps">
-      <div class="ci-step"><span class="ci-n">a</span><div><b>Create a CI token</b><div class="ci-row"><input id="ciTokName" placeholder="Name, e.g. GitHub shop-api" maxlength="60"><button class="btn sm" id="ciTokGo" type="button">Create token</button></div>
-        <div id="ciTokNew" hidden></div><div id="ciToks" class="ci-toks"></div></div></div>
-      <div class="ci-step"><span class="ci-n">b</span><div><b>Add the pipeline file to your repository</b>
-        <div class="ci-row ci-opts">
-          <label><input type="radio" name="ciProv" value="github" checked> GitHub Actions</label>
-          <label><input type="radio" name="ciProv" value="gitlab"> GitLab CI</label>
-          <label title="The same job also sends every push to Flawtrace; the rules in section 2 choose the agents"><input type="checkbox" id="ciWfPush"> Also on push (section 2)</label>
-          <label class="ci-fail">Fail the check on <select id="ciFailOn"><option value="critical">critical findings</option><option value="major">major and above</option><option value="minor">any finding</option><option value="never">never (only report)</option></select></label>
+
+  <section class="panel cx" id="cxHome">
+    <div class="cx-head">
+      <div><h3 class="qt-h">Repositories</h3><p class="cx-lead">Every push to these repositories is checked at once by the agents and tests you choose. The result shows on the commit in GitHub or GitLab.</p></div>
+      <button class="go" id="cxAdd" type="button">+ Add a repository</button>
+    </div>
+    <div id="cxRepos"></div>
+  </section>
+
+  <section class="panel cx" id="cxWiz" hidden>
+    <div class="cx-head">
+      <h3 class="qt-h" id="cxWizTitle">Add a repository</h3>
+      <button class="btn sm" id="cxWizClose" type="button">Close</button>
+    </div>
+    <ol class="cx-steps" id="cxSteps"><li data-s="1"><span>1</span>Repository</li><li data-s="2"><span>2</span>What to check</li><li data-s="3"><span>3</span>Connect</li></ol>
+
+    <div class="cx-page" data-p="1">
+      <div class="cx-field"><span class="cx-lbl">Where is the code?</span>
+        <div class="seg cx-seg" id="cxProv"><button type="button" data-v="github" class="on">GitHub</button><button type="button" data-v="gitlab">GitLab</button></div></div>
+      <div class="cx-field"><span class="cx-lbl">Repository</span>
+        <input id="cxRepo" list="cxRepoList" placeholder="owner/name, for example acme/shop-api" autocomplete="off"><datalist id="cxRepoList"></datalist>
+        <small class="cx-hint" id="cxRepoHint">The name or the address of the repository.</small></div>
+      <div class="cx-field"><span class="cx-lbl">Which branches?</span>
+        <div class="cx-radios">
+          <label class="cx-radio"><input type="radio" name="cxBr" value="all" checked> All branches</label>
+          <label class="cx-radio"><input type="radio" name="cxBr" value="some"> Only these</label>
         </div>
-        <div class="ci-file"><div class="ci-file-h"><code id="ciWfPath"></code><span><button class="btn sm ghost" id="ciWfCopy" type="button"><svg width="13" height="13"><use href="#i-copy"/></svg> Copy</button> <button class="btn sm ghost" id="ciWfDl" type="button">Download</button></span></div><pre id="ciWf" class="ci-pre"></pre></div>
-        <p class="ci-how" id="ciHow"></p></div></div>
-      <div class="ci-step"><span class="ci-n">c</span><div><b>Open a pull request</b> — the result appears as notes on the changed lines and one comment on the pull request, updated on every push. Reviews also appear below.</div></div>
+        <input id="cxBranches" placeholder="main, release/*, feature/**" hidden>
+        <small class="cx-hint" id="cxBrHint" hidden>Separate with commas. <code>*</code> is any name part, <code>**</code> any path, <code>!wip/*</code> leaves branches out.</small></div>
+      <div class="cx-field cx-gl" hidden><span class="cx-lbl">GitLab address <small>only for a self-managed GitLab</small></span><input id="cxApi" placeholder="https://gitlab.com"></div>
+      <div class="cx-nav"><span class="ci-msg bad" id="cxMsg1"></span><button class="go" type="button" data-go="2">Next: what to check</button></div>
+    </div>
+
+    <div class="cx-page" data-p="2" hidden>
+      <div class="cx-group">
+        <div class="cx-gh"><b>Review the change</b><small>seconds · reads only the added lines</small></div>
+        <label class="cx-opt"><input type="checkbox" id="cxReview"><span><b>Change review</b><small>Bugs and risks on the changed lines, as notes on the pull request.</small></span></label>
+        <div class="cx-inline" id="cxFailRow">Fail the check on <select id="cxFailOn"><option value="critical">critical findings</option><option value="major">major findings and worse</option><option value="minor">any finding</option><option value="never">nothing (only report)</option></select></div>
+      </div>
+      <div class="cx-group">
+        <div class="cx-gh"><b>Run the agents</b><small>minutes · uses the AI budget</small></div>
+        <div class="cx-opts">
+          <label class="cx-opt"><input type="checkbox" data-ck="whitebox"><span><b>Whitebox</b><small>Reads the pushed commits and the code around them.</small></span></label>
+          <label class="cx-opt"><input type="checkbox" data-ck="static"><span><b>Static review</b><small>Ticket requirements against the code.</small></span></label>
+          <label class="cx-opt"><input type="checkbox" data-ck="design"><span><b>Test design</b><small>Test cases for the change.</small></span></label>
+          <label class="cx-opt"><input type="checkbox" data-ck="api"><span><b>API tests</b><small>Calls the API of the test environment.</small></span></label>
+          <label class="cx-opt"><input type="checkbox" data-ck="ui"><span><b>UI tests</b><small>Uses the deployed page like a tester.</small></span></label>
+        </div>
+        <small class="cx-hint" id="cxCodeHint"></small>
+        <div class="cx-inline" id="cxBudgetRow">At most <input id="cxBudget" type="number" min="0" step="0.5" value="5"> USD per push <small>(0 = no limit)</small></div>
+      </div>
+      <div class="cx-group">
+        <div class="cx-gh"><b>Run your saved autotests</b><small>regression · the tests you already accepted in Flawtrace</small></div>
+        <div class="cx-opts">
+          <label class="cx-opt"><input type="checkbox" id="cxAtApi"><span><b>API autotests</b><small id="cxAtApiInfo"></small></span></label>
+          <label class="cx-opt"><input type="checkbox" id="cxAtUi"><span><b>UI autotests</b><small id="cxAtUiInfo"></small></span></label>
+        </div>
+        <details class="cx-more" id="cxAtFilesBox" hidden><summary>Only some API test files <span id="cxAtFilesN"></span></summary><div id="cxAtFiles" class="cx-files"></div></details>
+      </div>
+      <div class="cx-group" id="cxEnv" hidden>
+        <div class="cx-gh"><b>Where is the change deployed?</b><small>UI tests and autotests run against the deployed app</small></div>
+        <div class="cx-grid">
+          <div class="cx-field" id="cxUrlRow"><span class="cx-lbl">Page address</span><input id="cxUrl" placeholder="https://test.example.com"></div>
+          <div class="cx-field" id="cxUserRow"><span class="cx-lbl">Login <small>optional</small></span><input id="cxUser" placeholder="user name" autocomplete="off"></div>
+          <div class="cx-field" id="cxPassRow"><span class="cx-lbl">Password</span><input id="cxPass" type="password" autocomplete="new-password"></div>
+          <div class="cx-field"><span class="cx-lbl">Start the tests after <small>minutes, for the deploy</small></span><input id="cxDelay" type="number" min="0" max="60" value="0"></div>
+        </div>
+      </div>
+      <details class="cx-more"><summary>More options</summary>
+        <div class="cx-grid">
+          <div class="cx-field"><span class="cx-lbl">Name</span><input id="cxName" maxlength="60" placeholder="the repository name"></div>
+          <div class="cx-field"><span class="cx-lbl">Code for the agents</span><select id="cxSrc"></select></div>
+          <div class="cx-field"><span class="cx-lbl">Code family (Whitebox)</span><select id="cxFam"><option value="core">CORE</option><option value="svc">SVC</option><option value="mcp">mcp-server</option></select></div>
+        </div>
+        <label class="cx-radio"><input type="checkbox" id="cxFailProb" checked> Mark the commit as failed when the agents find problems</label>
+      </details>
+      <div class="cx-nav"><button class="btn" type="button" data-go="1">Back</button><span class="ci-msg bad" id="cxMsg2"></span><button class="go" type="button" id="cxSave">Save and connect</button></div>
+    </div>
+
+    <div class="cx-page" data-p="3" hidden>
+      <div class="cx-warn" id="cxReach3" hidden></div>
+      <div class="cx-field"><span class="cx-lbl">How should pushes reach Flawtrace?</span>
+        <div class="cx-choice" id="cxHow">
+          <button type="button" data-v="webhook" class="on"><b>Webhook</b><small>Nothing to add to the repository. The result shows on the commit.</small></button>
+          <button type="button" data-v="pipeline"><b>Pipeline file</b><small>Also reviews pull requests, and the job can block merging.</small></button>
+        </div></div>
+      <ol class="cx-todo" id="cxTodo"></ol>
+      <div class="cx-group" id="cxWaitBox" hidden>
+        <div class="cx-inline">The pipeline job waits for <select id="cxWait"><option value="review">the change review only</option><option value="autotests">the change review and the autotests</option><option value="all">everything, the agents too</option></select></div>
+        <small class="cx-hint">The job fails when what it waits for fails. Put it after your deploy when it waits for the autotests.</small>
+      </div>
+      <div class="cx-group">
+        <div class="cx-gh"><b>Show the result on the commit</b><small>optional</small></div>
+        <div class="cx-inline"><input id="cxTok" type="password" autocomplete="new-password" placeholder="paste a token"><button class="btn sm" type="button" id="cxTokSave">Save token</button><span class="ci-msg" id="cxTokMsg"></span></div>
+        <small class="cx-hint" id="cxTokHelp"></small>
+      </div>
+      <div class="cx-group">
+        <div class="cx-gh"><b>Try it now</b><small>runs the checks on the newest commit, as if it had just been pushed</small></div>
+        <div class="cx-inline"><input id="cxRunBranch" placeholder="branch (empty = the default branch)"><button class="btn sm" type="button" id="cxRun">Run now</button></div>
+      </div>
+      <div class="cx-nav"><button class="btn" type="button" data-go="2">Back</button><span></span><button class="go" type="button" id="cxDone">Done</button></div>
     </div>
   </section>
-  <section class="panel ci-sec">
-    <h3 class="qt-h">Try it now</h3>
-    <p class="ci-lead">Paste the output of <code>git diff main...HEAD</code> and review it without a pipeline.</p>
-    <textarea id="ciDiff" class="ci-diff" rows="6" placeholder="diff --git a/src/orders.js b/src/orders.js&#10;…" spellcheck="false"></textarea>
-    <div class="ci-row"><input id="ciDiffTitle" placeholder="What the change should do (optional, helps the review)"><button class="btn" id="ciDiffGo" type="button"><svg width="14" height="14"><use href="#i-play"/></svg> Review this change</button></div>
-  </section>
-  <section class="panel ci-sec">
-    <h3 class="qt-h">Change reviews</h3>
-    <div id="ciReviews" class="qt-list"><div class="muted-note">No reviews yet.</div></div>
-    <div id="ciReview"></div>
-  </section>
-  <section class="panel ci-sec" id="ciPushSec">
-    <h3 class="qt-h">2. Agents on every push</h3>
-    <p class="ci-lead">When a developer pushes to GitHub or GitLab, the agents you choose check <b>that push</b> at once: the quick change review, Static, Whitebox, Test design, API and UI tests. Whitebox reads exactly the pushed commits (<code>before..after</code>) from the repository connected in Sources. The result comes back on the commit as the status <b>Flawtrace</b>, and is listed below.</p>
-    <div class="ci-steps">
-      <div class="ci-step"><span class="ci-n">a</span><div><b>Rules: which pushes, which agents</b>
-        <div id="ciRules" class="ci-toks"></div>
-        <div class="ci-row"><button class="btn sm" type="button" id="ciRuleAdd">Add a rule</button></div>
-        <form id="ciRuleForm" class="ci-rule" autocomplete="off" hidden>
-          <input type="hidden" id="crId">
-          <div class="ci-grid">
-            <label><span>Name</span><input id="crName" maxlength="60" placeholder="e.g. shop-api, every branch"></label>
-            <label><span>Where</span><select id="crProv"><option value="any">GitHub or GitLab</option><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label>
-            <label><span>Repository <span class="opt">empty = any</span></span><input id="crRepo" placeholder="owner/name or its address"></label>
-            <label><span>Branches <span class="opt">empty = all</span></span><input id="crBranches" placeholder="main, develop, feature/**, !wip/*"></label>
-            <label><span>Code from Sources</span><select id="crSrc"></select></label>
-          </div>
-          <div class="ci-checks" id="crChecks">
-            <label><input type="checkbox" data-ck="review" checked><span><b>Quick change review</b><small>added lines only · seconds · can fail the pipeline</small></span></label>
-            <label><input type="checkbox" data-ck="static"><span><b>Static review</b><small>requirements of the tickets named in the commits vs the code</small></span></label>
-            <label><input type="checkbox" data-ck="whitebox" checked><span><b>Whitebox</b><small>the pushed commits, their callers and risks · minutes</small></span></label>
-            <label><input type="checkbox" data-ck="design"><span><b>Test design</b><small>blackbox cases for the change</small></span></label>
-            <label><input type="checkbox" data-ck="api"><span><b>API tests</b><small>on the test environment from Sources</small></span></label>
-            <label><input type="checkbox" data-ck="ui"><span><b>UI tests</b><small>on the page where the push is deployed</small></span></label>
-          </div>
-          <div class="ci-sub2"><b>Saved autotests</b> <small>the tests already accepted into autotests/ run on every push this rule matches, on the deployed app</small></div>
-          <div class="ci-checks" id="crAuto">
-            <label><input type="checkbox" id="crAtApi"><span><b>API autotests</b><small id="crAtApiInfo">Python suite, on the environment selected in the app</small></span></label>
-            <label><input type="checkbox" id="crAtUi"><span><b>UI autotests</b><small id="crAtUiInfo">Playwright project, on the page address below</small></span></label>
-          </div>
-          <div class="cr-atapi" hidden><span class="ci-k2">API test files <span class="opt">none ticked = all of them</span></span><div id="crAtFiles" class="ci-files"></div></div>
-          <div class="ci-grid">
-            <label><span>Wait for the deploy <span class="opt">webhook pushes, minutes</span></span><input id="crAtDelay" type="number" min="0" max="60" step="1" value="0"></label>
-            <label><span>The pipeline job waits for</span><select id="crWait"><option value="review">the quick review only</option><option value="autotests">the quick review and the autotests</option><option value="all">everything (agents too)</option></select></label>
-          </div>
-          <div class="ci-grid">
-            <label><span>Code family (Whitebox)</span><select id="crFam"><option value="core">CORE</option><option value="svc">SVC</option><option value="mcp">mcp-server</option></select></label>
-            <label><span>Budget per push, USD <span class="opt">0 = none</span></span><input id="crBudget" type="number" min="0" step="0.5" value="5"></label>
-            <label><span>Quick review fails on</span><select id="crFailOn"><option value="critical">critical findings</option><option value="major">major and above</option><option value="minor">any finding</option><option value="never">never (only report)</option></select></label>
-            <label class="cr-ui" hidden><span>Page address (UI tests)</span><input id="crUrl" placeholder="https://test.example.com"></label>
-            <label class="cr-ui" hidden><span>UI login <span class="opt">optional</span></span><input id="crUser" placeholder="user name"></label>
-            <label class="cr-ui" hidden><span>UI password</span><input id="crPass" type="password" autocomplete="new-password"></label>
-            <label><span>Token for commit statuses <span class="opt">optional</span></span><input id="crTok" type="password" autocomplete="new-password"></label>
-            <label class="cr-gl" hidden><span>GitLab address (self-managed)</span><input id="crApi" placeholder="https://gitlab.com"></label>
-          </div>
-          <label class="ci-inline"><input type="checkbox" id="crFailProb" checked> Mark the commit as failed when the agents find problems (not only when they break)</label>
-          <p class="muted-note ci-tokhelp" id="crTokHelp"></p>
-          <div class="ci-row"><button class="btn sm" type="submit">Save rule</button><button class="btn sm ghost" type="button" id="crCancel">Cancel</button><span id="crMsg" class="ci-msg"></span></div>
-        </form></div></div>
-      <div class="ci-step"><span class="ci-n">b</span><div><b>Let pushes reach Flawtrace</b> — one of the two:
-        <div class="ci-hook">
-          <div><b>Webhook</b> <span class="muted-note">nothing to add to the repository</span></div>
-          <div class="ci-row"><span class="ci-k">GitHub</span><input class="mono" readonly id="ciHookGh"><button class="btn sm ghost" type="button" data-copy-from="ciHookGh"><svg width="13" height="13"><use href="#i-copy"/></svg></button></div>
-          <div class="ci-row"><span class="ci-k">GitLab</span><input class="mono" readonly id="ciHookGl"><button class="btn sm ghost" type="button" data-copy-from="ciHookGl"><svg width="13" height="13"><use href="#i-copy"/></svg></button></div>
-          <div class="ci-row"><span class="ci-k">Secret</span><input class="mono" readonly id="ciHookSecret" type="password"><button class="btn sm ghost" type="button" id="ciHookShow">Show</button><button class="btn sm ghost" type="button" data-copy-from="ciHookSecret"><svg width="13" height="13"><use href="#i-copy"/></svg></button><button class="btn sm ghost" type="button" id="ciHookNew">New secret</button></div>
-          <p class="ci-how"><b>GitHub:</b> Settings › Webhooks › Add webhook: the GitHub address, content type <code>application/json</code>, the secret, "Just the push event". <b>GitLab:</b> Settings › Webhooks: the GitLab address, the secret as "Secret token", trigger "Push events".</p>
-        </div>
-        <p class="ci-how"><b>Or the pipeline file</b> from step 1 with "Also on push" ticked: it also sends the diff, so the quick review works without connecting the repository.</p></div></div>
-      <div class="ci-step"><span class="ci-n">c</span><div><b>Push</b> — or try a rule now on the newest commit of a branch:
-        <div class="ci-row"><select id="ciRunRule"></select><input id="ciRunBranch" placeholder="branch (default branch if empty)"><button class="btn sm" type="button" id="ciRunGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run now</button></div></div></div>
+
+  <section class="panel cx">
+    <div class="cx-head">
+      <h3 class="qt-h">Activity</h3>
+      <div class="seg cx-seg" id="cxAct"><button type="button" data-v="pushes" class="on">Pushes</button><button type="button" data-v="reviews">Change reviews</button></div>
     </div>
-    <h4 class="ci-sub">Recent pushes</h4>
-    <div id="ciPushes" class="qt-list"><div class="muted-note">No pushes yet.</div></div>
+    <div id="cxActPushes"><div id="ciPushes"></div></div>
+    <div id="cxActReviews" hidden>
+      <div id="ciReviews" class="qt-list"></div>
+      <div id="ciReview"></div>
+      <details class="cx-more"><summary>Review a diff by hand</summary>
+        <textarea id="ciDiff" class="ci-diff" rows="6" placeholder="Paste the output of git diff main...HEAD" spellcheck="false"></textarea>
+        <div class="cx-inline"><input id="ciDiffTitle" placeholder="What the change should do (optional)"><button class="btn sm" id="ciDiffGo" type="button">Review this change</button></div>
+      </details>
+    </div>
   </section>
-  <section class="panel ci-sec">
-    <h3 class="qt-h">3. Tests in your repository</h3>
-    <p class="ci-lead">Generated tests go to your repository the way a colleague would add them: a new branch with one commit in the folder you choose, and a pull/merge request for review. Nothing on an existing branch is changed.</p>
-    <form id="ciPub" class="ci-grid" autocomplete="off">
-      <label><span>Where</span><select id="ciPubProv"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label>
-      <label><span>Repository</span><input id="ciPubRepo" placeholder="owner/name or its address"></label>
-      <label><span>Folder for tests</span><input id="ciPubFolder" placeholder="tests/flawtrace"></label>
-      <label><span>Target branch</span><input id="ciPubBase" placeholder="the default branch"></label>
-      <label class="ci-gl" hidden><span>GitLab address (self-managed)</span><input id="ciPubApi" placeholder="https://gitlab.com"></label>
-      <label><span>Access token</span><input id="ciPubTok" type="password" autocomplete="new-password" placeholder=""></label>
-      <p class="muted-note ci-tokhelp" id="ciPubHelp"></p>
-      <div class="ci-row"><button class="btn sm" type="submit">Save</button><button class="btn sm ghost" type="button" id="ciPubTest">Check access</button><span id="ciPubMsg" class="ci-msg"></span></div>
-    </form>
-    <div class="ci-row ci-send"><button class="btn" type="button" id="ciSendSaved"><svg width="14" height="14"><use href="#i-git"/></svg> Send all saved tests as a pull request</button><span class="muted-note">Single runs and Quick tests also have a "Send to repository" button.</span></div>
-    <div id="ciLast"></div>
+
+  <section class="panel cx">
+    <h3 class="qt-h">Settings</h3>
+    <details class="cx-more"><summary>Send generated tests to a repository as a pull request</summary>
+      <p class="cx-hint">A new branch with one commit in the folder you choose, and a pull/merge request. Nothing on an existing branch changes.</p>
+      <form id="ciPub" class="cx-grid" autocomplete="off">
+        <div class="cx-field"><span class="cx-lbl">Where</span><select id="ciPubProv"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></div>
+        <div class="cx-field"><span class="cx-lbl">Repository</span><input id="ciPubRepo" placeholder="owner/name"></div>
+        <div class="cx-field"><span class="cx-lbl">Folder</span><input id="ciPubFolder" placeholder="tests/flawtrace"></div>
+        <div class="cx-field"><span class="cx-lbl">Target branch</span><input id="ciPubBase" placeholder="the default branch"></div>
+        <div class="cx-field ci-gl" hidden><span class="cx-lbl">GitLab address</span><input id="ciPubApi" placeholder="https://gitlab.com"></div>
+        <div class="cx-field"><span class="cx-lbl">Access token</span><input id="ciPubTok" type="password" autocomplete="new-password"></div>
+        <small class="cx-hint cx-full" id="ciPubHelp"></small>
+        <div class="cx-inline cx-full"><button class="btn sm" type="submit">Save</button><button class="btn sm" type="button" id="ciPubTest">Check access</button><button class="btn sm" type="button" id="ciSendSaved">Send all saved tests</button><span id="ciPubMsg" class="ci-msg"></span></div>
+      </form>
+      <div id="ciLast"></div>
+    </details>
+    <details class="cx-more"><summary>CI tokens <span id="ciToksN"></span></summary>
+      <p class="cx-hint">A pipeline file uses a token to reach Flawtrace. Each token is shown once; revoke one to cut a pipeline off.</p>
+      <div id="ciToks" class="ci-toks"></div>
+      <div class="cx-inline"><input id="ciTokName" placeholder="Name, for example GitHub shop-api" maxlength="60"><button class="btn sm" id="ciTokGo" type="button">Create token</button></div>
+      <div id="ciTokNew" hidden></div>
+    </details>
+    <details class="cx-more"><summary>Webhook secret</summary>
+      <p class="cx-hint">The same secret is used by every webhook. A new secret stops the old webhooks until you paste it there.</p>
+      <div class="cx-inline"><input class="mono" readonly id="ciHookSecret" type="password"><button class="btn sm" type="button" id="ciHookShow">Show</button><button class="btn sm" type="button" data-copy-from="ciHookSecret">Copy</button><button class="btn sm" type="button" id="ciHookNew">New secret</button></div>
+    </details>
   </section>
 </main>
 

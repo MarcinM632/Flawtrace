@@ -388,7 +388,7 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* ---------- navigation ---------- */
 const VIEWS=['quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
-  cicd:['Test Flow','CI/CD','Shift left: review every pull request\'s added lines in your pipeline and send generated tests to your repository as a pull request.'],
+  cicd:['Test Flow','CI/CD','Check every push and pull request automatically, before it is merged.'],
   quicktest:['Start','Quick test','Give the address of a web application. Flawtrace explores it in a real browser, finds defects, tests its forms and builds the knowledge the other agents use — no Jira, Confluence, repository or API specification needed.'],
   workspace:['Workspace','Workspace','Your assigned Jira tasks ranked by priority and service risk, with a testing checklist for each.'],
   structure:['Reference','Structure','Agents, their skills, the per-service knowledge base and the knowledge files — view the whole setup and edit the files the agents rely on.'],

@@ -16,7 +16,7 @@ Next to the model, without it: secrets on added lines, and known vulnerabilities
 adds. Low-confidence findings are shown but never fail the check.
 
 ### Setup (about two minutes)
-1. Flawtrace › **CI/CD** › *Create a CI token*. It is shown once; only its hash is kept.
+1. Flawtrace › **CI/CD** › *Add a repository* (or *Connect* on its card) › *Pipeline file* › *Create token*. It is shown once; only its hash is kept. All tokens: *Settings › CI tokens*.
 2. Copy the pipeline file (GitHub Actions or GitLab CI) from the same page into your repository.
 3. Add the token as the secret `FLAWTRACE_TOKEN` (GitHub: *Settings › Secrets and variables › Actions*;
    GitLab: *Settings › CI/CD › Variables*, masked). For an MR comment on GitLab also add `GITLAB_TOKEN`
@@ -34,7 +34,7 @@ address is set for you; the gateway routes a CI token to its own workspace only,
 
 ## 2. Agents on every push
 
-CI/CD › *Agents on every push*. A **rule** says which pushes (provider, repository `owner/name`, branch patterns such as
+CI/CD › *Add a repository*: a wizard in three steps (repository → what to check → connect). Each repository is one **rule**; its card shows what runs and the last push. A rule says which pushes (provider, repository `owner/name`, branch patterns such as
 `main, release/*, feature/**, !wip/*`) start which checks:
 
 | Check | What it does on the push | Time |
@@ -87,7 +87,7 @@ commit of a branch of the connected repository, to try it without pushing.
 
 ## 3. Tests into the repository
 
-CI/CD › *Tests in your repository*: provider, repository, folder (default `tests/flawtrace`), target branch and a token
+CI/CD › *Settings › Send generated tests to a repository*: provider, repository, folder (default `tests/flawtrace`), target branch and a token
 with write access (stored encrypted, never written to the repo). "Send to repository" (on an autotest run, a Quick test,
 or "all saved tests") creates a new branch `flawtrace/<name>-<time>` with one commit and opens a PR/MR. Nothing on an
 existing branch is changed; the team reviews the tests like any other change.

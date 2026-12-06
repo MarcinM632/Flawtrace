@@ -1,69 +1,59 @@
-/* Zakładka CI/CD: tokeny dla pipeline'u, gotowy plik workflow (GitHub/GitLab), przegląd zmian (PR/MR) z wynikiem
-   na liniach, ręczny przegląd wklejonego diffu i wysyłka testów do repozytorium zespołu jako PR/MR. */
+/* CI/CD tab, shared part: loading, change reviews (list, detail, a diff by hand), CI tokens, the webhook secret and
+   "Send generated tests to a repository". The repositories, the setup wizard and the pushes are in 33-cicd-push.js. */
 let CI = null, CI_SEL = null, CI_T = null;
 const ciSev = (s) => s === 'critical' ? 'bad' : s === 'major' ? 'warn' : 'muted';
 const ciVerdict = (v) => v === 'fail' ? ['bad', 'blocks merge'] : v === 'warn' ? ['warn', 'check'] : v === 'pass' ? ['ok', 'clean'] : ['muted', ''];
 const ciWhen = (t) => { try { return new Date(t).toLocaleString(); } catch (e) { return ''; } };
-const ciProv = () => (document.querySelector('input[name="ciProv"]:checked') || {}).value || 'github';
+const ciAgo = (t) => {
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  return s < 60 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : ciWhen(t);
+};
 
 async function ciLoad() {
   try { CI = await api('/api/cicd'); } catch (e) { toast(e.message, 'bad'); return; }
   const note = document.getElementById('ciReach');
   note.hidden = CI.reachable;
-  note.innerHTML = CI.reachable ? '' : `<b>A CI runner cannot reach ${esc(CI.url)}.</b> Pipelines run on other machines. Start Flawtrace with <code>QA_PUBLIC_URL</code> set to an address they can reach (for example a tunnel), or use Flawtrace Cloud. "Try it now" below works anyway.`;
+  note.innerHTML = CI.reachable ? '' : `<b>GitHub and GitLab cannot reach ${esc(CI.url)}.</b> Webhooks and pipelines need an address they can reach: start Flawtrace with <code>QA_PUBLIC_URL</code> (for example a tunnel), or use Flawtrace Cloud. "Run now" works anyway.`;
   ciTokens();
-  ciWorkflow();
   ciReviews();
   ciPubFill();
   ciPushRender();
 }
 
+/* ------------------------------------------------ tokens ------------------------------------------------ */
 function ciTokens() {
   const box = document.getElementById('ciToks');
-  box.innerHTML = CI.tokens.length ? CI.tokens.map((t) => `<div class="ci-tok"><span><b>${esc(t.name)}</b> <span class="mono">ftci_…${esc(t.hint)}</span></span>
-      <span class="muted-note">${t.lastUsed ? 'used ' + esc(ciWhen(t.lastUsed)) : 'not used yet'}</span>
-      <button class="btn sm ghost" type="button" data-ci-revoke="${esc(t.id)}">Revoke</button></div>`).join('') : '';
+  document.getElementById('ciToksN').textContent = CI.tokens.length ? `(${CI.tokens.length})` : '';
+  box.innerHTML = CI.tokens.map((t) => `<div class="ci-tok"><span><b>${esc(t.name)}</b> <span class="mono">ftci_…${esc(t.hint)}</span></span>
+      <span class="cx-dim">${t.lastUsed ? 'used ' + esc(ciAgo(t.lastUsed)) : 'not used yet'}</span>
+      <button class="btn sm" type="button" data-ci-revoke="${esc(t.id)}">Revoke</button></div>`).join('');
   box.querySelectorAll('[data-ci-revoke]').forEach((b) => { b.onclick = async () => {
-    if (!confirm('Revoke this token? Pipelines that use it stop getting reviews until you give them a new one.')) return;
+    if (!confirm('Revoke this token? Pipelines that use it stop working until they get a new one.')) return;
     try { await api('/api/cicd/tokens/' + b.dataset.ciRevoke, { method: 'DELETE' }); await ciLoad(); } catch (e) { toast(e.message, 'bad'); }
   }; });
 }
-
+/** Creates a token and shows it once in `box`. */
+async function ciNewToken(name, box) {
+  const t = await api('/api/cicd/tokens', { method: 'POST', body: JSON.stringify({ name }) });
+  box.hidden = false;
+  box.innerHTML = `<div class="ci-secret"><div>Copy it now: it is shown only once.</div>
+    <div class="cx-inline"><input class="mono" readonly value="${esc(t.token)}"><button class="btn sm" type="button">Copy</button></div></div>`;
+  box.querySelector('button').onclick = (e) => copyText(t.token, e.currentTarget);
+  box.querySelector('input').onclick = (e) => e.target.select();
+  CI.tokens = (await api('/api/cicd')).tokens; ciTokens();
+  return t;
+}
 document.getElementById('ciTokGo').onclick = async () => {
-  const name = document.getElementById('ciTokName').value;
-  try {
-    const t = await api('/api/cicd/tokens', { method: 'POST', body: JSON.stringify({ name }) });
-    const box = document.getElementById('ciTokNew');
-    box.hidden = false;
-    box.innerHTML = `<div class="ci-secret"><div>Copy it now — it is shown only once. Save it in your repository as the secret <b>FLAWTRACE_TOKEN</b>.</div>
-      <div class="ci-row"><input class="mono" readonly value="${esc(t.token)}" id="ciTokVal"><button class="btn sm" type="button" id="ciTokCopy"><svg width="13" height="13"><use href="#i-copy"/></svg> Copy</button></div></div>`;
-    document.getElementById('ciTokCopy').onclick = (e) => copyText(t.token, e.currentTarget);
-    document.getElementById('ciTokVal').onclick = (e) => e.target.select();
-    document.getElementById('ciTokName').value = '';
-    CI.tokens = (await api('/api/cicd')).tokens; ciTokens();
-  } catch (e) { toast(e.message, 'bad'); }
+  try { await ciNewToken(document.getElementById('ciTokName').value, document.getElementById('ciTokNew')); document.getElementById('ciTokName').value = ''; } catch (e) { toast(e.message, 'bad'); }
 };
 
-async function ciWorkflow() {
-  const prov = ciProv(), failOn = document.getElementById('ciFailOn').value;
-  let w;
-  try { w = await api(`/api/cicd/workflow?provider=${prov}&failOn=${failOn}&push=${document.getElementById('ciWfPush').checked ? 1 : 0}`); } catch (e) { toast(e.message, 'bad'); return; }
-  document.getElementById('ciWfPath').textContent = w.path;
-  document.getElementById('ciWf').textContent = w.text;
-  document.getElementById('ciHow').innerHTML = prov === 'gitlab'
-    ? 'Add the job to <code>.gitlab-ci.yml</code> (it uses the <code>test</code> stage). In <b>Settings › CI/CD › Variables</b> add <b>FLAWTRACE_TOKEN</b> (masked). For a comment on the merge request add <b>GITLAB_TOKEN</b>: a project access token with the <code>api</code> scope. Findings also appear in the merge request\'s Code Quality widget.'
-    : 'Save the file in <code>.github/workflows/</code>. In <b>Settings › Secrets and variables › Actions</b> add the secret <b>FLAWTRACE_TOKEN</b>. Nothing else: the comment uses the token GitHub gives every workflow. To block merging on failures, make "Flawtrace change review" a required check in the branch protection rules.';
-  document.getElementById('ciWfCopy').onclick = (e) => copyText(w.text, e.currentTarget);
-  document.getElementById('ciWfDl').onclick = () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([w.text], { type: 'text/yaml' }));
-    a.download = prov === 'gitlab' ? 'flawtrace-review.gitlab-ci.yml' : 'flawtrace-review.yml';
-    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  };
-}
-document.querySelectorAll('input[name="ciProv"]').forEach((r) => { r.onchange = ciWorkflow; });
-document.getElementById('ciFailOn').onchange = ciWorkflow;
-document.getElementById('ciWfPush').onchange = ciWorkflow;
+/* ------------------------------------------------ webhook secret ------------------------------------------------ */
+document.getElementById('ciHookShow').onclick = (e) => { const i = document.getElementById('ciHookSecret'); i.type = i.type === 'password' ? 'text' : 'password'; e.currentTarget.textContent = i.type === 'password' ? 'Show' : 'Hide'; };
+document.getElementById('ciHookNew').onclick = async () => {
+  if (!confirm('Make a new secret? Webhooks with the old one stop working until you paste the new one into GitHub/GitLab.')) return;
+  try { CI.push = await api('/api/cicd/push/secret', { method: 'POST' }); ciPushRender(); toast('New secret made: update the webhooks'); } catch (e) { toast(e.message, 'bad'); }
+};
+document.querySelectorAll('#view-cicd [data-copy-from]').forEach((b) => { b.onclick = (e) => copyText(document.getElementById(b.dataset.copyFrom).value, e.currentTarget); });
 
 /* ------------------------------------------------ reviews ------------------------------------------------ */
 function ciReviews() {
@@ -74,12 +64,11 @@ function ciReviews() {
     const c = r.counts || {};
     const st = r.status === 'done' ? `<span class="qt-chip ${cls}">${esc(word)}</span>` : `<span class="qt-chip ${r.status === 'error' ? 'bad' : 'warn'}">${esc(r.status)}</span>`;
     return `<button class="qt-row${r.id === CI_SEL ? ' on' : ''}" data-ci="${esc(r.id)}">${st}<span class="qt-row-url">${esc(r.title || r.ref || 'Change ' + r.id)}</span>
-      <span class="qt-row-meta">${esc(r.repo || 'pasted diff')}${r.status === 'done' ? ` · ${c.critical || 0} critical · ${c.major || 0} major · ${c.minor || 0} minor${r.ms ? ' · ' + Math.max(1, Math.round(r.ms / 1000)) + ' s' : ''}` : ''} · ${esc(ciWhen(r.created))}</span></button>`;
-  }).join('') : '<div class="muted-note">No reviews yet. Open a pull request with the pipeline file added, or paste a diff above.</div>';
+      <span class="qt-row-meta">${esc(r.repo || 'pasted diff')}${r.status === 'done' ? ` · ${c.critical || 0} critical · ${c.major || 0} major · ${c.minor || 0} minor` : ''} · ${esc(ciAgo(r.created))}</span></button>`;
+  }).join('') : '<div class="cx-empty-s">No change reviews yet. They appear when a pull request or a push is reviewed.</div>';
   box.querySelectorAll('[data-ci]').forEach((b) => { b.onclick = () => ciOpen(b.dataset.ci); });
   const live = items.some((r) => r.status === 'queued' || r.status === 'running');
   const nb = document.getElementById('nb-cicd'); if (nb) nb.hidden = !live;
-  if (!CI_SEL && items.length) ciOpen(items[0].id);
 }
 
 async function ciOpen(id) {
@@ -89,7 +78,7 @@ async function ciOpen(id) {
   try { j = await api('/api/cicd/reviews/' + id); } catch (e) { document.getElementById('ciReview').innerHTML = `<div class="chk bad">${esc(e.message)}</div>`; return; }
   const el = document.getElementById('ciReview');
   if (j.status === 'queued' || j.status === 'running') {
-    el.innerHTML = `<div class="ci-detail"><div class="muted-note">${j.status === 'queued' ? 'Waiting for a free slot…' : 'Reviewing the added lines…'}</div></div>`;
+    el.innerHTML = `<div class="ci-detail"><div class="cx-dim">${j.status === 'queued' ? 'Waiting for a free slot…' : 'Reviewing the added lines…'}</div></div>`;
     CI_T = setTimeout(async () => { await ciOpen(id); if (!document.getElementById('view-cicd').hidden) { CI = await api('/api/cicd'); ciReviews(); } }, 2500);
     return;
   }
@@ -97,23 +86,25 @@ async function ciOpen(id) {
   const r = j.result, s = r.stats;
   const [cls, word] = ciVerdict(r.verdict);
   el.innerHTML = `<div class="ci-detail">
-    <div class="ci-dh"><span class="qt-chip ${cls}">${esc(word)}</span><b>${esc(j.title || j.ref || 'Change')}</b>${j.prUrl ? ` <a href="${esc(j.prUrl)}" target="_blank" rel="noopener">open the pull request</a>` : ''}
-      <button class="btn sm ghost ci-del" type="button" data-ci-del="${esc(j.id)}" title="Delete this review">Delete</button></div>
+    <div class="ci-dh"><span class="qt-chip ${cls}">${esc(word)}</span><b>${esc(j.title || j.ref || 'Change')}</b>${j.prUrl ? ` <a href="${esc(j.prUrl)}" target="_blank" rel="noopener">open the change</a>` : ''}
+      <button class="btn sm ci-del" type="button" data-ci-del="${esc(j.id)}">Delete</button></div>
     ${r.summary ? `<p>${esc(r.summary)}</p>` : ''}
-    <div class="ci-stats"><span>${s.reviewed} of ${s.files} files</span><span>${s.addedLines} added lines</span><span>${Math.max(1, Math.round(s.ms / 1000))} s</span>${s.proposed ? `<span>${s.kept} of ${s.proposed} model findings confirmed in the diff</span>` : ''}${s.dependenciesChecked ? `<span>${s.dependenciesChecked} dependencies checked</span>` : ''}</div>
+    <div class="ci-stats"><span>${s.reviewed} of ${s.files} files</span><span>${s.addedLines} added lines</span><span>${Math.max(1, Math.round(s.ms / 1000))} s</span>${s.proposed ? `<span>${s.kept} of ${s.proposed} findings confirmed in the diff</span>` : ''}${s.dependenciesChecked ? `<span>${s.dependenciesChecked} dependencies checked</span>` : ''}</div>
     ${r.modelError ? `<div class="chk warn">${esc(r.modelError)}</div>` : ''}
     ${r.findings.length ? r.findings.map((f) => `<div class="ci-f ${ciSev(f.severity)}">
-        <div class="ci-fh"><span class="qt-chip ${ciSev(f.severity)}">${esc(f.severity)}</span><span class="mono ci-loc">${esc(f.file)}:${f.line}</span><b>${esc(f.title)}</b>${f.removed ? '<span class="muted-note">removed code</span>' : ''}<span class="muted-note">${esc(f.category)}${f.source && f.source !== 'model' ? ' · ' + esc(f.source === 'osv' ? 'known vulnerability' : 'secret scan') : ''}</span></div>
+        <div class="ci-fh"><span class="qt-chip ${ciSev(f.severity)}">${esc(f.severity)}</span><span class="mono ci-loc">${esc(f.file)}:${f.line}</span><b>${esc(f.title)}</b>${f.removed ? '<span class="cx-dim">removed code</span>' : ''}<span class="cx-dim">${esc(f.category)}${f.source && f.source !== 'model' ? ' · ' + esc(f.source === 'osv' ? 'known vulnerability' : 'secret scan') : ''}</span></div>
         ${f.quote ? `<pre class="ci-q">${esc(f.quote)}</pre>` : ''}
         ${f.why ? `<p>${esc(f.why)}</p>` : ''}${f.fix ? `<p><b>Fix:</b> ${esc(f.fix)}</p>` : ''}${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.url)}</a></p>` : ''}</div>`).join('')
       : '<div class="chk ok">Nothing risky found in the added lines.</div>'}
     ${r.skipped.length ? `<details class="ci-more"><summary>Not reviewed (${r.skipped.length})</summary>${r.skipped.map((x) => `<div><span class="mono">${esc(x.file)}</span> — ${esc(x.why)}</div>`).join('')}</details>` : ''}
-    ${r.dropped.length ? `<details class="ci-more"><summary>Dropped suggestions (${r.dropped.length}) — they did not point at changed code</summary>${r.dropped.map((x) => `<div><span class="mono">${esc(x.file)}:${esc(x.line)}</span> ${esc(x.title)} — ${esc(x.why)}</div>`).join('')}</details>` : ''}
-    <details class="ci-more"><summary>Comment as posted on the pull request</summary><pre class="ci-pre">${esc(j.markdown)}</pre></details>
+    ${r.dropped.length ? `<details class="ci-more"><summary>Dropped suggestions (${r.dropped.length}): they did not point at changed code</summary>${r.dropped.map((x) => `<div><span class="mono">${esc(x.file)}:${esc(x.line)}</span> ${esc(x.title)} — ${esc(x.why)}</div>`).join('')}</details>` : ''}
+    <details class="ci-more"><summary>The comment as posted on the pull request</summary><pre class="ci-pre">${esc(j.markdown)}</pre></details>
   </div>`;
   const del = el.querySelector('[data-ci-del]');
   if (del) del.onclick = async () => { if (!confirm('Delete this review?')) return; try { await api('/api/cicd/reviews/' + j.id, { method: 'DELETE' }); CI_SEL = null; el.innerHTML = ''; await ciLoad(); } catch (e) { toast(e.message, 'bad'); } };
 }
+/** Opens a review in the Activity panel. */
+function ciShowReview(id) { cxActivity('reviews'); ciOpen(id); document.getElementById('ciReview').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
 document.getElementById('ciDiffGo').onclick = async () => {
   const diff = document.getElementById('ciDiff').value;
@@ -121,8 +112,7 @@ document.getElementById('ciDiffGo').onclick = async () => {
   const b = document.getElementById('ciDiffGo'); b.disabled = true;
   try {
     const j = await api('/api/cicd/review', { method: 'POST', body: JSON.stringify({ diff, title: document.getElementById('ciDiffTitle').value }) });
-    CI_SEL = j.id; await ciLoad(); ciOpen(j.id);
-    document.getElementById('ciReview').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    await ciLoad(); ciShowReview(j.id);
   } catch (e) { toast(e.message, 'bad'); } finally { b.disabled = false; }
 };
 
@@ -131,8 +121,8 @@ function ciPubHelp() {
   const gl = document.getElementById('ciPubProv').value === 'gitlab';
   document.querySelector('#ciPub .ci-gl').hidden = !gl;
   document.getElementById('ciPubHelp').innerHTML = gl
-    ? 'A project access token with the <code>api</code> scope and the Developer role. It is stored encrypted and never written to the repository.'
-    : 'A fine-grained personal access token for this repository with <b>Contents</b> and <b>Pull requests</b> set to "Read and write". It is stored encrypted and never written to the repository.';
+    ? 'Token: a project access token with the <code>api</code> scope and the Developer role. Stored encrypted, never written to the repository.'
+    : 'Token: a fine-grained token for this repository with <b>Contents</b> and <b>Pull requests</b> set to "Read and write". Stored encrypted, never written to the repository.';
 }
 function ciPubFill() {
   const p = CI.publish;
@@ -141,9 +131,9 @@ function ciPubFill() {
   document.getElementById('ciPubFolder').value = p.folder;
   document.getElementById('ciPubBase').value = p.baseBranch;
   document.getElementById('ciPubApi').value = (p.apiUrl || '').replace(/\/api\/v4$/, '');
-  document.getElementById('ciPubTok').placeholder = p.tokenSet ? `saved (${p.tokenHint}) — type to replace` : 'paste the token';
+  document.getElementById('ciPubTok').placeholder = p.tokenSet ? `saved (${p.tokenHint}), type to replace` : 'paste the token';
   document.getElementById('ciSendSaved').disabled = !p.configured;
-  document.getElementById('ciLast').innerHTML = p.last ? `<div class="muted-note">Last sent: <a href="${esc(p.last.url)}" target="_blank" rel="noopener">${esc(p.last.title)}</a> · ${p.last.count} file(s) · ${esc(ciWhen(p.last.at))}</div>` : '';
+  document.getElementById('ciLast').innerHTML = p.last ? `<div class="cx-hint">Last sent: <a href="${esc(p.last.url)}" target="_blank" rel="noopener">${esc(p.last.title)}</a> · ${p.last.count} file(s) · ${esc(ciAgo(p.last.at))}</div>` : '';
   ciPubHelp();
 }
 document.getElementById('ciPubProv').onchange = ciPubHelp;
@@ -177,7 +167,7 @@ async function ciSend(payload, btn) {
     if (!document.getElementById('view-cicd').hidden) ciLoad();
     return r;
   } catch (e) {
-    toast(/Choose the repository|Add a token/.test(e.message) ? e.message + ' Open CI/CD to set it up.' : e.message, 'bad');
+    toast(/Choose the repository|Add a token/.test(e.message) ? e.message + ' Set it up in CI/CD › Settings.' : e.message, 'bad');
   } finally { if (btn) btn.disabled = false; }
 }
 document.getElementById('ciSendSaved').onclick = (e) => ciSend({ source: 'saved' }, e.currentTarget);

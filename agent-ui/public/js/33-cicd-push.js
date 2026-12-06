@@ -1,182 +1,316 @@
-/* CI/CD › Agents on every push: rules (which pushes, which agents), the webhook addresses and secret, "Run now",
-   and the list of recent pushes with what each started (quick review, Full test) and the verdict sent to the commit. */
+/* CI/CD › Repositories: one card per checked repository (a push rule), the three-step setup wizard
+   (repository → what to check → connect) and the Activity list of pushes with their results. */
 let CIP_T = null;
-const CIP_CHECKS = [['review', 'quick review'], ['static', 'static'], ['whitebox', 'whitebox'], ['design', 'design'], ['api', 'API'], ['ui', 'UI']];
-const cipVerdict = (e) => e.status === 'done'
-  ? (e.verdict === 'fail' ? ['bad', 'problems found'] : e.verdict === 'error' ? ['warn', 'needs a look'] : ['ok', 'passed'])
-  : e.status === 'running' ? ['warn', 'running'] : e.status === 'queued' ? ['muted', 'waiting'] : e.status === 'failed' ? ['bad', 'could not start'] : ['muted', e.status];
+const CX_AGENTS = [['whitebox', 'Whitebox'], ['static', 'Static review'], ['design', 'Test design'], ['api', 'API tests'], ['ui', 'UI tests']];
+const cxKey = (s) => {
+  let v = String(s || '').trim().replace(/\.git$/, '').replace(/\/+$/, '');
+  const ssh = /^(?:ssh:\/\/)?git@[^:/]+[:/](.+)$/.exec(v);
+  if (ssh) v = ssh[1]; else if (/^[a-z]+:\/\//i.test(v)) { try { v = new URL(v).pathname.replace(/^\/+/, '').replace(/\/-\/.*$/, ''); } catch (_) { return ''; } }
+  return /^[\w.-]+(\/[\w.-]+)+$/.test(v) ? v.replace(/\.git$/, '').toLowerCase() : '';
+};
+const cxVerdict = (e) => e.status === 'done'
+  ? (e.verdict === 'fail' ? ['bad', 'failed'] : e.verdict === 'error' ? ['warn', 'needs a look'] : ['ok', 'passed'])
+  : e.status === 'running' ? ['warn', 'checking'] : e.status === 'queued' ? ['muted', 'waiting'] : e.status === 'failed' ? ['bad', 'could not start'] : ['muted', e.status];
+const cxWhat = (r) => {
+  const at = r.autotests || {};
+  return [r.checks.review ? 'Change review' : '', ...CX_AGENTS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' : '', at.ui ? 'UI autotests' : ''].filter(Boolean);
+};
+const cxHost = (r) => (r.apiUrl ? r.apiUrl.replace(/\/api\/v4$/, '') : 'https://gitlab.com');
 
+/* =============================================== repositories =============================================== */
 function ciPushRender() {
   const P = CI && CI.push;
   if (!P) return;
-  document.getElementById('ciHookGh').value = P.hooks.github;
-  document.getElementById('ciHookGl').value = P.hooks.gitlab;
   document.getElementById('ciHookSecret').value = P.secret;
-  // Rules
-  const box = document.getElementById('ciRules');
-  box.innerHTML = P.rules.length ? P.rules.map((r) => {
-    const at = r.autotests || {};
-    const on = [...CIP_CHECKS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' + (at.apiFiles && at.apiFiles.length ? ` (${at.apiFiles.length} file(s))` : '') : '', at.ui ? 'UI autotests' : ''].filter(Boolean).join(' · ');
-    return `<div class="ci-tok${r.enabled ? '' : ' off'}"><span><b>${esc(r.name)}</b> <span class="muted-note">${esc(r.repo || 'any repository')} @ ${esc(r.branches || 'all branches')}${r.provider !== 'any' ? ' · ' + esc(r.provider) : ''}</span></span>
-      <span class="ci-agents">${esc(on)}${r.statusTokenSet ? ' · status on commit' : ''}${r.waitFor && r.waitFor !== 'review' ? ' · pipeline waits for ' + (r.waitFor === 'all' ? 'everything' : 'autotests') : ''}${r.budgetUsd ? ' · $' + r.budgetUsd + ' max' : ''}</span>
-      <span class="ci-tok-acts"><label class="ci-inline" title="Switch the rule on or off"><input type="checkbox" data-cr-on="${esc(r.id)}"${r.enabled ? ' checked' : ''}> on</label>
-      <button class="btn sm ghost" type="button" data-cr-edit="${esc(r.id)}">Edit</button><button class="btn sm ghost" type="button" data-cr-del="${esc(r.id)}">Delete</button></span></div>`;
-  }).join('') : '<div class="muted-note">No rules yet: pushes are not checked. Add one.</div>';
-  box.querySelectorAll('[data-cr-edit]').forEach((b) => { b.onclick = () => cipEdit(P.rules.find((r) => r.id === b.dataset.crEdit)); });
-  box.querySelectorAll('[data-cr-del]').forEach((b) => { b.onclick = async () => {
-    if (!confirm('Delete this rule? Pushes it matched are no longer checked.')) return;
-    try { CI.push = await api('/api/cicd/push/rules/' + b.dataset.crDel, { method: 'DELETE' }); ciPushRender(); } catch (e) { toast(e.message, 'bad'); }
+  document.getElementById('cxRepoList').innerHTML = P.repos.map((r) => `<option value="${esc(cxKey(r.url) || r.name)}">`).join('');
+  const box = document.getElementById('cxRepos');
+  if (!P.rules.length) {
+    box.innerHTML = `<div class="cx-empty"><b>No repository is checked yet</b>
+      <p>Add one and every push to it is checked automatically: a change review in seconds, the agents you pick, and your saved autotests.</p>
+      <div class="cx-flow"><span>1 Pick the repository</span><span>2 Choose what to check</span><span>3 Connect it</span></div></div>`;
+  } else {
+    box.innerHTML = P.rules.map((r) => {
+      const evs = P.events.filter((e) => e.ruleId === r.id);
+      const last = evs[0];
+      const connected = evs.some((e) => e.via === 'webhook' || e.via === 'pipeline');
+      const [cls, word] = last ? cxVerdict(last) : ['', ''];
+      const lastTxt = last ? `<span class="qt-chip ${cls}">${esc(word)}</span> last push <span class="mono">${esc(last.after.slice(0, 8))}</span> on ${esc(last.branch)} · ${esc(ciAgo(last.at))}` : '';
+      return `<div class="cx-repo${r.enabled ? '' : ' off'}">
+        <div class="cx-repo-main">
+          <div class="cx-repo-t"><b>${esc(r.repo || r.name)}</b><span class="cx-tag">${r.provider === 'gitlab' ? 'GitLab' : r.provider === 'github' ? 'GitHub' : 'GitHub/GitLab'}</span><span class="cx-tag">${esc(r.branches || 'all branches')}</span>${r.enabled ? '' : '<span class="cx-tag warn">paused</span>'}</div>
+          <div class="cx-repo-what">On every push: ${esc(cxWhat(r).join(' · ') || 'nothing')}</div>
+          <div class="cx-repo-last">${lastTxt || ''}${!connected ? `${lastTxt ? ' · ' : ''}<span class="cx-warn-t">Not connected yet: no push has arrived from ${r.provider === 'gitlab' ? 'GitLab' : 'GitHub'}.</span> <a href="#" data-cx-connect="${esc(r.id)}">Connect it</a>` : ''}</div>
+        </div>
+        <div class="cx-repo-acts">
+          <button class="btn sm" type="button" data-cx-run="${esc(r.id)}">Run now</button>
+          <button class="btn sm" type="button" data-cx-edit="${esc(r.id)}">Edit</button>
+          <button class="btn sm" type="button" data-cx-connect="${esc(r.id)}">Connect</button>
+          <button class="btn sm" type="button" data-cx-pause="${esc(r.id)}">${r.enabled ? 'Pause' : 'Resume'}</button>
+          <button class="btn sm danger" type="button" data-cx-del="${esc(r.id)}">Remove</button>
+        </div></div>`;
+    }).join('');
+  }
+  const rule = (id) => P.rules.find((r) => r.id === id);
+  box.querySelectorAll('[data-cx-edit]').forEach((b) => { b.onclick = () => cxOpen(rule(b.dataset.cxEdit), 1); });
+  box.querySelectorAll('[data-cx-connect]').forEach((b) => { b.onclick = (ev) => { ev.preventDefault(); cxOpen(rule(b.dataset.cxConnect), 3); }; });
+  box.querySelectorAll('[data-cx-run]').forEach((b) => { b.onclick = () => cxRunNow(b.dataset.cxRun, '', b); });
+  box.querySelectorAll('[data-cx-pause]').forEach((b) => { b.onclick = async () => {
+    const r = rule(b.dataset.cxPause);
+    try { CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: r.id, enabled: !r.enabled }) }); ciPushRender(); } catch (e) { toast(e.message, 'bad'); }
   }; });
-  box.querySelectorAll('[data-cr-on]').forEach((c) => { c.onchange = async () => {
-    const r = P.rules.find((x) => x.id === c.dataset.crOn);
-    try { CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: r.id, enabled: c.checked }) }); ciPushRender(); } catch (e) { toast(e.message, 'bad'); c.checked = !c.checked; }
+  box.querySelectorAll('[data-cx-del]').forEach((b) => { b.onclick = async () => {
+    if (!confirm('Stop checking this repository? Its pushes are no longer checked. Remove the webhook or the pipeline file in the repository too.')) return;
+    try { CI.push = await api('/api/cicd/push/rules/' + b.dataset.cxDel, { method: 'DELETE' }); ciPushRender(); } catch (e) { toast(e.message, 'bad'); }
   }; });
-  // Sources repositories for the rule form, rules for "Run now"
-  const src = document.getElementById('crSrc'), keep = src.value;
-  src.innerHTML = '<option value="">Find by address (automatic)</option>' + P.repos.map((r) => `<option value="${esc(r.name)}">${esc(r.name)}${r.ready ? '' : ' (not cloned yet)'}</option>`).join('');
-  src.value = keep;
-  const rr = document.getElementById('ciRunRule'), keepR = rr.value;
-  rr.innerHTML = P.rules.length ? P.rules.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('') : '<option value="">add a rule first</option>';
-  if (keepR) rr.value = keepR;
-  document.getElementById('ciRunGo').disabled = !P.rules.length;
-  cipEvents();
+  cxPushes();
 }
 
-function cipEvents() {
+async function cxRunNow(ruleId, branch, btn) {
+  const r = CI.push.rules.find((x) => x.id === ruleId) || { checks: {} };
+  const paid = CX_AGENTS.some(([k]) => r.checks[k]);
+  if (!confirm(`Run now on the newest commit of ${branch ? 'branch "' + branch + '"' : 'the default branch'}:\n\n${cxWhat(r).join(', ')}\n\n`
+    + (paid ? `The agents use the AI budget (at most ${r.budgetUsd ? '$' + r.budgetUsd : 'no limit'}).` : 'No agent runs, so there is no AI cost beyond the change review.'))) return;
+  if (btn) btn.disabled = true;
+  try {
+    const e = await api('/api/cicd/push/run', { method: 'POST', body: JSON.stringify({ ruleId, branch }) });
+    toast(`Checking ${e.after.slice(0, 8)} on ${e.branch}`);
+    await cipRefresh(); cxActivity('pushes');
+    document.getElementById('ciPushes').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) { toast(e.message, 'bad'); } finally { if (btn) btn.disabled = false; }
+}
+
+/* =============================================== activity =============================================== */
+function cxActivity(which) {
+  document.querySelectorAll('#cxAct button').forEach((b) => b.classList.toggle('on', b.dataset.v === which));
+  document.getElementById('cxActPushes').hidden = which !== 'pushes';
+  document.getElementById('cxActReviews').hidden = which !== 'reviews';
+  if (which === 'reviews' && !CI_SEL && (CI.reviews || []).length) ciOpen(CI.reviews[0].id);
+}
+document.querySelectorAll('#cxAct button').forEach((b) => { b.onclick = () => cxActivity(b.dataset.v); });
+
+function cxAutotests(e) {
+  const a = e.autotests;
+  if (!a) return [];
+  return [['API', a.api], ['UI', a.ui]].filter(([, p]) => p).map(([k, p]) => {
+    const head = p.state === 'waiting' ? (a.notBefore > Date.now() ? `starts at ${new Date(a.notBefore).toLocaleTimeString()} (after the deploy)` : 'waiting')
+      : p.state === 'running' ? (p.note || 'running') : p.state === 'passed' || p.state === 'failed' ? `${p.passed} passed, ${p.failed} failed` : p.text || p.state;
+    const cls = p.state === 'failed' ? 'bad' : p.state === 'passed' ? 'ok' : p.state === 'error' ? 'warn' : '';
+    return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail">✗ ${esc(x.test)}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}`;
+  });
+}
+function cxPushes() {
   const P = CI.push, box = document.getElementById('ciPushes');
   box.innerHTML = P.events.length ? P.events.map((e) => {
-    const [cls, word] = cipVerdict(e);
-    const acts = [
-      e.reviewId ? `<a href="#" data-cip-review="${esc(e.reviewId)}">quick review</a>` : '',
-      e.caseId ? `<a href="#" data-cip-case="${esc(e.caseId)}">agents (Full test)</a>` : '',
-    ].filter(Boolean).join(' · ');
+    const [cls, word] = cxVerdict(e);
+    const res = [
+      e.reviewId ? `<span class="cx-res"><b>Change review</b> <a href="#" data-cip-review="${esc(e.reviewId)}">open</a></span>` : '',
+      e.caseId ? `<span class="cx-res"><b>Agents</b> <a href="#" data-cip-case="${esc(e.caseId)}">open the Full test</a></span>` : '',
+      ...cxAutotests(e),
+    ].filter(Boolean).join('');
     return `<div class="ci-push">
-      <div class="ci-dh"><span class="qt-chip ${cls}">${esc(word)}</span><b class="mono">${esc(e.after.slice(0, 8))}</b><span>${esc(e.repo)} @ <b>${esc(e.branch)}</b></span>
-        <span class="muted-note">${e.commits} commit(s) · ${esc(e.via)}${e.pusher ? ' · ' + esc(e.pusher) : ''} · ${esc(ciWhen(e.at))}</span>
-        ${e.status !== 'running' ? `<button class="btn sm ghost ci-del" type="button" data-cip-del="${esc(e.id)}" title="Remove from the list">×</button>` : ''}</div>
+      <div class="ci-dh"><span class="qt-chip ${cls}">${esc(word)}</span><b>${esc(e.repo)}</b><span>on <b>${esc(e.branch)}</b></span><span class="mono cx-dim">${esc(e.after.slice(0, 8))}</span>
+        <span class="cx-dim">${e.pusher ? esc(e.pusher) + ' · ' : ''}${esc(ciAgo(e.at))}${e.compareUrl ? ` · <a href="${esc(e.compareUrl)}" target="_blank" rel="noopener">changes</a>` : ''}</span>
+        ${e.status !== 'running' ? `<button class="btn sm ci-del" type="button" data-cip-del="${esc(e.id)}" title="Remove from the list">×</button>` : ''}</div>
       ${e.message ? `<div class="ci-push-msg">${esc(e.message)}</div>` : ''}
-      <div class="ci-push-meta">${e.ruleName ? 'Rule <b>' + esc(e.ruleName) + '</b>' : ''}${acts ? ' · ' + acts : ''}${e.base ? ` · range <span class="mono">${esc(e.base.slice(0, 8))}..${esc(e.after.slice(0, 8))}</span>` : ''}${e.sourceRepo ? ' · code: ' + esc(e.sourceRepo) : ''}${e.compareUrl ? ` · <a href="${esc(e.compareUrl)}" target="_blank" rel="noopener">compare</a>` : ''}</div>
-      ${cipAutotests(e)}
-      ${e.summary ? `<div class="ci-push-meta">${esc(e.summary)}</div>` : ''}
+      ${res ? `<div class="cx-results">${res}</div>` : ''}
       ${e.note ? `<div class="ci-push-meta warn">${esc(e.note)}</div>` : ''}
-      ${(e.skipped || []).length ? `<div class="ci-push-meta warn">Not run: ${e.skipped.map((s) => esc(s.check) + ' — ' + esc(s.why)).join('; ')}</div>` : ''}
-      ${e.statusNote ? `<div class="ci-push-meta muted-note">${esc(e.statusNote)}</div>` : ''}
+      ${(e.skipped || []).length ? `<div class="ci-push-meta warn">Not run: ${e.skipped.map((s) => esc(s.check) + ' (' + esc(s.why) + ')').join('; ')}</div>` : ''}
+      ${e.statusNote ? `<div class="ci-push-meta">${esc(e.statusNote)}</div>` : ''}
     </div>`;
-  }).join('') : '<div class="muted-note">No pushes yet. Connect a webhook or the pipeline file, or use "Run now".</div>';
-  box.querySelectorAll('[data-cip-review]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); ciOpen(a.dataset.cipReview); document.getElementById('ciReview').scrollIntoView({ behavior: 'smooth', block: 'start' }); }; });
+  }).join('') : '<div class="cx-empty-s">No pushes yet. They appear here as soon as a connected repository gets a push, or after "Run now".</div>';
+  box.querySelectorAll('[data-cip-review]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); ciShowReview(a.dataset.cipReview); }; });
   box.querySelectorAll('[data-cip-case]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); FT.sel = a.dataset.cipCase; showTab('fulltest'); }; });
   box.querySelectorAll('[data-cip-del]').forEach((b) => { b.onclick = async () => { try { await api('/api/cicd/push/events/' + b.dataset.cipDel, { method: 'DELETE' }); await cipRefresh(); } catch (e) { toast(e.message, 'bad'); } }; });
-  // Follow running pushes while the tab is open.
   clearTimeout(CIP_T);
   if (P.events.some((e) => e.status === 'running' || e.status === 'queued')) CIP_T = setTimeout(() => { if (!document.getElementById('view-cicd').hidden) cipRefresh(); }, 5000);
   const nb = document.getElementById('nb-cicd');
   if (nb && P.events.some((e) => e.status === 'running')) nb.hidden = false;
 }
-function cipAutotests(e) {
-  const a = e.autotests;
-  if (!a) return '';
-  const part = (k, p) => {
-    if (!p) return '';
-    const cls = p.state === 'failed' ? ' bad' : p.state === 'passed' ? ' ok' : p.state === 'error' ? ' warn' : '';
-    const head = p.state === 'waiting' ? (a.state === 'waiting' && a.notBefore > Date.now() ? `waits for the deploy until ${new Date(a.notBefore).toLocaleTimeString()}` : 'waiting')
-      : p.state === 'running' ? (p.note || 'running') : p.text || p.state;
-    const fails = (p.failures || []).map((x) => `<div class="ci-at bad">✗ ${esc(x.test)}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('');
-    return `<div class="ci-at${cls}"><b>${k} autotests:</b> ${esc(head)}</div>${fails}`;
-  };
-  return `<div class="ci-push-meta">${part('API', a.api)}${part('UI', a.ui)}</div>`;
-}
 async function cipRefresh() { try { const d = await api('/api/cicd'); CI.push = d.push; CI.reviews = d.reviews; ciPushRender(); ciReviews(); } catch (_) { /* next time */ } }
 
-/* ---- rule form ---- */
-function cipFormUi() {
-  const ui = document.querySelector('#crChecks [data-ck="ui"]').checked || document.getElementById('crAtUi').checked;
-  document.querySelector('#ciRuleForm .cr-atapi').hidden = !document.getElementById('crAtApi').checked;
-  document.querySelectorAll('#ciRuleForm .cr-ui').forEach((l) => { l.hidden = !ui; });
-  const prov = document.getElementById('crProv').value;
-  document.querySelector('#ciRuleForm .cr-gl').hidden = prov !== 'gitlab';
-  document.getElementById('crTokHelp').innerHTML = 'Token for commit statuses: '
-    + (prov === 'gitlab' ? 'a GitLab project access token with the <code>api</code> scope (Developer).' : prov === 'github' ? 'a GitHub fine-grained token with <b>Commit statuses: Read and write</b> on the repository.' : 'GitHub: a fine-grained token with <b>Commit statuses: Read and write</b>; GitLab: a project access token with <code>api</code>.')
-    + ' Without it the result is only shown here (the token from section 3 is used when it is for the same repository). Stored encrypted.';
+/* =============================================== wizard =============================================== */
+const W = { id: '', step: 1, prov: 'github', how: 'webhook' };
+const $w = (id) => document.getElementById(id);
+const cxSeg = (box, v) => box.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+
+function cxOpen(r, step = 1) {
+  const L = (CI.push && CI.push.autotests) || { api: [], ui: false, uiSpecs: 0, uiFolder: 'ts-playwright' };
+  r = r || { id: '', name: '', provider: 'github', repo: '', branches: '', sourceRepo: '', checks: { review: true, whitebox: true }, family: 'core', url: '', username: '', budgetUsd: 5, failOn: 'critical', failOnProblems: true, apiUrl: '', autotests: {}, waitFor: 'review' };
+  W.id = r.id; W.prov = r.provider === 'gitlab' ? 'gitlab' : 'github';
+  W.how = (CI.push.events || []).some((e) => e.ruleId === r.id && e.via === 'pipeline') ? 'pipeline' : 'webhook';
+  $w('cxWizTitle').textContent = r.id ? `Edit ${r.repo || r.name}` : 'Add a repository';
+  cxSeg($w('cxProv'), W.prov);
+  $w('cxRepo').value = r.repo;
+  const some = !!r.branches;
+  document.querySelector(`input[name="cxBr"][value="${some ? 'some' : 'all'}"]`).checked = true;
+  $w('cxBranches').value = r.branches;
+  $w('cxApi').value = (r.apiUrl || '').replace(/\/api\/v4$/, '');
+  $w('cxReview').checked = !!r.checks.review;
+  $w('cxFailOn').value = r.failOn || 'critical';
+  document.querySelectorAll('#cxWiz [data-ck]').forEach((c) => { c.checked = !!r.checks[c.dataset.ck]; });
+  $w('cxBudget').value = r.budgetUsd;
+  const at = r.autotests || {};
+  $w('cxAtApi').checked = !!at.api; $w('cxAtUi').checked = !!at.ui;
+  $w('cxAtApiInfo').textContent = L.api.length ? `${L.api.length} saved test file(s), run on the environment selected in Flawtrace.` : 'None saved yet. Accept tests in Autotests first.';
+  $w('cxAtUiInfo').textContent = L.ui ? `${L.uiSpecs} saved Playwright file(s), run on the deployed page.` : 'None saved yet. Accept a UI Tests run first.';
+  $w('cxAtFiles').innerHTML = L.api.map((p) => `<label class="cx-radio"><input type="checkbox" value="${esc(p)}"${(at.apiFiles || []).includes(p) ? ' checked' : ''}> <span class="mono">${esc(p.replace(/^tests\//, ''))}</span></label>`).join('');
+  $w('cxAtFilesBox').hidden = !L.api.length;
+  $w('cxUrl').value = r.url; $w('cxUser').value = r.username;
+  $w('cxPass').value = ''; $w('cxPass').placeholder = r.passwordSet ? 'saved, type to replace' : '';
+  $w('cxDelay').value = at.delayMin || 0;
+  $w('cxName').value = r.name && r.name !== r.repo ? r.name : '';
+  $w('cxSrc').innerHTML = '<option value="">Found by the address (automatic)</option>' + CI.push.repos.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}${x.ready ? '' : ' (not cloned yet)'}</option>`).join('');
+  $w('cxSrc').value = r.sourceRepo || '';
+  $w('cxFam').value = r.family || 'core';
+  $w('cxFailProb').checked = r.failOnProblems !== false;
+  $w('cxWait').value = r.waitFor || 'review';
+  $w('cxTok').value = ''; $w('cxTok').placeholder = r.statusTokenSet ? `saved (${r.statusTokenHint}), type to replace` : 'paste a token';
+  $w('cxTokMsg').textContent = ''; $w('cxMsg1').textContent = ''; $w('cxMsg2').textContent = '';
+  $w('cxRunBranch').value = '';
+  $w('cxWiz').hidden = false; $w('cxHome').hidden = true;
+  cxStep(r.id ? step : 1);
+  $w('cxWiz').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-function cipEdit(r) {
-  const f = document.getElementById('ciRuleForm');
-  f.hidden = false;
-  r = r || { id: '', name: '', provider: 'any', repo: '', branches: '', sourceRepo: '', checks: { review: true, whitebox: true }, family: 'core', url: '', username: '', budgetUsd: 5, failOn: 'critical', failOnProblems: true, apiUrl: '' };
-  document.getElementById('crId').value = r.id;
-  document.getElementById('crName').value = r.name;
-  document.getElementById('crProv').value = r.provider;
-  document.getElementById('crRepo').value = r.repo;
-  document.getElementById('crBranches').value = r.branches;
-  document.getElementById('crSrc').value = r.sourceRepo || '';
-  document.querySelectorAll('#crChecks [data-ck]').forEach((c) => { c.checked = !!r.checks[c.dataset.ck]; });
-  document.getElementById('crFam').value = r.family;
-  document.getElementById('crBudget').value = r.budgetUsd;
-  document.getElementById('crFailOn').value = r.failOn;
-  document.getElementById('crUrl').value = r.url;
-  document.getElementById('crUser').value = r.username;
-  document.getElementById('crPass').value = ''; document.getElementById('crPass').placeholder = r.passwordSet ? 'saved — type to replace' : '';
-  document.getElementById('crTok').value = ''; document.getElementById('crTok').placeholder = r.statusTokenSet ? `saved (${r.statusTokenHint}) — type to replace` : 'paste a token';
-  document.getElementById('crApi').value = (r.apiUrl || '').replace(/\/api\/v4$/, '');
-  document.getElementById('crFailProb').checked = r.failOnProblems !== false;
-  const at = r.autotests || { api: false, apiFiles: [], ui: false, delayMin: 0 };
-  const L = (CI.push && CI.push.autotests) || { api: [], ui: false, uiSpecs: 0 };
-  document.getElementById('crAtApi').checked = !!at.api;
-  document.getElementById('crAtUi').checked = !!at.ui;
-  document.getElementById('crAtApiInfo').textContent = L.api.length ? `Python suite (${L.api.length} file(s) in autotests/tests), on the environment selected in the app` : 'no saved API tests yet (autotests/tests is empty)';
-  document.getElementById('crAtUiInfo').textContent = L.ui ? `Playwright project autotests/${L.uiFolder} (${L.uiSpecs} spec file(s)), on the page address below` : `no saved UI test project yet (accept a UI Tests run into autotests/${L.uiFolder || 'ts-playwright'})`;
-  document.getElementById('crAtFiles').innerHTML = L.api.length ? L.api.map((p) => `<label><input type="checkbox" value="${esc(p)}"${(at.apiFiles || []).includes(p) ? ' checked' : ''}>${esc(p.replace(/^tests\//, ''))}</label>`).join('') : '<span class="ci-at">no files saved yet</span>';
-  document.getElementById('crAtDelay').value = at.delayMin || 0;
-  document.getElementById('crWait').value = r.waitFor || 'review';
-  document.getElementById('crMsg').textContent = '';
-  cipFormUi();
-  f.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  document.getElementById('crName').focus();
+function cxClose() { $w('cxWiz').hidden = true; $w('cxHome').hidden = false; }
+
+function cxStep(n) {
+  W.step = n;
+  document.querySelectorAll('#cxWiz .cx-page').forEach((p) => { p.hidden = Number(p.dataset.p) !== n; });
+  document.querySelectorAll('#cxSteps li').forEach((li) => { const s = Number(li.dataset.s); li.classList.toggle('on', s === n); li.classList.toggle('done', s < n); });
+  cxForm();
+  if (n === 3) cxConnect();
 }
-document.getElementById('ciRuleAdd').onclick = () => cipEdit(null);
-document.getElementById('crCancel').onclick = () => { document.getElementById('ciRuleForm').hidden = true; };
-document.getElementById('crProv').onchange = cipFormUi;
-document.querySelectorAll('#crChecks [data-ck]').forEach((c) => { c.onchange = cipFormUi; });
-document.getElementById('crAtApi').onchange = cipFormUi;
-document.getElementById('crAtUi').onchange = cipFormUi;
-document.getElementById('ciRuleForm').onsubmit = async (ev) => {
-  ev.preventDefault();
-  const checks = {};
-  document.querySelectorAll('#crChecks [data-ck]').forEach((c) => { checks[c.dataset.ck] = c.checked; });
-  const pass = document.getElementById('crPass').value, tok = document.getElementById('crTok').value;
-  const b = {
-    id: document.getElementById('crId').value || undefined, name: document.getElementById('crName').value, provider: document.getElementById('crProv').value,
-    repo: document.getElementById('crRepo').value, branches: document.getElementById('crBranches').value, sourceRepo: document.getElementById('crSrc').value, checks,
-    family: document.getElementById('crFam').value, budgetUsd: document.getElementById('crBudget').value, failOn: document.getElementById('crFailOn').value,
-    url: document.getElementById('crUrl').value, username: document.getElementById('crUser').value, apiUrl: document.getElementById('crApi').value,
-    failOnProblems: document.getElementById('crFailProb').checked, waitFor: document.getElementById('crWait').value,
-    autotests: { api: document.getElementById('crAtApi').checked, ui: document.getElementById('crAtUi').checked, delayMin: document.getElementById('crAtDelay').value, apiFiles: [...document.querySelectorAll('#crAtFiles input:checked')].map((c) => c.value) },
-    ...(pass ? { password: pass } : {}), ...(tok ? { statusToken: tok } : {}),
+function cxForm() {
+  const some = document.querySelector('input[name="cxBr"]:checked').value === 'some';
+  $w('cxBranches').hidden = !some; $w('cxBrHint').hidden = !some;
+  document.querySelector('#cxWiz .cx-gl').hidden = W.prov !== 'gitlab';
+  $w('cxFailRow').hidden = !$w('cxReview').checked;
+  const agents = [...document.querySelectorAll('#cxWiz [data-ck]')].filter((c) => c.checked).map((c) => c.dataset.ck);
+  $w('cxBudgetRow').hidden = !agents.length;
+  // Whether the agents can read the code: the repository must be connected in Sources.
+  const hint = $w('cxCodeHint');
+  if (agents.includes('whitebox') || agents.includes('static')) {
+    const key = cxKey($w('cxRepo').value);
+    const src = $w('cxSrc').value ? CI.push.repos.find((x) => x.name === $w('cxSrc').value) : CI.push.repos.find((x) => cxKey(x.url) === key);
+    hint.hidden = false;
+    hint.className = 'cx-hint' + (src && src.ready ? '' : ' warn');
+    hint.innerHTML = src ? (src.ready ? `Whitebox and Static read the code from <b>${esc(src.name)}</b> in Sources.` : `<b>${esc(src.name)}</b> is still being cloned in Sources.`)
+      : 'This repository is not connected in Sources, so Whitebox and Static cannot read its code. <a href="#" id="cxToSources">Connect it in Sources</a>.';
+    const ln = document.getElementById('cxToSources'); if (ln) ln.onclick = (e) => { e.preventDefault(); showTab('sources'); };
+  } else hint.hidden = true;
+  const ui = agents.includes('ui') || $w('cxAtUi').checked, auto = $w('cxAtApi').checked || $w('cxAtUi').checked;
+  $w('cxEnv').hidden = !(ui || auto);
+  $w('cxUrlRow').hidden = !ui; $w('cxUserRow').hidden = !ui; $w('cxPassRow').hidden = !ui;
+  const n = document.querySelectorAll('#cxAtFiles input:checked').length;
+  $w('cxAtFilesN').textContent = n ? `(${n} chosen)` : '(all of them now)';
+}
+document.querySelectorAll('#cxWiz input, #cxWiz select').forEach((el) => { el.addEventListener('change', cxForm); });
+$w('cxRepo').addEventListener('input', cxForm);
+$w('cxProv').querySelectorAll('button').forEach((b) => { b.onclick = () => { W.prov = b.dataset.v; cxSeg($w('cxProv'), W.prov); cxForm(); }; });
+document.querySelectorAll('#cxWiz [data-go]').forEach((b) => { b.onclick = () => {
+  const to = Number(b.dataset.go);
+  if (to === 2 && W.step === 1) {
+    const key = cxKey($w('cxRepo').value);
+    if (!key) { $w('cxMsg1').textContent = 'Give the repository as owner/name or its address.'; return; }
+    $w('cxRepo').value = key; $w('cxMsg1').textContent = '';
+  }
+  cxStep(to);
+}; });
+$w('cxAdd').onclick = () => cxOpen(null);
+$w('cxWizClose').onclick = cxClose;
+$w('cxDone').onclick = () => { cxClose(); ciPushRender(); };
+
+function cxBody() {
+  const checks = { review: $w('cxReview').checked };
+  document.querySelectorAll('#cxWiz [data-ck]').forEach((c) => { checks[c.dataset.ck] = c.checked; });
+  const some = document.querySelector('input[name="cxBr"]:checked').value === 'some';
+  const pass = $w('cxPass').value;
+  return {
+    id: W.id || undefined, name: $w('cxName').value.trim() || $w('cxRepo').value, provider: W.prov, repo: $w('cxRepo').value,
+    branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value,
+    budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, username: $w('cxUser').value,
+    apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked,
+    autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
+    ...(pass ? { password: pass } : {}),
   };
-  const msg = document.getElementById('crMsg');
+}
+$w('cxSave').onclick = async () => {
+  const b = cxBody();
+  if (missing(b)) { $w("cxMsg2").textContent = missing(b); return; }
+  const before = new Set(CI.push.rules.map((r) => r.id));
   try {
     CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify(b) });
-    document.getElementById('ciRuleForm').hidden = true;
-    ciPushRender(); toast('Rule saved');
+    if (!W.id) W.id = (CI.push.rules.find((r) => !before.has(r.id)) || {}).id || '';
+    $w('cxMsg2').textContent = ''; $w('cxPass').value = '';
+    ciPushRender();
+    cxStep(3);
+  } catch (e) { $w('cxMsg2').textContent = e.message; }
+  function missing(x) { return Object.values(x.checks).some(Boolean) || x.autotests.api || x.autotests.ui ? '' : 'Choose at least one thing to check.'; }
+};
+
+/* ---- step 3: connect ---- */
+$w('cxHow').querySelectorAll('button').forEach((b) => { b.onclick = () => { W.how = b.dataset.v; cxConnect(); }; });
+function cxStepRow(n, html) { return `<li><span class="cx-n">${n}</span><div>${html}</div></li>`; }
+function cxCopyRow(label, value, secret) {
+  return `<div class="cx-copy"><span class="cx-k">${label}</span><input class="mono" readonly value="${esc(value)}"${secret ? ' type="password"' : ''}><button class="btn sm" type="button" data-cx-copy>Copy</button></div>`;
+}
+async function cxConnect() {
+  const r = CI.push.rules.find((x) => x.id === W.id);
+  if (!r) return;
+  cxSeg($w('cxHow'), W.how);
+  const gh = r.provider !== 'gitlab';
+  const repo = r.repo;
+  const reach = $w('cxReach3');
+  reach.hidden = CI.reachable;
+  reach.innerHTML = CI.reachable ? '' : `${gh ? 'GitHub' : 'GitLab'} cannot reach <b>${esc(CI.url)}</b>. Start Flawtrace with <code>QA_PUBLIC_URL</code> set to a public address (for example a tunnel) before you connect, or "Run now" only.`;
+  $w('cxWaitBox').hidden = W.how !== 'pipeline';
+  const todo = $w('cxTodo');
+  if (W.how === 'webhook') {
+    const hook = CI.push.hooks[gh ? 'github' : 'gitlab'];
+    const link = gh ? `https://github.com/${repo}/settings/hooks/new` : `${cxHost(r)}/${repo}/-/hooks`;
+    todo.innerHTML = [
+      cxStepRow(1, `Open the <a href="${esc(link)}" target="_blank" rel="noopener">webhook settings of ${esc(repo)}</a>${gh ? ' (Settings › Webhooks › Add webhook)' : ' (Settings › Webhooks)'}.`),
+      cxStepRow(2, `Paste the address${gh ? ' as <b>Payload URL</b>' : ' as <b>URL</b>'}:${cxCopyRow('Address', hook)}`),
+      cxStepRow(3, `Paste the secret${gh ? ' as <b>Secret</b>, and set <b>Content type</b> to <code>application/json</code>' : ' as <b>Secret token</b>'}:${cxCopyRow('Secret', CI.push.secret, true)}`),
+      cxStepRow(4, gh ? 'Keep <b>Just the push event</b> and press <b>Add webhook</b>.' : 'Tick <b>Push events</b> and press <b>Add webhook</b>.'),
+      cxStepRow(5, 'Push a commit. It appears under Activity, and the card of the repository shows it is connected.'),
+    ].join('');
+  } else {
+    let w = null;
+    try { w = await api(`/api/cicd/workflow?provider=${gh ? 'github' : 'gitlab'}&failOn=${r.failOn || 'critical'}&push=1`); } catch (e) { toast(e.message, 'bad'); return; }
+    const secrets = gh ? `https://github.com/${repo}/settings/secrets/actions/new` : `${cxHost(r)}/${repo}/-/settings/ci_cd`;
+    todo.innerHTML = [
+      cxStepRow(1, `Create a token for the pipeline: <button class="btn sm" type="button" id="cxTokNew">Create token</button><div id="cxTokOut" hidden></div>`),
+      cxStepRow(2, `Save it in the <a href="${esc(secrets)}" target="_blank" rel="noopener">${gh ? 'Actions secrets' : 'CI/CD variables'} of ${esc(repo)}</a> as <b>FLAWTRACE_TOKEN</b>${gh ? '' : ' (masked)'}.`),
+      cxStepRow(3, `Add this file to the repository as <code>${esc(w.path)}</code>${gh ? '' : ' (or add the job to your existing one)'}:
+        <div class="cx-inline"><button class="btn sm" type="button" id="cxWfCopy">Copy the file</button><button class="btn sm" type="button" id="cxWfDl">Download</button></div>
+        <details class="cx-more"><summary>Show the file</summary><pre class="ci-pre">${esc(w.text)}</pre></details>`),
+      cxStepRow(4, `Push it. Pull requests get a change review${gh ? '; to block merging, make "Flawtrace change review" a required check in the branch protection rules' : ''}.`),
+    ].join('');
+    $w('cxTokNew').onclick = async (e) => { e.currentTarget.disabled = true; try { await ciNewToken(`${gh ? 'GitHub' : 'GitLab'} ${repo}`, $w('cxTokOut')); } catch (x) { toast(x.message, 'bad'); e.currentTarget.disabled = false; } };
+    $w('cxWfCopy').onclick = (e) => copyText(w.text, e.currentTarget);
+    $w('cxWfDl').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([w.text], { type: 'text/yaml' }));
+      a.download = gh ? 'flawtrace-review.yml' : 'flawtrace.gitlab-ci.yml';
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    };
+  }
+  todo.querySelectorAll('[data-cx-copy]').forEach((b) => { b.onclick = (e) => copyText(b.previousElementSibling.value, e.currentTarget); });
+  $w('cxTokHelp').innerHTML = gh ? 'A fine-grained token for this repository with <b>Commit statuses: Read and write</b>. Without it the result is shown only here. Stored encrypted.'
+    : 'A project access token with the <code>api</code> scope. Without it the result is shown only here. Stored encrypted.';
+}
+$w('cxWait').onchange = async () => {
+  try { CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: W.id, waitFor: $w('cxWait').value }) }); toast('Saved'); } catch (e) { toast(e.message, 'bad'); }
+};
+$w('cxTokSave').onclick = async () => {
+  const v = $w('cxTok').value.trim(), msg = $w('cxTokMsg');
+  if (!v) { msg.className = 'ci-msg bad'; msg.textContent = 'Paste the token first.'; return; }
+  try {
+    CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: W.id, statusToken: v }) });
+    const r = CI.push.rules.find((x) => x.id === W.id);
+    $w('cxTok').value = ''; $w('cxTok').placeholder = `saved (${r.statusTokenHint}), type to replace`;
+    msg.className = 'ci-msg ok'; msg.textContent = 'Saved';
   } catch (e) { msg.className = 'ci-msg bad'; msg.textContent = e.message; }
 };
-
-/* ---- webhook ---- */
-document.getElementById('ciHookShow').onclick = (e) => { const i = document.getElementById('ciHookSecret'); i.type = i.type === 'password' ? 'text' : 'password'; e.currentTarget.textContent = i.type === 'password' ? 'Show' : 'Hide'; };
-document.getElementById('ciHookNew').onclick = async () => {
-  if (!confirm('Make a new secret? Webhooks with the old one stop working until you paste the new one into GitHub/GitLab.')) return;
-  try { CI.push = await api('/api/cicd/push/secret', { method: 'POST' }); ciPushRender(); toast('New secret made: update the webhooks'); } catch (e) { toast(e.message, 'bad'); }
-};
-document.querySelectorAll('#ciPushSec [data-copy-from]').forEach((b) => { b.onclick = (e) => copyText(document.getElementById(b.dataset.copyFrom).value, e.currentTarget); });
-
-/* ---- run now ---- */
-document.getElementById('ciRunGo').onclick = async (ev) => {
-  const btn = ev.currentTarget, ruleId = document.getElementById('ciRunRule').value;
-  if (!ruleId) return;
-  if (!confirm('Run this rule now on the newest commit of the branch? The agents and autotests it selects start (and the agents cost) as on a real push.')) return;
-  btn.disabled = true;
-  try {
-    const e = await api('/api/cicd/push/run', { method: 'POST', body: JSON.stringify({ ruleId, branch: document.getElementById('ciRunBranch').value }) });
-    toast(`Started on ${e.after.slice(0, 8)} (${e.branch})`);
-    await cipRefresh();
-  } catch (e) { toast(e.message, 'bad'); } finally { btn.disabled = false; }
-};
+$w('cxRun').onclick = (e) => cxRunNow(W.id, $w('cxRunBranch').value.trim(), e.currentTarget);
