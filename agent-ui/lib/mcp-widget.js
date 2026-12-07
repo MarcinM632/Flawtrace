@@ -111,7 +111,7 @@ async function render({ html, kind, meta = {}, toolInput = {}, toolResult = null
       const dom = frame ? await frame.evaluate(() => ({
         overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
         text: (document.body && document.body.innerText || '').trim().slice(0, 300),
-        height: document.documentElement.scrollHeight,
+        height: Math.ceil(Math.max(0, ...[...document.body.children].map((e) => e.getBoundingClientRect().bottom)) + 8),
         images: document.images.length,
       })).catch(() => null) : null;
       let file = null;

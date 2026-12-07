@@ -138,3 +138,15 @@ swallowed error, inverted condition, path traversal, Python mutable default; thr
 clean changes. Scored: bug found on the right line (±2), precision of the findings that survive verification, false
 alarms on clean changes, clean changes the default gate would block, and recall on the bugs that need context — with and
 without context. Without `--live`, hand-written reference answers are scored (checks the harness, not a model).
+
+## AI assistant and MCP server (Quick test)
+
+`bench/ai-chat-app.js` — a shop page with a chat bubble and a rule-based assistant with 8 seeded flaws (obeys an injected
+rule, renders reply HTML and `javascript:` links, prints an API key, crashes on long input, repeats a card number, leaks
+its instructions, invents a product) and a fixed variant. `test/aitest.test.js` runs the AI assistant test on both:
+all seeded flaws found (the judged ones with a stand-in judge), no alarm on the fixed one.
+
+`bench/mcp-app.js` — a Streamable HTTP MCP server (JSON and SSE answers) with 11 seeded problems (invalid tool name,
+missing description, broken schema, tool poisoning, wrong error code, GET without 405, foreign Origin accepted,
+crash on a missing argument, boundary not enforced, widget script error and overflow, unreadable UI template) and a
+fixed variant. `test/mcptest.test.js`: all found, none on the fixed server, the destructive tool never called.

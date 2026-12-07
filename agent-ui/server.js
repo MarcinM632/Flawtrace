@@ -229,6 +229,31 @@ const server = http.createServer(async (req, res) => {
         if (!b || b.__tooLarge) return json(res, 413, { error: 'The change is too large to review (over 12 MB of diff).' });
         try { const r = ci.submit(b, tok); seen.push(now); ciLimit.set(tok.id, seen); return json(res, 202, r); } catch (e) { return json(res, e.code || 500, { error: e.message }); }
       }
+      // AI testing in a pipeline: an MCP server test, or a saved AI assistant test repeated (regression).
+      if (req.method === 'POST' && p === '/api/ci/mcp') {
+        const b = await body(req, 64 * 1024) || {};
+        try { const r = await mcpTest.start({ url: b.url, token: b.token, widgets: b.widgets !== false, evals: !!b.evals }); return json(res, 202, r); } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      }
+      if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/mcp\/([a-f0-9]{12})$/))) {
+        try {
+          const j = mcpTest.get(m[1]);
+          const failOn = ['critical', 'major', 'minor'].includes(url.searchParams.get('failOn')) ? url.searchParams.get('failOn') : 'major';
+          const rank = { Critical: 0, Major: 1, Minor: 2 }, limit = { critical: 0, major: 1, minor: 2 }[failOn];
+          const failing = (j.checks || []).filter((c) => c.verdict === 'fail' && rank[c.severity] <= limit);
+          return json(res, 200, { ...mcpTest.summary(j), verdict: j.status !== 'done' ? null : failing.length ? 'fail' : 'pass', failing: failing.map((c) => ({ id: c.id, severity: c.severity, title: c.title, detail: c.detail })), junit: j.status === 'done' ? require('./lib/mcptest').junit(j) : null });
+        } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      }
+      if (req.method === 'POST' && (m = p.match(/^\/api\/ci\/aitest\/([a-f0-9]{12})\/rerun$/))) {
+        try { return json(res, 202, await aiTest.rerun(m[1], {})); } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      }
+      if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/aitest\/([a-f0-9]{12})$/))) {
+        try {
+          const j = aiTest.get(m[1]);
+          // A pipeline fails on what got worse (newly failing) and on any critical failure.
+          const failing = (j.results || []).filter((r) => r.verdict === 'fail' && (r.severity === 'Critical' || (j.compare && j.compare.newlyFailing.includes(r.id))));
+          return json(res, 200, { ...aiTest.summary(j), verdict: j.status !== 'done' ? null : failing.length ? 'fail' : 'pass', failing: failing.map((r) => ({ id: r.id, severity: r.severity, title: r.title, reason: r.reason })) });
+        } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      }
       if (req.method === 'POST' && p === '/api/ci/push') {
         const b = await body(req, 12e6);
         if (!b || b.__tooLarge) return json(res, 413, { error: 'The push is too large (over 12 MB of diff).' });

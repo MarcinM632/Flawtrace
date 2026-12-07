@@ -333,7 +333,30 @@ async function pushMain(pc) {
   if (failed) { log('Failing: see the results above and Flawtrace > CI/CD > Recent pushes.'); process.exit(1); }
 }
 
+/** AI testing in the pipeline: `node flawtrace-ci.js mcp <server url>` or `node flawtrace-ci.js ai <saved test id>`. */
+async function aiMain(kind, target) {
+  if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.');
+  if (!target) soft(kind === 'mcp' ? 'Usage: node flawtrace-ci.js mcp <MCP server URL>  (MCP_TOKEN: its access token)' : 'Usage: node flawtrace-ci.js ai <id of a saved AI assistant test>');
+  const started = kind === 'mcp' ? await call('POST', '/api/ci/mcp', { url: target, token: env.MCP_TOKEN || '' }) : await call('POST', `/api/ci/aitest/${encodeURIComponent(target)}/rerun`, {});
+  log(kind === 'mcp' ? `Testing the MCP server ${target}…` : `Repeating the AI assistant test of ${started.url}…`);
+  const path_ = kind === 'mcp' ? `/api/ci/mcp/${started.id}?failOn=${encodeURIComponent(env.FLAWTRACE_FAIL_ON || 'major')}` : `/api/ci/aitest/${started.id}`;
+  let j = started;
+  const until = Date.now() + 25 * 60000;
+  while (!j.verdict && j.status !== 'failed' && j.status !== 'cancelled') {
+    if (Date.now() > until) soft('The test took too long. It is still visible in Flawtrace > Quick test.');
+    await sleep(4000);
+    j = await call('GET', path_);
+  }
+  if (j.status !== 'done') soft(`The test did not finish: ${j.error || j.status}`);
+  if (j.junit) fs.writeFileSync('flawtrace-mcp.junit.xml', j.junit);
+  const s = j.summary || {};
+  log(`${s.passed || 0} passed, ${s.failed || 0} failed${s.unclear ? `, ${s.unclear} unclear` : ''}${j.compare && j.compare.newlyFailing.length ? `, newly failing: ${j.compare.newlyFailing.join(', ')}` : ''}`);
+  for (const f of j.failing || []) console.log(env.GITHUB_ACTIONS ? `::error title=${f.severity}: ${String(f.title).replace(/[:,\n]/g, ' ')}::${String(f.detail || f.reason || '').replace(/\n/g, ' ')}` : `[flawtrace] ${f.severity.toUpperCase()} ${f.title} — ${f.detail || f.reason || ''}`);
+  if (j.verdict === 'fail') process.exit(1);
+}
+
 async function main() {
+  if (process.argv[2] === 'mcp' || process.argv[2] === 'ai') return aiMain(process.argv[2], process.argv[3]);
   const pc = pushContext();
   if (pc) { if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.'); return pushMain(pc); }
   if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set (pull requests from forks do not get secrets). Skipping the review.');

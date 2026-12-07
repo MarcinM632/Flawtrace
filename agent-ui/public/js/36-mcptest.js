@@ -47,6 +47,7 @@ function mcpRender(j) {
     ${j.error ? `<div class="chk bad">${esc(j.error)}</div>` : ''}
     ${s ? `<div class="qt-cards">${[['Checks', s.checks], ['Passed', s.passed, 'ok'], ['Failed', s.failed, s.failed ? 'bad' : ''], ['Warnings', s.warnings, s.warnings ? 'warn' : ''], ['Tools', (j.tools || []).length], ['Tool calls', s.calls]].map(([k, v, c]) => `<div class="qt-card ${c || ''}"><b>${v}</b><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
     ${j.compare ? `<div class="qt-notes">Compared with the test of ${esc(qtWhen(j.compare.at))}: ${j.compare.newlyFailing.length ? `<b class="qt-crit">newly failing: ${esc(j.compare.newlyFailing.join(', '))}</b>` : 'nothing newly failing'}${j.compare.fixed.length ? ` · fixed: ${esc(j.compare.fixed.join(', '))}` : ''}.</div>` : ''}
+    ${j.status === 'done' && j.url ? `<div class="qt-notes">In a pipeline: <code>node flawtrace-ci.js mcp ${esc(j.url)}</code> (CI/CD › Settings for the token and the script).</div>` : ''}
     ${j.evalError ? `<div class="chk warn">Tool selection evals did not run: ${esc(j.evalError)}</div>` : ''}
     ${j.checks ? `<div class="qt-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-v="${k}" aria-selected="${MCP_VIEW === k}">${esc(l)}</button>`).join('')}</div><div class="qt-body">${mcpBody(j)}</div>` : ''}
   </div>`;
