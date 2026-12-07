@@ -388,7 +388,7 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* ---------- navigation ---------- */
 const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
-  start:['Start','Get started','Connect the AI, show Flawtrace your app and teach the agents your product. About 5 minutes, then test.'],
+  start:['Start','Get started',''],
   cicd:['Test Flow','CI/CD','Check every push and pull request automatically, before it is merged.'],
   quicktest:['Start','Quick test','Give the address of a web application. Flawtrace explores it in a real browser, finds defects, tests its forms and builds the knowledge the other agents use — no Jira, Confluence, repository or API specification needed.'],
   workspace:['Workspace','Workspace','Your assigned Jira tasks ranked by priority and service risk, with a testing checklist for each.'],

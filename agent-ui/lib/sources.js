@@ -97,7 +97,7 @@ function cleanRepo(r) {
   if (HOSTED && !/^https:\/\/[^\s@]+$/i.test(url)) throw new Error('Only public https:// repository addresses without a password are supported in Flawtrace Cloud.');
   if (url.startsWith('-')) throw new Error('The repository address is not valid.');
   const name = (safeName(r.name) || safeName(path.basename(url).replace(/\.git$/, ''))).toLowerCase();
-  if (/^[a-z][\w+.-]*:\/\/[^/]*@/i.test(url)) throw new Error('Leave the user name and password out of the repository address. For a private repository paste an access token in its own field.');
+  if (/^[a-z][\w+.-]*:\/\/[^/]*@/i.test(url)) throw new Error('Remove the login from the URL. Use the token field.');
   const out = { name, url, branch: String(r.branch || '').trim() };
   if (typeof r.token === 'string' && r.token.trim()) out.token = r.token.trim().slice(0, 400);
   if (r.token === MASK) out.token = MASK;
@@ -491,10 +491,10 @@ function git(args, cwd, timeout = 300000, extraEnv = {}) {
 function repoError(err, r) {
   let m = String(err || '').split('\n').filter(Boolean).pop() || 'git failed';
   if (r.token) m = m.split(r.token).join('***');
-  if (/Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[13]|HTTP 40[13]/i.test(m)) return r.token ? 'The access token was refused or cannot read this repository. Create a new one with read access to it.' : 'This repository is private. Paste an access token with read access, or give the folder of a local copy.';
-  if (/not found|returned error: 404|HTTP 404/i.test(m)) return r.token ? 'Repository not found. Check the address, and that the token can see this repository.' : 'Repository not found, or it is private. Check the address, or paste an access token with read access.';
-  if (/Remote branch .* not found/i.test(m)) return 'This branch does not exist in the repository. Leave the branch empty for the default one.';
-  if (/Could not resolve host|Failed to connect|timed out/i.test(m)) return 'The repository server could not be reached from this machine. Check the address and the network.';
+  if (/Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[13]|HTTP 40[13]/i.test(m)) return r.token ? 'Token refused.' : 'Private repository. Add a token.';
+  if (/not found|returned error: 404|HTTP 404/i.test(m)) return 'Repository not found.';
+  if (/Remote branch .* not found/i.test(m)) return 'Branch not found.';
+  if (/Could not resolve host|Failed to connect|timed out/i.test(m)) return 'Cannot reach the server.';
   return m;
 }
 
@@ -636,11 +636,11 @@ function status() {
 /** What went wrong with Jira or Confluence, said so that a person knows what to fix. */
 function atlassianError(e, what, base) {
   const st = e && e.status;
-  if (st === 401) return `${what} refused the e-mail and token. Use the e-mail you sign in to Atlassian with and an API token (not your password). For a self-hosted server leave the e-mail empty and use a personal access token.`;
-  if (st === 403) return `${what} accepted the token but this account has no access. Check that it can open ${what} in the browser (sign in there once if Atlassian asks for a CAPTCHA).`;
-  if (st === 404) return `No ${what} found at ${base}. Use the address you open ${what} at, e.g. ${what === 'Jira' ? 'https://your-company.atlassian.net' : 'https://your-company.atlassian.net/wiki'}.`;
-  if (/not JSON/.test(e && e.message)) return `${base} answered, but not like ${what}. Check the address (it may be a sign-in page or another app).`;
-  if (/fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|timeout|aborted/i.test(String(e && (e.message + ' ' + (e.cause && e.cause.code || ''))))) return `${base} could not be reached from this machine. Check the address and the network (VPN?).`;
+  if (st === 401) return 'Wrong e-mail or token. Use an API token, not your password.';
+  if (st === 403) return `No access to ${what} with this account.`;
+  if (st === 404) return `No ${what} at ${base}.`;
+  if (/not JSON/.test(e && e.message)) return `${base} is not ${what}.`;
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|timeout|aborted/i.test(String(e && (e.message + ' ' + (e.cause && e.cause.code || ''))))) return `Cannot reach ${base}.`;
   return String(e && e.message || e);
 }
 
@@ -654,8 +654,8 @@ async function test() {
     const keys = String(c.jira.projects || '').split(/[\s,;]+/).filter(Boolean);
     const missing = [];
     for (const k of keys.slice(0, 10)) { try { await jiraGet(c, `/rest/api/2/project/${encodeURIComponent(k)}`); } catch (e) { if (e.status === 404) missing.push(k); else throw Object.assign(e, { friendly: atlassianError(e, 'Jira', c.jira.url) }); } }
-    if (missing.length) throw Object.assign(new Error(''), { friendly: `Signed in as ${me.displayName || me.name || me.emailAddress}, but project ${missing.join(', ')} was not found or this account cannot see it. The key is the letters before the ticket number (SHOP in SHOP-123).` });
-    return 'Signed in as ' + (me.displayName || me.name || me.emailAddress) + (keys.length ? `; project ${keys.join(', ')} found` : '');
+    if (missing.length) throw Object.assign(new Error(''), { friendly: `Project ${missing.join(', ')} not found.` });
+    return 'Connected as ' + (me.displayName || me.name || me.emailAddress) + (keys.length ? `, project ${keys.join(', ')}` : '') + '.';
   });
   if (confluenceBase(c)) await run('confluence', async () => {
     const { base, headers } = confluenceCfg();
@@ -663,8 +663,8 @@ async function test() {
     const keys = String(c.confluence.spaces || '').split(/[\s,;]+/).filter(Boolean);
     const missing = [];
     for (const k of keys.slice(0, 10)) { try { await getJson(`${base}/rest/api/space/${encodeURIComponent(k)}`, headers); } catch (e) { if (e.status === 404) missing.push(k); else throw Object.assign(e, { friendly: atlassianError(e, 'Confluence', base) }); } }
-    if (missing.length) throw Object.assign(new Error(''), { friendly: `Confluence is reachable, but space ${missing.join(', ')} was not found or this account cannot see it. The key is in a page address: …/wiki/spaces/KEY/pages/…` });
-    return keys.length ? `Reachable; space ${keys.join(', ')} found` : 'Reachable, ' + ((r.size != null ? r.size : (r.results || []).length)) + ' space visible';
+    if (missing.length) throw Object.assign(new Error(''), { friendly: `Space ${missing.join(', ')} not found.` });
+    return keys.length ? `Connected, space ${keys.join(', ')}.` : 'Connected.';
   });
   if (c.api.baseUrl) await run('api', async () => { const r = await fetch(c.api.baseUrl, { method: 'GET', signal: AbortSignal.timeout(15000), headers: c.api.authValue ? { [c.api.authHeader || 'Authorization']: c.api.authValue } : {} }); return 'Reachable, HTTP ' + r.status; });
   return out;

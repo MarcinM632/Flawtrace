@@ -48,13 +48,13 @@ test('documents: safe names, text only, size and emptiness checked, listed and r
   const saved = gs.saveDocs(dir, [{ name: 'checkout.md', content: long }, { name: 'cases.feature', content: 'Feature: cart\n  Scenario: empty cart is rejected\n    When I pay with an empty cart\n    Then I see an error' }]);
   assert.deepEqual(saved.map((x) => x.path), ['docs/checkout.md', 'docs/cases.feature']);
   assert.equal(fs.readFileSync(path.join(dir, 'docs', 'checkout.md'), 'utf8'), long);
-  assert.throws(() => gs.saveDocs(dir, [{ name: 'spec.pdf', content: long }]), /not a text document/);
+  assert.throws(() => gs.saveDocs(dir, [{ name: 'spec.pdf', content: long }]), /text files only/);
   assert.throws(() => gs.saveDocs(dir, [{ name: 'a.md', content: 'short' }]), /too short/);
-  assert.throws(() => gs.saveDocs(dir, [{ name: 'a.md', content: 'x'.repeat(1024 * 1024 + 1) }]), /larger than 1 MB/);
-  assert.throws(() => gs.saveDocs(dir, [{ name: 'a.txt', content: 'binary\u0000' + long }]), /binary/);
-  assert.throws(() => gs.saveDocs(dir, []), /at least one/);
+  assert.throws(() => gs.saveDocs(dir, [{ name: 'a.md', content: 'x'.repeat(1024 * 1024 + 1) }]), /over 1 MB/);
+  assert.throws(() => gs.saveDocs(dir, [{ name: 'a.txt', content: 'binary\u0000' + long }]), /not a text file/);
+  assert.throws(() => gs.saveDocs(dir, []), /No document/);
   assert.equal(gs.listDocs(dir).length, 2);
-  assert.throws(() => gs.removeDoc(dir, 'docs/../../x.md'), /Not a document/);
+  assert.throws(() => gs.removeDoc(dir, 'docs/../../x.md'), /Unknown document/);
   gs.removeDoc(dir, 'docs/checkout.md');
   assert.deepEqual(gs.listDocs(dir).map((d) => d.path), ['docs/cases.feature']);
 });
@@ -108,7 +108,7 @@ test('end to end: AI → document → teach the agents → ready, knowledge file
     r = await send('/api/getstarted/docs', { files: [{ name: 'Checkout rules.md', content: '# Checkout\nThe checkout accepts at most 10 items per order. An empty cart cannot be ordered. Orders above 500 EUR need a second approval.' }] });
     assert.equal(r.status, 200, JSON.stringify(r.j)); assert.deepEqual(r.j.docs.map((d) => d.path), ['docs/checkout-rules.md']);
     r = await send('/api/getstarted/docs', { files: [{ name: 'deck.pptx', content: 'x'.repeat(100) }] });
-    assert.equal(r.status, 400); assert.match(r.j.error, /not a text document/);
+    assert.equal(r.status, 400); assert.match(r.j.error, /text files only/);
     s = await get('/api/getstarted');
     assert.equal(s.steps[2].done, true); assert.equal(s.connected.docs, 1);
 
@@ -180,10 +180,10 @@ test('private repository: the token is sent as a header, never in the address or
   try {
     let o = await run(`const s=require('./lib/sources');s.save({repos:[{url:${JSON.stringify(url)}}]});s.syncRepos().then(r=>console.log(JSON.stringify(r)))`);
     let r = JSON.parse(o.trim().split('\n').pop());
-    assert.equal(r[0].ok, false); assert.match(r[0].message, /private\. Paste an access token/);
+    assert.equal(r[0].ok, false); assert.match(r[0].message, /Private repository\. Add a token/);
     o = await run(`const s=require('./lib/sources');s.save({repos:[{url:${JSON.stringify(url)},token:'wrong'}]});s.syncRepos().then(r=>console.log(JSON.stringify(r)))`);
     r = JSON.parse(o.trim().split('\n').pop());
-    assert.match(r[0].message, /token was refused/); assert.ok(!o.includes('wrong'.repeat(1) + '@'));
+    assert.match(r[0].message, /Token refused/); assert.ok(!o.includes('wrong'.repeat(1) + '@'));
     o = await run(`const s=require('./lib/sources');s.save({repos:[{url:${JSON.stringify(url)},token:${JSON.stringify(TOKEN)}}]});s.syncRepos().then(r=>{console.log(JSON.stringify({r,view:s.view().repos,list:s.repoList()}))})`);
     const j = JSON.parse(o.trim().split('\n').pop());
     assert.equal(j.r[0].ok, true, o);
@@ -195,7 +195,7 @@ test('private repository: the token is sent as a header, never in the address or
     assert.equal(JSON.parse(o.trim().split('\n').pop())[0].ok, true, o);
     // A user name or password in the address is refused with what to do instead.
     o = await run(`const s=require('./lib/sources');try{s.save({repos:[{url:'https://me:secret@github.com/a/b.git'}]})}catch(e){console.log(e.message)}`);
-    assert.match(o, /Leave the user name and password out/);
+    assert.match(o, /Remove the login from the URL/);
   } finally { srv.close(); }
 });
 
@@ -220,14 +220,14 @@ test('Jira and Confluence checks say what to fix: wrong token, unknown project o
   const t = (patch) => new Promise((resolve) => { const p = spawn(process.execPath, ['-e', `const s=require('./lib/sources');s.save(${JSON.stringify(patch)});s.test().then(r=>console.log(JSON.stringify({r,v:s.read()})))`], { cwd: path.join(__dirname, '..'), env: { ...process.env, QA_DATA_DIR: dir } }); let o = ''; p.stdout.on('data', (c) => { o += c; }); p.on('close', () => resolve(JSON.parse(o.trim().split('\n').pop()))); });
   try {
     let x = await t({ jira: { url: base + '/browse/SHOP-1', email: EMAIL, token: 'bad', projects: '' } });
-    assert.match(x.r.jira.message, /refused the e-mail and token.*not your password/); assert.equal(x.v.jira.url, base); assert.equal(x.v.jira.projects, 'SHOP');
+    assert.match(x.r.jira.message, /Wrong e-mail or token.*not your password/); assert.equal(x.v.jira.url, base); assert.equal(x.v.jira.projects, 'SHOP');
     x = await t({ jira: { url: base, email: EMAIL, token: TOK, projects: 'NOPE' } });
-    assert.match(x.r.jira.message, /Signed in as Tester, but project NOPE was not found/);
+    assert.match(x.r.jira.message, /Project NOPE not found/);
     x = await t({ jira: { url: base + '/browse/SHOP-1', email: EMAIL, token: TOK, projects: '' }, confluence: { url: base + '/wiki/spaces/PROD/pages/1/X', spaces: '' } });
-    assert.equal(x.r.jira.ok, true); assert.match(x.r.jira.message, /project SHOP found/);
-    assert.equal(x.r.confluence.ok, true); assert.match(x.r.confluence.message, /space PROD found/); assert.equal(x.v.confluence.url, base + '/wiki');
+    assert.equal(x.r.jira.ok, true); assert.match(x.r.jira.message, /Connected as Tester, project SHOP/);
+    assert.equal(x.r.confluence.ok, true); assert.match(x.r.confluence.message, /Connected, space PROD/); assert.equal(x.v.confluence.url, base + '/wiki');
     x = await t({ jira: { url: base + '/nothing', email: EMAIL, token: TOK, projects: '' }, confluence: { url: base + '/wiki', spaces: 'GONE' } });
-    assert.match(x.r.jira.message, /No Jira found at/);
-    assert.match(x.r.confluence.message, /space GONE was not found/);
+    assert.match(x.r.jira.message, /No Jira at/);
+    assert.match(x.r.confluence.message, /Space GONE not found/);
   } finally { srv.close(); }
 });

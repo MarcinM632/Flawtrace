@@ -22,17 +22,17 @@ function docName(name) {
 
 /** Writes the given documents to <knowledge>/docs/. Text only: binary files are refused with a clear message. */
 function saveDocs(knowledgeDir, files) {
-  if (!Array.isArray(files) || !files.length) throw Object.assign(new Error('Add at least one document.'), { status: 400 });
-  if (files.length > MAX_DOCS) throw Object.assign(new Error(`At most ${MAX_DOCS} documents at a time.`), { status: 400 });
+  if (!Array.isArray(files) || !files.length) throw Object.assign(new Error('No document.'), { status: 400 });
+  if (files.length > MAX_DOCS) throw Object.assign(new Error(`Up to ${MAX_DOCS} documents at once.`), { status: 400 });
   const dir = path.join(knowledgeDir, DOCS_DIR);
   const out = [];
   for (const f of files) {
     const content = String((f && f.content) || '');
     const name = docName(f && f.name);
-    if (f && f.name && /\.[a-z0-9]{2,5}$/i.test(f.name) && !DOC_EXT.test(f.name)) throw Object.assign(new Error(`"${String(f.name).slice(0, 80)}" is not a text document. Use Markdown, text, CSV, JSON, YAML or .feature (save a Word or PDF file as text first).`), { status: 400 });
-    if (content.trim().length < 80) throw Object.assign(new Error(`"${name}" is empty or too short to teach anything: write at least two or three sentences.`), { status: 400 });
-    if (Buffer.byteLength(content) > MAX_DOC) throw Object.assign(new Error(`"${name}" is larger than 1 MB. Split it or keep the important part.`), { status: 400 });
-    if (/\u0000/.test(content)) throw Object.assign(new Error(`"${name}" looks like a binary file. Save it as text first.`), { status: 400 });
+    if (f && f.name && /\.[a-z0-9]{2,5}$/i.test(f.name) && !DOC_EXT.test(f.name)) throw Object.assign(new Error(`${String(f.name).slice(0, 80)}: text files only (md, txt, csv, json, yaml, feature).`), { status: 400 });
+    if (content.trim().length < 80) throw Object.assign(new Error(`${name}: too short.`), { status: 400 });
+    if (Buffer.byteLength(content) > MAX_DOC) throw Object.assign(new Error(`${name}: over 1 MB.`), { status: 400 });
+    if (/\u0000/.test(content)) throw Object.assign(new Error(`${name}: not a text file.`), { status: 400 });
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name), content);
     out.push({ path: DOCS_DIR + '/' + name, bytes: Buffer.byteLength(content) });
@@ -47,8 +47,8 @@ function listDocs(knowledgeDir) {
 
 function removeDoc(knowledgeDir, rel) {
   const name = String(rel || '').replace(/^docs\//, '');
-  if (!/^[\w.-]+$/.test(name) || !DOC_EXT.test(name)) throw Object.assign(new Error('Not a document of this page.'), { status: 400 });
-  try { fs.unlinkSync(path.join(knowledgeDir, DOCS_DIR, name)); } catch (_) { throw Object.assign(new Error('No such document.'), { status: 404 }); }
+  if (!/^[\w.-]+$/.test(name) || !DOC_EXT.test(name)) throw Object.assign(new Error('Unknown document.'), { status: 400 });
+  try { fs.unlinkSync(path.join(knowledgeDir, DOCS_DIR, name)); } catch (_) { throw Object.assign(new Error('Document not found.'), { status: 404 }); }
 }
 
 /**
