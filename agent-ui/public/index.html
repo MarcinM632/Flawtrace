@@ -869,6 +869,7 @@ Log in, open Settings, change the display name and save. The new name must appea
         <div class="cx-field"><span class="cx-lbl">Target branch</span><input id="ciPubBase" placeholder="the default branch"></div>
         <div class="cx-field ci-gl" hidden><span class="cx-lbl">GitLab address</span><input id="ciPubApi" placeholder="https://gitlab.com"></div>
         <div class="cx-field"><span class="cx-lbl">Access token</span><input id="ciPubTok" type="password" autocomplete="new-password"></div>
+        <label class="cx-opt cx-full"><input type="checkbox" id="ciPubPipe" checked><span><b>Add a pipeline that runs them</b><small>GitHub: <code>.github/workflows/flawtrace-tests.yml</code>. GitLab: a file to include, so your .gitlab-ci.yml is not touched.</small></span></label>
         <small class="cx-hint cx-full" id="ciPubHelp"></small>
         <div class="cx-inline cx-full"><button class="btn sm" type="submit">Save</button><button class="btn sm" type="button" id="ciPubTest">Check access</button><button class="btn sm" type="button" id="ciSendSaved">Send all saved tests</button><span id="ciPubMsg" class="ci-msg"></span></div>
       </form>
@@ -888,6 +889,11 @@ Log in, open Settings, change the display name and save. The new name must appea
         <div class="cx-field"><span class="cx-lbl">Tokens per day for reviews (0 = no limit)</span><input id="ciAiDay" type="number" min="0" step="10000"></div>
         <div class="ci-row"><button class="btn sm" type="submit">Save</button><span id="ciAiMsg" class="ci-msg"></span></div>
       </form>
+    </details>
+    <details class="cx-more" id="ciOtherBox"><summary>Other CI systems: Jenkins, Bitbucket, Azure DevOps</summary>
+      <p class="cx-hint">The same change review in another CI: the findings appear in the job log and in <code>flawtrace-review.md</code> (comments on lines are for GitHub and GitLab only). Create a CI token above and store it as the secret the file names.</p>
+      <div class="cx-inline"><select id="ciOtherProv"><option value="jenkins">Jenkins</option><option value="bitbucket">Bitbucket Pipelines</option><option value="azure">Azure Pipelines</option></select><code id="ciOtherPath"></code><button class="btn sm" type="button" id="ciOtherCopy">Copy</button></div>
+      <pre id="ciOther" class="ci-pre"></pre>
     </details>
     <details class="cx-more"><summary>Webhook secret</summary>
       <p class="cx-hint">The same secret is used by every webhook. A new secret stops the old webhooks until you paste it there.</p>

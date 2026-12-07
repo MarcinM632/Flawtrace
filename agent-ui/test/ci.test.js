@@ -472,3 +472,81 @@ test('AI budget of reviews: tokens counted, a daily limit and the workspace limi
   const r = await wait(ci.submit({ diff: big }).id);
   assert.ok(r.result.skipped.some((s) => /AI budget of one review/.test(s.why)));
 });
+
+test('a test for a finding: written from the change, the ticket reaches the review, the test is kept with the review', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-test-'));
+  const prompts = [];
+  const complete = async (sys, input) => {
+    prompts.push({ sys, input });
+    if (/ONE focused automated test/.test(sys)) return { text: JSON.stringify({ path: 'test/orders.test.js', framework: 'node:test', code: "const test = require('node:test');\ntest('discount at 100', () => {});\n", run: 'node --test test/orders.test.js', why: 'Fails while 100 gets no discount.' }), usage: { input: 10, output: 5 } };
+    return { text: JSON.stringify({ findings: [{ file: 'src/orders.js', line: 13, severity: 'major', category: 'bug', title: 'Boundary', quote: 'base >= limit' }] }) };
+  };
+  const ci = require('../lib/ci').create({ dataDir: dir, complete, usedToday: () => 0, ticketFor: async () => ({ key: 'SHOP-12', title: 'Discount', text: 'SHOP-12 — Discount\nOrders of 100 or more get 10%.' }) });
+  const wait = async (id) => { for (let i = 0; i < 100; i++) { const j = ci.get(id); if (j.status === 'done') return j; await new Promise((r) => setTimeout(r, 20)); } throw new Error('not done'); };
+  const j = await wait(ci.submit({ diff: DIFF, repo: 'o/r', ref: 'feature/discount', repoInfo: { testFiles: ['test/total.test.js'], deps: ['node:test'] } }).id);
+  assert.match(prompts[0].input, /Ticket SHOP-12[^]*Orders of 100 or more/);
+  assert.deepEqual(j.ticket, { key: 'SHOP-12', title: 'Discount' });
+  const f = j.result.findings.find((x) => x.title === 'Boundary');
+  const t = await ci.generateTest(j.id, f.fp);
+  assert.deepEqual([t.path, t.syntax, t.run], ['test/orders.test.js', 'ok', 'node --test test/orders.test.js']);
+  const p = prompts[prompts.length - 1].input;
+  assert.match(p, /Existing test files[^]*test\/total\.test\.js/);
+  assert.match(p, /13 \+ {3}if \(base >= limit\)/);
+  assert.equal(ci.get(j.id).tests[f.fp].code, t.code);
+  await assert.rejects(() => ci.generateTest(j.id, 'ffffffffffff'), /No such finding/);
+});
+
+test('pipeline files parse as YAML with every command a string (GitHub, GitLab, Bitbucket, Azure, tests pipeline)', (t) => {
+  const py = require('child_process').spawnSync('python3', ['-c', 'import yaml'], { encoding: 'utf8' });
+  if (py.status !== 0) { t.skip('python3 with PyYAML is not available'); return; }
+  const ci = require('../lib/ci'), ex = require('../lib/ci-export');
+  const files = {
+    gh: ci.githubWorkflow({ url: 'https://a.b', push: true }), gl: ci.gitlabJob({ url: 'https://a.b', push: true }),
+    bb: ci.OTHER_CI.bitbucket.make({ url: 'https://a.b' }), az: ci.OTHER_CI.azure.make({ url: 'https://a.b' }),
+    t1: ex.testsPipeline('github', 'tests/f', ['tests/test_a.py', 'ts-playwright/x.spec.ts']).content, t2: ex.testsPipeline('gitlab', 'tests/f', ['tests/test_a.py', 'ts-playwright/x.spec.ts']).content,
+  };
+  const check = `import yaml,sys,json
+bad=[]
+def walk(n,p):
+    if isinstance(n,dict):
+        for k,v in n.items():
+            if k in ('script','run') and isinstance(v,list):
+                for i,x in enumerate(v):
+                    if not isinstance(x,str): bad.append(p+'.'+k)
+            if k in ('script','run') and not p.endswith('defaults') and not isinstance(v,(str,list)): bad.append(p+'.'+k)
+            walk(v,p+'.'+str(k))
+    elif isinstance(n,list):
+        for i,x in enumerate(n): walk(x,p+'['+str(i)+']')
+for name,text in json.load(sys.stdin).items():
+    walk(yaml.safe_load(text),name)
+print(json.dumps(bad))`;
+  const r = require('child_process').spawnSync('python3', ['-c', check], { input: JSON.stringify(files), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), []);
+  assert.equal(ex.testsPipeline('github', 'x', ['README.md']), null);
+  assert.match(ci.OTHER_CI.jenkins.make({ url: 'https://a.b' }), /credentials\('flawtrace-token'\)/);
+});
+
+test('tests to the repository: a test into the change\'s own branch (root path), and a pipeline next to sent tests', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pub2-'));
+  const code = `process.env.QA_DATA_DIR=${JSON.stringify(dir)};
+    const rp = require('./lib/repo-publish');
+    (async () => {
+      await rp.update({ provider: 'github', repo: 'o/r', folder: 'qa', token: 'T' });
+      const calls = [];
+      const fetchImpl = async (url, opt = {}) => { const u = new URL(url); calls.push((opt.method || 'GET') + ' ' + u.pathname); const b = opt.body ? JSON.parse(opt.body) : null; if (b) calls.push(b);
+        const ok = (j) => ({ ok: true, status: 200, text: async () => JSON.stringify(j) });
+        if (/git\\/ref\\/heads/.test(u.pathname)) return ok({ object: { sha: 'p' } });
+        if (/git\\/commits\\/p$/.test(u.pathname)) return ok({ tree: { sha: 't' } });
+        if (/pulls$/.test(u.pathname)) return ok({ html_url: 'https://github.com/o/r/pull/9', number: 9 });
+        return ok({ sha: 'x' }); };
+      const out = await rp.publish({ files: [{ path: 'test/orders.test.js', content: 'x' }], rootPaths: true, base: 'feature/discount', extraFiles: [{ path: '.github/workflows/flawtrace-tests.yml', content: 'y' }] }, { fetchImpl });
+      console.log(JSON.stringify({ out, calls, view: rp.view() }));
+    })().catch((e) => { console.error(e); process.exit(1); });`;
+  const r = JSON.parse(execFileSync(process.execPath, ['-e', code], { cwd: path.join(__dirname, '..'), encoding: 'utf8', env: { ...process.env, QA_MASTER_KEY: 'k'.repeat(32) } }).trim().split('\n').pop());
+  assert.ok(r.calls.includes('GET /repos/o/r/git/ref/heads/feature/discount'));
+  const tree = r.calls.find((c) => c && c.tree);
+  assert.deepEqual(tree.tree.map((x) => x.path), ['test/orders.test.js', '.github/workflows/flawtrace-tests.yml']);
+  assert.equal(r.calls.find((c) => c && c.head && c.base).base, 'feature/discount');
+  assert.equal(r.view.pipeline, true);
+});

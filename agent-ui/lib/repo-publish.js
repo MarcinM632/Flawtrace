@@ -36,7 +36,7 @@ function view() {
   const c = read();
   const tok = c.token ? secrets.open(c.token) : '';
   return { configured: !!(c.provider && c.repo && tok), provider: c.provider || 'github', repo: c.repo || '', apiUrl: c.apiUrl || '', baseBranch: c.baseBranch || '',
-    folder: c.folder || 'tests/flawtrace', tokenSet: !!tok, tokenHint: tok ? '…' + tok.slice(-4) : '', last: c.last || null };
+    folder: c.folder || 'tests/flawtrace', pipeline: c.pipeline !== false, tokenSet: !!tok, tokenHint: tok ? '…' + tok.slice(-4) : '', last: c.last || null };
 }
 
 async function update(b) {
@@ -54,6 +54,7 @@ async function update(b) {
       c.apiUrl = /\/api\/v4$/.test(u.pathname) ? v : v + '/api/v4';
     } else c.apiUrl = '';
   }
+  if (b.pipeline !== undefined) c.pipeline = !!b.pipeline;
   if (typeof b.token === 'string' && b.token.trim()) c.token = secrets.seal(b.token.trim().slice(0, 400));
   if (b.token === null) delete c.token;
   write(c);
@@ -102,7 +103,7 @@ async function test({ fetchImpl = globalThis.fetch } = {}) {
  * publish({ files:[{path, content}], title, body, branchHint }) → { url, number, branch, files }
  * Paths are relative to the configured folder. Always a NEW branch: nothing on an existing branch is changed.
  */
-async function publish({ files, title, body = '', branchHint = 'tests' }, { fetchImpl = globalThis.fetch, now = new Date() } = {}) {
+async function publish({ files, title, body = '', branchHint = 'tests', extraFiles = [], rootPaths = false, base: baseOverride = '' }, { fetchImpl = globalThis.fetch, now = new Date() } = {}) {
   const c = read();
   if (!c.repo) throw err('Choose the repository first (CI/CD > Tests in your repository).', 409);
   const call = client(c, fetchImpl);
@@ -110,7 +111,12 @@ async function publish({ files, title, body = '', branchHint = 'tests' }, { fetc
   if (!Array.isArray(files) || !files.length) throw err('There are no test files to send.', 409);
   if (files.length > MAX_FILES) throw err(`At most ${MAX_FILES} files at once.`);
   let bytes = 0;
-  const list = files.map((f) => { const rel = safeRel(f.path, 'file path'); bytes += Buffer.byteLength(String(f.content)); return { path: folder ? `${folder}/${rel}` : rel, content: String(f.content) }; });
+  // files go into the tests folder; extraFiles (and every file with rootPaths) are paths from the repository root.
+  const list = [
+    ...files.map((f) => { const rel = safeRel(f.path, 'file path'); bytes += Buffer.byteLength(String(f.content)); return { path: folder && !rootPaths ? `${folder}/${rel}` : rel, content: String(f.content) }; }),
+    ...(extraFiles || []).map((f) => { const rel = safeRel(f.path, 'file path'); bytes += Buffer.byteLength(String(f.content)); return { path: rel, content: String(f.content) }; }),
+  ];
+  if (baseOverride && !/^[A-Za-z0-9._\/-]{1,200}$/.test(baseOverride)) throw err('That branch name is not valid.');
   if (bytes > MAX_BYTES) throw err('The files are too large to send at once.');
   const stamp = now.toISOString().slice(0, 16).replace(/[-:T]/g, '');
   const branch = `flawtrace/${String(branchHint).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'tests'}-${stamp}`;
@@ -118,7 +124,7 @@ async function publish({ files, title, body = '', branchHint = 'tests' }, { fetc
   let out;
   if (c.provider === 'gitlab') {
     const id = encodeURIComponent(c.repo);
-    const base = c.baseBranch || (await call('GET', `/projects/${id}`)).default_branch;
+    const base = baseOverride || c.baseBranch || (await call('GET', `/projects/${id}`)).default_branch;
     const actions = [];
     for (const f of list) {
       const exists = await call('GET', `/projects/${id}/repository/files/${encodeURIComponent(f.path)}?ref=${encodeURIComponent(base)}`, null, { ok404: true });
@@ -128,7 +134,7 @@ async function publish({ files, title, body = '', branchHint = 'tests' }, { fetc
     const mr = await call('POST', `/projects/${id}/merge_requests`, { source_branch: branch, target_branch: base, title: msg, description: body, remove_source_branch: true });
     out = { url: mr.web_url, number: mr.iid, branch, base, files: list.map((f) => f.path) };
   } else {
-    const base = c.baseBranch || (await call('GET', `/repos/${c.repo}`)).default_branch;
+    const base = baseOverride || c.baseBranch || (await call('GET', `/repos/${c.repo}`)).default_branch;
     const ref = await call('GET', `/repos/${c.repo}/git/ref/heads/${base.split('/').map(encodeURIComponent).join('/')}`);
     const parent = ref.object.sha;
     const commit = await call('GET', `/repos/${c.repo}/git/commits/${parent}`);

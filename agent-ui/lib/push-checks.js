@@ -455,7 +455,11 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     const byPath = new Map(files.map((f) => [f.path, f]));
     const defs = cc.findDefs({ names, grep: (n) => hits[n] || [], read: (f) => texts[f] || null, inChange: (f, n) => !!(byPath.get(f) && byPath.get(f).added.has(n)) });
     const cfgFile = (await show('.flawtrace.yml')) || (await show('.flawtrace.yaml')) || (await show('.flawtrace.json')) || '';
-    return { sources, defs, config: cfgFile };
+    const all = await git(['-C', p, 'ls-tree', '-r', '--name-only', after]);
+    const testFiles = all.code === 0 ? all.out.split('\n').filter((f) => f && !/node_modules|vendor\//.test(f) && (/(^|\/)(tests?|spec|__tests__)\//i.test(f) || /\.(spec|test)\.[a-z]+$/i.test(f) || /(^|\/)test_[^/]+\.py$/.test(f) || /Tests?\.(java|kt|cs)$/.test(f))).slice(0, 150) : [];
+    let deps = [];
+    try { const pj = JSON.parse((await show('package.json')) || '{}'); deps = [...Object.keys(pj.devDependencies || {}), ...Object.keys(pj.dependencies || {})]; } catch (_) { /* not node */ }
+    return { sources, defs, config: cfgFile, repoInfo: { testFiles, deps } };
   }
 
   async function startInner(e, rule, inlineDiff) {

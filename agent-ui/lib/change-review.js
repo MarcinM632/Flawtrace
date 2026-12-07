@@ -377,6 +377,10 @@ function parseConfig(text) {
   out.ignore = list(get('ignore', 'ignore_paths'));
   out.criticalPaths = list(get('critical_paths', 'criticalPaths'));
   out.skipCategories = list(get('skip_categories', 'skipCategories')).filter((c) => CATEGORIES.includes(c));
+  const tf = get('test_framework', 'testFramework');
+  if (typeof tf === 'string' && tf.trim()) out.testFramework = tf.trim().slice(0, 60);
+  const td = get('test_dir', 'testDir');
+  if (typeof td === 'string' && td.trim()) out.testDir = td.trim().slice(0, 200);
   const ins = get('instructions');
   if (typeof ins === 'string' && ins.trim()) out.instructions = ins.trim().slice(0, 2000);
   return out;

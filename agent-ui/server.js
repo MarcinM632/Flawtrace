@@ -259,6 +259,11 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && p === '/api/cicd/tokens') return json(res, 201, ci.createToken((await body(req, 4096) || {}).name));
       if (req.method === 'DELETE' && (m = p.match(/^\/api\/cicd\/tokens\/([a-f0-9]{12})$/))) return json(res, 200, ci.revokeToken(m[1]));
       if (req.method === 'GET' && p === '/api/cicd/workflow') {
+        const other = ciLib.OTHER_CI[url.searchParams.get('provider')];
+        if (other) {
+          const fo = ['critical', 'major', 'minor', 'never'].includes(url.searchParams.get('failOn')) ? url.searchParams.get('failOn') : 'critical';
+          return json(res, 200, { provider: url.searchParams.get('provider'), path: other.path, text: other.make({ url: ciPublicUrl(req), failOn: fo }) });
+        }
         const provider = url.searchParams.get('provider') === 'gitlab' ? 'gitlab' : 'github';
         const failOn = ['critical', 'major', 'minor', 'never'].includes(url.searchParams.get('failOn')) ? url.searchParams.get('failOn') : 'critical';
         const push = url.searchParams.get('push') === '1';
@@ -268,6 +273,23 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && (m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})\/feedback$/))) {
         const b = await body(req, 4096) || {};
         return json(res, 200, ci.feedback(m[1], String(b.fp || ''), b.verdict === null || b.verdict === '' ? null : String(b.verdict || ''), b.note));
+      }
+      // A test that exposes one finding: written by the model, then (optionally) sent as a PR into the change's own branch.
+      if (req.method === 'POST' && (m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})\/findings\/([a-f0-9]{12})\/test$/))) return json(res, 201, await ci.generateTest(m[1], m[2]));
+      if (req.method === 'POST' && (m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})\/findings\/([a-f0-9]{12})\/test\/publish$/))) {
+        const rp = require('./lib/repo-publish');
+        const j = ci.get(m[1]);
+        const t = j.tests && j.tests[m[2]];
+        if (!t) return json(res, 409, { error: 'Write the test first.' });
+        const f = j.result.findings.find((x) => x.fp === m[2]) || {};
+        const repoKey = (x) => String(x || '').toLowerCase().replace(/\.git$/, '');
+        if (!rp.view().configured) return json(res, 409, { error: 'Set up "Send generated tests to a repository" in CI/CD > Settings first.' });
+        if (!j.repo || repoKey(j.repo) !== rp.configuredRepo()) return json(res, 409, { error: `This review is of ${j.repo || 'a pasted diff'}; tests are sent to ${rp.view().repo}. Copy the test instead.` });
+        const intoChange = !!j.ref && !/^[0-9a-f]{40}$/.test(j.ref);
+        const out = await rp.publish({ files: [{ path: t.path, content: t.code }], rootPaths: true, base: intoChange ? j.ref : '', branchHint: 'test-' + m[2],
+          title: `Add a test that exposes: ${String(f.title || 'a review finding').slice(0, 120)}`,
+          body: `Flawtrace found this in ${j.prUrl ? `[the change](${j.prUrl})` : 'the change'}${f.file ? ` at \`${f.file}:${f.line}\`` : ''}:\n\n> ${String(f.why || f.title || '').replace(/\n/g, ' ')}\n\n${t.why}\n\nThe test is expected to **fail until the problem is fixed**.${t.run ? ` Run it with \`${t.run}\`.` : ''}${intoChange ? `\n\nThis pull request targets the change's branch \`${j.ref}\`, so the fix and its test land together.` : ''}\n\n<sub>Written by Flawtrace (${t.framework || 'test'}); not run by Flawtrace. Review it like any other change.</sub>` });
+        return json(res, 201, out);
       }
       if (req.method === 'GET' && p === '/api/cicd/settings') return json(res, 200, ci.settings());
       if (req.method === 'PUT' && p === '/api/cicd/settings') return json(res, 200, ci.saveSettings(await body(req, 4096) || {}));
@@ -307,7 +329,10 @@ const server = http.createServer(async (req, res) => {
           title = `Add Flawtrace Quick test checks for ${host}`; hint = 'quicktest-' + host; what = `Playwright checks from a Quick test of ${j.url}.`;
         } else return json(res, 400, { error: 'source is run, saved or quicktest' });
         if (!files.length) return json(res, 409, { error: 'There are no test files to send.' });
-        const out = await rp.publish({ files, title, branchHint: hint, body: `${what}\n\nFiles are in \`${rp.view().folder}/\`. Review them like any other change before merging.\n\n<sub>Sent from Flawtrace</sub>` });
+        // With a pipeline that runs them in the team's own CI (GitHub: a workflow; GitLab: a file to include).
+        const pipe = b.withPipeline === false || !rp.view().pipeline ? null : require('./lib/ci-export').testsPipeline(rp.configuredProvider(), rp.view().folder, files);
+        const pipeNote = !pipe ? '' : pipe.include ? `\n\nTo run them in GitLab CI, add to \`.gitlab-ci.yml\`:\n\`\`\`yaml\ninclude:\n  - local: '${pipe.path}'\n\`\`\`\nand set the CI/CD variable \`BASE_URL\`.` : `\n\n\`${pipe.path}\` runs them on every push and pull request; set the repository secret \`BASE_URL\`.`;
+        const out = await rp.publish({ files, title, branchHint: hint, extraFiles: pipe ? [{ path: pipe.path, content: pipe.content }] : [], body: `${what}\n\nFiles are in \`${rp.view().folder}/\`. Review them like any other change before merging.${pipeNote}\n\n<sub>Sent from Flawtrace</sub>` });
         return json(res, 201, out);
       }
       if (req.method === 'POST' && p === '/api/cicd/review') { // a review started by hand from the app: paste a diff

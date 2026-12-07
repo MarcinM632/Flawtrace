@@ -41,6 +41,18 @@ Every finding in Flawtrace › CI/CD › Activity › Change reviews has three b
 kind and the code itself, so it survives the line moving). The comment says how many were not repeated. The marks also
 give the review's precision as your team sees it.
 
+### A test for a finding
+*Write a test for this* on a finding: the model writes one test that fails today because of exactly this problem and
+passes once it is fixed, in the repository's own framework and folder (the CI client sends the names of the existing
+test files and the test libraries in use; `.flawtrace.yml` can name them: `test_framework: pytest`, `test_dir: tests/unit`).
+JavaScript and Python tests are syntax-checked; the test is not run by Flawtrace. Copy it, or *Send as a PR into
+<branch>*: a pull request into the change's own branch, so the fix and its test land together (needs section 3 set up
+for the same repository). A finding marked *Real problem* can be added to the Bug registry (the form is filled in).
+
+### Other CI systems
+CI/CD › Settings › *Other CI systems*: a Jenkins stage, `bitbucket-pipelines.yml` and `azure-pipelines.yml` with the same
+client. There the findings are in the job log and in `flawtrace-review.md` (comments on lines need GitHub or GitLab).
+
 ### How accurate is it
 `node bench/change-bench.js --live --compare` runs 13 small pull requests (10 seeded bugs, 3 of which need code outside the
 diff, and 3 clean changes) through the AI provider set in Flawtrace, with and without the context, and reports recall on
@@ -145,6 +157,9 @@ CI/CD › *Settings › Send generated tests to a repository*: provider, reposit
 with write access (stored encrypted, never written to the repo). "Send to repository" (on an autotest run, a Quick test,
 or "all saved tests") creates a new branch `flawtrace/<name>-<time>` with one commit and opens a PR/MR. Nothing on an
 existing branch is changed; the team reviews the tests like any other change.
+With *Add a pipeline that runs them* (on by default) the same pull request adds `.github/workflows/flawtrace-tests.yml`
+(GitHub) or `<folder>/flawtrace-tests.gitlab-ci.yml` to include (GitLab, so the team's `.gitlab-ci.yml` is not touched):
+pytest for the API suite, Playwright for the UI project, against the `BASE_URL` secret.
 
 ## API
 - `POST /api/ci/review` (Bearer CI token) `{ diff, files?, title?, description?, failOn?, blobUrl? }` → `{ id, status }`

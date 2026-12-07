@@ -66,6 +66,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
 
   /* ------------------------------------------------ reviews ------------------------------------------------ */
   const file = (id) => path.join(revDir, id + '.json');
+  const inputFile = (id) => path.join(revDir, id + '.input.json');
   const save = (j) => { try { fs.writeFileSync(file(j.id), JSON.stringify(j)); } catch (_) { /* in memory still */ } };
   function load(id) {
     if (!/^[a-f0-9]{12}$/.test(id)) return null;
@@ -75,7 +76,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
   function prune() {
     try {
       const all = fs.readdirSync(revDir).filter((f) => /^[a-f0-9]{12}\.json$/.test(f)).map((f) => ({ f, t: fs.statSync(path.join(revDir, f)).mtimeMs })).sort((a, b) => b.t - a.t);
-      for (const x of all.slice(KEEP)) fs.rmSync(path.join(revDir, x.f), { force: true });
+      for (const x of all.slice(KEEP)) { fs.rmSync(path.join(revDir, x.f), { force: true }); fs.rmSync(path.join(revDir, x.f.replace('.json', '.input.json')), { force: true }); }
     } catch (_) { /* next time */ }
   }
   const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -94,6 +95,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
     if (b.sources && typeof b.sources === 'object') for (const [k, v] of Object.entries(b.sources).slice(0, 60)) { if (typeof v !== 'string' || v.length > 400000) continue; size += v.length; if (size > 3e6) break; sources[String(k).slice(0, 300)] = v; }
     const defs = Array.isArray(b.defs) ? b.defs.slice(0, 20).filter((d) => d && typeof d.text === 'string').map((d) => ({ name: str(d.name, 80), file: str(d.file, 300), line: Math.max(1, Math.floor(Number(d.line)) || 1), text: d.text.slice(0, 4000) })) : [];
     const config = typeof b.config === 'string' && b.config.trim() ? changeReview.parseConfig(b.config.slice(0, 20000)) : null;
+    const repoInfo = b.repoInfo && typeof b.repoInfo === 'object' ? { testFiles: (Array.isArray(b.repoInfo.testFiles) ? b.repoInfo.testFiles : []).slice(0, 200).map((x) => str(x, 300)).filter(Boolean), deps: (Array.isArray(b.repoInfo.deps) ? b.repoInfo.deps : []).slice(0, 200).map((x) => str(x, 100)).filter(Boolean) } : null;
     const ticket = b.ticket && typeof b.ticket === 'object' && typeof b.ticket.text === 'string' ? { key: str(b.ticket.key, 40), text: b.ticket.text.slice(0, 6000), title: str(b.ticket.title, 300) } : null;
     const j = {
       id: crypto.randomBytes(6).toString('hex'), status: 'queued', created: Date.now(),
@@ -104,6 +106,8 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
       ticket: ticket ? { key: ticket.key, title: ticket.title } : null,
     };
     jobs.set(j.id, j); save(j);
+    // Kept for later steps on this review (a test for a finding): the diff, the changed files, definitions, repository hints.
+    try { if (b.diff.length < 3e6) fs.writeFileSync(inputFile(j.id), JSON.stringify({ diff: b.diff, sources, defs, config, repoInfo })); } catch (_) { /* optional */ }
     queue.push({ j, diff: b.diff, files, sources, defs, config, ticket });
     pump(); prune();
     return view(j);
@@ -145,6 +149,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
       out.annotations = changeReview.githubAnnotations(j.result);
       out.codequality = changeReview.gitlabCodeQuality(j.result);
       if (reportUrl) out.reportUrl = reportUrl;
+      if (j.tests) out.tests = j.tests;
     }
     return out;
   }
@@ -173,6 +178,53 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
     if (b.reviewMaxTokens !== undefined) { s.reviewMaxTokens = n(b.reviewMaxTokens, 2e6); if (s.reviewMaxTokens && s.reviewMaxTokens < 5000) throw Object.assign(new Error('At least 5000 tokens per review.'), { code: 400 }); if (!s.reviewMaxTokens) s.reviewMaxTokens = DEFAULTS.reviewMaxTokens; }
     fs.writeFileSync(setFile, JSON.stringify(s));
     return { ...s, usedToday: usedToday() };
+  }
+
+  /* ------------------------------ a test that exposes one finding (shift left: the test comes with the fix) ------------------------------ */
+  const TEST_SYSTEM = `You write ONE focused automated test that exposes a problem found in a pull request.
+The test must FAIL on the code as it is now because of exactly this problem, and PASS once it is fixed as described.
+Use the language and test framework the repository already uses (see its test files and dependencies); put the file
+where its other tests live, with a name that follows their naming. Mock only what you must (database, network, time),
+with the framework's usual tools. Import the code under test by its real path. No placeholders, no TODOs.
+Answer ONLY with JSON: {"path":"repository-relative path of the new test file","framework":"name","code":"the whole file",
+"run":"the command that runs just this test","why":"one sentence: what the test does and why it fails today"}`;
+
+  async function generateTest(id, fp) {
+    const j = load(id);
+    if (!j || !j.result) throw Object.assign(new Error('No such review'), { code: 404 });
+    const f = j.result.findings.find((x) => x.fp === fp);
+    if (!f) throw Object.assign(new Error('No such finding in this review'), { code: 404 });
+    if (!complete) throw Object.assign(new Error('No AI provider is set up.'), { code: 409 });
+    let inp;
+    try { inp = JSON.parse(fs.readFileSync(inputFile(id), 'utf8')); } catch (_) { throw Object.assign(new Error('The change of this review is no longer kept; run the review again.'), { code: 409 }); }
+    const file = changeReview.parseDiff(inp.diff).find((x) => x.path === f.file);
+    if (!file) throw Object.assign(new Error('The file is not in the change.'), { code: 409 });
+    const context = require('./change-context');
+    const cfg = inp.config || {};
+    const ri = inp.repoInfo || {};
+    const called = new Set(context.identifiers([...file.added.values()]));
+    const input = [
+      `The problem (${f.severity}, ${f.category}) at ${f.file}:${f.line}: ${f.title}\n${f.why}${f.fix ? '\nFix: ' + f.fix : ''}${f.quote ? '\nCode: ' + f.quote : ''}`,
+      cfg.testFramework ? `The team's test framework: ${cfg.testFramework}${cfg.testDir ? ', tests in ' + cfg.testDir : ''}` : '',
+      ri.testFiles && ri.testFiles.length ? `Existing test files (names only):\n${ri.testFiles.slice(0, 80).join('\n')}` : 'No test files were found in the repository.',
+      ri.deps && ri.deps.length ? `Dependencies: ${ri.deps.slice(0, 120).join(', ')}` : '',
+      `The change in ${f.file}:\n${changeReview.renderFile(file)}`,
+      inp.sources && inp.sources[f.file] ? `The whole new ${f.file}:\n${String(inp.sources[f.file]).slice(0, 30000)}` : '',
+      (inp.defs || []).filter((d) => called.has(d.name)).map((d) => `Definition of ${d.name} (${d.file}):\n${d.text}`).join('\n\n'),
+    ].filter(Boolean).join('\n\n');
+    const st = settings();
+    const r = await complete(TEST_SYSTEM, input, { timeoutMs: 180000, purpose: 'change-review', model: st.reviewModel });
+    const a = String(r.text || '');
+    let out = null;
+    try { out = JSON.parse(a.slice(a.indexOf('{'), a.lastIndexOf('}') + 1)); } catch (_) { out = null; }
+    if (!out || typeof out.code !== 'string' || out.code.trim().length < 20) throw Object.assign(new Error('The model did not return a test. Try again.'), { code: 502 });
+    let rel = String(out.path || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rel || rel.split('/').some((x) => x === '..' || x === '.git') || !/\.[A-Za-z0-9]+$/.test(rel)) rel = `tests/flawtrace_${f.fp}${path.extname(f.file) || '.txt'}`;
+    const test = { fp, path: rel.slice(0, 300), framework: String(out.framework || '').slice(0, 60), code: out.code.slice(0, 60000), run: String(out.run || '').slice(0, 300), why: String(out.why || '').slice(0, 500), syntax: syntaxCheck(rel, out.code), at: Date.now(), tokens: require('./usage-ledger').tokensOf(r.usage) || null };
+    const cur = load(id);
+    cur.tests = { ...(cur.tests || {}), [fp]: test };
+    save(cur);
+    return test;
   }
 
   /* --------------------------------- team feedback: not a bug / accepted risk / confirmed --------------------------------- */
@@ -214,9 +266,22 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
     return { items: items.slice(0, 300), stats: { confirmed, notABug: wrong, accepted: items.filter((x) => x.verdict === 'accepted').length, precision: confirmed + wrong ? Math.round((confirmed / (confirmed + wrong)) * 100) : null } };
   }
 
-  function remove(id) { if (!/^[a-f0-9]{12}$/.test(id)) throw Object.assign(new Error('No such review'), { code: 404 }); fs.rmSync(file(id), { force: true }); return { ok: true }; }
+  function remove(id) { if (!/^[a-f0-9]{12}$/.test(id)) throw Object.assign(new Error('No such review'), { code: 404 }); fs.rmSync(file(id), { force: true }); fs.rmSync(inputFile(id), { force: true }); return { ok: true }; }
 
-  return { createToken, revokeToken, listTokens, authenticate, submit, get, list, remove, feedback, feedbackList, settings: () => ({ ...settings(), usedToday: usedToday() }), saveSettings, workspaceId };
+  return { createToken, revokeToken, listTokens, authenticate, submit, get, list, remove, feedback, feedbackList, generateTest, input: (id) => { try { return JSON.parse(fs.readFileSync(inputFile(id), 'utf8')); } catch (_) { return null; } }, settings: () => ({ ...settings(), usedToday: usedToday() }), saveSettings, workspaceId };
+}
+
+/** Did the generated test at least parse? JavaScript (CommonJS) is compiled, Python is parsed when python3 is there. */
+function syntaxCheck(rel, code) {
+  try {
+    if (/\.(c?js)$/.test(rel) && !/^\s*(import|export)\s/m.test(code)) { new (require('vm').Script)(code, { filename: rel }); return 'ok'; }
+    if (/\.py$/.test(rel)) {
+      const r = require('child_process').spawnSync('python3', ['-c', 'import ast,sys; ast.parse(sys.stdin.read())'], { input: code, timeout: 5000 });
+      if (r.error) return 'not checked';
+      return r.status === 0 ? 'ok' : 'error: ' + String(r.stderr || '').trim().split('\n').pop().slice(0, 200);
+    }
+  } catch (e) { return 'error: ' + String(e.message || e).slice(0, 200); }
+  return 'not checked';
 }
 
 /* ------------------------------------------- pipeline files (pure) ------------------------------------------- */
@@ -287,7 +352,7 @@ flawtrace-review:
     FLAWTRACE_URL: ${yamlStr(url)}
     FLAWTRACE_FAIL_ON: ${failOn}${push ? '\n    FLAWTRACE_WAIT_MIN: "110"' : ''}
   script:
-    - curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o /tmp/flawtrace-ci.js
+    - 'curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o /tmp/flawtrace-ci.js'
     - node /tmp/flawtrace-ci.js
   artifacts:
     when: always
@@ -305,4 +370,76 @@ const script = () => {
   return fs.readFileSync(SCRIPT_FILE, 'utf8').replace('/*__CHANGE_CONTEXT__*/ null', () => `(function () { const module = { exports: {} }; ${ctx}\n; return module.exports; })()`);
 };
 
-module.exports = { create, githubWorkflow, gitlabJob, script };
+/* Other CI systems: the same client, findings in the job log and flawtrace-review.md (no comments on lines there). */
+const FETCH = 'curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o flawtrace-ci.js && node flawtrace-ci.js';
+function bitbucketPipeline({ url, failOn = 'critical' }) {
+  return `# Flawtrace change review for Bitbucket Pipelines: merge this into bitbucket-pipelines.yml.
+# Repository settings > Repository variables: FLAWTRACE_TOKEN (secured). Findings: the step log and flawtrace-review.md.
+pipelines:
+  pull-requests:
+    '**':
+      - step:
+          name: Flawtrace change review
+          image: node:20
+          clone:
+            depth: full
+          script:
+            - export FLAWTRACE_URL=${yamlStr(url)} FLAWTRACE_FAIL_ON=${failOn}
+            - git fetch origin "+refs/heads/$BITBUCKET_PR_DESTINATION_BRANCH:refs/remotes/origin/$BITBUCKET_PR_DESTINATION_BRANCH"
+            - '${FETCH}'
+          artifacts:
+            - flawtrace-review.md
+`;
+}
+function azurePipeline({ url, failOn = 'critical' }) {
+  return `# Flawtrace change review for Azure Pipelines (azure-pipelines.yml or a separate pipeline with a PR trigger).
+# Pipeline > Variables: FLAWTRACE_TOKEN (secret). For Azure Repos add the pipeline as a build validation of the branch.
+trigger: none
+pr:
+  branches:
+    include: ['*']
+pool:
+  vmImage: ubuntu-latest
+steps:
+  - checkout: self
+    fetchDepth: 0
+  - task: NodeTool@0
+    inputs:
+      versionSpec: '20.x'
+  - script: |
+      ${FETCH}
+    displayName: Flawtrace change review
+    env:
+      FLAWTRACE_URL: ${yamlStr(url)}
+      FLAWTRACE_FAIL_ON: ${failOn}
+      FLAWTRACE_TOKEN: $(FLAWTRACE_TOKEN)
+  - publish: flawtrace-review.md
+    artifact: flawtrace-review
+    condition: always()
+`;
+}
+function jenkinsStage({ url, failOn = 'critical' }) {
+  return `// Flawtrace change review for a Jenkins multibranch pipeline: add this stage to your Jenkinsfile.
+// Manage Jenkins > Credentials: a "Secret text" with the id flawtrace-token. The agent needs node 18+ and git.
+stage('Flawtrace change review') {
+  when { changeRequest() }
+  environment {
+    FLAWTRACE_URL = ${JSON.stringify(url)}
+    FLAWTRACE_FAIL_ON = '${failOn}'
+    FLAWTRACE_TOKEN = credentials('flawtrace-token')
+  }
+  steps {
+    sh 'git fetch --no-tags origin "+refs/heads/$CHANGE_TARGET:refs/remotes/origin/$CHANGE_TARGET"'
+    sh '${FETCH.replace(/'/g, "\\'")}'
+  }
+  post { always { archiveArtifacts artifacts: 'flawtrace-review.md', allowEmptyArchive: true } }
+}
+`;
+}
+const OTHER_CI = {
+  bitbucket: { path: 'bitbucket-pipelines.yml', make: bitbucketPipeline },
+  azure: { path: 'azure-pipelines.yml', make: azurePipeline },
+  jenkins: { path: 'Jenkinsfile (a stage)', make: jenkinsStage },
+};
+
+module.exports = { create, githubWorkflow, gitlabJob, script, OTHER_CI };

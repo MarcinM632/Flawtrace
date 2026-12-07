@@ -54,6 +54,20 @@ function context() {
     if (!c.base) c.base = env.CI_MERGE_REQUEST_DIFF_BASE_SHA || (env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME ? `origin/${env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME}` : '');
     if (env.CI_PROJECT_URL) c.blobUrl = `${env.CI_PROJECT_URL}/-/blob/${c.head}/`;
   }
+  // Other CI systems: the target branch of the pull request, the repository and the commit (no comments there).
+  else if (env.BITBUCKET_BUILD_NUMBER) {
+    c.repo = env.BITBUCKET_REPO_FULL_NAME || ''; c.head = env.BITBUCKET_COMMIT || ''; c.ref = env.BITBUCKET_BRANCH || '';
+    if (!c.base && env.BITBUCKET_PR_DESTINATION_BRANCH) c.base = `origin/${env.BITBUCKET_PR_DESTINATION_BRANCH}`;
+    if (c.repo && env.BITBUCKET_PR_ID) c.prUrl = `https://bitbucket.org/${c.repo}/pull-requests/${env.BITBUCKET_PR_ID}`;
+  } else if (env.TF_BUILD) {
+    c.repo = env.BUILD_REPOSITORY_NAME || ''; c.head = env.SYSTEM_PULLREQUEST_SOURCECOMMITID || env.BUILD_SOURCEVERSION || '';
+    c.ref = String(env.SYSTEM_PULLREQUEST_SOURCEBRANCH || env.BUILD_SOURCEBRANCH || '').replace(/^refs\/heads\//, '');
+    if (!c.base && env.SYSTEM_PULLREQUEST_TARGETBRANCH) c.base = `origin/${env.SYSTEM_PULLREQUEST_TARGETBRANCH.replace(/^refs\/heads\//, '')}`;
+  } else if (env.JENKINS_URL) {
+    c.repo = String(env.GIT_URL || '').replace(/\.git$/, '').replace(/^.*[:/]([^/]+\/[^/]+)$/, '$1'); c.head = env.GIT_COMMIT || ''; c.ref = env.CHANGE_BRANCH || env.BRANCH_NAME || '';
+    c.title = env.CHANGE_TITLE || ''; c.prUrl = /^https:/.test(env.CHANGE_URL || '') ? env.CHANGE_URL : '';
+    if (!c.base && env.CHANGE_TARGET) c.base = `origin/${env.CHANGE_TARGET}`;
+  }
   if (!c.base) c.base = 'origin/main';
   if (!c.head) { try { c.head = git('rev-parse', 'HEAD').trim(); } catch (_) { /* not a git checkout */ } }
   return c;
@@ -78,7 +92,7 @@ function collect(c) {
     if (!DEP_FILE.test(n)) continue;
     try { const t = fs.readFileSync(n, 'utf8'); if (size + t.length > 2.5e6) continue; files[n] = t; size += t.length; } catch (_) { /* deleted or unreadable */ }
   }
-  return { diff, files, changed: names.length, ...around(diff), config: readConfig() };
+  return { diff, files, changed: names.length, ...around(diff), config: readConfig(), repoInfo: repoInfo() };
 }
 
 // The context module is inlined here when Flawtrace serves this script; running the file from a checkout requires it.
@@ -118,6 +132,19 @@ function around(diff) {
   let defs = [];
   try { defs = CC.findDefs({ names: CC.identifiers(Object.values(byFile).flatMap((m) => [...m.values()])), grep, read, inChange: (f, n) => !!(byFile[f] && byFile[f].has(n)) }); } catch (_) { defs = []; }
   return { sources, defs };
+}
+
+/** Hints for writing a test in the team's style: the names of existing test files and the test libraries in use. */
+function repoInfo() {
+  let files = [];
+  try { files = git('ls-files').split('\n'); } catch (_) { return null; }
+  const testFiles = files.filter((f) => !/node_modules|vendor\//.test(f) && (/(^|\/)(tests?|spec|__tests__)\//i.test(f) || /\.(spec|test)\.[a-z]+$/i.test(f) || /(^|\/)test_[^/]+\.py$/.test(f) || /Tests?\.(java|kt|cs)$/.test(f) || /_test\.go$/.test(f))).slice(0, 150);
+  const deps = [];
+  try { const pj = JSON.parse(fs.readFileSync('package.json', 'utf8')); deps.push(...Object.keys(pj.devDependencies || {}), ...Object.keys(pj.dependencies || {})); } catch (_) { /* not node */ }
+  for (const f of ['requirements.txt', 'requirements-dev.txt', 'pyproject.toml', 'setup.cfg', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'go.mod']) {
+    try { const t = fs.readFileSync(f, 'utf8').toLowerCase(); for (const w of ['pytest', 'unittest', 'junit', 'testng', 'mockito', 'rest-assured', 'testify', 'jest', 'vitest', 'mocha', 'spring-boot-starter-test']) if (t.includes(w)) deps.push(w); } catch (_) { /* absent */ }
+  }
+  return { testFiles, deps: [...new Set(deps)].slice(0, 150) };
 }
 
 /** The repository's own settings for the review: .flawtrace.yml (ignore, fail_on, critical_paths, instructions). */
@@ -311,10 +338,11 @@ async function main() {
   if (pc) { if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.'); return pushMain(pc); }
   if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set (pull requests from forks do not get secrets). Skipping the review.');
   const c = context();
-  const { diff, files, changed, sources, defs, config } = collect(c);
+  const collected = collect(c);
+  const { diff, files, changed, sources, defs, config } = collected;
   if (!diff.trim()) { log('No changes to review.'); return; }
   log(`Reviewing ${changed} changed file(s) against ${c.base}…`);
-  const started = await call('POST', '/api/ci/review', { diff, files, sources, defs, config, title: c.title, description: c.description, repo: c.repo, ref: c.ref, base: c.base, head: c.head, provider: c.provider, failOn: env.FLAWTRACE_FAIL_ON || 'critical', blobUrl: c.blobUrl, prUrl: c.prUrl });
+  const started = await call('POST', '/api/ci/review', { diff, files, sources, defs, config, repoInfo: collected.repoInfo, title: c.title, description: c.description, repo: c.repo, ref: c.ref, base: c.base, head: c.head, provider: c.provider, failOn: env.FLAWTRACE_FAIL_ON || 'critical', blobUrl: c.blobUrl, prUrl: c.prUrl });
   let j = started;
   const until = Date.now() + 18 * 60000;
   while (j && (j.status === 'queued' || j.status === 'running')) {

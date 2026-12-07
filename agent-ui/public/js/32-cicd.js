@@ -98,7 +98,8 @@ async function ciOpen(id) {
         <div class="ci-fh"><span class="qt-chip ${ciSev(f.severity)}">${esc(f.severity)}</span><span class="mono ci-loc">${esc(f.file)}:${f.line}</span><b>${esc(f.title)}</b>${f.removed ? '<span class="cx-dim">removed code</span>' : ''}<span class="cx-dim">${esc(f.category)}${f.source && f.source !== 'model' ? ' · ' + esc(f.source === 'osv' ? 'known vulnerability' : 'secret scan') : ''}</span></div>
         ${f.quote ? `<pre class="ci-q">${esc(f.quote)}</pre>` : ''}
         ${f.why ? `<p>${esc(f.why)}</p>` : ''}${f.fix ? `<p><b>Fix:</b> ${esc(f.fix)}</p>` : ''}${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.url)}</a></p>` : ''}
-        ${f.fp ? ciMarkBar(f) : ''}</div>`).join('')
+        ${f.fp ? ciMarkBar(f) : ''}
+        ${f.fp ? ciTestBox(j, f) : ''}</div>`).join('')
       : '<div class="chk ok">Nothing risky found in the added lines.</div>'}
     ${(r.suppressed || []).length ? `<details class="ci-more"><summary>Not repeated (${r.suppressed.length}): the team marked them earlier</summary>${r.suppressed.map((f) => `<div class="ci-sup"><span class="mono">${esc(f.file)}:${f.line}</span> ${esc(f.title)} <span class="cx-dim">${f.mark === 'accepted' ? 'accepted risk' : 'not a bug'}</span> <button class="btn sm" type="button" data-ci-mark="" data-fp="${esc(f.fp)}">Raise it again</button></div>`).join('')}</details>` : ''}
     ${r.context && (r.context.definitions || r.context.filesWithSurroundings) ? `<div class="cx-dim">Context read: ${r.context.filesWithSurroundings} changed file(s) in full, ${r.context.definitions} definition(s) of called functions.</div>` : ''}
@@ -115,6 +116,18 @@ async function ciOpen(id) {
     toast(was || !verdict ? 'Mark removed' : verdict === 'confirmed' ? 'Marked as a real problem' : 'Will not be raised again on this repository');
     ciOpen(j.id); ciFeedbackStats();
   }; });
+  el.querySelectorAll('[data-ci-test]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true; const old = b.textContent; b.textContent = 'Writing the test…';
+    try { await api(`/api/cicd/reviews/${j.id}/findings/${b.dataset.ciTest}/test`, { method: 'POST' }); ciOpen(j.id); }
+    catch (e) { toast(e.message, 'bad'); b.disabled = false; b.textContent = old; }
+  }; });
+  el.querySelectorAll('[data-ci-test-pr]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api(`/api/cicd/reviews/${j.id}/findings/${b.dataset.ciTestPr}/test/publish`, { method: 'POST' }); toast(`Pull request opened into ${r.base}`); window.open(r.url, '_blank', 'noopener'); }
+    catch (e) { toast(e.message, 'bad'); } finally { b.disabled = false; }
+  }; });
+  el.querySelectorAll('[data-ci-test-copy]').forEach((b) => { b.onclick = (e) => copyText((j.tests[b.dataset.ciTestCopy] || {}).code || '', e.currentTarget); });
+  el.querySelectorAll('[data-ci-bug]').forEach((b) => { b.onclick = () => ciToBugs(j, j.result.findings.find((x) => x.fp === b.dataset.ciBug)); });
   const del = el.querySelector('[data-ci-del]');
   if (del) del.onclick = async () => { if (!confirm('Delete this review?')) return; try { await api('/api/cicd/reviews/' + j.id, { method: 'DELETE' }); CI_SEL = null; el.innerHTML = ''; await ciLoad(); } catch (e) { toast(e.message, 'bad'); } };
 }
@@ -132,6 +145,45 @@ async function ciFeedbackStats() {
     box.innerHTML = s.confirmed + s.notABug ? `How often the review was right, by your team's marks: <b>${s.precision}%</b> (${s.confirmed} real, ${s.notABug} not a bug${s.accepted ? `, ${s.accepted} accepted risks` : ''}).` : 'Mark findings as "Real problem" or "Not a bug" and this shows how often the review is right.';
   } catch (_) { box.textContent = ''; }
 }
+
+/** "Write a test" for a finding: the test that fails until the problem is fixed, to copy or to send as a PR into the change's branch. */
+function ciTestBox(j, f) {
+  const t = j.tests && j.tests[f.fp];
+  const bug = f.mark === 'confirmed' ? `<button class="btn sm" type="button" data-ci-bug="${esc(f.fp)}">Add to Bug registry</button>` : '';
+  if (!t) return `<div class="ci-mark"><button class="btn sm" type="button" data-ci-test="${esc(f.fp)}" title="A test that fails today because of this problem and passes once it is fixed">Write a test for this</button>${bug}</div>`;
+  const syn = t.syntax === 'ok' ? 'syntax checked' : /^error/.test(t.syntax) ? `<span class="bad">${esc(t.syntax)}</span>` : 'not run';
+  return `<details class="ci-more ci-test" open><summary>Test: <span class="mono">${esc(t.path)}</span> <span class="cx-dim">${esc(t.framework)} · ${syn}</span></summary>
+    ${t.why ? `<p class="cx-dim">${esc(t.why)}</p>` : ''}<pre class="ci-pre">${esc(t.code)}</pre>${t.run ? `<div class="cx-dim">Run: <code>${esc(t.run)}</code></div>` : ''}
+    <div class="ci-mark"><button class="btn sm" type="button" data-ci-test-copy="${esc(f.fp)}">Copy</button>${j.ref ? `<button class="btn sm" type="button" data-ci-test-pr="${esc(f.fp)}" title="A pull request into ${esc(j.ref)}, so the fix and its test land together">Send as a PR into ${esc(j.ref)}</button>` : ''}<button class="btn sm" type="button" data-ci-test="${esc(f.fp)}">Write again</button>${bug}</div></details>`;
+}
+
+/** A confirmed finding into the Bug registry: the form is filled in, the person picks the app and saves. */
+function ciToBugs(j, f) {
+  if (!f) return;
+  showTab('bugs');
+  setTimeout(() => {
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    set('bService', String(j.repo || '').split('/').pop() || '');
+    set('bTitle', f.title);
+    set('bTicket', (j.ticket && j.ticket.key) || '');
+    set('bSeverity', { critical: 'krytyczny', major: 'wazny', minor: 'drobny' }[f.severity] || 'wazny');
+    set('bNotes', `${f.file}:${f.line}\n${f.why}${f.fix ? '\nFix: ' + f.fix : ''}\nFound by the Flawtrace change review: ${location.origin}/#cicd/review/${j.id}${j.prUrl ? '\nChange: ' + j.prUrl : ''}`);
+    toast('Pick the app and press Add to save it in the registry');
+    const t = document.getElementById('bTitle'); if (t) t.focus();
+  }, 300);
+}
+
+/* Other CI systems: the review in Jenkins, Bitbucket Pipelines or Azure Pipelines. */
+async function ciOther() {
+  try {
+    const w = await api('/api/cicd/workflow?provider=' + document.getElementById('ciOtherProv').value);
+    document.getElementById('ciOtherPath').textContent = w.path;
+    document.getElementById('ciOther').textContent = w.text;
+    document.getElementById('ciOtherCopy').onclick = (e) => copyText(w.text, e.currentTarget);
+  } catch (e) { toast(e.message, 'bad'); }
+}
+document.getElementById('ciOtherProv').onchange = ciOther;
+document.getElementById('ciOtherBox').addEventListener('toggle', (e) => { if (e.target.open) ciOther(); });
 
 /** Opens a review in the Activity panel. */
 function ciShowReview(id) { cxActivity('reviews'); ciOpen(id); document.getElementById('ciReview').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
@@ -159,6 +211,7 @@ function ciPubFill() {
   document.getElementById('ciPubProv').value = p.provider;
   document.getElementById('ciPubRepo').value = p.repo;
   document.getElementById('ciPubFolder').value = p.folder;
+  document.getElementById('ciPubPipe').checked = p.pipeline !== false;
   document.getElementById('ciPubBase').value = p.baseBranch;
   document.getElementById('ciPubApi').value = (p.apiUrl || '').replace(/\/api\/v4$/, '');
   document.getElementById('ciPubTok').placeholder = p.tokenSet ? `saved (${p.tokenHint}), type to replace` : 'paste the token';
@@ -172,7 +225,7 @@ document.getElementById('ciPub').onsubmit = async (e) => {
   const msg = document.getElementById('ciPubMsg');
   const tok = document.getElementById('ciPubTok').value;
   try {
-    CI.publish = await api('/api/cicd/publish', { method: 'PUT', body: JSON.stringify({ provider: document.getElementById('ciPubProv').value, repo: document.getElementById('ciPubRepo').value, folder: document.getElementById('ciPubFolder').value, baseBranch: document.getElementById('ciPubBase').value, apiUrl: document.getElementById('ciPubApi').value, ...(tok ? { token: tok } : {}) }) });
+    CI.publish = await api('/api/cicd/publish', { method: 'PUT', body: JSON.stringify({ provider: document.getElementById('ciPubProv').value, repo: document.getElementById('ciPubRepo').value, folder: document.getElementById('ciPubFolder').value, baseBranch: document.getElementById('ciPubBase').value, apiUrl: document.getElementById('ciPubApi').value, pipeline: document.getElementById('ciPubPipe').checked, ...(tok ? { token: tok } : {}) }) });
     document.getElementById('ciPubTok').value = '';
     ciPubFill(); msg.className = 'ci-msg ok'; msg.textContent = 'Saved';
   } catch (err) { msg.className = 'ci-msg bad'; msg.textContent = err.message; }
