@@ -156,6 +156,61 @@ async function githubComment(c, markdown) {
   } catch (e) { log('Could not post the PR comment:', e.message); }
 }
 
+/* ------------------------- comments on the changed lines (FLAWTRACE_INLINE=0 turns them off) ------------------------- */
+const INLINE_MAX = Number(env.FLAWTRACE_INLINE_MAX) || 20;
+const ICONS = { critical: '🔴', major: '🟠', minor: '🟡' };
+const fpTag = (fp) => `<!-- flawtrace:fp=${fp} -->`;
+function inlineBody(f, j) {
+  return [`${ICONS[f.severity] || ''} **${f.severity}: ${f.title}**`, '', f.why || '', f.fix ? `\n**Fix:** ${f.fix}` : '',
+    j.reportUrl ? `\n<sub>Flawtrace change review · [not a bug? mark it](${j.reportUrl}) and it will not be raised again</sub>` : '', fpTag(f.fp)].filter((x) => x !== '').join('\n');
+}
+/** Which findings get a comment: on an added line, not commented before (same fingerprint), most severe first. */
+function inlineCandidates(j, already) {
+  return j.result.findings.filter((f) => f.fp && !f.removed && !already.has(f.fp)).slice(0, INLINE_MAX);
+}
+const seenFps = (bodies) => new Set(bodies.flatMap((b) => [...String(b || '').matchAll(/flawtrace:fp=([a-f0-9]{12})/g)].map((m) => m[1])));
+
+async function githubInline(c, j) {
+  if (env.FLAWTRACE_INLINE === '0' || !env.GITHUB_TOKEN || !c.pr || !c.head) return;
+  const api = env.GITHUB_API_URL || 'https://api.github.com';
+  const h = { authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json', 'content-type': 'application/json', 'user-agent': 'flawtrace-ci' };
+  try {
+    const old = [];
+    for (let page = 1; page <= 5; page++) { const r = await fetch(`${api}/repos/${c.repo}/pulls/${c.pr}/comments?per_page=100&page=${page}`, { headers: h }); const l = r.ok ? await r.json() : []; old.push(...l.map((x) => x.body)); if (l.length < 100) break; }
+    const todo = inlineCandidates(j, seenFps(old));
+    if (!todo.length) return;
+    const comments = todo.map((f) => ({ path: f.file, line: f.line, side: 'RIGHT', body: inlineBody(f, j) }));
+    let r = await fetch(`${api}/repos/${c.repo}/pulls/${c.pr}/reviews`, { method: 'POST', headers: h, body: JSON.stringify({ commit_id: c.head, event: 'COMMENT', body: `Flawtrace: ${todo.length} finding(s) on the changed lines.`, comments }) });
+    if (r.status === 422) { // one line GitHub cannot place (outside the diff) rejects the whole review: post them one by one
+      let ok = 0;
+      for (const cm of comments) { const x = await fetch(`${api}/repos/${c.repo}/pulls/${c.pr}/comments`, { method: 'POST', headers: h, body: JSON.stringify({ ...cm, commit_id: c.head }) }); if (x.ok) ok++; }
+      log(`${ok} of ${comments.length} comment(s) placed on the changed lines.`);
+    } else if (!r.ok) log(`Could not comment on the lines (HTTP ${r.status}).`);
+    else log(`${comments.length} comment(s) on the changed lines.`);
+  } catch (e) { log('Could not comment on the lines:', e.message); }
+}
+
+async function gitlabInline(c, j) {
+  if (env.FLAWTRACE_INLINE === '0' || !env.GITLAB_TOKEN || !c.mr || !env.CI_API_V4_URL) return;
+  const base = `${env.CI_API_V4_URL}/projects/${env.CI_PROJECT_ID}/merge_requests/${c.mr}`;
+  const h = { 'private-token': env.GITLAB_TOKEN, 'content-type': 'application/json' };
+  try {
+    const mr = await (await fetch(base, { headers: h })).json();
+    const refs = mr && mr.diff_refs;
+    if (!refs || !refs.head_sha) return;
+    const old = [];
+    for (let page = 1; page <= 5; page++) { const r = await fetch(`${base}/discussions?per_page=100&page=${page}`, { headers: h }); const l = r.ok ? await r.json() : []; for (const d of l) for (const n of d.notes || []) old.push(n.body); if (l.length < 100) break; }
+    let ok = 0;
+    const todo = inlineCandidates(j, seenFps(old));
+    for (const f of todo) {
+      const position = { position_type: 'text', base_sha: refs.base_sha, start_sha: refs.start_sha, head_sha: refs.head_sha, new_path: f.file, old_path: f.file, new_line: f.line };
+      const r = await fetch(`${base}/discussions`, { method: 'POST', headers: h, body: JSON.stringify({ body: inlineBody(f, j), position }) });
+      if (r.ok) ok++;
+    }
+    if (todo.length) log(`${ok} of ${todo.length} comment(s) placed on the changed lines.`);
+  } catch (e) { log('Could not comment on the lines:', e.message); }
+}
+
 async function gitlabComment(c, markdown) {
   if (!env.GITLAB_TOKEN || !c.mr || !env.CI_API_V4_URL) return;
   const base = `${env.CI_API_V4_URL}/projects/${env.CI_PROJECT_ID}/merge_requests/${c.mr}/notes`;
@@ -274,9 +329,11 @@ async function main() {
     if (j.annotations) console.log(j.annotations);
     if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, j.markdown + '\n');
     await githubComment(c, j.markdown);
+    await githubInline(c, j);
   } else if (c.provider === 'gitlab') {
     fs.writeFileSync('gl-code-quality-report.json', JSON.stringify(j.codequality || []));
     await gitlabComment(c, j.markdown);
+    await gitlabInline(c, j);
   }
   for (const f of r.findings) log(`${f.severity.toUpperCase()} ${f.file}:${f.line} ${f.title}`);
   log(`Verdict: ${r.verdict} (${r.counts.critical} critical, ${r.counts.major} major, ${r.counts.minor} minor; ${r.stats.addedLines} added lines in ${Math.round(r.stats.ms / 1000)} s)`);

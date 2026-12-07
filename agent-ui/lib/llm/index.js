@@ -162,19 +162,25 @@ function update(b) {
 }
 
 /** One step: text in, text out, with the selected provider. */
-async function complete(system, input, { timeoutMs = 240000 } = {}) {
+/** opts.model: another model of the same provider for this step; opts.purpose: what the tokens are counted as. */
+async function complete(system, input, { timeoutMs = 240000, model = '', purpose = 'step' } = {}) {
   const c = current();
+  const ledger = require('../usage-ledger');
   if (c.id === 'claude-cli' && !hosted()) {
     const { claudeCliOnce } = require('../claude-once');
-    return { ...(await claudeCliOnce(system, input, timeoutMs)), provider: c.id };
+    const r = await claudeCliOnce(system, input, timeoutMs);
+    ledger.add(ledger.tokensOf(r.usage), purpose);
+    return { ...r, provider: c.id };
   }
   if (c.id === 'acp') throw new Error('Your own agent (ACP) runs the agents, not single steps. Pick another provider for single-step features, or Claude Code.');
   if (c.def.needsKey && !c.key) throw new Error(`No API key for ${c.def.label}. Add it in Settings > AI provider.`);
   if (c.def.needsModel && !c.model) throw new Error('Choose a model name in Settings > AI provider.');
   if (!c.baseUrl) throw new Error('Enter the address of the endpoint in Settings > AI provider.');
   try {
-    const r = await CALLS[c.id]({ key: c.key, model: c.model, baseUrl: c.baseUrl, system, input, timeoutMs });
-    return { text: r.text, costUsd: null, usage: r.usage, provider: c.id, model: c.model };
+    const m = String(model || '').trim() || c.model;
+    const r = await CALLS[c.id]({ key: c.key, model: m, baseUrl: c.baseUrl, system, input, timeoutMs });
+    ledger.add(ledger.tokensOf(r.usage), purpose);
+    return { text: r.text, costUsd: null, usage: r.usage, provider: c.id, model: m };
   } catch (e) {
     let m = String(e && e.message || e);
     if (c.key) m = m.split(c.key).join('***');

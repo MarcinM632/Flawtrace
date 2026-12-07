@@ -43,7 +43,17 @@ const knowledgeBase = require('./lib/kb-init').create({ sources, knowledgeDir: (
 const structure = require('./lib/structure');
 // Quick test: testowanie aplikacji z samego adresu (eksplorator w przeglądarce, bez żadnych źródeł).
 const ciLib = require('./lib/ci');
-const ci = ciLib.create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
+const ci = ciLib.create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o),
+  // The workspace's daily token budget (Settings > AI provider) covers agent runs and single steps such as reviews.
+  dayBudget: () => {
+    const limit = (require('./lib/llm').current().budget || {}).dayTokens || 0;
+    if (!limit) return null;
+    const since = new Date(); since.setHours(0, 0, 0, 0);
+    const { billableTokens } = require('./lib/scope');
+    const used = [...runs.values()].reduce((s, x) => s + (x.meta && x.meta.startedAt >= since.getTime() ? billableTokens(x.meta.usage) : 0), 0) + require('./lib/usage-ledger').today();
+    return { limit, used };
+  },
+  ticketFor: (j) => ciTicketFor(j) });
 const demo = require('./lib/demo').create({ dataDir: DATA_DIR, ci, hosted: require('./lib/hosted').HOSTED });
 process.on('exit', () => { try { demo.stop(); } catch (_) { /* gone */ } });
 const ciLimit = new Map(); // token id -> [timestamps]: reviews a pipeline may start per hour
@@ -148,6 +158,23 @@ function reportForTask(t) {
     coverage: cov, autotestMatches, missing,
   };
 }
+/**
+ * The ticket a change is about (a key such as SHOP-123 in the PR title, branch or description), with its description,
+ * from Jira in Sources. The quick review then checks that the code does what the ticket asks. null without Jira.
+ */
+async function ciTicketFor(j) {
+  let st; try { st = sources.status(); } catch (_) { return null; }
+  if (!st || !st.jira) return null;
+  const known = typeof sources.jiraProjectKeys === 'function' ? sources.jiraProjectKeys() : [];
+  const text = `${j.title || ''}\n${String(j.ref || '').toUpperCase()}\n${j.description || ''}`;
+  const key = [...text.matchAll(/\b([A-Z][A-Z0-9]{1,9})-(\d{1,7})\b/g)].map((m) => ({ key: `${m[1]}-${m[2]}`, project: m[1] }))
+    .find((k) => (known.length ? known.includes(k.project) : !['UTF', 'ISO', 'SHA', 'CVE', 'RFC', 'HTTP', 'TLS', 'GHSA', 'CWE', 'PR', 'MR'].includes(k.project)));
+  if (!key) return null;
+  const i = await Promise.race([sources.jiraIssue(key.key), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 15000))]);
+  const comments = (i.comments || []).slice(-3).map((c) => `Comment by ${c.author || ''}: ${c.body}`).join('\n');
+  return { key: i.key, title: i.summary, text: `${i.key} — ${i.summary}\n${i.description || '(no description)'}${comments ? '\n' + comments : ''}`.slice(0, 6000) };
+}
+
 /** The address a CI runner uses to reach this Flawtrace (the hosted app address, QA_PUBLIC_URL, or the one in the browser). */
 function ciPublicUrl(req) {
   const u = process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://${req.headers.host || '127.0.0.1:' + PORT}`;
@@ -242,6 +269,8 @@ const server = http.createServer(async (req, res) => {
         const b = await body(req, 4096) || {};
         return json(res, 200, ci.feedback(m[1], String(b.fp || ''), b.verdict === null || b.verdict === '' ? null : String(b.verdict || ''), b.note));
       }
+      if (req.method === 'GET' && p === '/api/cicd/settings') return json(res, 200, ci.settings());
+      if (req.method === 'PUT' && p === '/api/cicd/settings') return json(res, 200, ci.saveSettings(await body(req, 4096) || {}));
       if (req.method === 'GET' && p === '/api/cicd/feedback') return json(res, 200, ci.feedbackList());
       if ((m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})$/))) {
         if (req.method === 'GET') return json(res, 200, ci.get(m[1]));

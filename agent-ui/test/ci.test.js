@@ -239,6 +239,41 @@ test('pipeline end to end: token from the app, the CI script reviews a real git 
     // A wrong token or an unreachable server does not block the merge (unless FLAWTRACE_STRICT=1).
     assert.equal((await run({ FLAWTRACE_TOKEN: 'ftci_x_' + 'a'.repeat(30) })).code, 0);
     assert.equal((await run({ FLAWTRACE_TOKEN: 'ftci_x_' + 'a'.repeat(30), FLAWTRACE_STRICT: '1' })).code, 1);
+    // GitHub pull request: one review with comments on the changed lines; a second push does not repeat them.
+    const calls = [];
+    const forge = http.createServer((q, s2) => {
+      let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => {
+        calls.push({ m: q.method, u: q.url, b: b ? JSON.parse(b) : null });
+        s2.setHeader('content-type', 'application/json');
+        if (q.method === 'GET' && /\/pulls\/7\/comments/.test(q.url)) return s2.end(JSON.stringify(calls.filter((c) => c.m === 'POST' && /\/reviews$/.test(c.u)).flatMap((c) => c.b.comments)));
+        if (q.method === 'GET' && /\/merge_requests\/3$/.test(q.url)) return s2.end(JSON.stringify({ diff_refs: { base_sha: 'b', start_sha: 's', head_sha: 'h' } }));
+        if (q.method === 'GET' && /\/discussions/.test(q.url)) return s2.end(JSON.stringify(calls.filter((c) => c.m === 'POST' && /\/discussions$/.test(c.u)).map((c) => ({ notes: [{ body: c.b.body }] }))));
+        if (q.method === 'GET') return s2.end('[]');
+        s2.statusCode = 201; s2.end('{}');
+      });
+    });
+    await new Promise((ok) => forge.listen(0, '127.0.0.1', ok));
+    const fapi = `http://127.0.0.1:${forge.address().port}`;
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim();
+    const ev = path.join(app.dir, 'event.json');
+    fs.writeFileSync(ev, JSON.stringify({ pull_request: { number: 7, title: 'Feature', body: '', head: { sha: head }, html_url: 'https://github.com/o/r/pull/7' } }));
+    const ghEnv = { GITHUB_ACTIONS: 'true', GITHUB_EVENT_PATH: ev, GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: fapi, GITHUB_TOKEN: 'x', FLAWTRACE_FAIL_ON: 'never' };
+    assert.equal((await run(ghEnv)).code, 0);
+    const reviews = calls.filter((c) => c.m === 'POST' && /\/repos\/o\/r\/pulls\/7\/reviews$/.test(c.u));
+    assert.equal(reviews.length, 1);
+    assert.deepEqual(reviews[0].b.comments.map((c) => [c.path, c.line, c.side]), [['src/a.js', 2, 'RIGHT']]);
+    assert.equal(reviews[0].b.commit_id, head);
+    assert.match(reviews[0].b.comments[0].body, /flawtrace:fp=[a-f0-9]{12}/);
+    assert.match(reviews[0].b.comments[0].body, /#cicd\/review\/[a-f0-9]{12}/);
+    await run(ghEnv);
+    assert.equal(calls.filter((c) => c.m === 'POST' && /\/reviews$/.test(c.u)).length, 1, 'not repeated on the next push');
+    // GitLab merge request: a discussion on the line, with the MR's diff refs.
+    const glEnv = { GITLAB_CI: 'true', CI_PROJECT_PATH: 'g/r', CI_COMMIT_SHA: head, CI_MERGE_REQUEST_IID: '3', CI_API_V4_URL: fapi + '/api/v4', CI_PROJECT_ID: '9', GITLAB_TOKEN: 'y', FLAWTRACE_FAIL_ON: 'never' };
+    await run(glEnv); await run(glEnv);
+    const disc = calls.filter((c) => c.m === 'POST' && /\/api\/v4\/projects\/9\/merge_requests\/3\/discussions$/.test(c.u));
+    assert.equal(disc.length, 1);
+    assert.deepEqual(disc[0].b.position, { position_type: 'text', base_sha: 'b', start_sha: 's', head_sha: 'h', new_path: 'src/a.js', old_path: 'src/a.js', new_line: 2 });
+    forge.close();
     const list = await (await fetch(app.base + '/api/cicd')).json();
     assert.ok(list.reviews.length >= 2 && list.reviews[0].verdict);
     // The script sent the context and the repository's .flawtrace.yml along with the diff.
@@ -248,7 +283,7 @@ test('pipeline end to end: token from the app, the CI script reviews a real git 
     // Marking the secret finding as an accepted risk: the next review of the same repository does not raise it.
     const f0 = one.result.findings[0];
     assert.equal((await fetch(app.base + `/api/cicd/reviews/${one.id}/feedback`, { method: 'POST', body: JSON.stringify({ fp: f0.fp, verdict: 'accepted' }) })).status, 200);
-    const again = await run({ GITLAB_CI: 'true', CI_PROJECT_PATH: 'o/r', CI_COMMIT_SHA: 'x', FLAWTRACE_FAIL_ON: 'critical' });
+    const again = await run({ GITLAB_CI: 'true', CI_PROJECT_PATH: 'g/r', CI_COMMIT_SHA: 'x', FLAWTRACE_FAIL_ON: 'critical' });
     assert.equal(again.code, 0, again.out);
     const fb = await (await fetch(app.base + '/api/cicd/feedback')).json();
     assert.equal(fb.items[0].verdict, 'accepted');
@@ -410,4 +445,30 @@ test('benchmark harness: reference answers score as expected, verification drops
   const out = JSON.parse(execFileSync(process.execPath, ['bench/change-bench.js', '--json'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
   const t = out.withContext.totals;
   assert.deepEqual([t.recall, t.contextRecall, t.falseAlarmsOnClean, t.falseFails, t.dropped], ['10/10', '3/3', 1, 0, 1]);
+});
+
+test('AI budget of reviews: tokens counted, a daily limit and the workspace limit stop the model (automatic checks still run), a cheaper model', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-bud-'));
+  let used = 0, ws = null;
+  const models = [];
+  const complete = async (sys, input, o) => { models.push(o.model); return { text: '{"findings":[]}', usage: { input: 900, output: 100 } }; };
+  const ci = require('../lib/ci').create({ dataDir: dir, complete, usedToday: () => used, dayBudget: () => ws });
+  const wait = async (id) => { for (let i = 0; i < 100; i++) { const j = ci.get(id); if (j.status === 'done') return j; await new Promise((r) => setTimeout(r, 20)); } throw new Error('not done'); };
+  assert.throws(() => ci.saveSettings({ reviewMaxTokens: 10 }), /At least 5000/);
+  ci.saveSettings({ reviewDayTokens: 5000, reviewModel: 'small-model' });
+  const one = await wait(ci.submit({ diff: DIFF }).id);
+  assert.equal(one.result.stats.tokens, 1000);
+  assert.equal(models[0], 'small-model');
+  used = 5000;
+  const two = await wait(ci.submit({ diff: DIFF }).id);
+  assert.match(two.result.modelError, /daily AI budget for change reviews is used up/);
+  assert.equal(two.result.findings[0].source, 'secret-scan', 'automatic checks still run');
+  used = 0; ws = { limit: 100, used: 150 };
+  assert.match((await wait(ci.submit({ diff: DIFF }).id)).result.modelError, /workspace is used up/);
+  // A small per-review limit leaves the rest of a big change to the automatic checks, and says so.
+  ws = null; ci.saveSettings({ reviewDayTokens: 0, reviewMaxTokens: 5000 });
+  const big = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -1,0 +1,600 @@\n' + Array.from({ length: 600 }, (_, i) => `+const v${i} = compute(${i});`).join('\n') + '\n' +
+    'diff --git a/b.js b/b.js\n--- a/b.js\n+++ b/b.js\n@@ -1,0 +1,600 @@\n' + Array.from({ length: 600 }, (_, i) => `+const w${i} = compute(${i});`).join('\n') + '\n';
+  const r = await wait(ci.submit({ diff: big }).id);
+  assert.ok(r.result.skipped.some((s) => /AI budget of one review/.test(s.why)));
 });

@@ -26,7 +26,7 @@ function claudeCliOnce(system, input, timeoutMs = 240000) {
     proc.on('close', (code) => {
       let j = null;
       try { j = JSON.parse(out.trim().split('\n').filter(Boolean).pop()); } catch (_) { /* nie JSON */ }
-      if (j && !j.is_error && typeof j.result === 'string') return end(resolve, { text: j.result, costUsd: j.total_cost_usd ?? null });
+      if (j && !j.is_error && typeof j.result === 'string') { const u = j.usage || {}; return end(resolve, { text: j.result, costUsd: j.total_cost_usd ?? null, usage: { input: (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0 } }); }
       end(reject, new Error((j && j.result) || err.trim().slice(-600) || `claude exited with code ${code}`));
     });
     proc.stdin.on('error', () => {});

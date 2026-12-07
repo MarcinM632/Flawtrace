@@ -266,7 +266,7 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   const dayLimit = (llmLib.current().budget || {}).dayTokens || 0;
   if (dayLimit) {
     const since = new Date(); since.setHours(0, 0, 0, 0);
-    const used = [...runs.values()].reduce((s, x) => s + (x.meta && x.meta.startedAt >= since.getTime() && x.meta.id !== id ? billableTokens(x.meta.usage) : 0), 0);
+    const used = [...runs.values()].reduce((s, x) => s + (x.meta && x.meta.startedAt >= since.getTime() && x.meta.id !== id ? billableTokens(x.meta.usage) : 0), 0) + require('./usage-ledger').today();
     if (used >= dayLimit) {
       meta.status = 'failed';
       meta.error = `The daily token budget of this workspace is used up (${used.toLocaleString('en')} of ${dayLimit.toLocaleString('en')} tokens today). It resets at midnight; you can raise it in Settings > AI provider.`;

@@ -90,7 +90,8 @@ function plan(files, input = {}) {
     const around = context.surrounding(f, sources[f.path]);
     if (around) text += `\n#### Unchanged code around the change in ${f.path} (for reference)\n${around}`;
     if (text.length > MAX_CHUNK) text = text.slice(0, MAX_CHUNK) + '\n… (rest of this file not shown)';
-    if (total + text.length > MAX_TOTAL) { skipped.push({ file: f.path, why: 'the change is too large; this file was not reviewed' }); continue; }
+    const cap = Math.min(MAX_TOTAL, Number(input.maxInputChars) || MAX_TOTAL);
+    if (total + text.length > cap) { skipped.push({ file: f.path, why: cap < MAX_TOTAL ? 'over the AI budget of one review (CI/CD > Settings); not reviewed by the model' : 'the change is too large; this file was not reviewed' }); continue; }
     if (size + text.length > MAX_CHUNK && cur.length) { chunks.push(cur); cur = []; size = 0; }
     cur.push({ f, text }); size += text.length; total += text.length;
   }
@@ -282,7 +283,7 @@ async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
         else dropped.push({ file: String(raw && raw.file || ''), line: raw && raw.line, title: String(raw && raw.title || '').slice(0, 120), why: v.drop });
       }
     }
-  } else if (chunks.length && !complete) modelError = 'No AI provider is set up, so only the automatic checks ran.';
+  } else if (chunks.length && !complete) modelError = input.noModelReason || 'No AI provider is set up, so only the automatic checks ran.';
   const dep = await dependencies(files, input.files, { fetchImpl }).catch((e) => ({ checked: 0, findings: [], note: String(e && e.message || e) }));
   // Low confidence never fails a build: it is shown, capped at minor.
   for (const f of model) if (f.confidence === 'low') f.severity = 'minor';

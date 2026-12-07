@@ -12,7 +12,7 @@ const KEEP = 200;            // reviews kept on disk
 const RUNNING_MAX = 2;       // reviews running at once; the rest wait
 const MAX_TOKENS = 20;
 
-function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'local', fetchImpl, ticketFor = null } = {}) {
+function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'local', fetchImpl, ticketFor = null, dayBudget = () => null, usedToday = () => require('./usage-ledger').today('change-review') } = {}) {
   const dir = path.join(dataDir, 'ci');
   const revDir = path.join(dir, 'reviews');
   const tokFile = path.join(dir, 'tokens.json');
@@ -114,7 +114,20 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
       running++;
       j.status = 'running'; j.started = Date.now(); save(j);
       Promise.resolve(ticket || (ticketFor ? ticketFor(j) : null)).catch(() => null)
-        .then((t) => { if (t && t.key) j.ticket = { key: t.key, title: t.title || '' }; return changeReview.review({ diff, files, sources, defs, config, ticket: t, suppress: suppressFor(j.repo), title: j.title, description: j.description, failOn: j.failOn }, { complete: complete && ((sys, input, o) => complete(sys, input, { ...o, purpose: 'change-review' })), fetchImpl }); })
+        .then((t) => {
+          if (t && t.key) j.ticket = { key: t.key, title: t.title || '' };
+          // AI budget: the review's own daily limit and the workspace's daily limit; past either, only the automatic checks run.
+          const st = settings();
+          let noModel = '';
+          const mine = usedToday();
+          if (st.reviewDayTokens && mine >= st.reviewDayTokens) noModel = `The daily AI budget for change reviews is used up (${mine.toLocaleString('en')} of ${st.reviewDayTokens.toLocaleString('en')} tokens). Only the automatic checks ran; raise it in CI/CD > Settings.`;
+          const ws = dayBudget();
+          if (!noModel && ws && ws.limit && ws.used >= ws.limit) noModel = `The daily token budget of this workspace is used up (${ws.used.toLocaleString('en')} of ${ws.limit.toLocaleString('en')}). Only the automatic checks ran.`;
+          let tokens = 0;
+          const call = complete && !noModel ? async (sys, input, o) => { const r = await complete(sys, input, { ...o, purpose: 'change-review', model: st.reviewModel }); tokens += require('./usage-ledger').tokensOf(r.usage); return r; } : null;
+          return changeReview.review({ diff, files, sources, defs, config, ticket: t, suppress: suppressFor(j.repo), title: j.title, description: j.description, failOn: j.failOn, maxInputChars: st.reviewMaxTokens * 3.5, noModelReason: noModel }, { complete: call, fetchImpl })
+            .then((r) => { r.stats.tokens = tokens || null; if (st.reviewModel && call) r.stats.model = st.reviewModel; return r; });
+        })
         .then((r) => { j.result = r; j.status = 'done'; })
         .catch((e) => { j.status = 'error'; j.error = String(e && e.message || e).slice(0, 400); })
         .finally(() => { j.finished = Date.now(); save(j); jobs.delete(j.id); running--; pump(); });
@@ -123,7 +136,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
   const link = (j) => (j.blobUrl ? (f, line) => `${j.blobUrl.replace(/\/?$/, '/')}${f.split('/').map(encodeURIComponent).join('/')}#L${line}` : null);
   /** What a pipeline gets back: status, and when done the verdict plus ready-made outputs. */
   function view(j, { reportUrl } = {}) {
-    const out = { id: j.id, status: j.status, created: j.created, started: j.started || null, finished: j.finished || null, error: j.error || '', repo: j.repo, ref: j.ref, title: j.title, provider: j.provider };
+    const out = { id: j.id, status: j.status, created: j.created, started: j.started || null, finished: j.finished || null, error: j.error || '', repo: j.repo, ref: j.ref, title: j.title, provider: j.provider, ticket: j.ticket || null, prUrl: j.prUrl || '' };
     if (j.status === 'queued') out.position = queue.findIndex((q) => q.j.id === j.id) + 1;
     if (j.result) {
       const marks = feedbackOf(j.repo);
@@ -131,6 +144,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
       out.markdown = changeReview.markdown(j.result, { link: link(j), reportUrl });
       out.annotations = changeReview.githubAnnotations(j.result);
       out.codequality = changeReview.gitlabCodeQuality(j.result);
+      if (reportUrl) out.reportUrl = reportUrl;
     }
     return out;
   }
@@ -147,6 +161,20 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
     }
     return out.sort((a, b) => b.created - a.created).slice(0, 50);
   }
+  /* ------------------------------------------ settings: AI use of reviews ------------------------------------------ */
+  const setFile = path.join(dir, 'settings.json');
+  const DEFAULTS = { reviewModel: '', reviewDayTokens: 0, reviewMaxTokens: 120000 };
+  function settings() { try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(setFile, 'utf8')) }; } catch (_) { return { ...DEFAULTS }; } }
+  function saveSettings(b) {
+    const s = settings();
+    const n = (v, max) => { const x = Math.floor(Number(v)); if (!Number.isFinite(x) || x < 0 || x > max) throw Object.assign(new Error('Give a whole number of tokens (0 = no limit).'), { code: 400 }); return x; };
+    if (b.reviewModel !== undefined) { const m = String(b.reviewModel || '').trim(); if (m && !/^[\w.:\/@-]{1,120}$/.test(m)) throw Object.assign(new Error('That is not a model name.'), { code: 400 }); s.reviewModel = m; }
+    if (b.reviewDayTokens !== undefined) s.reviewDayTokens = n(b.reviewDayTokens, 1e10);
+    if (b.reviewMaxTokens !== undefined) { s.reviewMaxTokens = n(b.reviewMaxTokens, 2e6); if (s.reviewMaxTokens && s.reviewMaxTokens < 5000) throw Object.assign(new Error('At least 5000 tokens per review.'), { code: 400 }); if (!s.reviewMaxTokens) s.reviewMaxTokens = DEFAULTS.reviewMaxTokens; }
+    fs.writeFileSync(setFile, JSON.stringify(s));
+    return { ...s, usedToday: usedToday() };
+  }
+
   /* --------------------------------- team feedback: not a bug / accepted risk / confirmed --------------------------------- */
   const fbFile = path.join(dir, 'feedback.json');
   const repoOf = (r) => String(r || '').trim().toLowerCase();
@@ -188,7 +216,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
 
   function remove(id) { if (!/^[a-f0-9]{12}$/.test(id)) throw Object.assign(new Error('No such review'), { code: 404 }); fs.rmSync(file(id), { force: true }); return { ok: true }; }
 
-  return { createToken, revokeToken, listTokens, authenticate, submit, get, list, remove, feedback, feedbackList, workspaceId };
+  return { createToken, revokeToken, listTokens, authenticate, submit, get, list, remove, feedback, feedbackList, settings: () => ({ ...settings(), usedToday: usedToday() }), saveSettings, workspaceId };
 }
 
 /* ------------------------------------------- pipeline files (pure) ------------------------------------------- */
@@ -196,7 +224,7 @@ const yamlStr = (s) => JSON.stringify(String(s)); // a JSON string is a valid YA
 
 function githubWorkflow({ url, failOn = 'critical', push = false }) {
   return `# Flawtrace change review: on every pull request, a white-box review of the ADDED lines only.
-# Findings appear as annotations on the changed lines and as one PR comment (updated on each push).${push ? `
+# Findings appear as comments on the changed lines, as annotations, and as one PR comment (updated on each push).${push ? `
 # On a push to a branch, Flawtrace runs the agents and saved autotests its rules choose (Flawtrace > CI/CD > Agents on
 # every push); they report back as the commit status "Flawtrace". When a rule says "the pipeline waits", this job waits
 # for the autotests (or everything) and fails with them. Autotests test the deployed app: if this workflow deploys,
@@ -247,7 +275,7 @@ function gitlabJob({ url, failOn = 'critical', push = false }) {
 # for the autotests (or everything) and fails with them. Autotests test the deployed app: if this pipeline deploys,
 # put this job in a stage after the deploy (for example "stage: .post").` : ''}
 # Setup: Settings > CI/CD > Variables: FLAWTRACE_TOKEN (masked) from Flawtrace > CI/CD.
-# Optional: GITLAB_TOKEN = a project access token with the "api" scope, to post the comment.
+# Optional: GITLAB_TOKEN = a project access token with the "api" scope, to comment on the changed lines and the MR.
 flawtrace-review:
   stage: test
   image: node:20${push ? '\n  timeout: 2h' : ''}

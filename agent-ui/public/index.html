@@ -880,6 +880,15 @@ Log in, open Settings, change the display name and save. The new name must appea
       <div class="cx-inline"><input id="ciTokName" placeholder="Name, for example GitHub shop-api" maxlength="60"><button class="btn sm" id="ciTokGo" type="button">Create token</button></div>
       <div id="ciTokNew" hidden></div>
     </details>
+    <details class="cx-more" id="ciAiBox"><summary>AI use of change reviews <span id="ciAiUsed" class="cx-dim"></span></summary>
+      <p class="cx-hint">Change reviews count towards the workspace's daily token budget (Settings › AI provider). Past a limit here, a review runs only the automatic checks (secrets, vulnerable dependencies) and says so on the pull request.</p>
+      <form id="ciAi" class="cx-grid" autocomplete="off">
+        <div class="cx-field"><span class="cx-lbl">Model for reviews</span><input id="ciAiModel" placeholder="the model set in Settings › AI provider"></div>
+        <div class="cx-field"><span class="cx-lbl">Tokens per review at most</span><input id="ciAiMax" type="number" min="5000" step="1000"></div>
+        <div class="cx-field"><span class="cx-lbl">Tokens per day for reviews (0 = no limit)</span><input id="ciAiDay" type="number" min="0" step="10000"></div>
+        <div class="ci-row"><button class="btn sm" type="submit">Save</button><span id="ciAiMsg" class="ci-msg"></span></div>
+      </form>
+    </details>
     <details class="cx-more"><summary>Webhook secret</summary>
       <p class="cx-hint">The same secret is used by every webhook. A new secret stops the old webhooks until you paste it there.</p>
       <div class="cx-inline"><input class="mono" readonly id="ciHookSecret" type="password"><button class="btn sm" type="button" id="ciHookShow">Show</button><button class="btn sm" type="button" data-copy-from="ciHookSecret">Copy</button><button class="btn sm" type="button" id="ciHookNew">New secret</button></div>

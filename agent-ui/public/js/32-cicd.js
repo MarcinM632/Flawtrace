@@ -91,7 +91,8 @@ async function ciOpen(id) {
     <div class="ci-dh"><span class="qt-chip ${cls}">${esc(word)}</span><b>${esc(j.title || j.ref || 'Change')}</b>${j.prUrl ? ` <a href="${esc(j.prUrl)}" target="_blank" rel="noopener">open the change</a>` : ''}
       <button class="btn sm ci-del" type="button" data-ci-del="${esc(j.id)}">Delete</button></div>
     ${r.summary ? `<p>${esc(r.summary)}</p>` : ''}
-    <div class="ci-stats"><span>${s.reviewed} of ${s.files} files</span><span>${s.addedLines} added lines</span><span>${Math.max(1, Math.round(s.ms / 1000))} s</span>${s.proposed ? `<span>${s.kept} of ${s.proposed} findings confirmed in the diff</span>` : ''}${s.dependenciesChecked ? `<span>${s.dependenciesChecked} dependencies checked</span>` : ''}</div>
+    ${j.ticket && j.ticket.key ? `<div class="cx-dim">Checked against ticket <b>${esc(j.ticket.key)}</b>${j.ticket.title ? ' — ' + esc(j.ticket.title) : ''}</div>` : ''}
+    <div class="ci-stats"><span>${s.reviewed} of ${s.files} files</span>${s.tokens ? `<span>${s.tokens.toLocaleString()} tokens${s.model ? ' · ' + esc(s.model) : ''}</span>` : ''}<span>${s.addedLines} added lines</span><span>${Math.max(1, Math.round(s.ms / 1000))} s</span>${s.proposed ? `<span>${s.kept} of ${s.proposed} findings confirmed in the diff</span>` : ''}${s.dependenciesChecked ? `<span>${s.dependenciesChecked} dependencies checked</span>` : ''}</div>
     ${r.modelError ? `<div class="chk warn">${esc(r.modelError)}</div>` : ''}
     ${r.findings.length ? r.findings.map((f) => `<div class="ci-f ${ciSev(f.severity)}">
         <div class="ci-fh"><span class="qt-chip ${ciSev(f.severity)}">${esc(f.severity)}</span><span class="mono ci-loc">${esc(f.file)}:${f.line}</span><b>${esc(f.title)}</b>${f.removed ? '<span class="cx-dim">removed code</span>' : ''}<span class="cx-dim">${esc(f.category)}${f.source && f.source !== 'model' ? ' · ' + esc(f.source === 'osv' ? 'known vulnerability' : 'secret scan') : ''}</span></div>
@@ -204,3 +205,22 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-ci-send]');
   if (b) { e.preventDefault(); ciSend({ source: b.dataset.ciSend, id: b.dataset.id }, b); }
 });
+
+/* ------------------------------------------------ AI use of reviews ------------------------------------------------ */
+async function ciAiLoad() {
+  let st;
+  try { st = await api('/api/cicd/settings'); } catch (_) { return; }
+  document.getElementById('ciAiModel').value = st.reviewModel || '';
+  document.getElementById('ciAiMax').value = st.reviewMaxTokens;
+  document.getElementById('ciAiDay').value = st.reviewDayTokens;
+  document.getElementById('ciAiUsed').textContent = st.usedToday ? `· ${st.usedToday.toLocaleString()} tokens today` : '';
+}
+document.getElementById('ciAi').onsubmit = async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('ciAiMsg');
+  try {
+    await api('/api/cicd/settings', { method: 'PUT', body: JSON.stringify({ reviewModel: document.getElementById('ciAiModel').value, reviewMaxTokens: document.getElementById('ciAiMax').value, reviewDayTokens: document.getElementById('ciAiDay').value }) });
+    msg.className = 'ci-msg ok'; msg.textContent = 'Saved'; ciAiLoad();
+  } catch (err) { msg.className = 'ci-msg bad'; msg.textContent = err.message; }
+};
+document.getElementById('ciAiBox').addEventListener('toggle', (e) => { if (e.target.open) ciAiLoad(); });

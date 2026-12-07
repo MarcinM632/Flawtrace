@@ -55,8 +55,21 @@ scores hand-written reference answers: that checks the harness and the verificat
    (project access token, `api` scope).
 4. Open a pull request.
 
-Results: annotations on the changed lines and one PR comment updated on each push (GitHub); the Code Quality widget and
-an MR comment (GitLab); `flawtrace-review.md` as an artifact; the review in Flawtrace › CI/CD.
+Results:
+- **comments on the changed lines** (GitHub: one pull request review; GitLab: one discussion per finding, needs
+  `GITLAB_TOKEN`). A finding is commented once: later pushes do not repeat it. At most 20 per push
+  (`FLAWTRACE_INLINE_MAX`), `FLAWTRACE_INLINE=0` turns them off;
+- one summary comment updated on each push, annotations (GitHub shows up to 10 per kind in a job), the Code Quality
+  widget (GitLab), `flawtrace-review.md` as an artifact, and the review in Flawtrace › CI/CD (each comment links to it).
+
+When the pull request names a ticket (`SHOP-123` in the title, branch or description) and Jira is connected in Sources,
+the review also checks the code against the ticket's description.
+
+### AI use
+Change reviews count towards the workspace's daily token budget (Settings › AI provider). CI/CD › Settings › *AI use of
+change reviews*: another (cheaper) model of the same provider for reviews, the most tokens one review may use (the rest of
+a very large change is left to the automatic checks and listed as not reviewed), and a daily limit for reviews. Past a
+limit a review still runs the automatic checks and says on the pull request that the model did not run.
 
 `FLAWTRACE_FAIL_ON` = `critical` (default) | `major` | `minor` | `never`. If Flawtrace cannot be reached the job warns and
 passes, unless `FLAWTRACE_STRICT=1`. Pull requests from forks get no secrets, so they are skipped.
