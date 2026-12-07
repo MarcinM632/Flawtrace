@@ -154,7 +154,7 @@ function ciTestBox(j, f) {
   const syn = t.syntax === 'ok' ? 'syntax checked' : /^error/.test(t.syntax) ? `<span class="bad">${esc(t.syntax)}</span>` : 'not run';
   return `<details class="ci-more ci-test" open><summary>Test: <span class="mono">${esc(t.path)}</span> <span class="cx-dim">${esc(t.framework)} · ${syn}</span></summary>
     ${t.why ? `<p class="cx-dim">${esc(t.why)}</p>` : ''}<pre class="ci-pre">${esc(t.code)}</pre>${t.run ? `<div class="cx-dim">Run: <code>${esc(t.run)}</code></div>` : ''}
-    <div class="ci-mark"><button class="btn sm" type="button" data-ci-test-copy="${esc(f.fp)}">Copy</button>${j.ref ? `<button class="btn sm" type="button" data-ci-test-pr="${esc(f.fp)}" title="A pull request into ${esc(j.ref)}, so the fix and its test land together">Send as a PR into ${esc(j.ref)}</button>` : ''}<button class="btn sm" type="button" data-ci-test="${esc(f.fp)}">Write again</button>${bug}</div></details>`;
+    <div class="ci-mark"><button class="btn sm" type="button" data-ci-test-copy="${esc(f.fp)}">Copy</button>${j.ref ? `<button class="btn sm" type="button" data-ci-test-pr="${esc(f.fp)}" title="A pull request into ${esc(j.ref)}, so the fix and its test land together">Send as a PR into the change's branch</button>` : ''}<button class="btn sm" type="button" data-ci-test="${esc(f.fp)}">Write again</button>${bug}</div></details>`;
 }
 
 /** A confirmed finding into the Bug registry: the form is filled in, the person picks the app and saves. */
