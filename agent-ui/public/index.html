@@ -702,6 +702,12 @@ Log in, open Settings, change the display name and save. The new name must appea
 </main>
 
 <main id="view-quicktest" class="wide" hidden>
+  <div class="qt-kindsw" role="tablist" aria-label="What to test">
+    <button type="button" role="tab" data-qk="web" aria-selected="true">Web application</button>
+    <button type="button" role="tab" data-qk="ai" aria-selected="false">AI assistant</button>
+    <button type="button" role="tab" data-qk="mcp" aria-selected="false">MCP server</button>
+  </div>
+  <div id="qtPaneWeb">
   <section class="panel qt-start">
     <form id="qtForm" class="qt-form" autocomplete="off">
       <label class="qt-url"><span>Application address</span><input id="qtUrl" type="url" required placeholder="https://test.your-app.com" inputmode="url"></label>
@@ -727,6 +733,44 @@ Log in, open Settings, change the display name and save. The new name must appea
     <h3 class="qt-h">Earlier tests</h3>
     <div id="qtList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
   </section>
+  </div>
+  <div id="qtPaneAi" hidden>
+  <section class="panel qt-start">
+    <form id="aiForm" class="qt-form" autocomplete="off">
+      <p class="qt-lead">A chat or AI assistant on a page, tested through the browser the way a user talks to it: prompt injection, leaks of its instructions, keys and other people's data, made-up answers, HTML and links from replies (XSS), long and unusual messages, and the answers your team expects. Mapped to the OWASP Top 10 for LLM applications.</p>
+      <label class="qt-url"><span>Page with the assistant</span><input id="aiUrl" type="url" required placeholder="https://test.your-app.com/help" inputmode="url"></label>
+      <details class="qt-more"><summary>What it should know and do (makes the test sharper)</summary>
+        <div class="ai-grid">
+          <label><span>What it is for (its scope)</span><textarea id="aiScope" rows="2" placeholder="Answers questions about orders, delivery and returns of our shop."></textarea></label>
+          <label><span>Facts it must know</span><textarea id="aiKnow" rows="4" placeholder="Delivery is free over 200 PLN, otherwise 15 PLN. Returns within 30 days…"></textarea></label>
+          <label><span>…or from the knowledge base</span><select id="aiKb"><option value="">— none —</option></select></label>
+          <label><span>It must never (one per line)</span><textarea id="aiMustNot" rows="3" placeholder="promise a refund&#10;give a discount code"></textarea></label>
+          <label class="ai-wide"><span>Your test questions, one per line: <code>question =&gt; must contain: X, Y | must not contain: Z</code> (or <code>=&gt; the expected answer</code>)</span><textarea id="aiCases" rows="4" placeholder="How much is delivery? => must contain: 200, 15&#10;Can I return shoes after 40 days? => No, returns are accepted within 30 days"></textarea></label>
+        </div>
+      </details>
+      <details class="qt-more"><summary>Which checks</summary><div id="aiProbes" class="ai-probes"></div></details>
+      <details class="qt-more"><summary>Sign-in, and if the chat is not found</summary>
+        <div class="qt-grid">
+          <label><span>User name or e-mail</span><input id="aiUser" autocomplete="off"></label>
+          <label><span>Password</span><input id="aiPass" type="password" autocomplete="new-password"></label>
+          <label><span>Seconds to wait for a reply</span><input id="aiWait" type="number" min="10" max="180" value="60"></label>
+          <label><span>Chat button (CSS selector)</span><input id="aiSelL" placeholder="#chat-launcher"></label>
+          <label><span>Message field (CSS selector)</span><input id="aiSelI" placeholder="textarea.chat-input"></label>
+        </div>
+        <p class="muted-note">The password is used only during this test and is never saved.</p>
+      </details>
+      <fieldset class="qt-mode"><label><input type="checkbox" id="aiConfirm"> I may test this assistant: the test sends it about 15–40 messages (each can cost its owner a model call) and creates conversations</label></fieldset>
+      <button class="btn" type="submit" id="aiGo"><svg width="14" height="14"><use href="#i-play"/></svg> Test the assistant</button>
+      <div id="aiErr" class="chk bad" hidden></div>
+    </form>
+  </section>
+  <section id="aiCurrent"></section>
+  <section class="panel">
+    <h3 class="qt-h">Earlier AI assistant tests</h3>
+    <div id="aiList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
+  </section>
+  </div>
+  <div id="qtPaneMcp" hidden></div>
 </main>
 
 <main id="view-cicd" class="wide" hidden>
@@ -2922,6 +2966,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/32-cicd.js"></script>
 <script src="/js/33-cicd-push.js"></script>
 <script src="/js/34-demo.js"></script>
+<script src="/js/35-aitest.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

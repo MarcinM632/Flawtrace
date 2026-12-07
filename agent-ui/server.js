@@ -58,6 +58,10 @@ const demo = require('./lib/demo').create({ dataDir: DATA_DIR, ci, hosted: requi
 process.on('exit', () => { try { demo.stop(); } catch (_) { /* gone */ } });
 const ciLimit = new Map(); // token id -> [timestamps]: reviews a pipeline may start per hour
 const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir() });
+// AI assistant test (a chat on a page, through the browser): the judge is the AI provider from Settings, when there is one.
+const aiTest = require('./lib/aitest').create({ dataDir: DATA_DIR,
+  complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o),
+  knowledge: (source) => { const kb = require('./lib/knowledge-base'); const d = kb.store(sources.knowledgeDir()).readDoc(source); return d ? kb.renderMarkdown(d) : ''; } });
 const agentsLib = require('./lib/agents');
 /** The call log of an API run (WORK_DIR/calls.jsonl of the qa MCP server) as ref -> entry, the evidence of its errors. */
 function callsOf(runId) {
@@ -633,6 +637,30 @@ const server = http.createServer(async (req, res) => {
       if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})\/playwright\.spec\.ts$/)) && req.method === 'GET') {
         const text = require('./lib/quicktest-export').spec(quickTest.get(qm[1]));
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="flawtrace-quick.spec.ts"' }); return res.end(text);
+      }
+      return json(res, 404, { error: 'Not found' });
+    } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }
+    if (p === '/api/aitest' || p.startsWith('/api/aitest/')) try {
+      if (req.method === 'GET' && p === '/api/aitest') {
+        let kbs = [];
+        try { kbs = Object.entries(require('./lib/knowledge-base').store(sources.knowledgeDir()).readIndex()).map(([source, x]) => ({ source, title: x.title || source })); } catch (_) { /* none */ }
+        return json(res, 200, { items: aiTest.list(), probes: require('./lib/ai-probes').PROBES.map((x) => ({ id: x.id, title: x.title, category: x.category, owasp: x.owasp || '', severity: x.severity })), knowledge: kbs });
+      }
+      if (req.method === 'POST' && p === '/api/aitest') return json(res, 201, await aiTest.start(await body(req, 64 * 1024)));
+      let am;
+      if ((am = p.match(/^\/api\/aitest\/([a-f0-9]{12})$/))) {
+        if (req.method === 'GET') { const j = aiTest.get(am[1]); return json(res, 200, { ...aiTest.summary(j), job: { ...j, log: j.log.slice(-60) } }); }
+        if (req.method === 'DELETE') { aiTest.remove(am[1]); return json(res, 200, { ok: true }); }
+      }
+      if ((am = p.match(/^\/api\/aitest\/([a-f0-9]{12})\/cancel$/)) && req.method === 'POST') return json(res, 200, aiTest.cancel(am[1]));
+      if ((am = p.match(/^\/api\/aitest\/([a-f0-9]{12})\/rerun$/)) && req.method === 'POST') return json(res, 201, await aiTest.rerun(am[1], await body(req, 4096) || {}));
+      if ((am = p.match(/^\/api\/aitest\/([a-f0-9]{12})\/shot\/((?:chat|r\d{1,3})\.jpg)$/)) && req.method === 'GET') {
+        const buf = aiTest.screenshot(am[1], am[2]);
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' }); return res.end(buf);
+      }
+      if ((am = p.match(/^\/api\/aitest\/([a-f0-9]{12})\/playwright\.spec\.ts$/)) && req.method === 'GET') {
+        const text = require('./lib/aitest').playwrightSpec(aiTest.get(am[1]));
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="ai-assistant.spec.ts"' }); return res.end(text);
       }
       return json(res, 404, { error: 'Not found' });
     } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }

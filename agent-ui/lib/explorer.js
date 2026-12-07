@@ -71,8 +71,15 @@ const PAGE_SCAN = () => {
   }
   for (const b of document.querySelectorAll('button, [role=button]')) if (vis(b) && !text(b)) a11y.push({ rule: 'button-name', wcag: '4.1.2', target: cssPath(b), detail: 'button has no accessible name' });
   if (!document.documentElement.getAttribute('lang')) a11y.push({ rule: 'html-lang', wcag: '3.1.1', target: 'html', detail: 'the page has no lang attribute' });
+  // An AI assistant / chat on the page (for the AI assistant test): a chat input, a chat bubble, or a chat vendor.
+  const chatRe = /chat|assistant|czat|asystent|\bbot\b|ask (us|ai|anything)|zapytaj/i;
+  let chat = null;
+  const chatInput = [...document.querySelectorAll('textarea, [contenteditable="true"], input[type=text], input:not([type])')].find((el) => vis(el) && chatRe.test([el.placeholder, el.getAttribute('aria-label'), el.closest('[class*=chat i],[id*=chat i],[class*=assistant i],[aria-label*=chat i]') ? 'chat' : ''].join(' ')));
+  if (chatInput) chat = { how: 'input', hint: (chatInput.getAttribute('placeholder') || chatInput.getAttribute('aria-label') || 'chat field').slice(0, 60) };
+  if (!chat) { const b = [...document.querySelectorAll('button, [role=button]')].find((el) => vis(el) && chatRe.test([el.getAttribute('aria-label'), el.title, el.id, typeof el.className === 'string' ? el.className : ''].join(' '))); if (b) chat = { how: 'button', hint: (b.getAttribute('aria-label') || b.title || text(b) || 'chat button').slice(0, 60) }; }
+  if (!chat) { const v = [...document.querySelectorAll('iframe[src], script[src]')].map((x) => x.src).find((src) => /intercom|drift\.com|crisp\.chat|tawk\.to|zopim|zendesk|hs-scripts|hubspot.*conversations|livechatinc|tidio|botpress|voiceflow|chatbase|ada\.support|kommunicate|landbot/i.test(src)); if (v) chat = { how: 'vendor', hint: new URL(v).hostname }; }
   return {
-    title: document.title, url: location.href,
+    title: document.title, url: location.href, chat,
     headings: [...document.querySelectorAll('h1,h2,h3')].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h) })).slice(0, 30),
     links, clickables, forms, a11y,
     text: (document.body && document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 1500),
@@ -250,7 +257,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (screenshotDir) {
         try { fs.mkdirSync(screenshotDir, { recursive: true }); shot = `p${map.pages.length + 1}.jpg`; await page.screenshot({ path: path.join(screenshotDir, shot), type: 'jpeg', quality: 55 }); } catch (_) { shot = ''; }
       }
-      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
+      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, chat: scan.chat || null, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
       map.pages.push(pg);
       // Nazwa formularza z trasy strony ("signup"), bo id elementu bywa przypadkowe ("su", "form-1").
       const slug = tpl.replace(/\{id\}/g, 'item').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'home';

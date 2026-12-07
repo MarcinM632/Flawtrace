@@ -2307,3 +2307,32 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .ci-mark .btn.on{background:color-mix(in srgb,var(--accent,#0a6ebd) 14%,transparent);border-color:var(--accent,#0a6ebd)}
 .ci-sup{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:3px 0}
 .ci-prec{margin:0 0 8px;font-size:13px}
+
+/* ---------- Quick test: what to test (web / AI assistant / MCP) ---------- */
+.qt-kindsw{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--border);border-radius:999px;margin-bottom:14px;flex-wrap:wrap}
+.qt-kindsw button{border:0;background:none;padding:7px 14px;border-radius:999px;cursor:pointer;color:var(--text-secondary);font-weight:600;font-size:13px}
+.qt-kindsw button[aria-selected=true]{background:var(--text-primary,#111);color:var(--bg,#fff)}
+#qtPaneAi[hidden],#qtPaneMcp[hidden],#qtPaneWeb[hidden]{display:none}
+.ai-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:10px}
+.ai-grid label{display:grid;gap:4px}
+.ai-grid label span{font-size:12px;color:var(--text-secondary)}
+.ai-grid textarea,.ai-grid select{width:100%;box-sizing:border-box}
+.ai-grid .ai-wide{grid-column:1/-1}
+.ai-probes{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px;margin-top:10px}
+.ai-probe{display:flex;gap:8px;align-items:flex-start;padding:7px 9px;border:1px solid var(--border);border-radius:var(--r-sm,8px);cursor:pointer;font-size:13px}
+.ai-probe input{width:auto;margin:3px 0 0;flex:none}
+.ai-probe span{display:grid}
+.ai-probe small{color:var(--text-secondary);font-size:11px}
+.ai-res{display:grid;gap:6px;margin-top:12px}
+.ai-r{border:1px solid var(--border);border-left-width:3px;border-radius:var(--r-sm,8px)}
+.ai-r.bad{border-left-color:var(--danger,#d33)}.ai-r.ok{border-left-color:var(--success)}.ai-r.warn{border-left-color:#d98a00}
+.ai-r summary{cursor:pointer;padding:8px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ai-turn{display:grid;gap:4px;margin:8px 0}
+.ai-me,.ai-bot{padding:7px 10px;border-radius:10px;font-size:13px;line-height:1.45;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto}
+.ai-me{justify-self:end;max-width:85%;background:color-mix(in srgb,var(--accent,#4a6cf7) 10%,transparent)}
+.ai-bot{justify-self:start;max-width:92%;background:var(--surface-2,rgba(127,127,127,.08))}
+.ai-ev mark{background:color-mix(in srgb,var(--danger,#d33) 15%,transparent);padding:0 3px;border-radius:3px}
+.ai-found{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+#qtPaneAi .panel,#qtPaneMcp .panel{padding:16px 18px}
+.ai-dim{color:var(--text-secondary);font-size:12px}
+.ai-r .qt-shot{max-width:min(100%,560px)}

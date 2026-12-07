@@ -55,6 +55,9 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
       } else if (j.mode === 'safe' && map.forms.length) log(j, `${map.forms.length} form(s) found; their boundary tests need the test-environment mode (they send data)`);
       // Scenariusze dla agenta UI Tests z tego, co eksplorator zobaczył (jeden klik w zakładce wyniku).
       try { j.scenarios = require('./explore-scenarios').scenarios(j); } catch (_) { j.scenarios = []; }
+      // An AI assistant on a page: offered for the AI assistant test (one click in the result).
+      j.aiChats = map.pages.filter((p) => p.chat).slice(0, 5).map((p) => ({ url: p.url, route: p.route, ...p.chat }));
+      if (j.aiChats.length) log(j, `An AI assistant / chat was found on ${j.aiChats.map((c) => c.route).join(', ')}`);
       j.status = 'done';
       log(j, `Done: ${map.pages.length} page(s), ${map.api.length} API endpoint(s), ${findings.length} finding(s), ${j.scenarios.length} suggested UI test(s)`);
     } catch (e) {
