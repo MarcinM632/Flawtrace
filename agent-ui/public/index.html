@@ -770,7 +770,35 @@ Log in, open Settings, change the display name and save. The new name must appea
     <div id="aiList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
   </section>
   </div>
-  <div id="qtPaneMcp" hidden></div>
+  <div id="qtPaneMcp" hidden>
+  <section class="panel qt-start">
+    <form id="mcpForm" class="qt-form" autocomplete="off">
+      <p class="qt-lead">An MCP server tested the way AI clients use it: protocol conformance, tool names, descriptions and schemas, security (tool poisoning, foreign web pages on localhost, keys in answers), tool calls with boundary values and partitions from each input schema, resources and prompts, and the UI of MCP Apps / ChatGPT apps rendered in a browser on a phone and a desktop. Checks follow MCPJam Inspector's conformance catalog.</p>
+      <label class="qt-url"><span>Server address (Streamable HTTP or HTTP+SSE)</span><input id="mcpUrl" type="url" placeholder="https://your-server.example.com/mcp" inputmode="url"></label>
+      <details class="qt-more" id="mcpLocalBox" hidden><summary>…or a local server started by a command (stdio)</summary>
+        <div class="qt-grid"><label><span>Command</span><input id="mcpCmd" placeholder="node"></label><label><span>Arguments</span><input id="mcpArgs" placeholder="server.js --port 0"></label></div>
+      </details>
+      <details class="qt-more"><summary>Access and tool calls</summary>
+        <div class="qt-grid">
+          <label><span>Access token (sent as Authorization: Bearer …)</span><input id="mcpTok" type="password" autocomplete="new-password"></label>
+          <label><span>Also call these tools (names, comma-separated)</span><input id="mcpAllow" placeholder="create_order, refund"></label>
+        </div>
+        <p class="muted-note">By default only tools marked read-only (annotations.readOnlyHint) are called. The token is used only during this test and is never saved.</p>
+        <fieldset class="qt-mode"><label class="mcp-conf" hidden><input type="checkbox" id="mcpConfirm"> This is a test server: the tools above may create or change data there</label>
+          <label><input type="checkbox" id="mcpWidgets" checked> Render the tools' UI (MCP Apps / ChatGPT apps) in a browser</label>
+          <label><input type="checkbox" id="mcpEvals"> Ask a model which tool it would pick for realistic requests (tool selection evals; uses the AI provider from Settings)</label></fieldset>
+        <label class="ai-wide mcp-evals" hidden><span>Your own eval cases, one per line: <code>request =&gt; tool_name {"arg": "value"}</code></span><textarea id="mcpEvalCases" rows="3" placeholder="Find red shoes under 200 PLN => search_products {&quot;query&quot;: &quot;red shoes&quot;}"></textarea></label>
+      </details>
+      <button class="btn" type="submit" id="mcpGo"><svg width="14" height="14"><use href="#i-play"/></svg> Test the server</button>
+      <div id="mcpErr" class="chk bad" hidden></div>
+    </form>
+  </section>
+  <section id="mcpCurrent"></section>
+  <section class="panel">
+    <h3 class="qt-h">Earlier MCP server tests</h3>
+    <div id="mcpList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
+  </section>
+  </div>
 </main>
 
 <main id="view-cicd" class="wide" hidden>
@@ -2967,6 +2995,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/33-cicd-push.js"></script>
 <script src="/js/34-demo.js"></script>
 <script src="/js/35-aitest.js"></script>
+<script src="/js/36-mcptest.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

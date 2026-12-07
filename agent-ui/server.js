@@ -58,6 +58,8 @@ const demo = require('./lib/demo').create({ dataDir: DATA_DIR, ci, hosted: requi
 process.on('exit', () => { try { demo.stop(); } catch (_) { /* gone */ } });
 const ciLimit = new Map(); // token id -> [timestamps]: reviews a pipeline may start per hour
 const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir() });
+// MCP server test (MCPJam-style checks, tool calls with boundary values, widgets rendered in the browser).
+const mcpTest = require('./lib/mcptest').create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
 // AI assistant test (a chat on a page, through the browser): the judge is the AI provider from Settings, when there is one.
 const aiTest = require('./lib/aitest').create({ dataDir: DATA_DIR,
   complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o),
@@ -637,6 +639,25 @@ const server = http.createServer(async (req, res) => {
       if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})\/playwright\.spec\.ts$/)) && req.method === 'GET') {
         const text = require('./lib/quicktest-export').spec(quickTest.get(qm[1]));
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="flawtrace-quick.spec.ts"' }); return res.end(text);
+      }
+      return json(res, 404, { error: 'Not found' });
+    } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }
+    if (p === '/api/mcptest' || p.startsWith('/api/mcptest/')) try {
+      if (req.method === 'GET' && p === '/api/mcptest') return json(res, 200, { items: mcpTest.list(), local: !require('./lib/hosted').HOSTED });
+      if (req.method === 'POST' && p === '/api/mcptest') return json(res, 201, await mcpTest.start(await body(req, 64 * 1024)));
+      let mm;
+      if ((mm = p.match(/^\/api\/mcptest\/([a-f0-9]{12})$/))) {
+        if (req.method === 'GET') { const j = mcpTest.get(mm[1]); return json(res, 200, { ...mcpTest.summary(j), job: { ...j, log: j.log.slice(-60) } }); }
+        if (req.method === 'DELETE') { mcpTest.remove(mm[1]); return json(res, 200, { ok: true }); }
+      }
+      if ((mm = p.match(/^\/api\/mcptest\/([a-f0-9]{12})\/cancel$/)) && req.method === 'POST') return json(res, 200, mcpTest.cancel(mm[1]));
+      if ((mm = p.match(/^\/api\/mcptest\/([a-f0-9]{12})\/rerun$/)) && req.method === 'POST') return json(res, 201, await mcpTest.rerun(mm[1], await body(req, 8192) || {}));
+      if ((mm = p.match(/^\/api\/mcptest\/([a-f0-9]{12})\/shot\/(w-\d{1,3}-(?:desktop|phone)\.jpg)$/)) && req.method === 'GET') {
+        const buf = mcpTest.screenshot(mm[1], mm[2]);
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' }); return res.end(buf);
+      }
+      if ((mm = p.match(/^\/api\/mcptest\/([a-f0-9]{12})\/junit\.xml$/)) && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Content-Disposition': 'attachment; filename="mcp-test.junit.xml"' }); return res.end(require('./lib/mcptest').junit(mcpTest.get(mm[1])));
       }
       return json(res, 404, { error: 'Not found' });
     } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }

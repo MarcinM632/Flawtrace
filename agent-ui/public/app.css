@@ -2336,3 +2336,13 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 #qtPaneAi .panel,#qtPaneMcp .panel{padding:16px 18px}
 .ai-dim{color:var(--text-secondary);font-size:12px}
 .ai-r .qt-shot{max-width:min(100%,560px)}
+.mcp-sizes{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start}
+.mcp-size{margin:0;display:grid;gap:4px}
+.mcp-size.desktop .qt-shot{width:min(100%,420px)}
+.mcp-size.phone .qt-shot{width:min(100%,210px)}
+.mcp-size figcaption{font-size:12px;color:var(--text-secondary);max-width:420px}
+.mcp-w{margin-bottom:14px}
+.mcp-trace{display:grid;gap:3px;max-height:520px;overflow:auto;font-size:12px}
+.mcp-tr{padding:3px 6px;border-radius:4px;word-break:break-all}
+.mcp-tr.in{background:var(--surface-2,rgba(127,127,127,.06))}
+.mcp-tr code{display:inline;white-space:pre-wrap;padding:0}
