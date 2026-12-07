@@ -44,8 +44,8 @@ test('documents: safe names, text only, size and emptiness checked, listed and r
   assert.equal(gs.docName('C:\\x\\rules.markdown'), 'rules.md');
   assert.equal(gs.docName('Zażółć.txt'), 'zazolc.txt');
   assert.equal(gs.docName(''), 'notes.md');
-  const long = 'The checkout accepts at most 10 items per order and rejects an empty cart.';
-  const saved = gs.saveDocs(dir, [{ name: 'checkout.md', content: long }, { name: 'cases.feature', content: 'Feature: cart\n  Scenario: empty cart is rejected' }]);
+  const long = 'The checkout accepts at most 10 items per order and rejects an empty cart with a clear message.';
+  const saved = gs.saveDocs(dir, [{ name: 'checkout.md', content: long }, { name: 'cases.feature', content: 'Feature: cart\n  Scenario: empty cart is rejected\n    When I pay with an empty cart\n    Then I see an error' }]);
   assert.deepEqual(saved.map((x) => x.path), ['docs/checkout.md', 'docs/cases.feature']);
   assert.equal(fs.readFileSync(path.join(dir, 'docs', 'checkout.md'), 'utf8'), long);
   assert.throws(() => gs.saveDocs(dir, [{ name: 'spec.pdf', content: long }]), /not a text document/);
@@ -125,4 +125,109 @@ test('end to end: AI → document → teach the agents → ready, knowledge file
     r = await send('/api/getstarted/docs', { path: 'docs/checkout-rules.md' }, 'DELETE');
     assert.equal(r.status, 200); assert.equal(r.j.docs.length, 0);
   } finally { srv.kill(); llm.close(); }
+});
+
+test('Jira and Confluence: any copied page address gives the site and the key', () => {
+  const { atlassianUrl } = require('../lib/sources');
+  assert.deepEqual(atlassianUrl('https://acme.atlassian.net/jira/software/projects/SHOP/boards/1', 'jira'), { base: 'https://acme.atlassian.net', key: 'SHOP' });
+  assert.deepEqual(atlassianUrl('https://acme.atlassian.net/browse/SHOP-12/', 'jira'), { base: 'https://acme.atlassian.net', key: 'SHOP' });
+  assert.deepEqual(atlassianUrl('https://jira.acme.com/jira/browse/AB-1', 'jira'), { base: 'https://jira.acme.com/jira', key: 'AB' });
+  assert.deepEqual(atlassianUrl('https://jira.acme.com', 'jira'), { base: 'https://jira.acme.com', key: '' });
+  assert.deepEqual(atlassianUrl('https://acme.atlassian.net/wiki/spaces/PROD/pages/12/Rules', 'confluence'), { base: 'https://acme.atlassian.net/wiki', key: 'PROD' });
+  assert.deepEqual(atlassianUrl('https://intra.acme.com/confluence/display/QA/Home', 'confluence'), { base: 'https://intra.acme.com/confluence', key: 'QA' });
+});
+
+test('a key without a model: the newest general model from the provider\'s own list', async () => {
+  const m = require('../lib/llm/models');
+  assert.equal(m.pickOpenAI(['gpt-4o', 'chat-latest', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.2-sol-2026-11-17', 'text-embedding-3-large']), 'gpt-6.2-sol');
+  assert.equal(m.pickOpenAI(['gpt-7', 'gpt-7-mini']), 'gpt-7');
+  assert.equal(m.pickGemini(['models/gemini-flash-latest', 'models/gemini-3.6-flash']), 'gemini-flash-latest');
+  assert.equal(m.pickGemini(['models/gemini-3.6-flash', 'models/gemini-3.5-flash', 'models/gemini-2.5-pro']), 'gemini-3.6-flash');
+  const fake = async (url, o) => ({ ok: o.headers.authorization === 'Bearer k', json: async () => ({ data: [{ id: 'gpt-6-luna' }, { id: 'gpt-6-terra' }] }) });
+  assert.equal(await m.pick('openai', 'k', 'https://api.openai.com/v1', { fetchImpl: fake }), 'gpt-6-terra');
+  assert.equal(await m.pick('openai', 'bad', 'https://api.openai.com/v1', { fetchImpl: fake }), '');
+});
+
+test('your own agent (ACP, e.g. ChatGPT through Codex) answers single steps, with every tool denied', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsacp-'));
+  const env = { ...process.env, QA_DATA_DIR: dir };
+  const code = `const l=require('./lib/llm');l.update({provider:'acp',acpPreset:'custom',acpCommand:${JSON.stringify(`"${process.execPath}" ${path.join(__dirname, 'fixtures', 'fake-acp-answer.js')}`)}});
+    l.complete('Reply with the single word OK.','ping',{timeoutMs:20000}).then(r=>console.log(JSON.stringify(r))).catch(e=>console.log(JSON.stringify({error:e.message})))`;
+  const out = await new Promise((resolve) => { const p = spawn(process.execPath, ['-e', code], { cwd: path.join(__dirname, '..'), env }); let o = ''; p.stdout.on('data', (c) => { o += c; }); p.on('close', () => resolve(o)); });
+  const r = JSON.parse(out.trim().split('\n').pop());
+  assert.equal(r.text, 'OK', out); assert.equal(r.provider, 'acp');
+});
+
+test('private repository: the token is sent as a header, never in the address or .git/config; masked for the browser; errors say what to do', { timeout: 60000 }, async () => {
+  const { execSync } = require('child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gsgit-'));
+  const work = path.join(root, 'w'); fs.mkdirSync(work);
+  fs.writeFileSync(path.join(work, 'README.md'), '# Shop\nThe checkout applies a coupon once per order.\n');
+  execSync('git init -q -b main && git add -A && git -c user.email=a@b -c user.name=a commit -q -m init', { cwd: work });
+  execSync(`git clone -q --bare "${work}" "${path.join(root, 'shop.git')}" && git -C "${path.join(root, 'shop.git')}" update-server-info`);
+  const TOKEN = 'glpat-' + 'x'.repeat(20);
+  const seen = [];
+  const srv = http.createServer((req, res) => {
+    const a = req.headers.authorization || '';
+    seen.push(a);
+    if (!a.startsWith('Basic ') || Buffer.from(a.slice(6), 'base64').toString().split(':').slice(1).join(':') !== TOKEN) { res.writeHead(401, { 'www-authenticate': 'Basic realm="git"' }); return res.end(); }
+    try { res.end(fs.readFileSync(path.join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname)))); } catch (_) { res.writeHead(404); res.end(); }
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${srv.address().port}/shop.git`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsgd-'));
+  const run = (code) => new Promise((resolve) => { const p = spawn(process.execPath, ['-e', code], { cwd: path.join(__dirname, '..'), env: { ...process.env, QA_DATA_DIR: dir } }); let o = ''; p.stdout.on('data', (c) => { o += c; }); p.stderr.on('data', (c) => { o += c; }); p.on('close', () => resolve(o)); });
+  try {
+    let o = await run(`const s=require('./lib/sources');s.save({repos:[{url:${JSON.stringify(url)}}]});s.syncRepos().then(r=>console.log(JSON.stringify(r)))`);
+    let r = JSON.parse(o.trim().split('\n').pop());
+    assert.equal(r[0].ok, false); assert.match(r[0].message, /private\. Paste an access token/);
+    o = await run(`const s=require('./lib/sources');s.save({repos:[{url:${JSON.stringify(url)},token:'wrong'}]});s.syncRepos().then(r=>console.log(JSON.stringify(r)))`);
+    r = JSON.parse(o.trim().split('\n').pop());
+    assert.match(r[0].message, /token was refused/); assert.ok(!o.includes('wrong'.repeat(1) + '@'));
+    o = await run(`const s=require('./lib/sources');s.save({repos:[{url:${JSON.stringify(url)},token:${JSON.stringify(TOKEN)}}]});s.syncRepos().then(r=>{console.log(JSON.stringify({r,view:s.view().repos,list:s.repoList()}))})`);
+    const j = JSON.parse(o.trim().split('\n').pop());
+    assert.equal(j.r[0].ok, true, o);
+    assert.equal(j.view[0].token, '********'); assert.equal(j.list[0].token, undefined); assert.equal(j.list[0].private, true);
+    const cfg = fs.readFileSync(path.join(j.list[0].path, '.git', 'config'), 'utf8');
+    assert.ok(!cfg.includes(TOKEN) && !cfg.includes('extraHeader') && cfg.includes(url));
+    // Saving again with the mask (as the browser sends it back) keeps the token; the update still authenticates.
+    o = await run(`const s=require('./lib/sources');s.save({repos:s.view().repos});s.syncRepos().then(r=>console.log(JSON.stringify(r)))`);
+    assert.equal(JSON.parse(o.trim().split('\n').pop())[0].ok, true, o);
+    // A user name or password in the address is refused with what to do instead.
+    o = await run(`const s=require('./lib/sources');try{s.save({repos:[{url:'https://me:secret@github.com/a/b.git'}]})}catch(e){console.log(e.message)}`);
+    assert.match(o, /Leave the user name and password out/);
+  } finally { srv.close(); }
+});
+
+test('Jira and Confluence checks say what to fix: wrong token, unknown project or space, wrong address', { timeout: 60000 }, async () => {
+  const EMAIL = 'a@acme.test', TOK = 'good';
+  const srv = http.createServer((req, res) => {
+    const ok = req.headers.authorization === 'Basic ' + Buffer.from(EMAIL + ':' + TOK).toString('base64');
+    const p = new URL(req.url, 'http://x').pathname;
+    const send = (c, j) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+    if (p.startsWith('/nothing')) return send(404, {});
+    if (!ok) return send(401, {});
+    if (p === '/rest/api/2/myself') return send(200, { displayName: 'Tester' });
+    if (p === '/rest/api/2/project/SHOP') return send(200, { key: 'SHOP' });
+    if (p.startsWith('/rest/api/2/project/')) return send(404, {});
+    if (p === '/wiki/rest/api/space') return send(200, { results: [{ key: 'PROD' }], size: 1 });
+    if (p === '/wiki/rest/api/space/PROD') return send(200, { key: 'PROD' });
+    return send(404, {});
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsatl-'));
+  const t = (patch) => new Promise((resolve) => { const p = spawn(process.execPath, ['-e', `const s=require('./lib/sources');s.save(${JSON.stringify(patch)});s.test().then(r=>console.log(JSON.stringify({r,v:s.read()})))`], { cwd: path.join(__dirname, '..'), env: { ...process.env, QA_DATA_DIR: dir } }); let o = ''; p.stdout.on('data', (c) => { o += c; }); p.on('close', () => resolve(JSON.parse(o.trim().split('\n').pop()))); });
+  try {
+    let x = await t({ jira: { url: base + '/browse/SHOP-1', email: EMAIL, token: 'bad', projects: '' } });
+    assert.match(x.r.jira.message, /refused the e-mail and token.*not your password/); assert.equal(x.v.jira.url, base); assert.equal(x.v.jira.projects, 'SHOP');
+    x = await t({ jira: { url: base, email: EMAIL, token: TOK, projects: 'NOPE' } });
+    assert.match(x.r.jira.message, /Signed in as Tester, but project NOPE was not found/);
+    x = await t({ jira: { url: base + '/browse/SHOP-1', email: EMAIL, token: TOK, projects: '' }, confluence: { url: base + '/wiki/spaces/PROD/pages/1/X', spaces: '' } });
+    assert.equal(x.r.jira.ok, true); assert.match(x.r.jira.message, /project SHOP found/);
+    assert.equal(x.r.confluence.ok, true); assert.match(x.r.confluence.message, /space PROD found/); assert.equal(x.v.confluence.url, base + '/wiki');
+    x = await t({ jira: { url: base + '/nothing', email: EMAIL, token: TOK, projects: '' }, confluence: { url: base + '/wiki', spaces: 'GONE' } });
+    assert.match(x.r.jira.message, /No Jira found at/);
+    assert.match(x.r.confluence.message, /space GONE was not found/);
+  } finally { srv.close(); }
 });

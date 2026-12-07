@@ -48,8 +48,15 @@ const GS_STEPS=[
   {key:'sources',t:'Add what you already have',time:'2 min',lead:'Specifications, Jira, Confluence or code make the agents understand the product, not just see it. Skip it if you have none at hand: you can add them later.'},
   {key:'teach',t:'Teach the agents',time:'2 min',lead:'One click. The AI reads everything from steps 2 and 3 and writes the product knowledge every agent reads before each test.'},
 ];
+// What the user typed survives a repaint (an error message, a finished exploration), so a wrong token never means
+// typing the address and e-mail again. Kept in this page only, never stored.
+GS.form={};
+function gsKeep(){document.querySelectorAll('#gsRoot input[id]:not([type=file]),#gsRoot textarea[id]').forEach(el=>{GS.form[el.id]=el.value})}
+function gsRestore(){for(const [id,v] of Object.entries(GS.form)){const el=document.getElementById(id);if(el&&!el.value&&v)el.value=v}}
+const gsForget=(...ids)=>ids.forEach(id=>{delete GS.form[id];const el=document.getElementById(id);if(el)el.value=''});
 function gsPaint(){
   const s=GS.st,root=$('#gsRoot');if(!s||!root)return;
+  gsKeep();
   const pct=Math.round(100*s.done/s.total);
   root.innerHTML=`
   <section class="panel gs-head">
@@ -63,6 +70,7 @@ function gsPaint(){
       <div class="gs-body"><div class="gs-title"><h3>Start testing</h3><span class="gs-time">ready in one click</span></div>
       ${gsTestHtml(s)}</div></li>
   </ol>`;
+  gsRestore();
   gsWire();
 }
 function gsStepHtml(d,i,st){
@@ -95,13 +103,23 @@ const gsMsg=k=>{const m=GS.msg[k];return m?`<div class="gs-msg ${m.ok?'ok':'bad'
 function gsPane(k){
   const s=GS.st;
   if(k==='ai'){
-    const v=GS.llm,det=GS.det||{},cl=det.claude||{};
-    const hasCli=v&&v.providers.some(p=>p.id==='claude-cli');
-    const cli=!hasCli?'':cl.found&&cl.loggedIn?`<div class="gs-opt rec"><div><b>Claude Code is signed in on this machine</b><span>Nothing to type. Every agent can use it.</span></div><button type="button" class="go sm" id="gsUseCli">Use Claude Code</button></div>`
-      :cl.found?`<div class="gs-opt"><div><b>Claude Code is installed but not signed in</b><span>Click, sign in in the browser window that opens, then click <i>Use Claude Code</i>.</span></div><span class="gs-row"><button type="button" class="btn sm" id="gsCliLogin">Sign in</button><button type="button" class="btn sm" id="gsUseCli">Use Claude Code</button></span></div>`:'';
+    const v=GS.llm,det=GS.det||{};
+    const can=id=>v&&v.providers.some(p=>p.id===id);
+    // A subscription instead of a key: Claude through Claude Code, ChatGPT through Codex. Each says exactly where it stands.
+    const sub=(o)=>{
+      const d=det[o.tool]||{};
+      const state=!GS.det||GS.det[o.tool]===undefined?'<span>Checking this machine…</span>'
+        :d.found&&d.loggedIn?`<span class="ok-t">Signed in on this machine.</span>`
+        :d.found?`<span>Installed, not signed in yet. Click <b>Sign in</b>, finish in the browser window that opens, then <b>Use</b>.</span>`
+        :`<span>Not on this machine yet. In a terminal run <code>${o.install}</code>, then <code>${o.login}</code> and sign in. Then <button type="button" class="linkish" data-gs-recheck>check again</button>.</span>`;
+      const btns=d.found?`<span class="gs-row">${d.loggedIn?'':`<button type="button" class="btn sm" data-gs-login="${o.tool}">Sign in</button>`}<button type="button" class="${d.loggedIn?'go sm':'btn sm'}" data-gs-use="${o.tool}" ${GS.busy.ai?'disabled':''}>Use ${o.short}</button></span>`:'';
+      return `<div class="gs-opt ${d.found&&d.loggedIn?'rec':''}"><div><b>${o.t}</b>${state}</div>${btns}</div>`;
+    };
+    const subs=[can('claude-cli')&&sub({tool:'claude',t:'Claude subscription (Pro, Max, Team) — Claude Code',short:'Claude Code',install:'npm i -g @anthropic-ai/claude-code',login:'claude'}),
+      can('acp')&&sub({tool:'codex',t:'ChatGPT subscription (Plus, Pro, Team) — Codex',short:'ChatGPT',install:'npm i -g @openai/codex',login:'codex login'})].filter(Boolean).join('');
     const kp=gsKeyOf(GS.keyDraft);
-    return `${cli}
-      <div class="gs-opt col"><label class="gs-field"><span><b>${cli?'Or paste':'Paste'} an API key</b> <small>we tell which company it is from</small></span>
+    return `${subs?`<p class="gs-sub">With a subscription</p>${subs}<p class="gs-sub">Or with an API key</p>`:''}
+      <div class="gs-opt col"><label class="gs-field"><span><b>Paste an API key</b> <small>Anthropic, OpenAI or Google: we tell which from the key</small></span>
         <input id="gsKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…   sk-…   AIza…" value="${esc(GS.keyDraft||'')}"></label>
         <div class="gs-detect" id="gsKeyDet">${kp?`<svg width="12" height="12"><use href="#i-check"/></svg> ${kp.name} key`:''}</div>
         <button type="button" class="go" id="gsKeyGo" ${GS.busy.ai?'disabled':''}>${GS.busy.ai?'Connecting and testing…':'Connect and test'}</button>
@@ -109,10 +127,10 @@ function gsPane(k){
           <li>Open one of: ${GS_KEYS.map(x=>`<a href="${x.url}" target="_blank" rel="noopener">${x.name}</a>`).join(', ')}. Sign in or create an account.</li>
           <li>Click <b>Create key</b> (Google: <b>Create API key</b>). Name it <code>Flawtrace</code>.</li>
           <li>Copy the key (it is shown only once) and paste it above.</li></ol>
-          <p class="gs-note">A Claude.ai or ChatGPT <b>subscription is not an API key</b>. With a subscription use Claude Code (shown above when it is installed) or the other options.</p></details>
+          <p class="gs-note">A Claude or ChatGPT <b>subscription is not an API key</b>: with a subscription use one of the options above.</p></details>
       </div>
       ${gsMsg('ai')}
-      <p class="gs-alt"><button type="button" class="linkish" id="gsAiMore">Other options: ChatGPT through Codex, a local model, your own agent</button></p>`;
+      <p class="gs-alt"><button type="button" class="linkish" id="gsAiMore">Other options: a local model (Ollama, vLLM), Gemini CLI or another agent</button></p>`;
   }
   if(k==='app'){
     const q=s.app.quick,run=q&&(q.status==='running'||q.status==='queued');
@@ -138,7 +156,7 @@ function gsPane(k){
         ${tile('docs','Documents',c.docs?`${c.docs} added`:'Specs, notes, test cases',c.docs)}
         ${tile('jira','Jira',c.jira?'Connected':'Tickets and bugs',c.jira)}
         ${tile('confluence','Confluence',c.confluence?'Connected':'Product pages',c.confluence)}
-        ${tile('repo','Code repository',c.repos?`${c.repos} connected`:'README, docs, structure',c.repos)}
+        ${tile('repo','Code repository',c.repos?`${c.repos} connected`:'GitHub, GitLab, Bitbucket',c.repos)}
       </div>
       <div id="gsSrcForm">${gsSrcForm()}</div>${gsMsg('sources')}
       <div class="gs-row"><button type="button" class="go sm" data-gs-open="teach">${(c.docs||c.jira||c.confluence||c.repos)?'Next: step 4':'Skip, go to step 4'}</button></div>`;
@@ -175,28 +193,33 @@ function gsSrcForm(){
   }
   if(v==='jira')return `<div class="gs-opt col"><ol class="gs-steps-how">
       <li>Open <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">Atlassian API tokens</a> and click <b>Create API token</b>. Name it <code>Flawtrace</code>, copy it.</li>
-      <li>Fill in the four fields below and click <b>Connect</b>. We check it right away.</li></ol>
+      <li>Paste the address of any Jira page, your e-mail and the token, and click <b>Connect Jira</b>. We check it right away, project included.</li></ol>
       <div class="gs-grid">
-        <label class="gs-field"><span>Jira address</span><input id="gsJUrl" placeholder="https://your-company.atlassian.net" autocomplete="off"></label>
-        <label class="gs-field"><span>Project key(s) <small>the letters before the ticket number, e.g. SHOP in SHOP-123</small></span><input id="gsJProj" placeholder="SHOP" autocomplete="off"></label>
+        <label class="gs-field"><span>Jira address <small>or paste any Jira page from the browser</small></span><input id="gsJUrl" placeholder="https://your-company.atlassian.net" autocomplete="off"></label>
+        <label class="gs-field"><span>Project key(s) <small>SHOP in SHOP-123; empty: taken from the page you pasted</small></span><input id="gsJProj" placeholder="SHOP" autocomplete="off"></label>
         <label class="gs-field"><span>Your Atlassian e-mail <small>empty for Jira Data Center</small></span><input id="gsJMail" type="email" autocomplete="off"></label>
         <label class="gs-field"><span>API token</span><input id="gsJTok" type="password" autocomplete="off"></label></div>
       <button type="button" class="go sm" id="gsJGo" ${GS.busy.src?'disabled':''}>${GS.busy.src?'Checking…':'Connect Jira'}</button></div>`;
   if(v==='confluence')return `<div class="gs-opt col"><ol class="gs-steps-how">
       <li>Use the same Atlassian token as for Jira (or create one at <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">Atlassian API tokens</a>).</li>
-      <li>The space key is in the address of any page: <code>…/wiki/spaces/<b>PROD</b>/pages/…</code></li></ol>
+      <li>Easiest: open any page of your space and paste its address below. Flawtrace takes the site and the space key (<code>…/wiki/spaces/<b>PROD</b>/…</code>) from it.</li></ol>
       <div class="gs-grid">
-        <label class="gs-field"><span>Confluence address</span><input id="gsCUrl" placeholder="https://your-company.atlassian.net/wiki" autocomplete="off"></label>
+        <label class="gs-field"><span>Confluence address <small>or paste any page of the space</small></span><input id="gsCUrl" placeholder="https://your-company.atlassian.net/wiki" autocomplete="off"></label>
         <label class="gs-field"><span>Space key(s)</span><input id="gsCSp" placeholder="PROD" autocomplete="off"></label>
         <label class="gs-field"><span>Your Atlassian e-mail <small>empty: same as Jira</small></span><input id="gsCMail" type="email" autocomplete="off"></label>
         <label class="gs-field"><span>API token <small>empty: same as Jira</small></span><input id="gsCTok" type="password" autocomplete="off"></label></div>
       <button type="button" class="go sm" id="gsCGo" ${GS.busy.src?'disabled':''}>${GS.busy.src?'Checking…':'Connect Confluence'}</button></div>`;
   if(v==='repo')return `<div class="gs-opt col"><ol class="gs-steps-how">
-      <li>On GitHub or GitLab click <b>Code</b> and copy the <b>HTTPS</b> address.</li>
-      <li>Private repository: clone it on this machine and paste the <b>folder path</b> instead. Flawtrace never asks for your Git password.</li></ol>
-      <div class="gs-grid"><label class="gs-field"><span>Repository address or folder</span><input id="gsRUrl" placeholder="https://github.com/your-org/your-app.git" autocomplete="off"></label>
-      <label class="gs-field"><span>Branch <small>empty: the default one</small></span><input id="gsRBr" placeholder="main" autocomplete="off"></label></div>
-      <p class="gs-note">Read only: Flawtrace reads the README, docs and structure. It never pushes.</p>
+      <li>On GitHub, GitLab or Bitbucket click <b>Code</b> (GitLab: <b>Clone</b>) and copy the <b>HTTPS</b> address.</li>
+      <li><b>Public repository:</b> that's all. <b>Private:</b> also paste a token that can only read it:
+        <details class="gs-how"><summary>How to make a read-only token</summary><ul>
+          <li><b>GitHub:</b> <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">New fine-grained token</a> → Repository access: <i>Only select repositories</i>, pick this one → Permissions: <i>Contents: Read-only</i> → Generate.</li>
+          <li><b>GitLab:</b> in the project, <i>Settings → Access tokens</i> → role <i>Reporter</i>, scope <i>read_repository</i> → Create.</li>
+          <li><b>Bitbucket:</b> in the repository, <i>Repository settings → Access tokens</i> → scope <i>Repositories: Read</i>.</li></ul></details></li></ol>
+      <div class="gs-grid"><label class="gs-field"><span>Repository address <small>or the folder of a local copy</small></span><input id="gsRUrl" placeholder="https://github.com/your-org/your-app.git" autocomplete="off"></label>
+      <label class="gs-field"><span>Branch <small>empty: the default one</small></span><input id="gsRBr" placeholder="main" autocomplete="off"></label>
+      <label class="gs-field"><span>Access token <small>only for a private repository</small></span><input id="gsRTok" type="password" autocomplete="off" placeholder="github_pat_…  glpat-…"></label></div>
+      <p class="gs-note">Read only: Flawtrace reads the README, docs and structure and never pushes. The token stays on this machine (in a settings file only your user can read, encrypted when a master key is set) and is sent only to the repository's own server.</p>
       <button type="button" class="go sm" id="gsRGo" ${GS.busy.src?'disabled':''}>${GS.busy.src?'Downloading…':'Add repository'}</button></div>`;
   return '';
 }
@@ -226,8 +249,11 @@ function gsWire(){
   on('gsKey','oninput',e=>{GS.keyDraft=e.target.value;const k=gsKeyOf(e.target.value);$('#gsKeyDet').innerHTML=k?`<svg width="12" height="12"><use href="#i-check"/></svg> ${k.name} key`:e.target.value.trim()?'Not a key we recognise: check it was copied whole.':''});
   on('gsKey','onkeydown',e=>{if(e.key==='Enter')gsConnectKey()});
   on('gsKeyGo','onclick',gsConnectKey);
-  on('gsUseCli','onclick',()=>gsConnect({provider:'claude-cli'}));
-  on('gsCliLogin','onclick',async()=>{try{await post('/api/llm/login',{tool:'claude'});GS.msg.ai={ok:true,text:'A browser window opened. Sign in there, then click Use Claude Code.'}}catch(e){GS.msg.ai={ok:false,text:e.message}}GS.det=null;gsPaint();setTimeout(async()=>{try{GS.det=await api('/api/llm/detect');gsPaint()}catch(_){}},15000)});
+  root.querySelectorAll('[data-gs-use]').forEach(b=>b.onclick=()=>gsConnect(b.dataset.gsUse==='claude'?{provider:'claude-cli'}:{provider:'acp',acpPreset:'codex'}));
+  root.querySelectorAll('[data-gs-login]').forEach(b=>b.onclick=async()=>{
+    try{const r=await post('/api/llm/login',{tool:b.dataset.gsLogin});GS.msg.ai={ok:true,text:'A browser window opened. Sign in there; this page notices it by itself.'+(r&&r.url?' No window? Open '+r.url:'')}}catch(e){GS.msg.ai={ok:false,text:e.message}}
+    gsPaint();gsWatchLogin(b.dataset.gsLogin,0)});
+  root.querySelectorAll('[data-gs-recheck]').forEach(b=>b.onclick=gsRecheck);
   on('gsAiMore','onclick',()=>{if(typeof openSetup==='function')openSetup(0)});
   on('gsAppForm','onsubmit',e=>{e.preventDefault();gsExplore()});
   on('gsSignIn','ontoggle',e=>{GS.signIn=e.target.open});
@@ -246,6 +272,12 @@ function gsWire(){
     drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');gsReadFiles(e.dataTransfer.files)};
   }
 }
+async function gsRecheck(){GS.det=null;gsPaint();try{GS.det=await api('/api/llm/detect')}catch(_){GS.det={}}gsPaint()}
+// After "Sign in": look every 5 s for up to 3 minutes whether the tool is signed in now.
+function gsWatchLogin(tool,n){
+  if(n>36)return;
+  setTimeout(async()=>{try{const d=await api('/api/llm/detect');GS.det=d;if(d[tool]&&d[tool].loggedIn){GS.msg.ai={ok:true,text:'Signed in. Click Use.'};gsPaint();return}const u=d.login&&d.login[tool]&&d.login[tool].url;if(u&&!GS.loginUrl){GS.loginUrl=u;GS.msg.ai={ok:true,text:'No browser window? Open this address to sign in: '+u};gsPaint()}}catch(_){}gsWatchLogin(tool,n+1)},5000);
+}
 function gsGo(t){
   if(t==='ai'){showTab('quicktest');if(typeof qtKind==='function')qtKind('ai');return}
   showTab(t);
@@ -262,7 +294,7 @@ async function gsConnect(b){
   try{
     await post('/api/llm',{model:'',...b});
     const t=await post('/api/llm/test',{});
-    if(t.ok){GS.msg.ai={ok:true,text:'Connected. The AI answered.'};GS.keyDraft='';GS.llm=await api('/api/llm').catch(()=>GS.llm);GS.st=await api('/api/getstarted');GS.open=GS.st.next}
+    if(t.ok){GS.keyDraft='';gsForget('gsKey');GS.llm=await api('/api/llm').catch(()=>GS.llm);const lab=GS.llm&&(GS.llm.providers.find(p=>p.id===GS.llm.selected)||{}).label;GS.msg.ai={ok:true,text:`Connected to ${lab||'the AI'}${GS.llm&&GS.llm.model?' (model '+GS.llm.model+')':''}. The AI answered.`};GS.st=await api('/api/getstarted');GS.open=GS.st.next}
     else GS.msg.ai={ok:false,text:gsAiHint(t.error)};
   }catch(e){GS.msg.ai={ok:false,text:e.message}}
   GS.busy.ai=false;gsPaint();gsNav();
@@ -272,7 +304,10 @@ function gsAiHint(err){
   const e=String(err||'');
   if(/401|invalid.*key|authentication|unauthor|API key not valid/i.test(e))return 'The key was refused. Copy it again, whole, or create a new one.';
   if(/credit|billing|quota|insufficient|429/i.test(e))return 'The key works but the account has no credit or hit its limit. Add credit in the provider\'s console, or use another key.';
-  if(/ENOENT|not found|spawn/i.test(e))return 'Claude Code was not found on this machine. Install it, sign in once with "claude", then try again.';
+  if(/Choose a model name/i.test(e))return 'The key was saved, but the list of models could not be read with it. Open Other options below and type a model name from your provider\'s console.';
+  if(/model .*(does not exist|not found)/i.test(e))return 'The provider does not offer this model to your key. Open Other options below and pick another model.';
+  if(/fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|timed? ?out/i.test(e))return 'The provider could not be reached from this machine. Check the internet connection or the company proxy, then try again.';
+  if(/ENOENT|spawn/i.test(e))return 'Claude Code was not found on this machine. Install it, sign in once with "claude", then try again.';
   return 'The AI did not answer: '+e;
 }
 async function gsExplore(){
@@ -282,7 +317,7 @@ async function gsExplore(){
   GS.busy.app=true;GS.msg.app=null;
   const user=$('#gsUser')?$('#gsUser').value:'',pass=$('#gsPass')?$('#gsPass').value:'';
   gsPaint();
-  try{await post('/api/quicktest',{url:u.toString(),username:user,password:pass,mode:'safe'});GS.st=await api('/api/getstarted')}
+  try{await post('/api/quicktest',{url:u.toString(),username:user,password:pass,mode:'safe'});gsForget('gsPass');GS.st=await api('/api/getstarted')}
   catch(e){GS.msg.app={ok:false,text:e.message}}
   GS.busy.app=false;gsPaint();gsNav();gsPoll();
 }
@@ -297,8 +332,8 @@ async function gsTeach(auto){
 async function gsSaveSource(kind){
   const v=id=>($('#'+id)||{}).value?.trim()||'';
   let patch,need;
-  if(kind==='jira'){patch={jira:{url:v('gsJUrl').replace(/\/+$/,''),projects:v('gsJProj').toUpperCase(),email:v('gsJMail'),token:v('gsJTok')}};need=!patch.jira.url?'the Jira address':!patch.jira.token?'the API token':''}
-  else{patch={confluence:{url:v('gsCUrl').replace(/\/+$/,''),spaces:v('gsCSp').toUpperCase(),email:v('gsCMail'),token:v('gsCTok')}};need=!patch.confluence.url?'the Confluence address':''}
+  if(kind==='jira'){patch={jira:{url:v('gsJUrl'),projects:v('gsJProj').toUpperCase(),email:v('gsJMail'),token:v('gsJTok')}};need=!patch.jira.url?'the Jira address':!patch.jira.token?'the API token':!/^https?:\/\//i.test(patch.jira.url)?'the whole address, starting with https://':''}
+  else{patch={confluence:{url:v('gsCUrl'),spaces:v('gsCSp'),email:v('gsCMail'),token:v('gsCTok')}};need=!patch.confluence.url?'the Confluence address':!/^https?:\/\//i.test(patch.confluence.url)?'the whole address, starting with https://':''}
   if(need){GS.msg.sources={ok:false,text:'Fill in '+need+'.'};gsPaint();return}
   // Empty e-mail or token for Confluence keeps the saved one (or the Jira one): only filled fields are sent.
   if(kind==='confluence'){for(const f of ['email','token'])if(!patch.confluence[f])delete patch.confluence[f]}
@@ -308,24 +343,29 @@ async function gsSaveSource(kind){
     const t=await post('/api/sources/test',{});
     const r=t[kind];
     GS.msg.sources=r?{ok:r.ok,text:(r.ok?(kind==='jira'?'Jira connected. ':'Confluence connected. ')+r.message:r.message)}:{ok:false,text:'Saved, but it could not be checked.'};
-    GS.st=await api('/api/getstarted');if(r&&r.ok)GS.src='';
+    GS.st=await api('/api/getstarted');if(r&&r.ok){GS.src='';gsForget('gsJUrl','gsJProj','gsJMail','gsJTok','gsCUrl','gsCSp','gsCMail','gsCTok')}
   }catch(e){GS.msg.sources={ok:false,text:e.message}}
   GS.busy.src=false;gsPaint();gsNav();
 }
 async function gsSaveRepo(){
-  const url=$('#gsRUrl').value.trim(),branch=$('#gsRBr').value.trim();
+  const url=$('#gsRUrl').value.trim(),branch=$('#gsRBr').value.trim(),token=$('#gsRTok').value.trim();
   if(!url){GS.msg.sources={ok:false,text:'Paste the repository address or folder.'};gsPaint();return}
-  if(/^https?:\/\/[^/]*@/.test(url)){GS.msg.sources={ok:false,text:'Leave the user name and password out of the address. For a private repository use the folder path of a local copy.'};gsPaint();return}
+  if(/^https?:\/\/[^/]*@/.test(url)){GS.msg.sources={ok:false,text:'Leave the user name and password out of the address. For a private repository paste a token in its own field.'};gsPaint();return}
   GS.busy.src=true;GS.msg.sources=null;gsPaint();
   try{
     const cur=await api('/api/sources');
-    const repos=(cur.repos||[]).map(r=>({name:r.name,url:r.url,branch:r.branch}));
-    if(!repos.some(r=>r.url===url))repos.push({url,branch});
+    const repos=(cur.repos||[]).filter(r=>r.url!==url).map(r=>({name:r.name,url:r.url,branch:r.branch,token:r.token||undefined}));
+    repos.push({url,branch,...(token?{token}:{})});
     await post('/api/sources',{repos});
     const r=await post('/api/sources/repos/sync',{});
-    const bad=(r.results||[]).filter(x=>!x.ok);
-    GS.msg.sources=bad.length?{ok:false,text:bad.map(x=>`${x.name}: ${x.message}`).join('; ')+'. Public repositories only: for a private one, clone it here and give the folder.'}:{ok:true,text:'Repository ready.'};
-    GS.st=await api('/api/getstarted');if(!bad.length)GS.src='';
+    const mine=(r.view&&r.view.repos||[]).find(x=>x.url===url);
+    const res=(r.results||[]).find(x=>mine&&x.name===mine.name);
+    if(res&&!res.ok){
+      GS.msg.sources={ok:false,text:res.message};
+      // A repository that cannot be read is not kept, so it does not fail every later sync.
+      await post('/api/sources',{repos:repos.filter(x=>x.url!==url)});
+    }else GS.msg.sources={ok:true,text:`Repository ready${res&&res.message?': latest commit '+res.message:''}.`};
+    GS.st=await api('/api/getstarted');if(res&&res.ok){GS.src='';gsForget('gsRUrl','gsRBr','gsRTok')}
   }catch(e){GS.msg.sources={ok:false,text:e.message}}
   GS.busy.src=false;gsPaint();gsNav();
 }
@@ -340,7 +380,7 @@ async function gsReadFiles(list){
 }
 async function gsDocsUpload(files){
   GS.msg.sources=null;
-  try{const r=await post('/api/getstarted/docs',{files});GS.msg.sources={ok:true,text:`Added ${r.saved.length} document${r.saved.length>1?'s':''}. The agents learn from them in step 4.`};GS.st=await api('/api/getstarted')}
+  try{const r=await post('/api/getstarted/docs',{files});gsForget('gsPaste','gsPasteName');GS.msg.sources={ok:true,text:`Added ${r.saved.length} document${r.saved.length>1?'s':''}. The agents learn from them in step 4.`};GS.st=await api('/api/getstarted')}
   catch(e){GS.msg.sources={ok:false,text:e.message}}
   gsPaint();gsNav();
 }

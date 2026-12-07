@@ -32,6 +32,7 @@ function read() {
     for (const k of Object.keys(c)) if (f[k] !== undefined) c[k] = typeof c[k] === 'object' && !Array.isArray(c[k]) ? { ...c[k], ...f[k] } : f[k];
   } catch (_) { /* not configured yet */ }
   for (const [a, b] of SECRETS) c[a][b] = secrets.open(c[a][b]); // sealed on disk when QA_MASTER_KEY is set
+  c.repos = (Array.isArray(c.repos) ? c.repos : []).map((r) => (r && r.token ? { ...r, token: secrets.open(r.token) } : r));
   // Environment variables win, so a hosted deployment can keep tokens out of the file.
   const env = process.env;
   if (env.JIRA_URL) c.jira.url = env.JIRA_URL;
@@ -47,6 +48,7 @@ function read() {
 function view() {
   const c = read();
   for (const [a, b] of SECRETS) c[a][b] = c[a][b] ? MASK : '';
+  c.repos = c.repos.map((r) => ({ ...r, token: r.token ? MASK : '' }));
   return { ...c, knowledgeDefault: rel(DEFAULT_KNOWLEDGE), status: status() };
 }
 
@@ -57,6 +59,12 @@ function save(patch) {
   // A masked or missing secret means "keep the stored one".
   for (const [a, b] of SECRETS) if (!patch[a] || patch[a][b] === MASK || patch[a][b] === undefined) next[a][b] = cur[a][b];
   next.repos = Array.isArray(patch.repos) ? patch.repos.map(cleanRepo).filter(Boolean) : cur.repos;
+  // A private repository's read token: a masked or missing one keeps the token stored for the same address.
+  next.repos = next.repos.map((r) => {
+    const old = cur.repos.find((x) => x.url === r.url);
+    const t = r.token === undefined || r.token === MASK ? (old && old.token) || '' : r.token;
+    const out = { ...r }; delete out.token; if (t) out.token = t; return out;
+  });
   next.api.specs = Array.isArray(patch.api && patch.api.specs) ? patch.api.specs.map(cleanSpec).filter(Boolean) : cur.api.specs;
   // Hosted: the knowledge folder is always the customer's own, never a path they type.
   next.knowledgeDir = HOSTED ? '' : patch.knowledgeDir !== undefined ? String(patch.knowledgeDir || '').trim() : cur.knowledgeDir;
@@ -64,8 +72,21 @@ function save(patch) {
   next.confluence.publishParent = String(next.confluence.publishParent || '').trim();
   for (const k of ['jira', 'confluence']) next[k].url = String(next[k].url || '').trim().replace(/\/+$/, '');
   next.api.baseUrl = String(next.api.baseUrl || '').trim().replace(/\/+$/, '');
+  // Any page of Jira or Confluence pasted as the address: keep the site, take the project or space key from it.
+  if (patch.jira && patch.jira.url !== undefined) {
+    const j = atlassianUrl(next.jira.url, 'jira');
+    next.jira.url = j.base;
+    if (j.key && !String(next.jira.projects || '').trim()) next.jira.projects = j.key;
+  }
+  if (patch.confluence && patch.confluence.url !== undefined) {
+    const w = atlassianUrl(next.confluence.url, 'confluence');
+    next.confluence.url = w.base;
+    if (w.key && !String(next.confluence.spaces || '').trim()) next.confluence.spaces = w.key;
+  }
   next.api.readOnly = !!next.api.readOnly;
-  require('./safe-write').safeWrite(FILE, JSON.stringify(secrets.mapFields(next, SECRETS, secrets.seal), null, 2), { mode: 0o600 });
+  const disk = secrets.mapFields(next, SECRETS, secrets.seal);
+  disk.repos = next.repos.map((r) => (r.token ? { ...r, token: secrets.seal(r.token) } : r));
+  require('./safe-write').safeWrite(FILE, JSON.stringify(disk, null, 2), { mode: 0o600 });
   return view();
 }
 
@@ -76,7 +97,11 @@ function cleanRepo(r) {
   if (HOSTED && !/^https:\/\/[^\s@]+$/i.test(url)) throw new Error('Only public https:// repository addresses without a password are supported in Flawtrace Cloud.');
   if (url.startsWith('-')) throw new Error('The repository address is not valid.');
   const name = (safeName(r.name) || safeName(path.basename(url).replace(/\.git$/, ''))).toLowerCase();
-  return name ? { name, url, branch: String(r.branch || '').trim() } : null;
+  if (/^[a-z][\w+.-]*:\/\/[^/]*@/i.test(url)) throw new Error('Leave the user name and password out of the repository address. For a private repository paste an access token in its own field.');
+  const out = { name, url, branch: String(r.branch || '').trim() };
+  if (typeof r.token === 'string' && r.token.trim()) out.token = r.token.trim().slice(0, 400);
+  if (r.token === MASK) out.token = MASK;
+  return name ? out : null;
 }
 function cleanSpec(s) {
   if (!s || !String(s.url || '').trim()) return null;
@@ -100,7 +125,35 @@ function hostedKnowledge() {
   }
   return dir;
 }
-const confluenceBase = (c) => c.confluence.url || (c.jira.url ? c.jira.url + '/wiki' : '');
+/**
+ * The site address of Jira or Confluence from whatever page the user copied, and the project or space key in it:
+ * https://acme.atlassian.net/jira/software/projects/SHOP/boards/1 -> https://acme.atlassian.net + SHOP,
+ * https://acme.atlassian.net/wiki/spaces/PROD/pages/12/Rules -> https://acme.atlassian.net/wiki + PROD.
+ * A self-hosted server keeps its context path (https://jira.acme.com/jira).
+ */
+function atlassianUrl(raw, kind) {
+  const t = String(raw || '').trim().replace(/\/+$/, '');
+  let u; try { u = new URL(t); } catch (_) { return { base: t, key: '' }; }
+  const p = u.pathname;
+  let key = '', base;
+  if (kind === 'jira') {
+    const m = /\/(?:projects|browse)\/([A-Z][A-Z0-9_]+)(?:-\d+)?(?:\/|$)/i.exec(p);
+    if (m) key = m[1].toUpperCase();
+    const cut = p.search(/\/(browse|secure|projects|jira\/|issues|plugins|servicedesk|login\.jsp|rest)(\/|$|\?)/);
+    base = /atlassian\.net$/i.test(u.hostname) ? u.origin : u.origin + (cut >= 0 ? p.slice(0, cut) : p);
+  } else {
+    const m = /\/(?:spaces|display)\/([~\w-]+)(?:\/|$)/.exec(p);
+    if (m) key = m[1];
+    const wiki = p.indexOf('/wiki');
+    const cut = p.search(/\/(spaces|display|pages|rest|plugins|dosearchsite\.action)(\/|$)/);
+    base = u.origin + (wiki >= 0 ? '/wiki' : cut >= 0 ? p.slice(0, cut) : p);
+  }
+  return { base: base.replace(/\/+$/, ''), key };
+}
+
+// Jira Cloud and Confluence Cloud share the site, so Confluence is at <site>/wiki with the same token. A self-hosted
+// Jira says nothing about where Confluence is: it must be given.
+const confluenceBase = (c) => c.confluence.url || (c.jira.url && /^https:\/\/[^/]+\.atlassian\.net$/i.test(c.jira.url) ? c.jira.url + '/wiki' : '');
 
 /* ------------------------------------------------ Atlassian ------------------------------------------------ */
 
@@ -414,9 +467,17 @@ async function confluencePublish({ title, html }) {
 const isLocal = (u) => !HOSTED && /^([A-Za-z]:[\\/]|\/|\.{1,2}[\\/])/.test(u) && fs.existsSync(path.resolve(ROOT, u));
 const repoPath = (r) => (isLocal(r.url) ? path.resolve(ROOT, r.url) : path.join(REPOS_DIR, r.name));
 
-function git(args, cwd, timeout = 300000) {
+/** Git's own config, through the environment, that sends a private repository's token as an HTTP header. */
+function authEnv(url, token) {
+  if (!token) return {};
+  let host = ''; try { host = new URL(url).hostname; } catch (_) { return {}; }
+  const user = /(^|\.)github\.com$/i.test(host) ? 'x-access-token' : /bitbucket\.org$/i.test(host) ? 'x-token-auth' : 'oauth2';
+  return { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: 'Authorization: Basic ' + Buffer.from(user + ':' + token).toString('base64') };
+}
+
+function git(args, cwd, timeout = 300000, extraEnv = {}) {
   return new Promise((resolve) => {
-    const p = spawn('git', args, { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const p = spawn('git', args, { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv } });
     let out = '', err = '';
     const t = setTimeout(() => p.kill(), timeout);
     p.stdout.on('data', (c) => { out += c; });
@@ -426,11 +487,23 @@ function git(args, cwd, timeout = 300000) {
   });
 }
 
+/** Git's last line, said so that a person knows what to do (and never with the token in it). */
+function repoError(err, r) {
+  let m = String(err || '').split('\n').filter(Boolean).pop() || 'git failed';
+  if (r.token) m = m.split(r.token).join('***');
+  if (/Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[13]|HTTP 40[13]/i.test(m)) return r.token ? 'The access token was refused or cannot read this repository. Create a new one with read access to it.' : 'This repository is private. Paste an access token with read access, or give the folder of a local copy.';
+  if (/not found|returned error: 404|HTTP 404/i.test(m)) return r.token ? 'Repository not found. Check the address, and that the token can see this repository.' : 'Repository not found, or it is private. Check the address, or paste an access token with read access.';
+  if (/Remote branch .* not found/i.test(m)) return 'This branch does not exist in the repository. Leave the branch empty for the default one.';
+  if (/Could not resolve host|Failed to connect|timed out/i.test(m)) return 'The repository server could not be reached from this machine. Check the address and the network.';
+  return m;
+}
+
 function repoList() {
   return read().repos.map((r) => {
     const p = repoPath(r);
     const ready = fs.existsSync(path.join(p, '.git')) || (isLocal(r.url) && fs.existsSync(p));
-    return { ...r, path: p.split(path.sep).join('/'), local: isLocal(r.url), ready };
+    const { token, ...rest } = r;
+    return { ...rest, private: !!token, path: p.split(path.sep).join('/'), local: isLocal(r.url), ready };
   });
 }
 
@@ -443,17 +516,17 @@ async function syncRepos() {
     if (isLocal(r.url)) { out.push({ name: r.name, ok: true, message: 'Local folder' }); continue; }
     let res;
     if (fs.existsSync(path.join(p, '.git'))) {
-      res = await git(['-C', p, 'fetch', '--prune', 'origin'], ROOT);
+      res = await git(['-C', p, 'fetch', '--prune', 'origin'], ROOT, undefined, authEnv(r.url, r.token));
       if (res.code === 0) {
         const branch = r.branch || (await git(['-C', p, 'rev-parse', '--abbrev-ref', 'origin/HEAD'], ROOT)).out.replace(/^origin\//, '') || 'main';
         res = await git(['-C', p, 'checkout', '-q', '-B', branch, 'origin/' + branch], ROOT);
       }
     } else {
       if (HOSTED) { try { await require('./net-guard').assertPublicUrl(r.url, { schemes: ['https:'] }); } catch (e) { out.push({ name: r.name, ok: false, message: e.message }); continue; } }
-      res = await git(['clone', '-q', ...(r.branch ? ['--branch', r.branch] : []), '--', r.url, p], ROOT);
+      res = await git(['clone', '-q', ...(r.branch ? ['--branch', r.branch] : []), '--', r.url, p], ROOT, undefined, authEnv(r.url, r.token));
     }
     const head = res.code === 0 ? (await git(['-C', p, 'log', '-1', '--format=%h %s'], ROOT)).out : '';
-    out.push({ name: r.name, ok: res.code === 0, message: res.code === 0 ? head : (res.err.split('\n').pop() || 'git failed') });
+    out.push({ name: r.name, ok: res.code === 0, message: res.code === 0 ? head : repoError(res.err, r) });
   }
   return out;
 }
@@ -560,12 +633,39 @@ function status() {
 }
 
 /** Checks every configured connection and says what works. */
+/** What went wrong with Jira or Confluence, said so that a person knows what to fix. */
+function atlassianError(e, what, base) {
+  const st = e && e.status;
+  if (st === 401) return `${what} refused the e-mail and token. Use the e-mail you sign in to Atlassian with and an API token (not your password). For a self-hosted server leave the e-mail empty and use a personal access token.`;
+  if (st === 403) return `${what} accepted the token but this account has no access. Check that it can open ${what} in the browser (sign in there once if Atlassian asks for a CAPTCHA).`;
+  if (st === 404) return `No ${what} found at ${base}. Use the address you open ${what} at, e.g. ${what === 'Jira' ? 'https://your-company.atlassian.net' : 'https://your-company.atlassian.net/wiki'}.`;
+  if (/not JSON/.test(e && e.message)) return `${base} answered, but not like ${what}. Check the address (it may be a sign-in page or another app).`;
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|timeout|aborted/i.test(String(e && (e.message + ' ' + (e.cause && e.cause.code || ''))))) return `${base} could not be reached from this machine. Check the address and the network (VPN?).`;
+  return String(e && e.message || e);
+}
+
 async function test() {
   const c = read();
   const out = {};
-  const run = async (k, fn) => { try { out[k] = { ok: true, message: await fn() }; } catch (e) { out[k] = { ok: false, message: e.message }; } };
-  if (c.jira.url) await run('jira', async () => { const me = await jiraGet(c, '/rest/api/2/myself'); return 'Signed in as ' + (me.displayName || me.name || me.emailAddress); });
-  if (confluenceBase(c)) await run('confluence', async () => { const { base, headers } = confluenceCfg(); const r = await getJson(base + '/rest/api/space?limit=1', headers); return 'Reachable, ' + ((r.size != null ? r.size : (r.results || []).length)) + ' space visible'; });
+  const run = async (k, fn) => { try { out[k] = { ok: true, message: await fn() }; } catch (e) { out[k] = { ok: false, message: e.friendly || e.message }; } };
+  const friendly = (what, base) => (e) => { throw Object.assign(new Error(atlassianError(e, what, base)), { friendly: atlassianError(e, what, base) }); };
+  if (c.jira.url) await run('jira', async () => {
+    const me = await jiraGet(c, '/rest/api/2/myself').catch(friendly('Jira', c.jira.url));
+    const keys = String(c.jira.projects || '').split(/[\s,;]+/).filter(Boolean);
+    const missing = [];
+    for (const k of keys.slice(0, 10)) { try { await jiraGet(c, `/rest/api/2/project/${encodeURIComponent(k)}`); } catch (e) { if (e.status === 404) missing.push(k); else throw Object.assign(e, { friendly: atlassianError(e, 'Jira', c.jira.url) }); } }
+    if (missing.length) throw Object.assign(new Error(''), { friendly: `Signed in as ${me.displayName || me.name || me.emailAddress}, but project ${missing.join(', ')} was not found or this account cannot see it. The key is the letters before the ticket number (SHOP in SHOP-123).` });
+    return 'Signed in as ' + (me.displayName || me.name || me.emailAddress) + (keys.length ? `; project ${keys.join(', ')} found` : '');
+  });
+  if (confluenceBase(c)) await run('confluence', async () => {
+    const { base, headers } = confluenceCfg();
+    const r = await getJson(base + '/rest/api/space?limit=1', headers).catch(friendly('Confluence', base));
+    const keys = String(c.confluence.spaces || '').split(/[\s,;]+/).filter(Boolean);
+    const missing = [];
+    for (const k of keys.slice(0, 10)) { try { await getJson(`${base}/rest/api/space/${encodeURIComponent(k)}`, headers); } catch (e) { if (e.status === 404) missing.push(k); else throw Object.assign(e, { friendly: atlassianError(e, 'Confluence', base) }); } }
+    if (missing.length) throw Object.assign(new Error(''), { friendly: `Confluence is reachable, but space ${missing.join(', ')} was not found or this account cannot see it. The key is in a page address: …/wiki/spaces/KEY/pages/…` });
+    return keys.length ? `Reachable; space ${keys.join(', ')} found` : 'Reachable, ' + ((r.size != null ? r.size : (r.results || []).length)) + ' space visible';
+  });
   if (c.api.baseUrl) await run('api', async () => { const r = await fetch(c.api.baseUrl, { method: 'GET', signal: AbortSignal.timeout(15000), headers: c.api.authValue ? { [c.api.authHeader || 'Authorization']: c.api.authValue } : {} }); return 'Reachable, HTTP ' + r.status; });
   return out;
 }
@@ -617,7 +717,7 @@ function brief(mode) {
   return lines.join('\n');
 }
 
-module.exports = {
+module.exports = { atlassianUrl,
   apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch,
   adfText, jiraCheck, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
   knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, test, uploadSpec, view,

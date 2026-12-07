@@ -2,7 +2,7 @@
 // first, with "found on this machine" next to each tool (from GET /api/llm/detect, which only runs `<tool> --version`).
 const SETUP_AI=[
   {id:'claude',prov:'claude-cli',tool:'claude',t:'Claude Code',tag:'Recommended',d:'Your Claude subscription or key, signed in on this machine with Claude Code. Runs every agent in Flawtrace.',miss:'Not found. Install Claude Code and sign in once with <code>claude</code>.'},
-  {id:'codex',prov:'acp',preset:'codex',tool:'codex',t:'ChatGPT (through Codex)',d:'Your ChatGPT plan, used through the Codex coding agent. Sign in once with <code>codex login</code>. Runs UI Tests, QA MCP and Execution; the other agents fall back to Claude Code.',miss:'Codex not found. Install it (<code>npm i -g @openai/codex</code>) and sign in.'},
+  {id:'codex',prov:'acp',preset:'codex',tool:'codex',t:'ChatGPT (through Codex)',d:'Your ChatGPT plan, used through the Codex coding agent. Sign in once with <code>codex login</code>. Runs UI Tests, QA MCP, Execution and the single steps (product knowledge, reviews, checks); the other agents fall back to Claude Code.',miss:'Codex not found. Install it (<code>npm i -g @openai/codex</code>) and sign in.'},
   {id:'acp',prov:'acp',preset:'custom',tool:'npx',t:'Another coding agent',d:'Gemini CLI or any agent that speaks the Agent Client Protocol. You type the command that starts it.',miss:'Needs Node.js (npx).'},
   {id:'api',prov:'anthropic',t:'API key',d:'A key from the Anthropic, OpenAI or Google developer console, billed there. Serves the single-step features; the agents still need Claude Code.'},
   {id:'local',prov:'openai-compatible',t:'Local or other model',d:'Ollama, vLLM, LiteLLM or any OpenAI-compatible address. Single-step features only.'},

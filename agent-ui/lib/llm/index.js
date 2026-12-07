@@ -161,6 +161,24 @@ function update(b) {
   return view();
 }
 
+/**
+ * One step on the user's own agent (ChatGPT through Codex, Gemini CLI, ...): a fresh session in an empty folder, no
+ * tool allowed, the answer is the agent's last message. Slower than an API call, but it needs only the subscription.
+ */
+async function acpOnce(system, input, timeoutMs, purpose) {
+  const a = acpCommand();
+  if (!a.command) throw new Error('No agent command set. Choose one under Settings > AI provider.');
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-acp-'));
+  try {
+    const r = await require('../acp').runAcp({ command: a.command, args: a.args, cwd, prompt: String(input), systemPrompt: system + '\n\nAnswer directly in your reply. Do not use any tool.', allow: () => false, timeoutMs });
+    if (r.timedOut) throw new Error(`${a.label} did not answer within ${Math.round(timeoutMs / 1000)} s.`);
+    const text = String(r.lastText || r.text || '').trim();
+    if (!text) throw new Error(r.error ? `${a.label}: ${r.error}${r.stderr ? ' (' + r.stderr.trim().split('\n').pop().slice(0, 200) + ')' : ''}` : `${a.label} gave an empty answer.`);
+    return { text, costUsd: null, usage: null, provider: 'acp' };
+  } finally { try { fs.rmSync(cwd, { recursive: true, force: true }); } catch (_) { /* busy on Windows */ } }
+}
+
 /** One step: text in, text out, with the selected provider. */
 /** opts.model: another model of the same provider for this step; opts.purpose: what the tokens are counted as. */
 async function complete(system, input, { timeoutMs = 240000, model = '', purpose = 'step' } = {}) {
@@ -172,7 +190,7 @@ async function complete(system, input, { timeoutMs = 240000, model = '', purpose
     ledger.add(ledger.tokensOf(r.usage), purpose);
     return { ...r, provider: c.id };
   }
-  if (c.id === 'acp') throw new Error('Your own agent (ACP) runs the agents, not single steps. Pick another provider for single-step features, or Claude Code.');
+  if (c.id === 'acp') return acpOnce(system, input, timeoutMs, purpose);
   if (c.def.needsKey && !c.key) throw new Error(`No API key for ${c.def.label}. Add it in Settings > AI provider.`);
   if (c.def.needsModel && !c.model) throw new Error('Choose a model name in Settings > AI provider.');
   if (!c.baseUrl) throw new Error('Enter the address of the endpoint in Settings > AI provider.');
@@ -188,4 +206,4 @@ async function complete(system, input, { timeoutMs = 240000, model = '', purpose
   }
 }
 
-module.exports = { acpCommand, complete, current, mask, runnerFor, update, view };
+module.exports = { PROVIDERS, acpCommand, complete, current, mask, runnerFor, update, view };

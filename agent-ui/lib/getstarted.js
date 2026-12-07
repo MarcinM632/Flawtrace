@@ -30,7 +30,7 @@ function saveDocs(knowledgeDir, files) {
     const content = String((f && f.content) || '');
     const name = docName(f && f.name);
     if (f && f.name && /\.[a-z0-9]{2,5}$/i.test(f.name) && !DOC_EXT.test(f.name)) throw Object.assign(new Error(`"${String(f.name).slice(0, 80)}" is not a text document. Use Markdown, text, CSV, JSON, YAML or .feature (save a Word or PDF file as text first).`), { status: 400 });
-    if (content.trim().length < 20) throw Object.assign(new Error(`"${name}" is empty or too short to teach anything.`), { status: 400 });
+    if (content.trim().length < 80) throw Object.assign(new Error(`"${name}" is empty or too short to teach anything: write at least two or three sentences.`), { status: 400 });
     if (Buffer.byteLength(content) > MAX_DOC) throw Object.assign(new Error(`"${name}" is larger than 1 MB. Split it or keep the important part.`), { status: 400 });
     if (/\u0000/.test(content)) throw Object.assign(new Error(`"${name}" looks like a binary file. Save it as text first.`), { status: 400 });
     fs.mkdirSync(dir, { recursive: true });

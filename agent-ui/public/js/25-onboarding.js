@@ -26,7 +26,7 @@ function obRenderForm(){
   const cur=$('#obDepth').value||'standard';
   $('#obDepth').innerHTML=OB_DEPTH.map(([k,l])=>`<option value="${k}">${l}</option>`).join('');$('#obDepth').value=cur;
   $('#obDepthNote').textContent=(OB_DEPTH.find(x=>x[0]===$('#obDepth').value)||OB_DEPTH[1])[2];
-  $('#obLlm').innerHTML=d.llm==='acp'?'Your own agent (ACP) cannot do this yet. Pick Claude Code or an API key under Settings &gt; AI provider.':'';
+  $('#obLlm').innerHTML=d.llm==='acp'?'Runs on your own agent (for example ChatGPT through Codex): each step starts a short session, so it takes a few minutes longer than with Claude Code or an API key.':'';
 }
 function obRenderProgress(){
   const d=OB.d,box=$('#obProgress');

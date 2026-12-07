@@ -190,11 +190,16 @@ async function handle(req, res, p, { body, json }) {
       try {
         const b = await body(req);
         if (require('./hosted').HOSTED && b && b.baseUrl) await require('./net-guard').assertPublicUrl(b.baseUrl, { schemes: ['https:'] }).catch((e) => { throw Object.assign(e, { code: 400 }); });
+        // A key without a model (the five-minute setup): the newest general model from the provider's own list.
+        const def = b && llm.PROVIDERS ? llm.PROVIDERS[b.provider] : null;
+        if (b && def && def.needsModel && !def.defaultModel && !String(b.model || '').trim() && typeof b.key === 'string' && b.key.trim()) {
+          b.model = await require('./llm/models').pick(b.provider, b.key.trim(), b.baseUrl || def.baseUrl);
+        }
         return json(res, 200, llm.update(b)), true;
       } catch (e) { return json(res, e.code || 500, { error: e.message }), true; }
     }
     if (req.method === 'POST' && p === '/api/llm/test') {
-      try { const r = await llm.complete('Reply with the single word OK.', 'ping', { timeoutMs: 45000 }); return json(res, 200, { ok: true, text: String(r.text).slice(0, 80), provider: r.provider, usage: r.usage || null }), true; }
+      try { const r = await llm.complete('Reply with the single word OK.', 'ping', { timeoutMs: llm.current().id === 'acp' ? 180000 : 45000 }); return json(res, 200, { ok: true, text: String(r.text).slice(0, 80), provider: r.provider, usage: r.usage || null }), true; }
       catch (e) { return json(res, 200, { ok: false, error: e.message }), true; }
     }
   }

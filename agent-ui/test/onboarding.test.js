@@ -107,10 +107,10 @@ test('unreadable model answers do not crash the run; nothing readable fails with
   assert.equal(v.status, 'failed'); assert.match(v.error, /did not answer|No facts/);
 });
 
-test('an ACP provider is refused for a full run with a clear reason, a second start while running too', async () => {
+test('an ACP provider (e.g. ChatGPT through Codex) may run it now; a second start while running is refused', async () => {
   const t = rig();
   const acp = ob.create({ sources: { status: () => ({}), knowledgeFiles: () => ({ files: [] }) }, llm: { current: () => ({ id: 'acp' }) }, knowledgeDir: () => t.kn, dataDir: path.join(t.dir, 'd2'), runs: () => [] });
-  assert.throws(() => acp.start({}), /single questions/);
+  assert.doesNotThrow(() => acp.start({})); await acp.whenDone().catch(() => {});
   t.P.start({}); assert.throws(() => t.P.start({}), /already running/); await t.P.whenDone();
 });
 

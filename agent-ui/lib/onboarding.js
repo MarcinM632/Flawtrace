@@ -357,8 +357,6 @@ function create(deps) {
 
   function start(opts = {}) {
     if (running) throw Object.assign(new Error('Onboarding is already running.'), { status: 409 });
-    const cur = deps.llm.current ? deps.llm.current() : null;
-    if (cur && cur.id === 'acp' && !opts.scanOnly) throw Object.assign(new Error('Onboarding needs an AI provider that answers single questions: Claude Code, or an API key (Anthropic, OpenAI, Gemini or compatible). Your own agent (ACP) cannot do it yet. Change it under Settings > AI provider.'), { status: 409 });
     cancel = false;
     st = { status: 'running', startedAt: now(), finishedAt: 0, costUsd: 0, calls: 0, error: '', log: [], outputs: st.outputs || [], options: { depth: DEPTH[opts.depth] ? opts.depth : 'standard', language: String(opts.language || 'auto').slice(0, 40), scanOnly: !!opts.scanOnly },
       steps: [['scan', 'Read the sources'], ['extract', 'Take out facts'], ['write', 'Write the knowledge files'], ['digest', 'Write the briefing']].map(([key, label]) => ({ key, label, status: 'pending', note: '' })) };

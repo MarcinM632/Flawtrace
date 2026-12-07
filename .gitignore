@@ -18,8 +18,9 @@ agent-ui/fulltests/
 agent-ui/ci/
 
 knowledge/product/
-knowledge/lessons/
+knowledge/docs/
 knowledge/services/
+knowledge/lessons/
 
 # Flawtrace Cloud: secrets and data never go into git
 .env
