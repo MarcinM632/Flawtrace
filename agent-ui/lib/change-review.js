@@ -8,6 +8,7 @@
 // Next to the model: secrets in added lines (regexes) and known vulnerabilities in dependencies the change adds (OSV).
 // Output: JSON for the app, Markdown for a PR/MR comment, GitHub annotations, a GitLab Code Quality report.
 const crypto = require('crypto');
+const context = require('./change-context');
 
 const SEVERITIES = ['critical', 'major', 'minor'];
 const CATEGORIES = ['bug', 'security', 'data', 'concurrency', 'error-handling', 'performance', 'compatibility', 'test-gap'];
@@ -77,13 +78,17 @@ function renderFile(f) {
 }
 
 /** Group reviewable files into chunks of at most MAX_CHUNK characters; whatever does not fit in MAX_TOTAL is skipped. */
-function plan(files) {
+function plan(files, input = {}) {
   const chunks = [], skipped = [];
+  const ignore = (input.config && input.config.ignore) || [];
+  const sources = input.sources || {};
   let cur = [], size = 0, total = 0;
   for (const f of files) {
-    const why = f.binary ? 'binary' : f.status === 'deleted' ? 'deleted' : !f.added.size ? 'nothing added' : skipReason(f.path);
+    const why = f.binary ? 'binary' : f.status === 'deleted' ? 'deleted' : !f.added.size && !f.hunks.some((h) => h.lines.some((l) => l.t === '-')) ? 'nothing changed' : ignore.some((g) => globMatch(g, f.path)) ? 'ignored by .flawtrace.yml' : skipReason(f.path);
     if (why) { skipped.push({ file: f.path, why }); continue; }
     let text = renderFile(f);
+    const around = context.surrounding(f, sources[f.path]);
+    if (around) text += `\n#### Unchanged code around the change in ${f.path} (for reference)\n${around}`;
     if (text.length > MAX_CHUNK) text = text.slice(0, MAX_CHUNK) + '\n… (rest of this file not shown)';
     if (total + text.length > MAX_TOTAL) { skipped.push({ file: f.path, why: 'the change is too large; this file was not reviewed' }); continue; }
     if (size + text.length > MAX_CHUNK && cur.length) { chunks.push(cur); cur = []; size = 0; }
@@ -105,8 +110,12 @@ not work or create a risk in production:
 - removed safety: a removed validation, check, error handling or test that is not replaced;
 - compatibility: changed API/contract/response shape that existing callers rely on;
 - test-gap: new behaviour that has a clear risky branch and no test in this change (only when it matters).
+After the diff you may get the unchanged code around it and the definitions of functions the new code calls. Use
+them to check the new code's assumptions (can it return null, does it throw, which unit, which argument order), but
+never report problems in that reference code itself.
 Do NOT report style, naming, formatting, comments, missing docs or generic advice. Do not guess about code you
 cannot see; if a problem depends on unseen code, say so in "why" and use confidence "low".
+Team rules given under "Team instructions" override these defaults.
 For each finding give "line" = the line number of the added line (for removed code: the number of the nearest line
 after it) and "quote" = an exact, short piece of that added line (or of the removed line when the problem is the removal).
 Answer ONLY with JSON:
@@ -118,7 +127,13 @@ At most 15 findings, most severe first. An empty list is a good answer for a saf
 
 function prompt(chunk, ctx) {
   const intent = [ctx.title && `Title: ${ctx.title}`, ctx.description && `Description: ${String(ctx.description).slice(0, 3000)}`].filter(Boolean).join('\n');
-  return `${intent ? 'What the author says this change does (check that the code does it):\n' + intent + '\n\n' : ''}Diff:\n\n${chunk.map((c) => c.text).join('\n\n')}`;
+  const team = ctx.config && ctx.config.instructions ? `Team instructions (from the repository's .flawtrace.yml):\n${String(ctx.config.instructions).slice(0, 2000)}\n\n` : '';
+  const ticket = ctx.ticket && ctx.ticket.text ? `Ticket ${ctx.ticket.key} (the change should satisfy it; report what the code does NOT do of it as a "bug" on the closest added line, only when clear):\n${String(ctx.ticket.text).slice(0, 4000)}\n\n` : '';
+  // Definitions only of names this chunk's added lines call.
+  const called = new Set(context.identifiers(chunk.flatMap((c) => [...c.f.added.values()])));
+  const defs = (ctx.defs || []).filter((d) => called.has(d.name));
+  const defText = defs.length ? `\n\n#### Definitions of functions the new code calls (for reference)\n${defs.map((d) => `${d.file} — ${d.name}\n${d.text}`).join('\n\n')}` : '';
+  return `${team}${ticket}${intent ? 'What the author says this change does (check that the code does it):\n' + intent + '\n\n' : ''}Diff:\n\n${chunk.map((c) => c.text).join('\n\n')}${defText}`;
 }
 
 function parseJson(text) {
@@ -146,7 +161,7 @@ function verify(raw, byPath) {
     category: CATEGORIES.includes(raw.category) ? raw.category : 'bug',
     title: String(raw.title || '').slice(0, 160) || 'Problem in the change',
     why: String(raw.why || '').slice(0, 1200), fix: String(raw.fix || '').slice(0, 1200),
-    quote: String(raw.quote || '').slice(0, 300),
+    quote: String(raw.quote || '').slice(0, 300), lineText: removed ? norm(raw.quote) : norm(file.added.get(n)),
   } });
   // 1) The line is an added line and the quote is on it (or there is no quote to check).
   if (file.added.has(line) && (!q || has(file.added.get(line)))) return out(line, false);
@@ -196,7 +211,7 @@ function secrets(files) {
         if (!m || PLACEHOLDER.test(m[0])) continue;
         out.push({ file: f.path, line: n, removed: false, severity: 'critical', confidence: 'high', category: 'security', source: 'secret-scan',
           title: `${label} committed in code`, why: `The added line contains what looks like a real ${label.toLowerCase()} (${mask(m[0])}). Anyone with read access to the repository, its forks or CI logs can use it; it stays in git history even after the line is removed.`,
-          fix: 'Remove it, revoke/rotate the credential now, and read it from an environment variable or a secret store.', quote: '' });
+          fix: 'Remove it, revoke/rotate the credential now, and read it from an environment variable or a secret store.', quote: '', lineText: norm(text) });
         break;
       }
     }
@@ -226,7 +241,7 @@ async function dependencies(files, contents, { fetchImpl } = {}) {
     if (!hit) continue;
     findings.push({ file: w.f.path, line: hit[0], removed: false, severity: ['critical', 'high'].includes(v.severity) ? (v.severity === 'critical' ? 'critical' : 'major') : 'minor',
       confidence: 'high', category: 'security', source: 'osv', title: `Vulnerable dependency ${v.pkg}@${v.version} (${v.id})`,
-      why: v.title, fix: v.fixed ? `Upgrade ${v.pkg} to ${v.fixed} or later.` : 'No fixed version is published; consider another package or a workaround.', quote: '', url: v.url });
+      why: v.title, fix: v.fixed ? `Upgrade ${v.pkg} to ${v.fixed} or later.` : 'No fixed version is published; consider another package or a workaround.', quote: '', url: v.url, lineText: `${v.pkg}@${v.version}` });
   }
   return { checked: r.queried, findings };
 }
@@ -247,7 +262,7 @@ async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
   const t0 = Date.now();
   const files = parseDiff(input.diff);
   const byPath = new Map(files.map((f) => [f.path, f]));
-  const { chunks, skipped } = plan(files);
+  const { chunks, skipped } = plan(files, input);
   const dropped = [], model = [], summaries = [];
   let proposed = 0, cost = 0, modelError = '';
   if (chunks.length && complete) {
@@ -271,13 +286,23 @@ async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
   const dep = await dependencies(files, input.files, { fetchImpl }).catch((e) => ({ checked: 0, findings: [], note: String(e && e.message || e) }));
   // Low confidence never fails a build: it is shown, capped at minor.
   for (const f of model) if (f.confidence === 'low') f.severity = 'minor';
-  const all = dedupe([...secrets(files), ...dep.findings, ...model]);
+  const cfg = input.config || {};
+  const skipCats = new Set(cfg.skipCategories || []);
+  const ignored = (f) => (cfg.ignore || []).some((g) => globMatch(g, f.file));
+  let all = dedupe([...secrets(files), ...dep.findings, ...model]).filter((f) => !ignored(f) && (f.source !== 'model' || !skipCats.has(f.category)));
   const rank = { critical: 0, major: 1, minor: 2 };
   all.sort((a, b) => rank[a.severity] - rank[b.severity] || (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
-  all.forEach((f) => { f.id = crypto.createHash('sha1').update(`${f.file}|${f.line}|${f.title}`).digest('hex').slice(0, 10); });
+  all.forEach((f) => { f.id = crypto.createHash('sha1').update(`${f.file}|${f.line}|${f.title}`).digest('hex').slice(0, 10); f.fp = fingerprint(f); });
+  // Findings the team already marked (not a bug / accepted risk) on this repository: listed apart, never fail the job.
+  const marks = input.suppress || {};
+  const suppressed = all.filter((f) => marks[f.fp]).map((f) => ({ ...f, mark: marks[f.fp] }));
+  all = all.filter((f) => !marks[f.fp]);
   const findings = all.slice(0, MAX_FINDINGS);
-  const failOn = SEVERITIES.includes(input.failOn) ? input.failOn : input.failOn === 'never' ? 'never' : 'critical';
-  const failing = failOn === 'never' ? [] : findings.filter((f) => rank[f.severity] <= rank[failOn]);
+  const cfgFail = ['critical', 'major', 'minor', 'never'].includes(cfg.failOn) ? cfg.failOn : '';
+  const failOn = cfgFail || (SEVERITIES.includes(input.failOn) ? input.failOn : input.failOn === 'never' ? 'never' : 'critical');
+  // Critical paths (.flawtrace.yml): there a major finding fails too.
+  const failsAt = (f) => (failOn !== 'never' && (cfg.criticalPaths || []).some((g) => globMatch(g, f.file)) ? Math.max(rank[failOn] === undefined ? -1 : rank[failOn], 1) : rank[failOn]);
+  const failing = failOn === 'never' ? [] : findings.filter((f) => rank[f.severity] <= failsAt(f));
   const reviewed = chunks.flat().map((c) => c.f.path);
   return {
     verdict: failing.length ? 'fail' : findings.length ? 'warn' : 'pass', failOn,
@@ -287,7 +312,73 @@ async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
     stats: { files: files.length, reviewed: reviewed.length, addedLines: files.reduce((s, f) => s + f.added.size, 0), modelCalls: complete ? chunks.length : 0,
       proposed, kept: model.length, dropped: dropped.length, dependenciesChecked: dep.checked, ms: Date.now() - t0, costUsd: cost || null },
     reviewedFiles: reviewed, skipped, dropped: dropped.slice(0, 50), modelError, dependencyNote: dep.note || '',
+    suppressed: suppressed.slice(0, 50), context: { definitions: (input.defs || []).length, filesWithSurroundings: Object.keys(input.sources || {}).length },
+    config: input.config ? { ignore: (cfg.ignore || []).length, criticalPaths: (cfg.criticalPaths || []).length, instructions: !!cfg.instructions, failOn: cfgFail || null, error: cfg.error || '' } : null,
   };
+}
+
+/** Stable across pushes: the file, the kind of problem and the code it is about (not the line number, which moves). */
+function fingerprint(f) {
+  return crypto.createHash('sha1').update(`${f.file}|${f.source === 'model' ? f.category : f.source}|${norm(f.lineText || f.quote || f.title).toLowerCase()}`).digest('hex').slice(0, 12);
+}
+
+/** Glob for paths: "**" any depth, "*" within one folder, "?" one character; a pattern without "/" matches the name anywhere. */
+function globMatch(glob, file) {
+  let g = String(glob || '').trim().replace(/^\.?\//, '');
+  if (!g) return false;
+  if (!g.includes('/')) g = '**/' + g;
+  if (g.endsWith('/')) g += '**';
+  const re = new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*\//g, '\u0001').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')
+    .replace(/\u0001/g, '(?:.*/)?').replace(/\u0000/g, '.*') + '$');
+  return re.test(file);
+}
+
+/**
+ * .flawtrace.yml (or .flawtrace.json) in the repository root. A small YAML subset is enough:
+ *   fail_on: major            ignore: [docs/**, "*.generated.ts"]       skip_categories: [performance]
+ *   critical_paths:           instructions: |
+ *     - src/payments/**         We return Result objects and never throw from services.
+ */
+function parseConfig(text) {
+  const out = {};
+  const src = String(text || '');
+  if (!src.trim()) return out;
+  let raw = {};
+  try {
+    if (/^\s*\{/.test(src)) raw = JSON.parse(src);
+    else {
+      const lines = src.replace(/\r\n/g, '\n').split('\n');
+      const unq = (v) => { v = v.trim(); return /^(["']).*\1$/.test(v) ? v.slice(1, -1) : v; };
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i];
+        if (!l.trim() || /^\s*#/.test(l)) continue;
+        const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(l);
+        if (!m) continue;
+        const key = m[1], v = m[2].replace(/\s+#.*$/, '').trim();
+        if (v === '|' || v === '>') {
+          const body = [];
+          while (i + 1 < lines.length && (/^\s+\S/.test(lines[i + 1]) || !lines[i + 1].trim())) body.push(lines[++i].replace(/^ {2}/, ''));
+          raw[key] = body.join(v === '|' ? '\n' : ' ').trim();
+        } else if (/^\[.*\]$/.test(v)) raw[key] = v.slice(1, -1).split(',').map(unq).filter(Boolean);
+        else if (v) raw[key] = unq(v);
+        else {
+          const list = [];
+          while (i + 1 < lines.length && /^\s*(-\s|#|$)/.test(lines[i + 1])) { const n = lines[++i]; const lm = /^\s*-\s+(.*)$/.exec(n); if (lm) list.push(unq(lm[1].replace(/\s+#.*$/, ''))); }
+          raw[key] = list;
+        }
+      }
+    }
+  } catch (e) { return { error: 'The .flawtrace file could not be read: ' + String(e.message || e).slice(0, 120) }; }
+  const get = (...k) => k.map((x) => raw[x]).find((x) => x !== undefined);
+  const list = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []).map(String).filter(Boolean).slice(0, 100);
+  const fo = String(get('fail_on', 'failOn') || '').toLowerCase();
+  if (['critical', 'major', 'minor', 'never'].includes(fo)) out.failOn = fo;
+  out.ignore = list(get('ignore', 'ignore_paths'));
+  out.criticalPaths = list(get('critical_paths', 'criticalPaths'));
+  out.skipCategories = list(get('skip_categories', 'skipCategories')).filter((c) => CATEGORIES.includes(c));
+  const ins = get('instructions');
+  if (typeof ins === 'string' && ins.trim()) out.instructions = ins.trim().slice(0, 2000);
+  return out;
 }
 
 function dedupe(list) {
@@ -328,9 +419,11 @@ function markdown(r, { link, marker = '<!-- flawtrace-review -->', reportUrl } =
     }
     out.push('');
   }
+  if (r.suppressed && r.suppressed.length) out.push(`<sub>${r.suppressed.length} finding(s) the team marked as not a bug or as an accepted risk are not repeated.</sub>`, '');
+  if (r.config && r.config.error) out.push(`<sub>.flawtrace.yml: ${esc(r.config.error)}</sub>`, '');
   if (r.skipped.length) out.push(`<sub>Not reviewed: ${r.skipped.slice(0, 12).map((s) => `${s.file} (${s.why})`).join(', ')}${r.skipped.length > 12 ? ', …' : ''}</sub>`, '');
   if (r.modelError) out.push(`<sub>Note: ${esc(r.modelError)}</sub>`, '');
-  if (reportUrl) out.push(`<sub>[Open in Flawtrace](${reportUrl})</sub>`);
+  if (reportUrl) out.push(`<sub>[Open in Flawtrace](${reportUrl}) to mark a finding as not a bug or an accepted risk; it will not be raised again.</sub>`);
   return out.join('\n');
 }
 
@@ -349,4 +442,4 @@ function gitlabCodeQuality(r) {
     fingerprint: crypto.createHash('md5').update(`${f.file}|${f.title}|${f.quote}`).digest('hex'), severity: sev[f.severity], location: { path: f.file, lines: { begin: f.line } } }));
 }
 
-module.exports = { SEVERITIES, CATEGORIES, parseDiff, renderFile, plan, verify, secrets, dependencies, review, dedupe, markdown, githubAnnotations, gitlabCodeQuality, SYSTEM };
+module.exports = { SEVERITIES, CATEGORIES, parseDiff, renderFile, plan, verify, secrets, dependencies, review, dedupe, fingerprint, globMatch, parseConfig, markdown, githubAnnotations, gitlabCodeQuality, SYSTEM };

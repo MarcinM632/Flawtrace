@@ -198,9 +198,11 @@ function gitRepo() {
   g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
   fs.mkdirSync(path.join(dir, 'src'));
   fs.writeFileSync(path.join(dir, 'src', 'a.js'), 'function f(x) {\n  return x;\n}\n');
+  fs.writeFileSync(path.join(dir, 'src', 'users.js'), '/** null when there is none */\nfunction loadUser(id) {\n  return null;\n}\nmodule.exports = { loadUser };\n');
+  fs.writeFileSync(path.join(dir, '.flawtrace.yml'), 'ignore: [docs/**]\ninstructions: |\n  We never throw from services.\n');
   g('add', '.'); g('commit', '-qm', 'base');
   g('checkout', '-qb', 'feature');
-  fs.writeFileSync(path.join(dir, 'src', 'a.js'), 'function f(x) {\n  const token = "' + 'ghp' + '_abcdefghijklmnopqrstuvwxyz0123456789AB";\n  return x;\n}\n');
+  fs.writeFileSync(path.join(dir, 'src', 'a.js'), 'function f(x) {\n  const token = "' + 'ghp' + '_abcdefghijklmnopqrstuvwxyz0123456789AB";\n  const u = loadUser(x);\n  return u.name;\n}\n');
   g('commit', '-qam', 'feature');
   return dir;
 }
@@ -239,6 +241,17 @@ test('pipeline end to end: token from the app, the CI script reviews a real git 
     assert.equal((await run({ FLAWTRACE_TOKEN: 'ftci_x_' + 'a'.repeat(30), FLAWTRACE_STRICT: '1' })).code, 1);
     const list = await (await fetch(app.base + '/api/cicd')).json();
     assert.ok(list.reviews.length >= 2 && list.reviews[0].verdict);
+    // The script sent the context and the repository's .flawtrace.yml along with the diff.
+    const one = await (await fetch(app.base + '/api/cicd/reviews/' + list.reviews[0].id)).json();
+    assert.deepEqual(one.result.context, { definitions: 1, filesWithSurroundings: 1 });
+    assert.equal(one.result.config.instructions, true);
+    // Marking the secret finding as an accepted risk: the next review of the same repository does not raise it.
+    const f0 = one.result.findings[0];
+    assert.equal((await fetch(app.base + `/api/cicd/reviews/${one.id}/feedback`, { method: 'POST', body: JSON.stringify({ fp: f0.fp, verdict: 'accepted' }) })).status, 200);
+    const again = await run({ GITLAB_CI: 'true', CI_PROJECT_PATH: 'o/r', CI_COMMIT_SHA: 'x', FLAWTRACE_FAIL_ON: 'critical' });
+    assert.equal(again.code, 0, again.out);
+    const fb = await (await fetch(app.base + '/api/cicd/feedback')).json();
+    assert.equal(fb.items[0].verdict, 'accepted');
     assert.equal(list.tokens[0].name, 'test');
     assert.ok(!JSON.stringify(list).includes(t.token));
   } finally { app.stop(); }
@@ -311,4 +324,90 @@ test('tests to the repository: GitHub branch + commit + PR in the chosen folder;
   assert.equal(out.glCommit.start_branch, 'develop');
   assert.deepEqual(out.glCommit.actions.map((a) => [a.action, a.file_path]), [['update', 'qa/existing.spec.ts'], ['create', 'qa/new.spec.ts']]);
   assert.equal(out.glHeaders['private-token'], 'TOKENVALUE');
+});
+
+
+/* ------------------------------------------------ context, config, feedback ------------------------------------------------ */
+const cc = require('../lib/change-context');
+
+test('context: called names, definitions found by grep (with their doc comment), code around a hunk', () => {
+  assert.deepEqual(cc.identifiers(['  const u = loadUser(id); log(u)', '  await sleep(policy.backoffSeconds) // retry()', '  if (x) items.forEach(f)']), ['loadUser', 'sleep']);
+  assert.ok(cc.definesName('async function loadUser(id) {', 'loadUser'));
+  assert.ok(cc.definesName('def load_user(id):', 'load_user'));
+  assert.ok(cc.definesName('  public User loadUser(String id) throws NotFound {', 'loadUser'));
+  assert.ok(cc.definesName('const loadUser = async (id) => {', 'loadUser'));
+  assert.ok(!cc.definesName('  const u = loadUser(id);', 'loadUser'));
+  assert.ok(!cc.definesName('  return loadUser(id);', 'loadUser'));
+  const files = { 'src/users.js': '// helpers\n\n/** null when missing */\nfunction loadUser(id) {\n  if (!id) return null;\n  return db.get(id);\n}\n\nfunction other() {}\n', 'test/users.test.js': 'function loadUser() {}\n' };
+  const grep = (n) => Object.entries(files).flatMap(([file, t]) => t.split('\n').map((text, i) => ({ file, line: i + 1, text })).filter((h) => new RegExp(`\\b${n}\\b`).test(h.text)));
+  const defs = cc.findDefs({ names: ['loadUser', 'missing'], grep, read: (f) => files[f] });
+  assert.equal(defs.length, 1);
+  assert.deepEqual([defs[0].file, defs[0].line], ['src/users.js', 4]);
+  assert.match(defs[0].text, /3 {3}\/\*\* null when missing \*\//);
+  assert.match(defs[0].text, /return db\.get\(id\);\n {4}7 {3}}/);
+  assert.ok(!/other/.test(defs[0].text));
+  // The enclosing function of a hunk deep in a file is shown, the changed lines are not repeated.
+  const src = ['function a() {}', '', ...Array.from({ length: 20 }, (_, i) => `// filler ${i}`), 'function handler(req) {', '  const x = 1;', '  const y = 2;', '  return x + y;', '}'].join('\n');
+  const f = cr.parseDiff('diff --git a/h.js b/h.js\n--- a/h.js\n+++ b/h.js\n@@ -25,2 +25,2 @@\n   const y = 2;\n-  return x;\n+  return x + y;\n')[0];
+  const around = cc.surrounding(f, src);
+  assert.match(around, /23 {3}function handler\(req\) \{/);
+  assert.ok(!/return x \+ y/.test(around));
+});
+
+test('review: .flawtrace.yml (ignore, critical paths, instructions), removal-only files, suppressed findings', async () => {
+  const diff = `diff --git a/src/pay/charge.js b/src/pay/charge.js
+--- a/src/pay/charge.js
++++ b/src/pay/charge.js
+@@ -1,3 +1,3 @@
+ function charge(a) {
+-  return a;
++  return a * 100;
+ }
+diff --git a/docs/x.js b/docs/x.js
+--- a/docs/x.js
++++ b/docs/x.js
+@@ -1,1 +1,2 @@
+ a
++b
+diff --git a/src/auth.js b/src/auth.js
+--- a/src/auth.js
++++ b/src/auth.js
+@@ -1,4 +1,3 @@
+ function guard(u) {
+-  if (!u.admin) throw new Error('no');
+   return true;
+ }
+`;
+  let seen = '';
+  const complete = async (sys, input) => { seen = input; return { text: JSON.stringify({ findings: [
+    { file: 'src/pay/charge.js', line: 2, severity: 'major', confidence: 'high', category: 'bug', title: 'Cents twice', quote: 'a * 100' },
+    { file: 'src/auth.js', line: 2, severity: 'critical', confidence: 'high', category: 'security', title: 'Admin check removed', quote: "if (!u.admin) throw new Error('no');", removed: true },
+  ] }) }; };
+  const config = cr.parseConfig('ignore: [docs/**]\ncritical_paths:\n  - src/pay/**\ninstructions: |\n  Amounts are in cents.\n');
+  const r = await cr.review({ diff, config, failOn: 'critical' }, { complete });
+  assert.match(seen, /Team instructions[^]*Amounts are in cents/);
+  assert.ok(!/docs\/x\.js/.test(seen), 'ignored path not sent');
+  assert.ok(r.skipped.some((x) => x.file === 'docs/x.js' && /flawtrace\.yml/.test(x.why)));
+  assert.ok(r.reviewedFiles.includes('src/auth.js'), 'a change that only removes lines is reviewed');
+  assert.deepEqual(r.findings.map((f) => [f.file, f.line, f.removed]), [['src/auth.js', 2, true], ['src/pay/charge.js', 2, false]]);
+  assert.equal(r.verdict, 'fail');
+  // Only the major one on a critical path: still fails (critical paths fail on major too).
+  const fp = r.findings[0].fp;
+  const r2 = await cr.review({ diff, config, failOn: 'critical', suppress: { [fp]: 'not-a-bug' } }, { complete });
+  assert.deepEqual(r2.findings.map((f) => f.title), ['Cents twice']);
+  assert.equal(r2.suppressed[0].mark, 'not-a-bug');
+  assert.equal(r2.verdict, 'fail');
+  const r3 = await cr.review({ diff, config: cr.parseConfig('ignore: [docs/**]'), failOn: 'critical', suppress: { [fp]: 'accepted' } }, { complete });
+  assert.equal(r3.verdict, 'warn');
+  // The fingerprint survives the code moving down: same file, kind and code, another line.
+  const moved = diff.replace('@@ -1,4 +1,3 @@\n function guard(u) {', '@@ -1,5 +1,4 @@\n // guard\n function guard(u) {');
+  const r4 = await cr.review({ diff: moved, failOn: 'critical' }, { complete: async () => ({ text: JSON.stringify({ findings: [{ file: 'src/auth.js', line: 3, severity: 'critical', category: 'security', title: 'Admin check removed', quote: "if (!u.admin) throw new Error('no');" }] }) }) });
+  assert.equal(r4.findings[0].fp, fp);
+  assert.deepEqual(cr.parseConfig('fail_on: sometimes\nskip_categories: [performance, nope]'), { ignore: [], criticalPaths: [], skipCategories: ['performance'] });
+});
+
+test('benchmark harness: reference answers score as expected, verification drops the invented finding', () => {
+  const out = JSON.parse(execFileSync(process.execPath, ['bench/change-bench.js', '--json'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
+  const t = out.withContext.totals;
+  assert.deepEqual([t.recall, t.contextRecall, t.falseAlarmsOnClean, t.falseFails, t.dropped], ['10/10', '3/3', 1, 0, 1]);
 });

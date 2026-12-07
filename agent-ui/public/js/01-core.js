@@ -458,7 +458,8 @@ const showBugs=()=>showTab('bugs');
 /* deep link: #doc / #risk / #bugs / #qamcp … opens that page — applied from init(),
    once the agent list is in, because every page but the docs needs it. */
 function applyHash(){
-  const [t,sub]=(location.hash||'').slice(1).split('/');
+  const [t,sub,id]=(location.hash||'').slice(1).split('/');
+  if(t==='cicd'&&sub==='review'&&/^[a-f0-9]{12}$/.test(id||''))window.CI_DEEP=id;
   if(VIEWS.includes(t)&&t!=='runs')showTab(t);
   /* First visit with nothing connected and no page in the address: start on the setup. */
   if(!t&&typeof srcFirstRun==='function')srcFirstRun();

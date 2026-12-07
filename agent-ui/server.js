@@ -205,7 +205,7 @@ const server = http.createServer(async (req, res) => {
         const ev = pushChecks.events().find((x) => x.id === m[1]);
         return ev ? json(res, 200, ev) : json(res, 404, { error: 'No such push' });
       }
-      if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/review\/([a-f0-9]{12})$/))) { try { return json(res, 200, ci.get(m[1], { reportUrl: ciPublicUrl(req) + '/#cicd' })); } catch (e) { return json(res, e.code || 500, { error: e.message }); } }
+      if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/review\/([a-f0-9]{12})$/))) { try { return json(res, 200, ci.get(m[1], { reportUrl: ciPublicUrl(req) + '/#cicd/review/' + m[1] })); } catch (e) { return json(res, e.code || 500, { error: e.message }); } }
       return json(res, 404, { error: 'Not found' });
     }
     // Demo shop: the first result before anything is connected (local install only).
@@ -238,6 +238,11 @@ const server = http.createServer(async (req, res) => {
         const text = provider === 'gitlab' ? ciLib.gitlabJob({ url: ciPublicUrl(req), failOn, push }) : ciLib.githubWorkflow({ url: ciPublicUrl(req), failOn, push });
         return json(res, 200, { provider, path: provider === 'gitlab' ? '.gitlab-ci.yml' : '.github/workflows/flawtrace-review.yml', text });
       }
+      if (req.method === 'POST' && (m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})\/feedback$/))) {
+        const b = await body(req, 4096) || {};
+        return json(res, 200, ci.feedback(m[1], String(b.fp || ''), b.verdict === null || b.verdict === '' ? null : String(b.verdict || ''), b.note));
+      }
+      if (req.method === 'GET' && p === '/api/cicd/feedback') return json(res, 200, ci.feedbackList());
       if ((m = p.match(/^\/api\/cicd\/reviews\/([a-f0-9]{12})$/))) {
         if (req.method === 'GET') return json(res, 200, ci.get(m[1]));
         if (req.method === 'DELETE') return json(res, 200, ci.remove(m[1]));

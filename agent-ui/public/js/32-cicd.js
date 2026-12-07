@@ -18,6 +18,7 @@ async function ciLoad() {
   ciReviews();
   ciPubFill();
   ciPushRender();
+  if (window.CI_DEEP) { const id = window.CI_DEEP; window.CI_DEEP = null; ciShowReview(id); }
 }
 
 /* ------------------------------------------------ tokens ------------------------------------------------ */
@@ -57,6 +58,7 @@ document.querySelectorAll('#view-cicd [data-copy-from]').forEach((b) => { b.oncl
 
 /* ------------------------------------------------ reviews ------------------------------------------------ */
 function ciReviews() {
+  ciFeedbackStats();
   const box = document.getElementById('ciReviews');
   const items = CI.reviews || [];
   box.innerHTML = items.length ? items.map((r) => {
@@ -94,15 +96,42 @@ async function ciOpen(id) {
     ${r.findings.length ? r.findings.map((f) => `<div class="ci-f ${ciSev(f.severity)}">
         <div class="ci-fh"><span class="qt-chip ${ciSev(f.severity)}">${esc(f.severity)}</span><span class="mono ci-loc">${esc(f.file)}:${f.line}</span><b>${esc(f.title)}</b>${f.removed ? '<span class="cx-dim">removed code</span>' : ''}<span class="cx-dim">${esc(f.category)}${f.source && f.source !== 'model' ? ' · ' + esc(f.source === 'osv' ? 'known vulnerability' : 'secret scan') : ''}</span></div>
         ${f.quote ? `<pre class="ci-q">${esc(f.quote)}</pre>` : ''}
-        ${f.why ? `<p>${esc(f.why)}</p>` : ''}${f.fix ? `<p><b>Fix:</b> ${esc(f.fix)}</p>` : ''}${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.url)}</a></p>` : ''}</div>`).join('')
+        ${f.why ? `<p>${esc(f.why)}</p>` : ''}${f.fix ? `<p><b>Fix:</b> ${esc(f.fix)}</p>` : ''}${f.url ? `<p><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.url)}</a></p>` : ''}
+        ${f.fp ? ciMarkBar(f) : ''}</div>`).join('')
       : '<div class="chk ok">Nothing risky found in the added lines.</div>'}
+    ${(r.suppressed || []).length ? `<details class="ci-more"><summary>Not repeated (${r.suppressed.length}): the team marked them earlier</summary>${r.suppressed.map((f) => `<div class="ci-sup"><span class="mono">${esc(f.file)}:${f.line}</span> ${esc(f.title)} <span class="cx-dim">${f.mark === 'accepted' ? 'accepted risk' : 'not a bug'}</span> <button class="btn sm" type="button" data-ci-mark="" data-fp="${esc(f.fp)}">Raise it again</button></div>`).join('')}</details>` : ''}
+    ${r.context && (r.context.definitions || r.context.filesWithSurroundings) ? `<div class="cx-dim">Context read: ${r.context.filesWithSurroundings} changed file(s) in full, ${r.context.definitions} definition(s) of called functions.</div>` : ''}
+    ${r.config ? `<div class="cx-dim">.flawtrace.yml: ${r.config.error ? esc(r.config.error) : [r.config.failOn && 'fail on ' + r.config.failOn, r.config.ignore && r.config.ignore + ' ignored path(s)', r.config.criticalPaths && r.config.criticalPaths + ' critical path(s)', r.config.instructions && 'team instructions'].filter(Boolean).join(', ') || 'read'}</div>` : ''}
     ${r.skipped.length ? `<details class="ci-more"><summary>Not reviewed (${r.skipped.length})</summary>${r.skipped.map((x) => `<div><span class="mono">${esc(x.file)}</span> — ${esc(x.why)}</div>`).join('')}</details>` : ''}
     ${r.dropped.length ? `<details class="ci-more"><summary>Dropped suggestions (${r.dropped.length}): they did not point at changed code</summary>${r.dropped.map((x) => `<div><span class="mono">${esc(x.file)}:${esc(x.line)}</span> ${esc(x.title)} — ${esc(x.why)}</div>`).join('')}</details>` : ''}
     <details class="ci-more"><summary>The comment as posted on the pull request</summary><pre class="ci-pre">${esc(j.markdown)}</pre></details>
   </div>`;
+  el.querySelectorAll('[data-ci-mark]').forEach((b) => { b.onclick = async () => {
+    const verdict = b.dataset.ciMark || null;
+    const was = b.classList.contains('on');
+    try { await api(`/api/cicd/reviews/${j.id}/feedback`, { method: 'POST', body: JSON.stringify({ fp: b.dataset.fp, verdict: was ? null : verdict }) }); }
+    catch (e) { toast(e.message, 'bad'); return; }
+    toast(was || !verdict ? 'Mark removed' : verdict === 'confirmed' ? 'Marked as a real problem' : 'Will not be raised again on this repository');
+    ciOpen(j.id); ciFeedbackStats();
+  }; });
   const del = el.querySelector('[data-ci-del]');
   if (del) del.onclick = async () => { if (!confirm('Delete this review?')) return; try { await api('/api/cicd/reviews/' + j.id, { method: 'DELETE' }); CI_SEL = null; el.innerHTML = ''; await ciLoad(); } catch (e) { toast(e.message, 'bad'); } };
 }
+/** Not a bug / accepted risk hide the finding in the next reviews of the repository; confirmed counts towards precision. */
+function ciMarkBar(f) {
+  const b = (v, label, title) => `<button class="btn sm${f.mark === v ? ' on' : ''}" type="button" data-ci-mark="${v}" data-fp="${esc(f.fp)}" title="${esc(title)}">${label}</button>`;
+  return `<div class="ci-mark">${b('confirmed', 'Real problem', 'The review was right')}${b('not-a-bug', 'Not a bug', 'Wrong finding: it will not be raised again on this repository')}${b('accepted', 'Accept the risk', 'Known and accepted: it will not be raised again on this repository')}</div>`;
+}
+async function ciFeedbackStats() {
+  const box = document.getElementById('ciPrecision');
+  if (!box) return;
+  try {
+    const f = await api('/api/cicd/feedback');
+    const s = f.stats;
+    box.innerHTML = s.confirmed + s.notABug ? `How often the review was right, by your team's marks: <b>${s.precision}%</b> (${s.confirmed} real, ${s.notABug} not a bug${s.accepted ? `, ${s.accepted} accepted risks` : ''}).` : 'Mark findings as "Real problem" or "Not a bug" and this shows how often the review is right.';
+  } catch (_) { box.textContent = ''; }
+}
+
 /** Opens a review in the Activity panel. */
 function ciShowReview(id) { cxActivity('reviews'); ciOpen(id); document.getElementById('ciReview').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 

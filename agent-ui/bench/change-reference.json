@@ -1,0 +1,27 @@
+{
+ "off-by-one-loop": {"summary": "Sums item prices.", "findings": [
+  {"file": "src/total.js", "line": 1, "severity": "major", "confidence": "high", "category": "bug", "title": "Loop reads one item past the end", "why": "i <= items.length reads items[items.length], which is undefined: TypeError for every non-empty order.", "quote": "i <= items.length", "fix": "Use i < items.length."}]},
+ "null-from-helper": {"summary": "Returns the e-mail in lower case.", "findings": [
+  {"file": "src/profile.js", "line": 5, "severity": "major", "confidence": "high", "category": "bug", "title": "Unknown user crashes the endpoint", "why": "findUser returns null for an unknown id (see its definition); user.email throws, the API answers 500 instead of 404.", "quote": "user.email.toLowerCase()", "fix": "if (!user) return res.status(404).end();"}]},
+ "missing-await": {"summary": "Ships only paid orders.", "findings": [
+  {"file": "src/ship.js", "line": 4, "severity": "critical", "confidence": "high", "category": "bug", "title": "verifyPayment is not awaited", "why": "verifyPayment is async; a Promise is always truthy, so unpaid orders are shipped.", "quote": "const paid = verifyPayment(order)", "fix": "const paid = await verifyPayment(order);"},
+  {"file": "src/ship.js", "line": 30, "severity": "major", "confidence": "medium", "category": "bug", "title": "Invented: tax is not computed", "why": "Not in the change.", "quote": "computeTax(order)"}]},
+ "unit-mismatch": {"summary": "Retries the export.", "findings": [
+  {"file": "src/export.js", "line": 8, "severity": "major", "confidence": "high", "category": "bug", "title": "Backoff in seconds passed to sleep(ms)", "why": "sleep takes milliseconds; a 30 s backoff waits 30 ms and hammers the service.", "quote": "await sleep(policy.backoffSeconds)", "fix": "await sleep(policy.backoffSeconds * 1000);"}]},
+ "sql-injection": {"summary": "Finds a coupon by code.", "findings": [
+  {"file": "src/coupons.js", "line": 4, "severity": "critical", "confidence": "high", "category": "security", "title": "SQL injection through the coupon code", "why": "code = x' OR '1'='1 returns every coupon.", "quote": "WHERE code = '\" + code", "fix": "Use a parameterised query."}]},
+ "removed-ownership-check": {"summary": "Simplifies the order endpoint.", "findings": [
+  {"file": "src/orders.js", "line": 4, "severity": "critical", "confidence": "high", "category": "security", "title": "Ownership check removed", "why": "Any signed-in user can read any order by id.", "quote": "if (order.userId !== req.user.id) return res.status(403).end();", "removed": true, "fix": "Restore the check."}]},
+ "swallowed-error": {"summary": "Saves the profile.", "findings": [
+  {"file": "src/save.js", "line": 4, "severity": "major", "confidence": "high", "category": "error-handling", "title": "A failed save is reported as success", "why": "The catch block is empty; the caller gets ok: true when nothing was saved.", "quote": "} catch (e) {", "fix": "Rethrow or return { ok: false }."}]},
+ "inverted-condition": {"summary": "Welcome e-mail.", "findings": [
+  {"file": "src/welcome.js", "line": 2, "severity": "major", "confidence": "high", "category": "bug", "title": "Condition is inverted", "why": "Only inactive users get the welcome e-mail; the title says active users.", "quote": "if (!user.active)", "fix": "if (user.active)"}]},
+ "path-traversal": {"summary": "Downloads an uploaded file.", "findings": [
+  {"file": "src/files.js", "line": 6, "severity": "critical", "confidence": "high", "category": "security", "title": "Path traversal", "why": "name=../../etc/passwd reads any file the process can read.", "quote": "path.join(UPLOADS, req.query.name)", "fix": "Resolve and check the path stays under UPLOADS."}]},
+ "python-mutable-default": {"summary": "Adds an item.", "findings": [
+  {"file": "app/cart.py", "line": 5, "severity": "major", "confidence": "high", "category": "bug", "title": "Mutable default argument", "why": "Every call without a cart appends to the same list.", "quote": "items=[]", "fix": "items=None; items = items or []"}]},
+ "clean-rename": {"summary": "Renames variables; no behaviour change.", "findings": []},
+ "clean-validation": {"summary": "Validates quantities with tests.", "findings": []},
+ "clean-null-guarded": {"summary": "Returns 404 for unknown users.", "findings": [
+  {"file": "src/me.js", "line": 6, "severity": "minor", "confidence": "low", "category": "test-gap", "title": "No test for the 404 branch", "why": "The new branch has no test in this change.", "quote": "res.json({ email: user.email })"}]}
+}

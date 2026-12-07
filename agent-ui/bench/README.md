@@ -128,3 +128,13 @@ każdą zmianą promptów: uruchomić przed zmianą i po niej, a potem porówna�
 Powyższe benchmarki mierzą silnik technik i samego agenta Test design. Cały przebieg Full tests z prawdziwymi agentami
 (static, whitebox, design, API, UI) mierzy `eval/`: sklep z 29 wszczepionymi błędami i 5 pułapkami, trzy tickety,
 scorer per faza. Szczegóły i uruchomienie: `eval/README.md` (`npm run eval`).
+
+
+## Change review (CI/CD)
+
+`node bench/change-bench.js --live --compare` — 13 small pull requests in throw-away git repositories: 10 seeded bugs
+(off-by-one, null from a helper, missing await, seconds passed as milliseconds, SQL injection, removed ownership check,
+swallowed error, inverted condition, path traversal, Python mutable default; three need code outside the diff) and 3
+clean changes. Scored: bug found on the right line (±2), precision of the findings that survive verification, false
+alarms on clean changes, clean changes the default gate would block, and recall on the bugs that need context — with and
+without context. Without `--live`, hand-written reference answers are scored (checks the harness, not a model).

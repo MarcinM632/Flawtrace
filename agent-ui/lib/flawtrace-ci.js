@@ -78,7 +78,52 @@ function collect(c) {
     if (!DEP_FILE.test(n)) continue;
     try { const t = fs.readFileSync(n, 'utf8'); if (size + t.length > 2.5e6) continue; files[n] = t; size += t.length; } catch (_) { /* deleted or unreadable */ }
   }
-  return { diff, files, changed: names.length };
+  return { diff, files, changed: names.length, ...around(diff), config: readConfig() };
+}
+
+// The context module is inlined here when Flawtrace serves this script; running the file from a checkout requires it.
+let CC = null;
+try { CC = /*__CHANGE_CONTEXT__*/ null || require('./change-context'); } catch (_) { CC = null; }
+
+/** Added lines per file: { path: Map(newLine → text) }. */
+function addedByFile(diff) {
+  const out = {};
+  let file = null, n = 0;
+  for (const line of String(diff).split('\n')) {
+    let m;
+    if ((m = /^\+\+\+ (?:b\/)?(.+)$/.exec(line))) { file = m[1] === '/dev/null' ? null : m[1].replace(/\t.*$/, ''); if (file) out[file] = out[file] || new Map(); continue; }
+    if ((m = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line))) { n = +m[1]; continue; }
+    if (!file || /^(diff --git|--- |index |new file|deleted file|similarity|rename )/.test(line)) continue;
+    if (line.startsWith('+')) { out[file].set(n, line.slice(1)); n++; } else if (!line.startsWith('-') && !line.startsWith('\\')) n++;
+  }
+  return out;
+}
+
+/** The new content of the changed source files and the definitions of functions the added lines call. */
+function around(diff) {
+  if (!CC || env.FLAWTRACE_CONTEXT === '0') return {};
+  const byFile = addedByFile(diff);
+  const sources = {};
+  let size = 0;
+  for (const f of Object.keys(byFile)) {
+    if (!byFile[f].size || DEP_FILE.test(f) || /\.(min\.js|map|lock|svg|png|jpe?g|gif|pdf|ico|woff2?|snap)$/i.test(f)) continue;
+    try { const t = fs.readFileSync(f, 'utf8'); if (t.includes('\u0000') || t.length > 400000 || size + t.length > 2.5e6) continue; sources[f] = t; size += t.length; } catch (_) { /* deleted */ }
+  }
+  const grep = (name) => {
+    let out = '';
+    try { out = git('grep', '-n', '-w', '-I', '-F', '-e', name, '--', '.', ':!node_modules', ':!vendor', ':!dist', ':!build', ':!*.min.js'); } catch (_) { return []; }
+    return out.split('\n').filter(Boolean).slice(0, 300).map((l) => { const m = /^(.+?):(\d+):(.*)$/.exec(l); return m ? { file: m[1], line: +m[2], text: m[3] } : null; }).filter(Boolean);
+  };
+  const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch (_) { return null; } };
+  let defs = [];
+  try { defs = CC.findDefs({ names: CC.identifiers(Object.values(byFile).flatMap((m) => [...m.values()])), grep, read, inChange: (f, n) => !!(byFile[f] && byFile[f].has(n)) }); } catch (_) { defs = []; }
+  return { sources, defs };
+}
+
+/** The repository's own settings for the review: .flawtrace.yml (ignore, fail_on, critical_paths, instructions). */
+function readConfig() {
+  for (const f of ['.flawtrace.yml', '.flawtrace.yaml', '.flawtrace.json']) { try { const t = fs.readFileSync(f, 'utf8'); if (t.length < 20000) return t; } catch (_) { /* next */ } }
+  return '';
 }
 
 async function call(method, p, body) {
@@ -211,10 +256,10 @@ async function main() {
   if (pc) { if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.'); return pushMain(pc); }
   if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set (pull requests from forks do not get secrets). Skipping the review.');
   const c = context();
-  const { diff, files, changed } = collect(c);
+  const { diff, files, changed, sources, defs, config } = collect(c);
   if (!diff.trim()) { log('No changes to review.'); return; }
   log(`Reviewing ${changed} changed file(s) against ${c.base}…`);
-  const started = await call('POST', '/api/ci/review', { diff, files, title: c.title, description: c.description, repo: c.repo, ref: c.ref, base: c.base, head: c.head, provider: c.provider, failOn: env.FLAWTRACE_FAIL_ON || 'critical', blobUrl: c.blobUrl, prUrl: c.prUrl });
+  const started = await call('POST', '/api/ci/review', { diff, files, sources, defs, config, title: c.title, description: c.description, repo: c.repo, ref: c.ref, base: c.base, head: c.head, provider: c.provider, failOn: env.FLAWTRACE_FAIL_ON || 'critical', blobUrl: c.blobUrl, prUrl: c.prUrl });
   let j = started;
   const until = Date.now() + 18 * 60000;
   while (j && (j.status === 'queued' || j.status === 'running')) {

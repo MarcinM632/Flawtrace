@@ -12,7 +12,7 @@ const KEEP = 200;            // reviews kept on disk
 const RUNNING_MAX = 2;       // reviews running at once; the rest wait
 const MAX_TOKENS = 20;
 
-function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'local', fetchImpl } = {}) {
+function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'local', fetchImpl, ticketFor = null } = {}) {
   const dir = path.join(dataDir, 'ci');
   const revDir = path.join(dir, 'reviews');
   const tokFile = path.join(dir, 'tokens.json');
@@ -88,24 +88,33 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
     const files = {};
     let size = 0;
     if (b.files && typeof b.files === 'object') for (const [k, v] of Object.entries(b.files).slice(0, 40)) { if (typeof v !== 'string') continue; size += v.length; if (size > 3e6) break; files[String(k).slice(0, 300)] = v; }
+    // Context (lib/change-context): the new content of changed source files and definitions of called functions.
+    const sources = {};
+    size = 0;
+    if (b.sources && typeof b.sources === 'object') for (const [k, v] of Object.entries(b.sources).slice(0, 60)) { if (typeof v !== 'string' || v.length > 400000) continue; size += v.length; if (size > 3e6) break; sources[String(k).slice(0, 300)] = v; }
+    const defs = Array.isArray(b.defs) ? b.defs.slice(0, 20).filter((d) => d && typeof d.text === 'string').map((d) => ({ name: str(d.name, 80), file: str(d.file, 300), line: Math.max(1, Math.floor(Number(d.line)) || 1), text: d.text.slice(0, 4000) })) : [];
+    const config = typeof b.config === 'string' && b.config.trim() ? changeReview.parseConfig(b.config.slice(0, 20000)) : null;
+    const ticket = b.ticket && typeof b.ticket === 'object' && typeof b.ticket.text === 'string' ? { key: str(b.ticket.key, 40), text: b.ticket.text.slice(0, 6000), title: str(b.ticket.title, 300) } : null;
     const j = {
       id: crypto.randomBytes(6).toString('hex'), status: 'queued', created: Date.now(),
       repo: str(b.repo, 200), ref: str(b.ref, 200), base: str(b.base, 80), head: str(b.head, 80), title: str(b.title, 300),
       description: str(b.description, 4000), provider: ['github', 'gitlab'].includes(b.provider) ? b.provider : 'other',
       failOn: ['critical', 'major', 'minor', 'never'].includes(b.failOn) ? b.failOn : 'critical',
       blobUrl: httpsBase(b.blobUrl), prUrl: httpsBase(b.prUrl), token: token ? token.name : '',
+      ticket: ticket ? { key: ticket.key, title: ticket.title } : null,
     };
     jobs.set(j.id, j); save(j);
-    queue.push({ j, diff: b.diff, files });
+    queue.push({ j, diff: b.diff, files, sources, defs, config, ticket });
     pump(); prune();
     return view(j);
   }
   function pump() {
     while (running < RUNNING_MAX && queue.length) {
-      const { j, diff, files } = queue.shift();
+      const { j, diff, files, sources, defs, config, ticket } = queue.shift();
       running++;
       j.status = 'running'; j.started = Date.now(); save(j);
-      changeReview.review({ diff, files, title: j.title, description: j.description, failOn: j.failOn }, { complete, fetchImpl })
+      Promise.resolve(ticket || (ticketFor ? ticketFor(j) : null)).catch(() => null)
+        .then((t) => { if (t && t.key) j.ticket = { key: t.key, title: t.title || '' }; return changeReview.review({ diff, files, sources, defs, config, ticket: t, suppress: suppressFor(j.repo), title: j.title, description: j.description, failOn: j.failOn }, { complete: complete && ((sys, input, o) => complete(sys, input, { ...o, purpose: 'change-review' })), fetchImpl }); })
         .then((r) => { j.result = r; j.status = 'done'; })
         .catch((e) => { j.status = 'error'; j.error = String(e && e.message || e).slice(0, 400); })
         .finally(() => { j.finished = Date.now(); save(j); jobs.delete(j.id); running--; pump(); });
@@ -117,7 +126,8 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
     const out = { id: j.id, status: j.status, created: j.created, started: j.started || null, finished: j.finished || null, error: j.error || '', repo: j.repo, ref: j.ref, title: j.title, provider: j.provider };
     if (j.status === 'queued') out.position = queue.findIndex((q) => q.j.id === j.id) + 1;
     if (j.result) {
-      out.result = j.result;
+      const marks = feedbackOf(j.repo);
+      out.result = { ...j.result, findings: j.result.findings.map((f) => (f.fp && marks[f.fp] ? { ...f, mark: marks[f.fp].verdict } : f)) };
       out.markdown = changeReview.markdown(j.result, { link: link(j), reportUrl });
       out.annotations = changeReview.githubAnnotations(j.result);
       out.codequality = changeReview.gitlabCodeQuality(j.result);
@@ -137,9 +147,48 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
     }
     return out.sort((a, b) => b.created - a.created).slice(0, 50);
   }
+  /* --------------------------------- team feedback: not a bug / accepted risk / confirmed --------------------------------- */
+  const fbFile = path.join(dir, 'feedback.json');
+  const repoOf = (r) => String(r || '').trim().toLowerCase();
+  const readFb = () => { try { const j = JSON.parse(fs.readFileSync(fbFile, 'utf8')); return j && typeof j === 'object' && j.repos ? j : { repos: {} }; } catch (_) { return { repos: {} }; } };
+  const writeFb = (fb) => { const tmp = fbFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(fb)); fs.renameSync(tmp, fbFile); };
+  const feedbackOf = (repo) => readFb().repos[repoOf(repo)] || {};
+  /** fp → verdict for findings the next reviews of this repository must not raise again. */
+  function suppressFor(repo) {
+    const out = {};
+    for (const [fp, m] of Object.entries(feedbackOf(repo))) if (m.verdict === 'not-a-bug' || m.verdict === 'accepted') out[fp] = m.verdict;
+    return out;
+  }
+  const VERDICTS = ['not-a-bug', 'accepted', 'confirmed'];
+  /** Mark one finding of a review. verdict null removes the mark. */
+  function feedback(id, fp, verdict, note) {
+    const j = load(id);
+    if (!j || !j.result) throw Object.assign(new Error('No such review'), { code: 404 });
+    const f = j.result.findings.find((x) => x.fp === fp) || (j.result.suppressed || []).find((x) => x.fp === fp);
+    if (!f) throw Object.assign(new Error('No such finding in this review'), { code: 404 });
+    if (verdict !== null && !VERDICTS.includes(verdict)) throw Object.assign(new Error('verdict is not-a-bug, accepted or confirmed'), { code: 400 });
+    const fb = readFb();
+    const r = repoOf(j.repo);
+    fb.repos[r] = fb.repos[r] || {};
+    if (verdict === null) delete fb.repos[r][fp];
+    else fb.repos[r][fp] = { verdict, note: String(note || '').slice(0, 500), title: f.title, file: f.file, category: f.category, severity: f.severity, source: f.source || 'model', reviewId: id, at: Date.now() };
+    writeFb(fb);
+    return { ok: true, fp, verdict };
+  }
+  /** Every mark, newest first, and how often the review was right (confirmed vs not a bug). */
+  function feedbackList() {
+    const fb = readFb();
+    const items = [];
+    for (const [repo, m] of Object.entries(fb.repos)) for (const [fp, x] of Object.entries(m)) items.push({ repo, fp, ...x });
+    items.sort((a, b) => b.at - a.at);
+    const model = items.filter((x) => x.source === 'model');
+    const confirmed = model.filter((x) => x.verdict === 'confirmed').length, wrong = model.filter((x) => x.verdict === 'not-a-bug').length;
+    return { items: items.slice(0, 300), stats: { confirmed, notABug: wrong, accepted: items.filter((x) => x.verdict === 'accepted').length, precision: confirmed + wrong ? Math.round((confirmed / (confirmed + wrong)) * 100) : null } };
+  }
+
   function remove(id) { if (!/^[a-f0-9]{12}$/.test(id)) throw Object.assign(new Error('No such review'), { code: 404 }); fs.rmSync(file(id), { force: true }); return { ok: true }; }
 
-  return { createToken, revokeToken, listTokens, authenticate, submit, get, list, remove, workspaceId };
+  return { createToken, revokeToken, listTokens, authenticate, submit, get, list, remove, feedback, feedbackList, workspaceId };
 }
 
 /* ------------------------------------------- pipeline files (pure) ------------------------------------------- */
@@ -222,6 +271,10 @@ flawtrace-review:
 }
 
 const SCRIPT_FILE = path.join(__dirname, 'flawtrace-ci.js');
-const script = () => fs.readFileSync(SCRIPT_FILE, 'utf8');
+/** The CI client with lib/change-context inlined, so a pipeline downloads one self-contained file. */
+const script = () => {
+  const ctx = fs.readFileSync(path.join(__dirname, 'change-context.js'), 'utf8');
+  return fs.readFileSync(SCRIPT_FILE, 'utf8').replace('/*__CHANGE_CONTEXT__*/ null', () => `(function () { const module = { exports: {} }; ${ctx}\n; return module.exports; })()`);
+};
 
 module.exports = { create, githubWorkflow, gitlabJob, script };

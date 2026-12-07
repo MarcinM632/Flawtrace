@@ -15,6 +15,38 @@ Every finding the model proposes is checked against the diff before anyone sees 
 Next to the model, without it: secrets on added lines, and known vulnerabilities (OSV) in dependency versions the change
 adds. Low-confidence findings are shown but never fail the check.
 
+### What the review reads
+- the diff with 12 lines of context;
+- the **code around each change**: the enclosing function and a few lines after it, from the new version of the file;
+- the **definitions of the functions the added lines call** (found with `git grep` in the checkout, with their doc
+  comment), so it can check what they return, throw or expect instead of guessing — "can this be null?", "seconds or
+  milliseconds?", "is this async?". Unclear names (more than four definitions) are left out. `FLAWTRACE_CONTEXT=0` turns
+  this off;
+- a change that only **removes** lines (a deleted check) is reviewed too.
+
+### `.flawtrace.yml` in the repository root (optional)
+```yaml
+fail_on: major                 # overrides FLAWTRACE_FAIL_ON
+ignore: [docs/**, "*.generated.ts"]
+critical_paths:                # here a major finding fails too
+  - src/payments/**
+skip_categories: [performance]
+instructions: |                # house rules the reviewer follows
+  Services return Result objects and never throw.
+```
+
+### Teaching it what is not a bug
+Every finding in Flawtrace › CI/CD › Activity › Change reviews has three buttons: **Real problem**, **Not a bug**,
+**Accept the risk**. The last two stop that finding from being raised again on that repository (it is matched by file,
+kind and the code itself, so it survives the line moving). The comment says how many were not repeated. The marks also
+give the review's precision as your team sees it.
+
+### How accurate is it
+`node bench/change-bench.js --live --compare` runs 13 small pull requests (10 seeded bugs, 3 of which need code outside the
+diff, and 3 clean changes) through the AI provider set in Flawtrace, with and without the context, and reports recall on
+the right line, precision, false alarms on clean changes and how many would wrongly block a merge. Without `--live` it
+scores hand-written reference answers: that checks the harness and the verification, not a model.
+
 ### Setup (about two minutes)
 1. Flawtrace › **CI/CD** › *Add a repository* (or *Connect* on its card) › *Pipeline file* › *Create token*. It is shown once; only its hash is kept. All tokens: *Settings › CI tokens*.
 2. Copy the pipeline file (GitHub Actions or GitLab CI) from the same page into your repository.

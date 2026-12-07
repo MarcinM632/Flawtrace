@@ -437,6 +437,27 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     starting.add(e.id);
     try { await startInner(e, rule, inlineDiff); } catch (x) { e.status = 'failed'; e.finishedAt = now(); e.note = 'Could not start: ' + clip(x && x.message, 200); saveEvents(); } finally { starting.delete(e.id); }
   }
+  /** Context for the quick review from the local copy at the pushed commit: changed files, called definitions, .flawtrace.yml. */
+  async function contextFromCopy(p, after, diff) {
+    const cr = require('./change-review'), cc = require('./change-context');
+    const show = async (f) => { const r = await git(['-C', p, 'show', `${after}:${f}`]); return r.code === 0 && r.out.length < 400000 && !r.out.includes('\u0000') ? r.out : null; };
+    const files = cr.parseDiff(diff).filter((f) => f.added.size && !f.binary);
+    const sources = {};
+    let size = 0;
+    for (const f of files.slice(0, 60)) { const t = await show(f.path); if (t && size + t.length < 2.5e6) { sources[f.path] = t; size += t.length; } }
+    const names = cc.identifiers(files.flatMap((f) => [...f.added.values()]));
+    const hits = {}, texts = {};
+    for (const n of names) {
+      const r = await git(['-C', p, 'grep', '-n', '-w', '-I', '-F', '-e', n, after, '--', '.', ':!node_modules', ':!vendor', ':!dist', ':!build']);
+      hits[n] = r.code === 0 ? r.out.split('\n').filter(Boolean).slice(0, 300).map((l) => { const m = /^[^:]+:(.+?):(\d+):(.*)$/.exec(l); return m ? { file: m[1], line: +m[2], text: m[3] } : null; }).filter(Boolean) : [];
+      for (const h of hits[n]) if (cc.definesName(h.text, n) && !(h.file in texts) && Object.keys(texts).length < 30) texts[h.file] = sources[h.file] || await show(h.file);
+    }
+    const byPath = new Map(files.map((f) => [f.path, f]));
+    const defs = cc.findDefs({ names, grep: (n) => hits[n] || [], read: (f) => texts[f] || null, inChange: (f, n) => !!(byPath.get(f) && byPath.get(f).added.has(n)) });
+    const cfgFile = (await show('.flawtrace.yml')) || (await show('.flawtrace.yaml')) || (await show('.flawtrace.json')) || '';
+    return { sources, defs, config: cfgFile };
+  }
+
   async function startInner(e, rule, inlineDiff) {
     e.status = 'running'; e.startedAt = now(); e.note = '';
     const src = sourceRepoFor(rule, e);
@@ -468,7 +489,8 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       if (diff && diff.trim()) {
         try {
           const first = (e.commits[e.commits.length - 1] || {}).message || '';
-          const r = ci.submit({ diff, title: clip(first.split('\n')[0] || `Push to ${e.branch}`, 300), description: e.commits.map((c) => c.message).join('\n\n').slice(0, 4000), repo: e.repo, ref: e.branch, base: e.base, head: e.after, provider: e.provider, failOn: rule.failOn, blobUrl: e.webUrl ? (e.provider === 'gitlab' ? `${e.webUrl}/-/blob/${e.after}/` : `${e.webUrl}/blob/${e.after}/`) : '', prUrl: e.compareUrl }, { name: 'push' });
+          const ctx = codeOk ? await contextFromCopy(src.path, e.after, diff).catch(() => ({})) : {};
+          const r = ci.submit({ diff, ...ctx, title: clip(first.split('\n')[0] || `Push to ${e.branch}`, 300), description: e.commits.map((c) => c.message).join('\n\n').slice(0, 4000), repo: e.repo, ref: e.branch, base: e.base, head: e.after, provider: e.provider, failOn: rule.failOn, blobUrl: e.webUrl ? (e.provider === 'gitlab' ? `${e.webUrl}/-/blob/${e.after}/` : `${e.webUrl}/blob/${e.after}/`) : '', prUrl: e.compareUrl }, { name: 'push' });
           e.reviewId = r.id;
         } catch (x) { e.skipped.push({ check: 'review', why: clip(x.message, 200) }); }
       } else e.skipped.push({ check: 'review', why: src ? 'the diff could not be read from the local copy' : 'no diff: connect the repository in Sources, or use the pipeline file (it sends the diff)' });

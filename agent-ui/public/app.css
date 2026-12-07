@@ -2300,3 +2300,10 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .demo-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .demo-res{margin-top:14px;display:flex;flex-direction:column;gap:10px}
 .demo-f{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px}
+/* CI/CD: reachability warning, team marks on findings */
+.ci-note{padding:10px 12px;margin-bottom:14px;border:1px solid color-mix(in srgb,var(--warning,#d98a00) 45%,transparent);background:color-mix(in srgb,var(--warning,#d98a00) 8%,transparent);border-radius:var(--r-sm,8px);line-height:1.5}
+.ci-note[hidden]{display:none}
+.ci-mark{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.ci-mark .btn.on{background:color-mix(in srgb,var(--accent,#0a6ebd) 14%,transparent);border-color:var(--accent,#0a6ebd)}
+.ci-sup{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:3px 0}
+.ci-prec{margin:0 0 8px;font-size:13px}
