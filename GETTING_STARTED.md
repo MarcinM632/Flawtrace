@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes about 15 minutes. At the end the agents can read your tickets, specifications and code and run tests on your test environment.
+About 5 minutes on one page, **Get started**. At the end the agents know your product (from your app, documents, tickets and code) and you start the first test with one click. Sections 3 and later are the reference for every connection, for when you need more than that page offers.
 
 ## 1. Install
 
@@ -20,7 +20,16 @@ cd agent-ui
 npm start
 ```
 
-`npm start` opens http://127.0.0.1:4317 in your browser by itself. The first step of the setup window connects your AI: pick Claude Code, ChatGPT (through Codex), your own agent, an API key or a local model. For Claude Code and Codex the button **Sign in** opens the tool's own browser login (install it first if the card says it is missing); nothing to copy or paste. The setup window opens and stays open until the test environment API is connected. Work through its steps from top to bottom; every step except the first can be skipped and done later on the page **Sources**, where **Open setup** brings the window back.
+`npm start` opens http://127.0.0.1:4317 in your browser by itself, on the page **Get started**. It has four steps, top to bottom; each one says exactly what to do, and you can leave and come back at any time (the counter in the menu, for example `1/3`, shows how far you are).
+
+| Step | What you do | Time |
+| --- | --- | --- |
+| 1. Connect the AI | Click **Use Claude Code** when it is signed in on this machine, or paste an API key: Flawtrace tells from the key whether it is Anthropic (`sk-ant-…`), OpenAI (`sk-…`) or Google (`AIza…`), saves it and sends a test question. The page links to the console where each key is created. **Other options** covers ChatGPT through Codex, a local model and your own agent. | 1 min |
+| 2. Show us your application | Type the address of your test environment (and a test account if it needs a sign-in; the password is used only during the exploration and never saved). Flawtrace opens it in a real browser in safe mode (every write is blocked), maps pages and forms, reports what is broken and writes what it learned to the knowledge base. Runs 2–4 minutes in the background: go on to step 3. | 1 min |
+| 3. Add what you already have (optional) | **Documents**: drop specifications, notes or test cases (Markdown, text, CSV, JSON, YAML, Gherkin) or paste text; they are saved to `knowledge/docs/`. **Jira**, **Confluence**: address, project or space key, e-mail and an Atlassian API token, checked right away. **Code repository**: a public HTTPS address, or the folder of a local copy for a private one. | 2 min |
+| 4. Teach the agents | One click. The AI reads everything from steps 2 and 3 and writes `product/overview.md`, `glossary.md`, `business-rules.md`, `test-flows.md`, `known-defects.md` and a short briefing (`product/digest.md`) that every agent gets at the start of every run. Every statement keeps its source; what the sources do not say is left out. If step 2 is still exploring, the button waits for it. | 2 min |
+
+Then **Start testing**: check a page through its UI, test a ticket or change end to end, check every pull request in CI/CD, or test an AI chat or MCP server. Added a source later? Click **Teach again** in step 4.
 
 With the API alone the agents still work: they read the application model built from the specification (the resources, what each can do, which one must exist before another and the order to create test data in), work out from it what the application is for and build the test flows. Every source you add later makes them more accurate.
 

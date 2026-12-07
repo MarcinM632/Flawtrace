@@ -103,5 +103,4 @@ $('#srcTry').addEventListener('click',()=>{if(SETUP.open&&setupApiReady())closeS
 
 /* First visit: the wizard replaces the old redirect to Sources. */
 srcFirstRun=function(){};
-// Kreator połączeń nie otwiera się już sam: testowanie działa z samego adresu (Quick test), a połączenia dodaje się, gdy są potrzebne.
-srcStatus.then(s=>{if(s&&!s.api&&window.tourStart)tourStart()});
+// Pierwsza wizyta prowadzi na stronę Get started (20-sources.js); kreator i przewodnik otwiera się z Ustawień.

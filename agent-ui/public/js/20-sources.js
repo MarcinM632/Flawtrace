@@ -14,10 +14,11 @@ function updateSetupBanner(){
   let hidden=false;try{hidden=sessionStorage.getItem(SETUP_HIDE)==='1'}catch(_){}
   const onSources=!$('#view-sources').hidden;
   const onQuick=$('#view-quicktest')&&!$('#view-quicktest').hidden;
-  b.hidden=!s||s.api||hidden||onSources||onQuick;
+  const onStart=$('#view-start')&&!$('#view-start').hidden;
+  b.hidden=!s||s.api||hidden||onSources||onQuick||onStart||(typeof GS!=='undefined'&&GS.st&&GS.st.ready);
 }
-// Bez połączeń nowy użytkownik zaczyna od Quick test: wystarczy adres aplikacji (połączenia są opcjonalne).
-function srcFirstRun(){srcStatus.then(s=>{if(s&&!s.api&&!(location.hash||'').slice(1))showTab('quicktest')})}
+// Dopóki konfiguracja nie jest skończona, nowy użytkownik zaczyna od strony Get started (5 minut, krok po kroku).
+function srcFirstRun(){fetch('/api/getstarted').then(r=>r.json()).then(g=>{if(g&&g.steps&&!g.ready&&!(location.hash||'').slice(1))showTab('start')}).catch(()=>{})}
 // 01-core.js ładuje się przed tym plikiem i nie widzi jeszcze srcFirstRun — wywołanie startowe jest tutaj.
 if(!(location.hash||'').slice(1))srcFirstRun();
 srcStatus.then(updateSetupBanner);

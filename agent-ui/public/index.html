@@ -57,6 +57,7 @@
   </div>
   <nav class="nav" aria-label="Main">
     <div class="nav-group">Start</div>
+    <button data-tab="start"><svg width="16" height="16"><use href="#i-check"/></svg><span class="lbl">Get started</span><span class="count gs-count" id="nb-start" hidden></span></button>
     <button data-tab="quicktest"><svg width="16" height="16"><use href="#i-bolt"/></svg><span class="lbl">Quick test</span><span class="live" id="nb-quicktest" hidden></span></button>
     <div class="nav-group">Workspace</div>
     <button data-tab="workspace"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Workspace</span><span class="live" id="nb-workspace" hidden></span></button>
@@ -101,7 +102,7 @@
   <p class="tb-desc" id="pageDesc"></p>
 </header>
 
-<div class="setup-banner" id="setupBanner" hidden><span>Agents that read tickets and code need connections. Testing from an address works without them.</span><a href="#quicktest" data-tab-link="quicktest">Quick test</a><a href="#sources" data-tab-link="sources">Connect sources</a><button type="button" class="btn icon sm" id="setupBannerX" title="Hide until the next visit" aria-label="Hide"><svg width="12" height="12"><use href="#i-x"/></svg></button></div>
+<div class="setup-banner" id="setupBanner" hidden><span>Finish the setup: about 5 minutes, then the agents know your product.</span><a href="#start" data-tab-link="start">Get started</a><button type="button" class="btn icon sm" id="setupBannerX" title="Hide until the next visit" aria-label="Hide"><svg width="12" height="12"><use href="#i-x"/></svg></button></div>
 <div class="relwatch" id="relwatch" hidden></div>
 
 <div class="pipe" id="pipe" hidden></div>
@@ -699,6 +700,10 @@ Log in, open Settings, change the display name and save. The new name must appea
       </div>
     </section>
   </div>
+</main>
+
+<main id="view-start" class="wide" hidden>
+  <div id="gsRoot" class="gs"></div>
 </main>
 
 <main id="view-quicktest" class="wide" hidden>
@@ -3044,6 +3049,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/35-aitest.js"></script>
 <script src="/js/36-mcptest.js"></script>
 <script src="/js/37-mcpprompt.js"></script>
+<script src="/js/38-getstarted.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

@@ -224,7 +224,7 @@ function tourStart(force){
 function tourEnd(openWizard){
   TOUR_S.open=false;$('#tourModal').hidden=true;document.body.classList.remove('modal-open');
   try{localStorage.setItem('tour.seen','1')}catch(_){}
-  if(openWizard&&!setupApiReady())showTab('quicktest');
+  if(openWizard&&!setupApiReady())showTab('start');
 }
 $('#tourNext').onclick=()=>{if(TOUR_S.i===TOUR.length-1)return tourEnd(true);TOUR_S.i++;tourRender()};
 $('#tourBack').onclick=()=>{TOUR_S.i--;tourRender()};
@@ -232,4 +232,5 @@ $('#tourSkip').onclick=()=>tourEnd(false);
 $('#tourModal').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(!b)return;tourEnd(false);showTab(b.dataset.go)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&TOUR_S.open){e.stopPropagation();tourEnd(false)}},true);
 // Everyone who has not seen the tour gets it once, also when the API is already connected.
-srcStatus.then(()=>{if(!tourSeen())tourStart()});
+// Do konfiguracji prowadzi strona Get started; przewodnik po aplikacji otwiera się sam dopiero po niej (albo z Ustawień).
+srcStatus.then(()=>{if(tourSeen())return;fetch('/api/getstarted').then(r=>r.json()).then(g=>{if(g&&g.ready)tourStart()}).catch(()=>{})});

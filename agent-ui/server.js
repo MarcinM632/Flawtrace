@@ -620,6 +620,27 @@ const server = http.createServer(async (req, res) => {
         if ((m = p.match(/^\/api\/pentest\/engagements\/([\w-]+)\/briefing$/)) && req.method === 'GET') return json(res, 200, pentestEngine.briefing(m[1]));
       } catch (e) { return json(res, e.status || 500, { error: e.message }); }
     }
+    // Get started: the five-minute setup page. Reads where each step stands; writes only the documents dropped on it.
+    if (p === '/api/getstarted' || p.startsWith('/api/getstarted/')) {
+      const gs = require('./lib/getstarted');
+      try {
+        if (req.method === 'GET' && p === '/api/getstarted') {
+          const st = sources.status();
+          return json(res, 200, gs.status({ llm: require('./lib/llm').view(), quick: quickTest.list(), sources: { ...st, apiBaseUrl: sources.read().api.baseUrl }, onboarding: onboarding.view(), docs: gs.listDocs(sources.knowledgeDir()) }));
+        }
+        if (req.method === 'POST' && p === '/api/getstarted/docs') {
+          const b = await body(req, 8 * 1024 * 1024);
+          if (!b || b.__tooLarge) return json(res, 413, { error: 'Too much at once. Add fewer or smaller documents.' });
+          return json(res, 200, { saved: gs.saveDocs(sources.knowledgeDir(), b.files), docs: gs.listDocs(sources.knowledgeDir()) });
+        }
+        if (req.method === 'DELETE' && p === '/api/getstarted/docs') {
+          const b = (await body(req, 1e4)) || {};
+          gs.removeDoc(sources.knowledgeDir(), b.path);
+          return json(res, 200, { docs: gs.listDocs(sources.knowledgeDir()) });
+        }
+        return json(res, 404, { error: 'Not found' });
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+    }
     // Onboarding: builds product knowledge (overview, glossary, rules, flows, known defects, briefing) from the connected sources.
     if (p === '/api/onboarding' || p.startsWith('/api/onboarding/')) {
       try {

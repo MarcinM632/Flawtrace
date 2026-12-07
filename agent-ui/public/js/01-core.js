@@ -386,8 +386,9 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* Light, dark or auto (follows the system). The saved choice is applied before first paint by the script in <head>; settings (23-settings.js) change it. */
 
 /* ---------- navigation ---------- */
-const VIEWS=['quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc','cicd'];
+const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
+  start:['Start','Get started','Connect the AI, show Flawtrace your app and teach the agents your product. About 5 minutes, then test.'],
   cicd:['Test Flow','CI/CD','Check every push and pull request automatically, before it is merged.'],
   quicktest:['Start','Quick test','Give the address of a web application. Flawtrace explores it in a real browser, finds defects, tests its forms and builds the knowledge the other agents use — no Jira, Confluence, repository or API specification needed.'],
   workspace:['Workspace','Workspace','Your assigned Jira tasks ranked by priority and service risk, with a testing checklist for each.'],
@@ -444,6 +445,7 @@ function showTab(t){
   if(t==='tfmonitor')loadMonitor();
   if(t==='structure')loadStructure();
   if(t==='quicktest')qtLoad();
+  if(t==='start'&&typeof gsLoad==='function')gsLoad();
   if(t==='cicd')ciLoad();
   if(t==='runsummary')loadRunSummary();
   if(t==='tools')loadTools();
