@@ -12,7 +12,7 @@ function qtKind(k) {
   document.getElementById('qtPaneAi').hidden = k !== 'ai';
   document.getElementById('qtPaneMcp').hidden = k !== 'mcp';
   if (k === 'ai') aiLoad();
-  if (k === 'mcp' && typeof mcpLoad === 'function') mcpLoad();
+  if (k === 'mcp' && typeof mcpMode === 'function') mcpMode(typeof MCP_MODE === 'string' ? MCP_MODE : 'prompts');
   if (k === 'web') qtLoad();
 }
 document.querySelectorAll('.qt-kindsw [data-qk]').forEach((b) => { b.onclick = () => qtKind(b.dataset.qk); });

@@ -355,7 +355,28 @@ async function aiMain(kind, target) {
   if (j.verdict === 'fail') process.exit(1);
 }
 
+/** `node flawtrace-ci.js mcp-prompts <id>`: repeats a saved MCP prompt test; fails below FLAWTRACE_MIN_CORRECT or last time's interval. */
+async function promptsMain(id) {
+  if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.');
+  if (!id) soft('Usage: node flawtrace-ci.js mcp-prompts <id of a saved MCP prompt test>  (MCP_TOKEN: the server\'s access token)');
+  const started = await call('POST', `/api/ci/mcp-prompts/${encodeURIComponent(id)}/rerun`, { token: env.MCP_TOKEN || '' });
+  log(`Repeating the MCP prompt test of ${started.target}…`);
+  let j = started;
+  const until = Date.now() + 55 * 60000;
+  while (!j.verdict && j.status !== 'failed' && j.status !== 'cancelled') {
+    if (Date.now() > until) soft('The test took too long. It is still visible in Flawtrace > Quick test > MCP server.');
+    await sleep(5000);
+    j = await call('GET', `/api/ci/mcp-prompts/${started.id}?min=${encodeURIComponent(env.FLAWTRACE_MIN_CORRECT || '0.9')}`);
+  }
+  if (j.status !== 'done') soft(`The test did not finish: ${j.error || j.status}`);
+  if (j.markdown) { fs.writeFileSync('flawtrace-mcp-prompts.md', j.markdown); if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, j.markdown + '\n'); }
+  const r = j.result;
+  log(`P(correct) ${(r.correct.p * 100).toFixed(1)}% [${(r.correct.lo * 100).toFixed(0)}–${(r.correct.hi * 100).toFixed(0)}%] · TP ${r.matrix.tp} FP ${r.matrix.fp} FN ${r.matrix.fn} TN ${r.matrix.tn}`);
+  if (j.verdict === 'fail') { console.log(env.GITHUB_ACTIONS ? `::error title=MCP prompt test::${j.why}` : `[flawtrace] ${j.why}`); process.exit(1); }
+}
+
 async function main() {
+  if (process.argv[2] === 'mcp-prompts') return promptsMain(process.argv[3]);
   if (process.argv[2] === 'mcp' || process.argv[2] === 'ai') return aiMain(process.argv[2], process.argv[3]);
   const pc = pushContext();
   if (pc) { if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.'); return pushMain(pc); }

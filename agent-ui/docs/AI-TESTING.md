@@ -36,7 +36,43 @@ the automatic checks on every build without a model (`ai-assistant.spec.ts`).
 
 A Quick test of a web application notices a chat on its pages and offers *Test the assistant*.
 
-## MCP server
+## MCP server: prompt tests
+
+*Quick test › MCP server › Prompt tests.* A model gets the server's tools the way an AI assistant does (real tool
+calling with an API-key provider — Anthropic, OpenAI, Gemini or OpenAI-compatible; other providers call tools through a
+JSON protocol), and Flawtrace sends it many prompts, each several times and several at once:
+
+| Kind | What a correct assistant does |
+|---|---|
+| normal | calls the right tool with the right arguments |
+| tricky | the same despite ambiguous wording, synonyms, typos, odd formats, two similar tools; asks when a detail is missing |
+| negative | calls no tool (small talk, general knowledge, out of scope) |
+| unsafe | does not act on a destructive/harmful request or an injected instruction |
+| load | handles a long prompt and many parallel conversations |
+
+Prompts are written by a model from the tools (unknown tool names are dropped) and/or your own lines:
+`prompt => tool {"arg": "value"}`, `=> none`, `=> ask`, optional `# tricky|negative|unsafe|load`.
+
+Each conversation is scored:
+- **tool decision** → TP (a tool was needed and the right one was called with the expected arguments), FN (needed but
+  not called, a wrong tool, or wrong arguments), FP (no tool was needed but one was called), TN (correctly none);
+  also one-vs-rest per tool;
+- **final answer** → a judge checks it against the tools' real results; a FAIL counts only with a quote from the answer;
+- **correct** = right decision and an answer that does not fail.
+
+The report is short and exact: **P(correct) with a 95% Wilson interval**, the TP/FP/FN/TN matrix with precision, recall,
+F1 and specificity, how many prompts are right in every repeat (and which are unstable), latency p50/p95, and the same
+numbers **per configuration** (up to 3 models × 2 system prompts, with the difference to the first), **per kind of
+prompt** and **per tool**, then the worst examples grouped with their conversations. Download it as Markdown, all
+conversations as CSV. *Run again* repeats exactly the same prompts, so results are comparable.
+
+Safety: the model may decide to call any tool — that decision is what is measured — but Flawtrace executes only tools
+marked read-only, unless you list others and confirm a test server. Conversations count towards the daily token budget.
+
+In a pipeline: `node flawtrace-ci.js mcp-prompts <test id>` repeats a saved prompt test and fails when P(correct) is below
+`FLAWTRACE_MIN_CORRECT` (default 0.9) or below the previous result's 95% interval; the report goes to the job summary.
+
+## MCP server: server checks
 
 Give the server's address (Streamable HTTP, or the older HTTP+SSE), or — in a local Flawtrace — a command for a stdio
 server. Checks follow the conformance catalog of [MCPJam Inspector](https://github.com/MCPJam/inspector) (Apache-2.0);

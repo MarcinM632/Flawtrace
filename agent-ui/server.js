@@ -43,16 +43,17 @@ const knowledgeBase = require('./lib/kb-init').create({ sources, knowledgeDir: (
 const structure = require('./lib/structure');
 // Quick test: testowanie aplikacji z samego adresu (eksplorator w przeglądarce, bez żadnych źródeł).
 const ciLib = require('./lib/ci');
+// The workspace's daily token budget (Settings > AI provider) covers agent runs and single steps such as reviews.
+function workspaceDayBudget() {
+  const limit = (require('./lib/llm').current().budget || {}).dayTokens || 0;
+  if (!limit) return null;
+  const since = new Date(); since.setHours(0, 0, 0, 0);
+  const { billableTokens } = require('./lib/scope');
+  const used = [...runs.values()].reduce((s, x) => s + (x.meta && x.meta.startedAt >= since.getTime() ? billableTokens(x.meta.usage) : 0), 0) + require('./lib/usage-ledger').today();
+  return { limit, used };
+}
 const ci = ciLib.create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o),
-  // The workspace's daily token budget (Settings > AI provider) covers agent runs and single steps such as reviews.
-  dayBudget: () => {
-    const limit = (require('./lib/llm').current().budget || {}).dayTokens || 0;
-    if (!limit) return null;
-    const since = new Date(); since.setHours(0, 0, 0, 0);
-    const { billableTokens } = require('./lib/scope');
-    const used = [...runs.values()].reduce((s, x) => s + (x.meta && x.meta.startedAt >= since.getTime() ? billableTokens(x.meta.usage) : 0), 0) + require('./lib/usage-ledger').today();
-    return { limit, used };
-  },
+  dayBudget: workspaceDayBudget,
   ticketFor: (j) => ciTicketFor(j) });
 const demo = require('./lib/demo').create({ dataDir: DATA_DIR, ci, hosted: require('./lib/hosted').HOSTED });
 process.on('exit', () => { try { demo.stop(); } catch (_) { /* gone */ } });
@@ -60,6 +61,16 @@ const ciLimit = new Map(); // token id -> [timestamps]: reviews a pipeline may s
 const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir() });
 // MCP server test (MCPJam-style checks, tool calls with boundary values, widgets rendered in the browser).
 const mcpTest = require('./lib/mcptest').create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
+// MCP prompt tests: a model drives the server's tools with many prompts; real function calling where the provider has it.
+const mcpPrompt = require('./lib/mcpprompt').create({ dataDir: DATA_DIR,
+  complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o),
+  turnFor: (cfg) => {
+    const cur = require('./lib/llm').current();
+    const { ADAPTERS, chatTurn } = require('./lib/llm/chat');
+    if (!ADAPTERS[cur.id]) return null; // e.g. Claude Code CLI: the text protocol is used instead
+    return async (a) => { const r = await chatTurn({ provider: cur.id, key: cur.key, model: a.model || cfg.model || cur.model, baseUrl: cur.baseUrl, system: a.system, messages: a.messages, tools: a.tools, maxTokens: 4000 }); require('./lib/usage-ledger').add((r.usage && (r.usage.input + r.usage.output)) || 0, 'mcp-eval'); return r; };
+  },
+  budget: workspaceDayBudget });
 // AI assistant test (a chat on a page, through the browser): the judge is the AI provider from Settings, when there is one.
 const aiTest = require('./lib/aitest').create({ dataDir: DATA_DIR,
   complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o),
@@ -241,6 +252,25 @@ const server = http.createServer(async (req, res) => {
           const rank = { Critical: 0, Major: 1, Minor: 2 }, limit = { critical: 0, major: 1, minor: 2 }[failOn];
           const failing = (j.checks || []).filter((c) => c.verdict === 'fail' && rank[c.severity] <= limit);
           return json(res, 200, { ...mcpTest.summary(j), verdict: j.status !== 'done' ? null : failing.length ? 'fail' : 'pass', failing: failing.map((c) => ({ id: c.id, severity: c.severity, title: c.title, detail: c.detail })), junit: j.status === 'done' ? require('./lib/mcptest').junit(j) : null });
+        } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      }
+      if (req.method === 'POST' && (m = p.match(/^\/api\/ci\/mcp-prompts\/([a-f0-9]{12})\/rerun$/))) {
+        const b = await body(req, 8192) || {};
+        try { return json(res, 202, await mcpPrompt.rerun(m[1], { token: b.token })); } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      }
+      if (req.method === 'GET' && (m = p.match(/^\/api\/ci\/mcp-prompts\/([a-f0-9]{12})$/))) {
+        try {
+          const j = mcpPrompt.get(m[1]);
+          const min = Math.max(0, Math.min(1, Number(url.searchParams.get('min')) || 0.9));
+          let verdict = null, why = '';
+          if (j.status === 'done') {
+            const c = j.result.overall.correct;
+            // Worse than required, or clearly worse than last time (below the previous result's 95% interval).
+            if (c.p < min) { verdict = 'fail'; why = `P(correct) ${(c.p * 100).toFixed(1)}% is below ${(min * 100).toFixed(0)}%`; }
+            else if (j.compare && j.compare.loBefore !== undefined && c.p < j.compare.loBefore) { verdict = 'fail'; why = `P(correct) ${(c.p * 100).toFixed(1)}% fell below last time's interval (${(j.compare.loBefore * 100).toFixed(0)}–${(j.compare.hiBefore * 100).toFixed(0)}%)`; }
+            else verdict = 'pass';
+          }
+          return json(res, 200, { ...mcpPrompt.summary(j), verdict, why, markdown: j.markdown || null });
         } catch (e) { return json(res, e.status || 500, { error: e.message }); }
       }
       if (req.method === 'POST' && (m = p.match(/^\/api\/ci\/aitest\/([a-f0-9]{12})\/rerun$/))) {
@@ -664,6 +694,28 @@ const server = http.createServer(async (req, res) => {
       if ((qm = p.match(/^\/api\/quicktest\/([a-f0-9]{12})\/playwright\.spec\.ts$/)) && req.method === 'GET') {
         const text = require('./lib/quicktest-export').spec(quickTest.get(qm[1]));
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': 'attachment; filename="flawtrace-quick.spec.ts"' }); return res.end(text);
+      }
+      return json(res, 404, { error: 'Not found' });
+    } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }
+    if (p === '/api/mcpprompt' || p.startsWith('/api/mcpprompt/')) try {
+      if (req.method === 'GET' && p === '/api/mcpprompt') { const cur = require('./lib/llm').current(); return json(res, 200, { items: mcpPrompt.list(), provider: cur.id, model: cur.model, nativeTools: !!require('./lib/llm/chat').ADAPTERS[cur.id], categories: require('./lib/mcp-evals').CATEGORIES }); }
+      if (req.method === 'POST' && p === '/api/mcpprompt') return json(res, 201, await mcpPrompt.start(await body(req, 256 * 1024)));
+      let pm;
+      if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})$/))) {
+        if (req.method === 'GET') { const j = mcpPrompt.get(pm[1]); const r = j.result; return json(res, 200, { ...mcpPrompt.summary(j), job: { ...j, log: j.log.slice(-60), result: r ? { ...r, runs: undefined, runCount: r.runs.length } : null } }); }
+        if (req.method === 'DELETE') { mcpPrompt.remove(pm[1]); return json(res, 200, { ok: true }); }
+      }
+      if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/runs$/)) && req.method === 'GET') {
+        const j = mcpPrompt.get(pm[1]); const c = url.searchParams.get('case'), cell = url.searchParams.get('cell');
+        return json(res, 200, { runs: ((j.result && j.result.runs) || []).filter((r) => (!c || r.case === c) && (!cell || r.cell === cell)).slice(0, 200) });
+      }
+      if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/cancel$/)) && req.method === 'POST') return json(res, 200, mcpPrompt.cancel(pm[1]));
+      if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/rerun$/)) && req.method === 'POST') return json(res, 201, await mcpPrompt.rerun(pm[1], await body(req, 8192) || {}));
+      if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/report\.(md|csv)$/)) && req.method === 'GET') {
+        const j = mcpPrompt.get(pm[1]);
+        if (!j.result) return json(res, 409, { error: 'The test has not finished.' });
+        const text = pm[2] === 'md' ? j.markdown : require('./lib/mcp-evals').csv(j.result);
+        res.writeHead(200, { 'Content-Type': pm[2] === 'md' ? 'text/markdown; charset=utf-8' : 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="mcp-prompt-test.${pm[2]}"` }); return res.end(text);
       }
       return json(res, 404, { error: 'Not found' });
     } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }

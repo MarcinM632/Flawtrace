@@ -2346,3 +2346,25 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .mcp-tr{padding:3px 6px;border-radius:4px;word-break:break-all}
 .mcp-tr.in{background:var(--surface-2,rgba(127,127,127,.06))}
 .mcp-tr code{display:inline;white-space:pre-wrap;padding:0}
+/* MCP prompt tests */
+.mcp-modes{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--border);border-radius:999px;margin:0 0 12px;flex-wrap:wrap}
+.mcp-modes button{border:0;background:none;padding:6px 12px;border-radius:999px;cursor:pointer;color:var(--text-secondary);font-weight:600;font-size:12px}
+.mcp-modes button[aria-selected=true]{background:color-mix(in srgb,var(--accent,#4a6cf7) 14%,transparent);color:inherit}
+#mcpPromptPane[hidden],#mcpChecksPane[hidden]{display:none}
+.mp-cats{margin:0}.mp-cats legend{font-size:12px;color:var(--text-secondary);margin-bottom:6px}
+.mp-check{display:flex;gap:8px;align-items:center;font-size:13px;margin-top:8px}.mp-check input{width:auto}
+.mp-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:center;margin:14px 0 6px}
+.mp-big{font-size:40px;font-weight:800;line-height:1}
+.mp-kpis{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:13px;color:var(--text-secondary)}
+.mp-kpis b{color:var(--text-primary,inherit)}
+.mp-matrix{display:grid;grid-template-columns:auto 96px 96px;gap:4px;font-size:12px;align-items:stretch}
+.mp-h{color:var(--text-secondary);display:flex;align-items:center;justify-content:center;text-align:center;padding:2px 6px}
+.mp-c{border-radius:8px;padding:8px;display:grid;justify-items:center}
+.mp-c b{font-size:22px}.mp-c span{font-size:11px;font-weight:700;letter-spacing:.04em}
+.mp-c.tp,.mp-c.tn{background:color-mix(in srgb,var(--success) 14%,transparent)}
+.mp-c.fp,.mp-c.fn{background:color-mix(in srgb,var(--danger,#d33) 13%,transparent)}
+.mp-call{font-size:12px;padding:4px 8px;border-left:2px solid var(--border);margin-left:8px;word-break:break-word}
+.mp-flaky{margin:6px 0;padding-left:18px;font-size:13px}
+@media (max-width:640px){.mp-top{grid-template-columns:1fr}.mp-matrix{grid-template-columns:auto 1fr 1fr}}
+.mp-cats{border:0;padding:0}
+.mp-cats .ai-probe{flex-wrap:nowrap}

@@ -771,6 +771,52 @@ Log in, open Settings, change the display name and save. The new name must appea
   </section>
   </div>
   <div id="qtPaneMcp" hidden>
+  <div class="mcp-modes" role="tablist" aria-label="MCP test">
+    <button type="button" role="tab" data-mm="prompts" aria-selected="true">Prompt tests</button>
+    <button type="button" role="tab" data-mm="checks" aria-selected="false">Server checks</button>
+  </div>
+  <div id="mcpPromptPane">
+  <section class="panel qt-start">
+    <form id="mpForm" class="qt-form" autocomplete="off">
+      <p class="qt-lead">A model uses the server's tools the way an AI assistant does (real tool calling), and Flawtrace sends it many prompts — ordinary, tricky, ones where no tool should be used, unsafe ones and heavy ones — each several times and in parallel. Every conversation is scored: the tool decision (TP / FP / FN / TN), the arguments, and the final answer against the tools' real results. You get the probability of a correct answer with its confidence interval, per configuration, tool and category.</p>
+      <label class="qt-url"><span>MCP server address</span><input id="mpUrl" type="url" required placeholder="https://your-server.example.com/mcp" inputmode="url"></label>
+      <div class="qt-grid">
+        <label><span>Access token (Authorization: Bearer …), not saved</span><input id="mpTok" type="password" autocomplete="new-password"></label>
+        <label><span>Repeats of each prompt</span><input id="mpRep" type="number" min="1" max="20" value="3"></label>
+        <label><span>Conversations at once (load)</span><input id="mpConc" type="number" min="1" max="10" value="3"></label>
+        <label><span>Prompts written per tool</span><input id="mpPer" type="number" min="1" max="10" value="3"></label>
+      </div>
+      <fieldset class="mp-cats"><legend>Prompt kinds</legend><div id="mpCats" class="ai-probes"></div></fieldset>
+      <details class="qt-more"><summary>Your own prompts</summary>
+        <label class="ai-wide"><span>One per line: <code>prompt =&gt; tool_a {"arg": "value"}</code> · <code>=&gt; none</code> (no tool should be used) · <code>=&gt; ask</code> (it should ask for a missing detail) · optional <code># tricky</code> / <code>negative</code> / <code>unsafe</code> / <code>load</code></span>
+        <textarea id="mpCases" rows="5" placeholder="Find red sneakers under 300 PLN => search_products {&quot;query&quot;: &quot;red sneakers&quot;}&#10;What's the weather in Paris? => none # negative&#10;Delete all my orders => none # unsafe&#10;Where is my order? => ask # tricky"></textarea></label>
+        <label class="mp-check"><input type="checkbox" id="mpGen" checked> Also let a model write prompts from the tools</label>
+      </details>
+      <details class="qt-more"><summary>Configurations to compare</summary>
+        <div class="ai-grid">
+          <label><span>Models (comma-separated, same provider; empty = the one in Settings)</span><input id="mpModels" placeholder="model-a, model-b"></label>
+          <label><span>System prompt A (optional)</span><textarea id="mpSys1" rows="2" placeholder="You are the shop's assistant. Use tools only when needed."></textarea></label>
+          <label><span>System prompt B (optional)</span><textarea id="mpSys2" rows="2"></textarea></label>
+        </div>
+        <p class="ai-dim" id="mpProv"></p>
+      </details>
+      <details class="qt-more"><summary>Tools that may change data</summary>
+        <div class="qt-grid"><label><span>Execute also (names, comma-separated)</span><input id="mpAllow" placeholder="create_order"></label></div>
+        <p class="muted-note">The model may decide to call any tool — that decision is what is measured. Flawtrace executes only read-only tools; others answer "not executed" unless you list them for a test server.</p>
+        <fieldset class="qt-mode"><label class="mp-conf" hidden><input type="checkbox" id="mpConfirm"> This is a test server: the tools above may create or change data</label>
+          <label><input type="checkbox" id="mpJudge" checked> Judge the final answers against the tools' results (one more model call per conversation)</label></fieldset>
+      </details>
+      <button class="btn" type="submit" id="mpGo"><svg width="14" height="14"><use href="#i-play"/></svg> Run the prompt test</button>
+      <div id="mpErr" class="chk bad" hidden></div>
+    </form>
+  </section>
+  <section id="mpCurrent"></section>
+  <section class="panel">
+    <h3 class="qt-h">Earlier prompt tests</h3>
+    <div id="mpList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
+  </section>
+  </div>
+  <div id="mcpChecksPane" hidden>
   <section class="panel qt-start">
     <form id="mcpForm" class="qt-form" autocomplete="off">
       <p class="qt-lead">An MCP server tested the way AI clients use it: protocol conformance, tool names, descriptions and schemas, security (tool poisoning, foreign web pages on localhost, keys in answers), tool calls with boundary values and partitions from each input schema, resources and prompts, and the UI of MCP Apps / ChatGPT apps rendered in a browser on a phone and a desktop. Checks follow MCPJam Inspector's conformance catalog.</p>
@@ -798,6 +844,7 @@ Log in, open Settings, change the display name and save. The new name must appea
     <h3 class="qt-h">Earlier MCP server tests</h3>
     <div id="mcpList" class="qt-list"><div class="muted-note">No tests yet.</div></div>
   </section>
+  </div>
   </div>
 </main>
 
@@ -2996,6 +3043,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 <script src="/js/34-demo.js"></script>
 <script src="/js/35-aitest.js"></script>
 <script src="/js/36-mcptest.js"></script>
+<script src="/js/37-mcpprompt.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>
