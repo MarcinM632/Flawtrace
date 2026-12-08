@@ -24,6 +24,8 @@ function fakeStripe(method, url) {
   }
   if (method === 'POST' && url === '/v1/customers') return { id: 'cus_new_' + (++custN) };
   if (url.startsWith('/v1/customers/')) return { id: url.split('/').pop() };
+  // The subscription of a card-first trial, as Stripe reports it (the gateway checks it before giving access).
+  if (method === 'GET' && url.startsWith('/v1/subscriptions/')) return { id: decodeURIComponent(url.split('/').pop()), status: 'trialing' };
   if (method === 'GET' && url.startsWith('/v1/checkout/sessions/')) return stripeSessions[decodeURIComponent(url.split('/').pop())] || { id: 'cs_x', status: 'open' };
   if (url.includes('checkout')) return { url: 'https://checkout.stripe.test/pay' };
   if (url.includes('portal')) return { url: 'https://billing.stripe.test/portal' };
