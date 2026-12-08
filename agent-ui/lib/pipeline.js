@@ -411,7 +411,7 @@ function create(deps) {
     const blocker = deps.uiTest.acceptBlocker(src.meta);
     if (blocker) throw Object.assign(new Error('UI autotests are written only from a fully passed run. ' + blocker), { status: 409 });
     const m = startRun('autotest', String(src.meta.ticket).slice(0, 300), note, { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, flow: deps.uiTest.buildFlow(src.meta, src.events) });
-    src.meta.accepted = { at: now(), testRun: m.id }; if (deps.persistRun) deps.persistRun(src);
+    src.meta.accepted = { at: now(), testRun: m.id }; if (deps.onUiAccepted) src.meta.accepted.baseline = !!deps.onUiAccepted(src.meta); if (deps.persistRun) deps.persistRun(src);
     c.autotests.ui = { state: 'started', runId: m.id, error: '', at: now() }; save(c);
     return view(c);
   }

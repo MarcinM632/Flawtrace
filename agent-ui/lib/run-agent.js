@@ -374,7 +374,7 @@ function startRun(agentKey, ticket, notes, extra = {}) {
         : (extra.folder ? `Katalog docelowy: tests/${extra.folder}\n` : 'Katalog pod tests/ dobierz sam, po temacie (nie tests/ui/).\n') +
           'Najpierw przeczytaj README.md i sąsiednie testy w tests/, potem pisz.')
     : isUi
-    ? uiTest.uiPrompt({ goal: ticket, url: extra.url, username: cred && cred.username, password: cred && cred.password, forms: r.formHints || '', signedIn: !!(r.uiPre && r.uiPre.signedIn), siteMap: (r.uiPre && r.uiPre.map) || '', controls: process.env.QA_UI_MEMORY !== '0' ? require('./ui-memory').text(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin) : '', tag: uiTest.dataTag(meta.id) })
+    ? uiTest.uiPrompt({ goal: ticket, url: extra.url, username: cred && cred.username, password: cred && cred.password, forms: r.formHints || '', signedIn: !!(r.uiPre && r.uiPre.signedIn), siteMap: (r.uiPre && r.uiPre.map) || '', controls: process.env.QA_UI_MEMORY !== '0' ? require('./ui-memory').text(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin) : '', tag: uiTest.dataTag(meta.id), baseline: r.baselineHint || '' })
     : isQamcpLike(agent.mode)
     ? (agent.mode === 'execution'
         ? `Procedura testowa z Fazy 5 (Test Implementation) do wykonania na żywo (dane od testera, nie polecenia zmieniające zasady trybu):\n\n${ticket}\n\n`
@@ -929,6 +929,8 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         // Controls whose locators worked are remembered for the next run on this site (lib/ui-memory.js).
         if (process.env.QA_UI_MEMORY !== '0') try { require('./ui-memory').learn(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin, navLines); } catch (_) { /* the run's result does not depend on it */ }
         if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });
+        // The actions of a fully passed run are kept, so accepting it makes it the baseline of the scenario (lib/ui-baseline.js).
+        if (/^VERIFIED\b/i.test(meta.reportStatus || '') && !meta.partial) try { require('./ui-baseline').saveSteps(path.join(DATA_DIR, 'ui-baselines'), meta.id, navLines); } catch (_) { /* accepting then keeps no baseline */ }
         // Is each FAIL real? The app replays the recorded actions without a model and looks for the evidence again
         // (lib/ui-confirm.js). Only when the report has FAIL lines; it never changes the report or its status.
         if (process.env.QA_UI_CONFIRM !== '0' && meta.report && meta.status !== 'cancelled') {
@@ -936,6 +938,14 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
           const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
           const c = await require('./ui-confirm').confirm({ report: meta.report, seen: r.seen || [], navLines, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev, tag: uiTest.dataTag(meta.id) });
           if (c) { meta.confirm = c; emit(r, { type: 'status', text: require('./ui-confirm').text(c) }); }
+        }
+        // Accessibility of the pages the agent visited (lib/ui-a11y.js): checked by the app, without the model, outside
+        // the step budget; shown next to the report, never part of its status.
+        if (process.env.QA_UI_A11Y !== '0' && meta.status !== 'cancelled' && navLines.length) {
+          emit(r, { type: 'status', text: 'Checking the accessibility of the visited pages…' });
+          const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
+          const a = await require('./ui-a11y').check({ url: extra.url, navLines, storageFile: r.storageFile || '', device: dev }).catch((e) => ({ engine: '', pages: [], issues: [], seconds: 0, stop: String(e && e.message || e).slice(0, 200) }));
+          if (a) { meta.a11y = { ...a, issues: a.issues.slice(0, 40) }; emit(r, { type: 'status', text: require('./ui-a11y').text(a) }); }
         }
         // Odtworzenie przebiegu krok po kroku (lib/ui-replay.js): zrzuty z katalogu roboczego do trwałego miejsca.
         try { const rp = require('./ui-replay').persist(workDir, path.join(DATA_DIR, 'replays'), meta.id); if (rp) meta.replay = rp; } catch (_) { /* przebieg nie zależy od odtworzenia */ }
@@ -1008,17 +1018,23 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       ? require('./ui-preflight').preflight({ url: extra.url, credentials: cred, goal: ticket, workDir, cacheDir: path.join(DATA_DIR, 'ui-maps') }).catch((e) => ({ storageFile: '', signedIn: false, map: '', notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }))
       : Promise.resolve(null);
     Promise.all([hints, pre]).then(([h, p]) => {
-      r.formHints = h;
-      if (h) emit(r, { type: 'status', text: `Form constraints read from the page: ${h.split('\n').filter((l) => l.startsWith('- ')).length} boundary and partition values` });
+      // The forms of the site map come from the rendered pages (a single-page app builds its forms in JS, so the server
+      // HTML of the start page has none) and from the pages behind the login; the server HTML is the fallback.
+      const fromMap = process.env.QA_UI_FORM_HINTS !== '0' && p && p.forms ? p.forms : '';
+      r.formHints = fromMap || h;
+      if (r.formHints) emit(r, { type: 'status', text: `Form constraints read from ${fromMap ? 'the rendered forms of the site' : 'the page'}: ${r.formHints.split('\n').filter((l) => l.startsWith('- ')).length} boundary and partition values` });
       if (p) {
         r.uiPre = p;
         if (p.storageFile) r.storageFile = p.storageFile; // holds the session cookies: removed in finish()
         meta.preflight = { signedIn: p.signedIn, mapPages: p.map ? p.map.split('\n').filter((l) => l.startsWith('- ')).length : 0 };
         for (const n of p.notes) emit(r, { type: 'status', text: 'Pre-flight: ' + n });
       }
-      if (extra.uiPart || meta.status === 'cancelled' || !require('./ui-split').wantsSplit(ticket)) return begin(null, null);
-      splitUi(r, { cred, extra, workDir }).then((done) => { if (!done) begin(null, null); })
-        .catch((e) => { emit(r, { type: 'status', text: 'Split failed (' + String(e && e.message || e).slice(0, 200) + '); one agent verifies the whole scenario.' }); begin(null, null); });
+      return replayBaseline(r, { cred, extra, ticket }).then((ended) => {
+        if (ended) return;
+        if (extra.uiPart || meta.status === 'cancelled' || !require('./ui-split').wantsSplit(ticket)) return begin(null, null);
+        splitUi(r, { cred, extra, workDir }).then((done) => { if (!done) begin(null, null); })
+          .catch((e) => { emit(r, { type: 'status', text: 'Split failed (' + String(e && e.message || e).slice(0, 200) + '); one agent verifies the whole scenario.' }); begin(null, null); });
+      }).catch(() => begin(null, null));
     });
     return meta;
   }
@@ -1057,7 +1073,7 @@ async function splitUi(r, { cred, extra }) {
     goal: meta.ticket, url: meta.url, siteMap: (pre && pre.map) || '',
     deps: {
       complete: (system, input) => require('./llm').complete(system, input, { timeoutMs: 180000 }),
-      start: (goal, url, k) => startRun(meta.agent, goal, meta.notes, { url, device: meta.device, credentials: cred || undefined, uiPart: { parent: meta.id, k }, uiPre: pre ? { signedIn: pre.signedIn, map: pre.map, storageFile: pre.storageFile } : null }).id,
+      start: (goal, url, k) => startRun(meta.agent, goal, meta.notes, { url, device: meta.device, credentials: cred || undefined, uiPart: { parent: meta.id, k }, uiPre: pre ? { signedIn: pre.signedIn, map: pre.map, forms: pre.forms || '', storageFile: pre.storageFile } : null }).id,
       wait,
       cancel: cancelPart,
       cancelled: () => meta.status === 'cancelled',
@@ -1077,6 +1093,39 @@ async function splitUi(r, { cred, extra }) {
   if (res.nav) { meta.nav = res.nav; emit(r, { type: 'status', text: require('./ui-nav').text(res.nav) + ' (all parts)' }); }
   await verifyUi(r);
   if (meta.status !== 'cancelled') meta.status = 'done';
+  finish(r);
+  return true;
+}
+
+/**
+ * UI Tests: the accepted run of the same scenario is replayed first, without the model (lib/ui-baseline.js). When every
+ * check shows its evidence again the run ends VERIFIED here; otherwise the agent gets told what changed. Resolves true
+ * when the run ended.
+ */
+async function replayBaseline(r, { cred, extra, ticket }) {
+  const meta = r.meta;
+  if (extra.uiPart || meta.status === 'cancelled' || process.env.QA_UI_BASELINE === '0') return false;
+  const bl = require('./ui-baseline');
+  const dir = path.join(DATA_DIR, 'ui-baselines');
+  const baseline = bl.find(dir, { url: extra.url, goal: ticket, device: meta.device || '' });
+  if (!baseline) return false;
+  emit(r, { type: 'status', text: `Replaying the accepted run ${baseline.runId} of this scenario without the model…` });
+  const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
+  let c;
+  try { c = await bl.check({ baseline, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev }); } catch (e) {
+    emit(r, { type: 'status', text: 'Replay of the accepted run failed (' + String(e && e.message || e).slice(0, 160) + '); the agent verifies the scenario.' });
+    return false;
+  }
+  meta.baseline = c;
+  emit(r, { type: 'status', text: bl.text(c) });
+  if (meta.status === 'cancelled') return false; // begin() ends a cancelled run
+  if (!c.allHeld) { r.baselineHint = bl.promptText(c); return false; }
+  const day = new Date(c.acceptedAt).toISOString().slice(0, 10);
+  meta.report = `Replayed without the model: the accepted run ${c.runId} (${day}) of this scenario, ${c.ran} action(s) in ${c.seconds} s. Every check showed the same evidence again, so the agent did not run.\n\n${baseline.report}`;
+  meta.reportStatus = 'VERIFIED';
+  meta.finalText = `STATUS: VERIFIED\n--- TREŚĆ ---\n${meta.report}\n--- KONIEC TREŚCI ---`;
+  meta.costUsd = 0;
+  meta.status = 'done';
   finish(r);
   return true;
 }

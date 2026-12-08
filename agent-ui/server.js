@@ -92,7 +92,7 @@ function callsOf(runId) {
 const fullTests = require('./lib/pipeline').create({
   callsOf,
   lessons: { record: (x) => lessonsLib.record(sources.knowledgeDir(), x) },
-  dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib,
+  dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib, onUiAccepted: (meta) => { try { return require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), meta); } catch (_) { return false; } },
   sources, parseAnalysis, parseDesign, parseReport,
   cancelRun: (r) => { r.meta.status = 'cancelled'; if (r.proc) { killTree(r.proc); } },
 });
@@ -951,6 +951,7 @@ const server = http.createServer(async (req, res) => {
       // from it (the UI changed) instead of only patching the frozen code. See lib/self-heal.js.
       if (run && run.meta) run.meta.intent = flow;
       src.meta.accepted = { at: Date.now(), testRun: run.id, intent: flow };
+      try { src.meta.accepted.baseline = require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), src.meta); } catch (_) { /* the test is still written */ }
       persist(src);
       return json(res, 201, run);
     }

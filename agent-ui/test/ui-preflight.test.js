@@ -78,3 +78,35 @@ test('pre-flight on the benchmark shop: a real sign-in whose session opens the c
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('form constraints of a single-page app: read from the rendered forms of the map, also fields outside any <form>', () => {
+  const m = require('../lib/ui-preflight').compact({
+    pages: [{ url: 'http://h/signup', route: '/signup', title: 'S', headings: [], forms: ['signup'] }],
+    forms: [{ name: 'signup', page: '/signup', html: '<form novalidate><input name="username" minlength="3" maxlength="20" required><input name="age" type="number" min="18" max="120"></form>' }],
+    looseFields: [{ name: 'search-fields', page: '/search', html: '<input name="q" maxlength="50">' }],
+  });
+  assert.deepEqual(m.forms.map((f) => f.name), ['signup', 'search-fields']);
+  const t = require('../lib/ui-preflight').formsText(m);
+  assert.match(t, /form signup on \/signup/);
+  assert.match(t, /username/);
+  assert.match(t, /\b17\b/, 'the value below the age boundary');
+  assert.match(t, /username:len-max\+1/, 'one character past the username maximum');
+  assert.match(t, /\bq\b/);
+  assert.equal(require('../lib/ui-preflight').formsText({ forms: [] }), '');
+  assert.equal(require('../lib/ui-preflight').formsText(null), '');
+});
+
+test('a real SPA: the sign-up form behind a client-side link reaches the boundaries through the pre-flight map, then from the cache', { skip: !loadPlaywright() ? 'no Playwright' : false, timeout: 180000 }, async () => {
+  const app = await require('../bench/web-app').start({ bugs: true });
+  const base = app.url || `http://127.0.0.1:${app.port}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-spa-'));
+  try {
+    const p = await require('../lib/ui-preflight').preflight({ url: base + '/', goal: 'Sign up', workDir: dir, cacheDir: path.join(dir, 'maps') });
+    assert.match(p.forms, /on \/signup/, p.notes.join('\n'));
+    assert.match(p.forms, /age/);
+    assert.match(p.forms, /\b(17|121)\b/);
+    // The next run reads the same constraints from the cached map.
+    const again = await require('../lib/ui-preflight').preflight({ url: base + '/', goal: 'Sign up', workDir: dir, cacheDir: path.join(dir, 'maps'), explore: () => { throw new Error('not again'); } });
+    assert.equal(again.forms, p.forms);
+  } finally { (app.close ? app.close() : app.server.close()); fs.rmSync(dir, { recursive: true, force: true }); }
+});

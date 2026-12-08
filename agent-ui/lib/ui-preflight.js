@@ -35,7 +35,28 @@ function compact(map) {
       forms: p.forms || [],
       from: (p.reachedBy || [])[0] || null,
     })),
+    // The forms as the browser rendered them (also those a single-page app builds in JS, and those behind the login):
+    // their fields and constraints give the boundary values of lib/test-techniques.js. Only the form code, no page text.
+    forms: [...(map.forms || []), ...(map.looseFields || [])].slice(0, 12).map((f) => ({ name: String(f.name || 'form').slice(0, 60), page: f.page || '', html: String(f.html || '').slice(0, 20000) })),
   };
+}
+
+/**
+ * The equivalence partitions and boundary values of the forms of the map, as lines for the prompt ('' when none).
+ * Same output as lib/uitest.formHints, which reads only the server HTML of the start page.
+ */
+function formsText(m, maxLines = 40) {
+  const forms = (m && m.forms || []).filter((f) => f.html && /<\s*(input|select|textarea)\b/i.test(f.html));
+  if (!forms.length) return '';
+  try {
+    const tech = require('./test-techniques');
+    const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'form';
+    const res = tech.build({ forms: forms.map((f) => ({ name: slug(f.name), html: f.html })) });
+    if (!res.items.length) return '';
+    const lines = tech.render(res).split('\n').filter((l) => l.startsWith('- ') || l.startsWith('### '));
+    const where = forms.map((f) => `form ${slug(f.name)} on ${f.page || '?'}`).join(', ');
+    return `(${where})\n` + lines.slice(0, maxLines).join('\n') + (lines.length > maxLines ? `\n… (${lines.length - maxLines} more)` : '');
+  } catch (_) { return ''; }
 }
 
 /** The map as a few lines for the prompt. */
@@ -64,7 +85,7 @@ function readCache(dir, key, now) {
  *   storageFile: the session for the agent's browser ('' when none); it holds cookies, so the caller deletes it after the run.
  */
 async function preflight({ url, credentials = null, goal = '', workDir, cacheDir, explore = null, now = Date.now(), map: wantMap = true }) {
-  const out = { storageFile: '', signedIn: false, map: '', notes: [] };
+  const out = { storageFile: '', signedIn: false, map: '', forms: '', notes: [] };
   const origin = new URL(url).origin;
   const login = credentials && credentials.username && credentials.password ? credentials : null;
   const signIn = !!login && !aboutLogin(goal, url);
@@ -72,7 +93,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
   const key = mapKey(origin, signIn ? login.username : '');
   const cached = wantMap ? readCache(cacheDir, key, now) : null;
   const needMap = wantMap && !cached;
-  if (!signIn && !needMap) { out.map = mapText(cached); if (cached) out.notes.push(`Site map from an earlier run (${cached.pages.length} pages).`); return out; }
+  if (!signIn && !needMap) { out.map = mapText(cached); out.forms = formsText(cached); if (cached) out.notes.push(`Site map from an earlier run (${cached.pages.length} pages).`); return out; }
   const run = explore || require('./explorer').explore;
   let result;
   try {
@@ -82,7 +103,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
     });
   } catch (e) {
     out.notes.push('Pre-flight browser failed (' + String(e && e.message || e).split('\n')[0].slice(0, 160) + '); the agent starts without it.');
-    out.map = mapText(cached);
+    out.map = mapText(cached); out.forms = formsText(cached);
     return out;
   }
   if (signIn) {
@@ -99,12 +120,12 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
       try { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(path.join(cacheDir, key + '.json'), JSON.stringify(m)); } catch (_) { /* used for this run only */ }
       out.notes.push(`Site map read: ${m.pages.length} page(s).`);
     }
-    out.map = mapText(m);
+    out.map = mapText(m); out.forms = formsText(m);
   } else {
-    out.map = mapText(cached);
+    out.map = mapText(cached); out.forms = formsText(cached);
     if (cached) out.notes.push(`Site map from an earlier run (${cached.pages.length} pages).`);
   }
   return out;
 }
 
-module.exports = { aboutLogin, compact, mapKey, mapText, preflight, MAP_TTL_MS };
+module.exports = { aboutLogin, compact, formsText, mapKey, mapText, preflight, MAP_TTL_MS };

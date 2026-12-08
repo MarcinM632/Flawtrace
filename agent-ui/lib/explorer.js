@@ -61,6 +61,9 @@ const PAGE_SCAN = () => {
     selector: cssPath(f), html: f.outerHTML.slice(0, 20000), novalidate: f.noValidate,
     submit: (() => { const b = f.querySelector('button[type=submit], input[type=submit], button:not([type])'); return b ? { selector: cssPath(b), text: text(b) } : null; })(),
   }));
+  // Fields outside any <form> (many single-page apps send them from a click handler): one group per page, for their constraints.
+  const loose = [...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea')].filter((el) => vis(el) && !el.closest('form'));
+  const looseHtml = loose.map((el) => el.outerHTML).join('\n').slice(0, 20000);
   // Dostępność (podstawy WCAG, sprawdzalne bez interpretacji): obrazek bez alt, pole bez etykiety, przycisk bez nazwy, brak lang.
   const a11y = [];
   for (const img of document.querySelectorAll('img')) if (vis(img) && !img.hasAttribute('alt')) a11y.push({ rule: 'img-alt', wcag: '1.1.1', target: cssPath(img), detail: `image ${img.getAttribute('src') || ''} has no alt text` });
@@ -81,7 +84,7 @@ const PAGE_SCAN = () => {
   return {
     title: document.title, url: location.href, chat,
     headings: [...document.querySelectorAll('h1,h2,h3')].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h) })).slice(0, 30),
-    links, clickables, forms, a11y,
+    links, clickables, forms, looseHtml, a11y,
     text: (document.body && document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 1500),
   };
 };
@@ -102,7 +105,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   const t0 = Date.now();
   const map = {
     origin, start: start.toString(), startedAt: new Date(t0).toISOString(), mode: allowWrites ? 'test-environment' : 'safe',
-    pages: [], api: {}, forms: [], console: [], pageErrors: [], failed: [], blockedWrites: [], skippedClicks: [], external: new Set(),
+    pages: [], api: {}, forms: [], looseFields: [], console: [], pageErrors: [], failed: [], blockedWrites: [], skippedClicks: [], external: new Set(),
     login: login ? { tried: true, ok: false } : null, notes: [], stats: {},
   };
   const pw = launch ? null : loadPlaywright();
@@ -266,6 +269,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         if (!map.forms.some((x) => x.page === tpl && x.name === name)) map.forms.push({ ...f, label: f.name, name, page: tpl, url: u });
       });
       pg.forms = scan.forms.map((f, i) => (scan.forms.length === 1 ? slug : `${slug}-${i + 1}`));
+      if (scan.looseHtml && !map.looseFields.some((x) => x.page === tpl)) map.looseFields.push({ name: `${slug}-fields`, page: tpl, url: u, html: scan.looseHtml });
       for (const l of scan.links) {
         // Linki wylogowania i niszczące nie są odwiedzane (zakończyłyby sesję albo coś usunęły nawet przez GET).
         if (DESTRUCTIVE.test(l.text) || /log-?out|sign-?out|wyloguj|delete|remove/i.test(l.href)) { skip(tpl, l.text, 'sign-out or destructive link'); continue; }

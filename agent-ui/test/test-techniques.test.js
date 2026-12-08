@@ -143,7 +143,7 @@ test('formularze UI: ograniczenia z HTML i JSX, partycje możliwe do wpisania, f
   const fakeFetch = async () => ({ ok: true, headers: { get: () => 'text/html; charset=utf-8' }, text: async () => `<html><body>${html}</body></html>` });
   const hints = await ui.formHints('https://shop.example.com/order', { fetchImpl: fakeFetch });
   assert.match(hints, /`BVA:form-order:qty:max\+1` qty=101/);
-  assert.match(ui.uiPrompt({ goal: 'Order validation', url: 'https://shop.example.com/order', forms: hints }), /FORM CONSTRAINTS ON THE START PAGE[\s\S]*BVA:form-order:qty:max\+1/);
+  assert.match(ui.uiPrompt({ goal: 'Order validation', url: 'https://shop.example.com/order', forms: hints }), /FORM CONSTRAINTS \(read by the app[\s\S]*BVA:form-order:qty:max\+1/);
   assert.equal(await ui.formHints('https://spa.example.com/', { fetchImpl: async () => ({ ok: true, headers: { get: () => 'text/html' }, text: async () => '<div id="root"></div>' }) }), '');
   assert.equal(await ui.formHints('https://x.example.com/', { fetchImpl: async () => { throw new Error('offline'); } }), '');
 });
