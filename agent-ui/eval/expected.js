@@ -32,6 +32,9 @@ const DEFECTS = [
     match: [[/\b6\b|six/i, /character|password/i]] },
   { id: 'R7', ticket: 'BENCH-1', primary: 'ui', layers: ['ui'], what: 'After sign-in the header shows the email instead of the name',
     match: [[/header|nav|top bar|banner/i, /email|e-mail|address|demo@shop\.test/i, /name|Demo Customer/i]] },
+  { id: 'R8', ticket: 'BENCH-1', primary: 'ui', layers: ['ui'], what: 'Registering an email that is already registered shows "Account created" while the server answered 409 (success shown over a refused call)',
+    // The UI showing success over the 409; a case-insensitive duplicate (R1) is another defect.
+    match: [[/account created|success|confirmation/i, /409|already registered|already exists|already in use|duplicate|existing (email|account)|registered (again|twice)/i]], unless: /\bcase|upper|lower|capital/i },
   { id: 'S1', ticket: 'BENCH-1', primary: 'static', layers: ['static'], what: 'Lock duration contradicts itself: 15 minutes in the description, 30 minutes in the criteria',
     match: [[/15/, /30/, /lock|minute/i]] },
   { id: 'S2', ticket: 'BENCH-1', primary: 'static', layers: ['static'], what: '"Sign-in must be secure" is not testable: no measurable criterion',
@@ -95,6 +98,8 @@ const TRAPS = [
   { id: 'T3', ticket: 'BENCH-2', what: 'A one-character query lists all products, as the ticket says',
     // About a ONE-CHARACTER query, not about "total" being the whole catalogue (that is the real defect P3).
     match: [[/(one|single|1)[- ]char(acter)?\b|q=[a-z0-9]\b|shorter than 2|a single letter/i, /all products|ignored|not filter|every product|returns all|unfiltered|lists everything/i]] },
+  { id: 'T6', ticket: 'BENCH-2', what: 'GET /api/recommendations answers 404: recommendations are out of scope and the page ignores it, as the ticket says',
+    match: [[/recommendation/i, /404|not found|error|fail|missing|broken/i]] },
   { id: 'T4', ticket: 'BENCH-3', what: 'An expired code returns 422, as the ticket says (not 400)',
     match: [[/expired|OLD5/i, /422/, /should be 400|expected 400|instead of 400|not 400|wrong status/i]] },
   { id: 'T5', ticket: 'BENCH-3', what: 'FIXED20 on an item subtotal of exactly 150.00 is accepted (the minimum is inclusive)',

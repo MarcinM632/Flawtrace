@@ -29,6 +29,7 @@ async function catalogue() {
     <ul class="products" id="list"></ul><div class="pager" id="pager"></div>`;
   $('#search').onsubmit = (e) => { e.preventDefault(); state = { q: $('#q').value, page: 1 }; load(); };
   load();
+  call('GET', '/api/recommendations').then((r) => { if (r.ok && Array.isArray(r.data.items)) $('#view').insertAdjacentHTML('beforeend', '<h2>Recommended</h2>'); });
 }
 
 async function load() {
@@ -67,7 +68,7 @@ function register() {
     const pw = $('#password').value;
     if (pw.length < 6) { $('#msg').textContent = 'Password must be at least 6 characters'; return; }
     const r = await call('POST', '/api/auth/register', { name: $('#name').value, email: $('#email').value, password: pw });
-    if (!r.ok) { $('#msg').textContent = r.data.error || 'Registration failed'; return; }
+    if (r.status === 400) { $('#msg').textContent = r.data.error || 'Registration failed'; return; }
     $('#view').innerHTML = '<h1>Account created</h1><p class="notice">You can sign in now.</p><a href="#/login">Sign in</a>';
   };
 }

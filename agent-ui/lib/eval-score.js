@@ -142,7 +142,13 @@ function score(reports, expected) {
     else review.extra.push({ ticket: t, layer: l, problem: p.slice(0, 300) });
   }
   const total = found.length + missed.length;
+  // The UI phase on its own (a run with --phases design,ui): the defects a user can see on the page, and the false
+  // alarms the UI report raised (traps such as a harmless 404 the page ignores).
+  const uiDefects = expected.DEFECTS.filter((d) => tickets.includes(d.ticket) && d.layers.includes('ui') && reports[d.ticket].ui);
+  const uiFound = uiDefects.filter((d) => (found.find((f) => f.id === d.id) || { by: [] }).by.includes('ui'));
+  const ui = phase.ui.ran ? { expected: uiDefects.length, found: uiFound.length, recall: uiDefects.length ? Math.round((uiFound.length / uiDefects.length) * 1000) / 1000 : 0, falseAlarms: falseAlarms.filter((f) => f.layer === 'ui').length, missed: uiDefects.filter((d) => !uiFound.includes(d)).map((d) => d.id) } : null;
   return {
+    ui,
     recall: total ? Math.round((found.length / total) * 1000) / 1000 : 0,
     found: found.length, total, falseAlarms: falseAlarms.length,
     // Precision of the findings: share of the reported findings that point at a seeded defect. Real but unseeded
@@ -159,6 +165,7 @@ function summary(s, meta = {}) {
     + (meta.costUsd != null ? `, cost $${meta.costUsd.toFixed(2)}` : '') + (meta.minutes != null ? `, ${meta.minutes} min` : '')];
   lines.push('Phase      found by its own phase   findings  matched');
   for (const l of LAYERS) { const p = s.phase[l]; if (p.ran) lines.push(`${l.padEnd(10)} ${String(p.found + '/' + p.expected).padEnd(6)} ${pct(p.found, p.expected).padEnd(17)} ${String(p.findings).padEnd(9)} ${p.matched}`); }
+  if (s.ui) lines.push(`UI: ${s.ui.found}/${s.ui.expected} defects a user can see (${pct(s.ui.found, s.ui.expected)}), false alarms ${s.ui.falseAlarms}${s.ui.missed.length ? ', missed ' + s.ui.missed.join(' ') : ''}`);
   if (s.review) lines.push(`Problems to read: ${s.review.problems}, about a seeded defect ${s.review.matched} (${pct(s.review.matched, s.review.problems)}), other ${s.review.extra.length} (may be real: read score.json)`);
   if (s.review && s.review.doubted) lines.push(`UI verifier doubted: ${s.review.doubted}, of them about a seeded defect ${s.review.doubtedMatched} (must stay 0 before a doubt may hide anything)`);
   if (s.missedList.length) lines.push('Missed:', ...s.missedList.map((d) => `  ${d.id} [${d.primary}] ${d.what}`));

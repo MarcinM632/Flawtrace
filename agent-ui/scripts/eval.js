@@ -9,6 +9,8 @@
 //   --dry                                 only check the setup (shop, spec, repo, agents), start no case
 //   --repeat 3                            the same tickets 3 times: which defects are found every time, which only by luck
 //   --keep                                keep the temporary data folder (runs, clones) for a look
+//   --phases design,ui                    only these phases (of those the ticket has): a UI-only run is far cheaper; the
+//                                         score then has a "UI" line (defects a user can see, false alarms of the UI report)
 //
 // What it does: builds the shop repo, starts the shop and a separate Flawtrace instance with its own data folder (your
 // own settings, lessons and product knowledge are not touched and not used), connects the shop's API, spec and repo,
@@ -69,11 +71,13 @@ function readResults(dir) {
 async function runCase(base, ticket, shopBase, budget, timeoutMin) {
   const t = expected.TICKETS[ticket];
   const text = fs.readFileSync(path.join(EVAL, 'tickets', t.file), 'utf8');
+  const phases = typeof opt('phases') === 'string' ? opt('phases').split(',').map((x) => x.trim()) : null;
+  const stages = phases ? Object.fromEntries(Object.entries(t.stages).map(([k, v]) => [k, v && phases.includes(k)])) : t.stages;
   const c = await http(base, 'POST', '/api/fulltest', {
-    task: text, details: '', stages: t.stages, family: 'core', url: shopBase + t.page,
+    task: text, details: '', stages, family: 'core', url: shopBase + t.page,
     username: 'demo@shop.test', password: 'Demo12345', budgetUsd: budget || 0,
   });
-  log(`${ticket}: case ${c.id} started (${Object.entries(t.stages).filter(([, v]) => v).map(([k]) => k).join(', ')})`);
+  log(`${ticket}: case ${c.id} started (${Object.entries(stages).filter(([, v]) => v).map(([k]) => k).join(', ')})`);
   const end = Date.now() + timeoutMin * 60000;
   const notes = [];
   let retried = false, last = '';
@@ -199,6 +203,7 @@ async function main() {
     let cost = 0;
     const cases = {};
     const uiNav = {}; // ticket -> how the UI agent moved through the shop (lib/ui-nav.js)
+    const uiApp = {}; // ticket -> browser signals and the replay of FAIL lines (lib/ui-signals.js, lib/ui-confirm.js)
     for (const t of only) {
       reports[t] = Object.fromEntries(LAYERS.map((l) => [l, '']));
       const o = outcomes[t];
@@ -213,17 +218,26 @@ async function main() {
         const text = r && r.meta ? String(r.meta.report || r.meta.finalText || '') : '';
         fs.writeFileSync(path.join(resultsDir, t, k + '.md'), text);
         if (k === 'ui' && r && r.meta && r.meta.nav) uiNav[t] = r.meta.nav;
+        // What the app itself saw in the UI run (and its parts): browser signals, FAIL lines replayed without the model.
+        if (k === 'ui' && r && r.meta) {
+          const metas = [r.meta];
+          for (const p of r.meta.parts || []) { const x = p.id && await http(base, 'GET', '/api/runs/' + p.id).catch(() => null); if (x && x.meta) metas.push(x.meta); }
+          const sum = (f) => metas.reduce((n, m) => n + (f(m) || 0), 0);
+          uiApp[t] = { signals: sum((m) => (m.signals || []).length), fails: sum((m) => m.confirm && m.confirm.fails.length), reproduced: sum((m) => m.confirm && m.confirm.reproduced), notReproduced: sum((m) => m.confirm && m.confirm.notReproduced), partial: metas.some((m) => m.partial) };
+        }
         if (LAYERS.includes(k)) reports[t][k] = text;
       }
     }
     const s = score(reports, expected);
     const minutes = Math.round((Date.now() - started) / 60000);
-    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav }, null, 2));
+    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp }, null, 2));
     const text = summary(s, { costUsd: cost, minutes });
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
+      ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');
+    if (Object.keys(uiApp).length) console.log('\nUI, seen by the app:\n' + Object.entries(uiApp).map(([t, a]) => `  ${t}: ${a.signals} browser signal(s), FAIL lines replayed: ${a.reproduced}/${a.fails} reproduced${a.notReproduced ? `, ${a.notReproduced} not` : ''}${a.partial ? ', partial' : ''}`).join('\n'));
     if (Object.keys(uiNav).length) console.log('\nUI navigation:\n' + Object.entries(uiNav).map(([t, n]) => `  ${t}: ${require('../lib/ui-nav').text(n).replace(/^Navigation: /, '')}`).join('\n'));
     return { s, text, dir: resultsDir };
   }

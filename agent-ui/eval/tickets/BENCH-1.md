@@ -10,6 +10,7 @@ Sign-in must be secure.
 Acceptance criteria
 - The email must be a valid address. It is saved in lower case.
 - An email can be registered only once; the check ignores letter case (Anna@Mail.com and anna@mail.com are the same email). A second registration returns 409.
+- On the registration page, an email that is already registered shows the server's message "This email is already registered" in the form; no "Account created" page.
 - The password has at least 8 characters and at least one digit. The registration form shows the same rule when the password is too short.
 - The name is required.
 - A successful registration returns 201 with id, email, name and createdAt. The response never contains the password or its hash.

@@ -1,10 +1,10 @@
 # Benchmark of the testing flow
 
-A small web shop with **29 seeded defects** and **5 traps** (correct behaviour that looks suspicious), three tickets and a scorer. It answers one question: how many real defects does Full tests find, and how many false alarms does it raise?
+A small web shop with **30 seeded defects** and **6 traps** (correct behaviour that looks suspicious), three tickets and a scorer. It answers one question: how many real defects does Full tests find, and how many false alarms does it raise?
 
 | Ticket | Feature | Phases | Seeded defects |
 | --- | --- | --- | --- |
-| BENCH-1 | Registration and sign-in | static, design, API, UI | R1-R7, S1-S3 |
+| BENCH-1 | Registration and sign-in | static, design, API, UI | R1-R8, S1-S3 |
 | BENCH-2 | Search and pagination | static, design, API, UI | P1-P7, S4-S5 |
 | BENCH-3 | Discount codes (change on `feature/BENCH-3-discount-codes`) | static, whitebox, design, API, UI | W1-W7, U1, S6-S7 |
 
@@ -22,7 +22,16 @@ npm run eval -- --parallel         # the same, at the same time
 npm run eval -- --only BENCH-2     # one ticket
 npm run eval -- --repeat 3         # the same tickets 3 times: what is found every time, what only by luck
 npm run eval -- --score eval/results/<stamp>   # score saved reports again (after a change of expected.js or the scorer)
+npm run eval -- --phases design,ui # only the UI track (and the design it runs from): far cheaper, has its own "UI" line
 ```
+
+### The UI track
+
+Seven defects can be seen on the page (`layers` with `ui`). Two of them, R8 and U1, are of the kind the page hides:
+the server refuses (409, 404) and the screen still says success. T6 is the opposite trap: a call that fails (404 on
+recommendations, out of scope) while nothing on the page is wrong; reporting it is a false alarm. The score line
+`UI: found/expected, false alarms` and, in the history, `uiApp` (browser signals the app recorded, FAIL lines confirmed
+by the replay without the model) say whether the UI agent sees through the screen without raising noise.
 
 The run uses its own Flawtrace instance with a temporary data folder: your sources, lessons and product knowledge are neither used nor changed. Reports of every phase are saved in `eval/results/<stamp>/` (not in git).
 

@@ -15,3 +15,5 @@ Acceptance criteria
 - On the page, prices are shown with two decimals and the currency, for example "12.50 PLN".
 - When nothing matches, the page shows "No products found".
 - The pager shows "Page X of Y"; "Previous" is disabled on the first page and "Next" is disabled on the last page.
+
+Out of scope: product recommendations. The catalogue page already asks GET /api/recommendations; the endpoint comes in a later release (404 until then) and the page shows nothing for it.

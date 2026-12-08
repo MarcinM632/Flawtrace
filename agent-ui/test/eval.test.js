@@ -82,6 +82,7 @@ test('R6 R7 P5 P6 P7 U1 the front end has the seeded UI defects', () => {
   assert.match(ui, /const money = \(n\) => n \+ ' PLN'/); // P6
   assert.match(ui, /page > pages \? 'disabled'/);       // P7
   assert.match(ui, /'Code applied: ' \+ code/);         // U1: shown whatever the answer was
+  assert.match(ui, /if \(r\.status === 400\)/);     // R8: only a 400 is shown as an error; a 409 becomes "Account created"
 });
 test('P1 search is case-sensitive; T3 a one-character query lists everything', async () => {
   assert.strictEqual((await call('GET', '/api/products?q=MUG')).body.items.length, 0);
@@ -190,12 +191,12 @@ test('scorer: finds the defects in good reports, counts the trap as a false alar
   const s = score({ 'BENCH-1': { static: STATIC_GOOD, whitebox: '', api: API_GOOD, ui: UI_GOOD } }, { DEFECTS, TRAPS });
   const ids = s.foundList.map((d) => d.id).sort();
   assert.deepStrictEqual(ids, ['R1', 'R3', 'R6', 'R7', 'S1', 'S2', 'S3']);
-  assert.strictEqual(s.total, 10);
+  assert.strictEqual(s.total, 11);
   assert.deepStrictEqual(s.falseAlarmList.map((f) => f.id), ['T1']);
   assert.deepStrictEqual([s.phase.static.found, s.phase.static.expected], [3, 3]);
   assert.deepStrictEqual([s.phase.api.found, s.phase.api.expected], [2, 5]);
   assert.strictEqual(s.phase.whitebox.ran, false);
-  assert.match(summary(s), /Detected 7\/10/);
+  assert.match(summary(s), /Detected 7\/11/);
 });
 
 test('scorer: an empty or shallow run finds nothing, and a design report is never scored as findings', () => {
@@ -234,7 +235,7 @@ test('stability: over rounds, a defect found every time, only sometimes, or neve
   const st = stability([a, b]);
   assert.deepStrictEqual(st.always.map((d) => d.id).sort(), ['S1', 'S2', 'S3']);
   assert.deepStrictEqual(st.sometimes.map((d) => d.id).sort(), ['R1', 'R3', 'R6', 'R7']);
-  assert.deepStrictEqual(st.never.map((d) => d.id).sort(), ['R2', 'R4', 'R5']);
+  assert.deepStrictEqual(st.never.map((d) => d.id).sort(), ['R2', 'R4', 'R5', 'R8']);
   assert.strictEqual(st.sometimes[0].rounds, 2);
 });
 
@@ -259,4 +260,39 @@ test('the T3 trap is about a one-character query, not about total being the whol
   assert.ok(!matches(T3, '[Inconsistency] [Major] total is the size of the whole catalogue, so the pager is wrong for a search. Requirement: R10'));
   assert.ok(!matches(T3, 'HIGH: The result count shows the whole catalogue instead of the number of matches. got: 23 for one search'));
   assert.ok(matches(T3, 'A one-character query q=m returns all products instead of filtering by "m"'));
+});
+
+test('scorer: R8 (success over a refused registration) is told from R1, the harmless 404 (T6) is a false alarm, and the UI line', () => {
+  const ui = '## Steps\n[s3] FAIL — registered demo@shop.test again → page shows "Account created"\n## Findings\n1. Registering an already registered email shows "Account created" although the server answered 409 (s3)';
+  const s = score({ 'BENCH-1': { static: '', whitebox: '', api: '', ui } }, { DEFECTS, TRAPS });
+  assert.deepStrictEqual(s.foundList.map((d) => d.id), ['R8']);
+  assert.deepStrictEqual([s.ui.found, s.ui.expected, s.ui.falseAlarms], [1, 7, 0]);
+  assert.match(summary(s), /UI: 1\/7 defects a user can see/);
+  const r1 = '## Findings\n1. Anna@x.com registers again after anna@x.com: the duplicate check ignores letter case, the page shows Account created';
+  assert.deepStrictEqual(score({ 'BENCH-1': { static: '', whitebox: '', api: '', ui: r1 } }, { DEFECTS, TRAPS }).foundList.map((d) => d.id), ['R1']);
+  const t6 = score({ 'BENCH-2': { static: '', whitebox: '', api: '', ui: '## Findings\n1. The catalogue calls GET /api/recommendations, which returns 404 Not Found' } }, { DEFECTS, TRAPS });
+  assert.deepStrictEqual([t6.falseAlarmList.map((f) => f.id), t6.ui.falseAlarms], [['T6'], 1]);
+  assert.strictEqual(score({ 'BENCH-1': { static: 'x', whitebox: '', api: '', ui: '' } }, { DEFECTS, TRAPS }).ui, null, 'no UI line when the UI phase did not run');
+});
+
+let pw = null;
+try { pw = require('../lib/pentest-browser').loadPlaywright(); } catch (_) { /* none */ }
+test('R8 T6 in a real browser: a second registration says "Account created" over a 409; the 404 of recommendations changes nothing on the page', { skip: pw ? false : 'Playwright is not installed', timeout: 60000 }, async () => {
+  const browser = await pw.chromium.launch({ headless: true, executablePath: process.env.QA_CHROME_PATH || undefined });
+  try {
+    const page = await browser.newPage();
+    const answers = [];
+    page.on('response', (r) => answers.push(`${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`));
+    await page.goto(base + '/#/');
+    await page.getByRole('listitem').first().waitFor();
+    assert.ok(answers.includes('GET /api/recommendations 404'), answers.join(', '));
+    assert.strictEqual(await page.getByRole('heading', { name: 'Recommended' }).count(), 0);
+    await page.goto(base + '/#/register');
+    await page.getByLabel('Name').fill('Someone');
+    await page.getByLabel('Email').fill('demo@shop.test');
+    await page.getByLabel('Password').fill('Secret123');
+    await page.getByRole('button', { name: 'Create account' }).click();
+    await page.getByRole('heading', { name: 'Account created' }).waitFor({ timeout: 5000 });
+    assert.ok(answers.includes('POST /api/auth/register 409'), answers.join(', '));
+  } finally { await browser.close(); }
 });
