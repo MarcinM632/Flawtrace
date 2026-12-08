@@ -382,10 +382,14 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       const ok = await git(['-C', repoDir, 'cat-file', '-e', ev.before + '^{commit}']);
       if (ok.code === 0) return ev.before;
     }
-    const head = (await git(['-C', repoDir, 'rev-parse', '--abbrev-ref', 'origin/HEAD'])).out.trim() || 'origin/main';
-    const mb = (await git(['-C', repoDir, 'merge-base', head, ev.after])).out.trim();
+    // A failed rev-parse still prints its argument: use the output only when the command succeeded.
+    const hr = await git(['-C', repoDir, 'rev-parse', '--abbrev-ref', 'origin/HEAD']);
+    const head = (hr.code === 0 && hr.out.trim()) || 'origin/main';
+    const mr = await git(['-C', repoDir, 'merge-base', head, ev.after]);
+    const mb = mr.code === 0 ? mr.out.trim() : '';
     if (mb && mb !== ev.after) return mb;
-    return (await git(['-C', repoDir, 'rev-parse', ev.after + '^1'])).out.trim() || '';
+    const pr = await git(['-C', repoDir, 'rev-parse', '--verify', '--quiet', ev.after + '^1']);
+    return pr.code === 0 ? pr.out.trim() : '';
   }
 
   /**
@@ -398,7 +402,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     ev.commits = Array.isArray(ev.commits) ? ev.commits : [];
     if (ev.deleted) return { ignored: 'branch deleted' };
     if (ev.commits.length && ev.commits.every((c) => SKIP_MARK.test(c.message))) return { ignored: 'every commit asks to skip Flawtrace ([skip flawtrace])' };
-    const dup = events.find((e) => e.after === ev.after && repoKey(e.repo) === repoKey(ev.repo) && e.status !== 'no rule' && e.via !== 'app');
+    const dup = events.find((e) => e.after === ev.after && repoKey(e.repo) === repoKey(ev.repo) && !['no rule', 'failed', 'superseded'].includes(e.status) && e.via !== 'app'); // a redelivery may retry a push that failed
     if (dup) return { duplicate: true, event: publicEvent(dup) };
     const rules = cfg().rules.filter((r) => matches(r, ev));
     const base = { at: now(), via: ev.via || 'webhook', provider: ev.provider, repo: ev.repo, branch: ev.branch, before: ev.before || '', after: ev.after, commits: ev.commits, urls: ev.urls || [], webUrl: ev.webUrl || '', compareUrl: ev.compareUrl || '', pusher: ev.pusher || '', projectId: ev.projectId || null, forced: !!ev.forced };
@@ -409,7 +413,8 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     }
     const out = [];
     for (const rule of rules) {
-      const e = { id: crypto.randomBytes(6).toString('hex'), ...base, ruleId: rule.id, ruleName: rule.name, status: 'queued', skipped: [] };
+      // waitFor from the start: a push queued behind a busy one must already tell the pipeline what to wait for.
+      const e = { id: crypto.randomBytes(6).toString('hex'), ...base, ruleId: rule.id, ruleName: rule.name, status: 'queued', skipped: [], waitFor: rule.waitFor || 'review' };
       if (ev.diff) e.diffInline = true;
       events.unshift(e);
       // A push to the same branch while the agents of an earlier one still work waits; a newer push replaces a waiting one.
@@ -467,7 +472,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
   async function startInner(e, rule, inlineDiff) {
     e.status = 'running'; e.startedAt = now(); e.note = '';
     const src = sourceRepoFor(rule, e);
-    let diff = inlineDiff, stat = '';
+    let diff = inlineDiff, stat = '', haveCommit = false;
     if (src && src.ready) {
       e.sourceRepo = src.name;
       const p = src.path;
@@ -478,7 +483,8 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
         if (has.code !== 0) await git(['-C', p, 'fetch', 'origin', e.after]);
       }
       const have = await git(['-C', p, 'cat-file', '-e', e.after + '^{commit}']);
-      if (have.code === 0) {
+      haveCommit = have.code === 0;
+      if (haveCommit) {
         e.base = await rangeFor(e, p);
         if (e.base) {
           if (!diff) diff = (await git(['-C', p, 'diff', '--no-color', '--no-ext-diff', '-U12', '--find-renames', e.base, e.after])).out;
@@ -488,7 +494,8 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       } else e.note = `Commit ${e.after.slice(0, 8)} is not in the local copy of "${src.name}" (check the address and access in Sources).`;
     }
     if (!e.base) e.base = e.before && !ZERO.test(e.before) ? e.before : '';
-    const codeOk = !!(src && src.ready && e.base);
+    // The code is usable only when the pushed commit itself is in the local copy, not merely a base to compare with.
+    const codeOk = !!(src && src.ready && haveCommit && e.base);
 
     // 1. Quick change review: the added lines only.
     if (rule.checks.review) {
@@ -633,6 +640,15 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
 
   /* -------------------------------- entry points -------------------------------- */
   /** A webhook call. raw: the body as received (the signature is over the exact bytes). */
+  // GitHub and GitLab give up on a webhook after about 10 s and mark the delivery failed. Fetching the repository and
+  // starting the checks can take longer: answer "accepted" after a few seconds and let the work go on.
+  const ANSWER_MS = 8000;
+  function answerSoon(work) {
+    let timer;
+    const late = new Promise((ok) => { timer = setTimeout(() => ok({ accepted: true, note: 'The checks are starting; see Flawtrace > CI/CD.' }), ANSWER_MS); });
+    work.catch((x) => console.error('push check failed to start:', x && x.message || x));
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
+  }
   async function webhook(provider, headers, raw) {
     const secret = secretOf();
     if (provider === 'github') {
@@ -643,7 +659,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       let p; try { p = JSON.parse(raw.toString('utf8')); } catch (_) { throw err('The body is not JSON. Set the content type of the webhook to application/json.'); }
       const ev = fromGithub(p);
       if (!ev) return { ignored: 'not a branch push (a tag?)' };
-      return onPush({ ...ev, via: 'webhook' });
+      return answerSoon(onPush({ ...ev, via: 'webhook' }));
     }
     if (provider === 'gitlab') {
       if (!verifyGitlab(secret, headers['x-gitlab-token'])) throw err('The secret token does not match. Use the secret shown in Flawtrace > CI/CD > Checks on push.', 401);
@@ -652,7 +668,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       let p; try { p = JSON.parse(raw.toString('utf8')); } catch (_) { throw err('The body is not JSON.'); }
       const ev = fromGitlab(p);
       if (!ev) return { ignored: 'not a branch push (a tag?)' };
-      return onPush({ ...ev, via: 'webhook' });
+      return answerSoon(onPush({ ...ev, via: 'webhook' }));
     }
     throw err('Unknown provider', 404);
   }

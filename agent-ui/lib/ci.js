@@ -20,14 +20,17 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
   const jobs = new Map();
   const queue = [];
   // Reviews that were waiting or running when the process stopped will not finish: say so instead of "running" forever.
-  try {
-    for (const f of fs.readdirSync(revDir)) {
-      if (!/^[a-f0-9]{12}\.json$/.test(f)) continue;
-      const p = path.join(revDir, f);
+  // One file at a time: a single damaged file must not leave the others "running" for ever.
+  let revFiles = [];
+  try { revFiles = fs.readdirSync(revDir); } catch (_) { /* nothing to fix */ }
+  for (const f of revFiles) {
+    if (!/^[a-f0-9]{12}\.json$/.test(f)) continue;
+    const p = path.join(revDir, f);
+    try {
       const j = JSON.parse(fs.readFileSync(p, 'utf8'));
       if (j.status === 'queued' || j.status === 'running') { j.status = 'error'; j.error = 'Interrupted by a restart of Flawtrace. Push again to repeat the review.'; j.finished = Date.now(); fs.writeFileSync(p, JSON.stringify(j)); }
-    }
-  } catch (_) { /* nothing to fix */ }
+    } catch (e) { console.error(`CI review ${f} skipped (damaged): ${e.message}`); }
+  }
   let running = 0;
 
   /* ------------------------------------------------ tokens ------------------------------------------------ */

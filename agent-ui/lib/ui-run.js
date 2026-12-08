@@ -194,17 +194,20 @@ function serveReport(req, res, meta, rel) {
   const type = file && MIME[path.extname(file).toLowerCase()];
   if (!file || !type) return false;
   const size = fs.statSync(file).size;
+  // The report's pages hold what the agent's test code and the tested site put there: an HTML or SVG file runs in a
+  // sandbox (an origin of its own), so a script in it cannot call this app's API or read its storage.
+  const sandbox = /^(text\/html|image\/svg)/.test(type) ? { 'Content-Security-Policy': 'sandbox allow-scripts allow-popups allow-downloads allow-forms' } : {};
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   if (range && (range[1] || range[2])) {
     const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
     const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
     if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); res.end(); return true; }
-    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
-    fs.createReadStream(file, { start, end }).pipe(res);
+    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', ...sandbox });
+    fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res); // the file pruned meanwhile
     return true;
   }
-  res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' });
-  fs.createReadStream(file).pipe(res);
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', ...sandbox });
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   return true;
 }
 

@@ -147,9 +147,8 @@ async function loadTestSecrets(vaultProfile = '') {
     const values = {};
     for (const [k, v] of Object.entries(all)) if (!process.env[k] && v) values[k] = String(v);
     if (!(process.env.PLAT_MANAGER_TOKEN || values.PLAT_MANAGER_TOKEN)) {
-      const result = { ok: false, reason: `No PLAT credentials found in the mcp-server vault${vaultProfile ? ` (${vaultProfile})` : ''}, so the tests were not run` };
-      secretsCache.set(vaultProfile, result);
-      return result;
+      // Not cached: credentials added to the vault later must be picked up without restarting Flawtrace.
+      return { ok: false, reason: `No PLAT credentials found in the mcp-server vault${vaultProfile ? ` (${vaultProfile})` : ''}, so the tests were not run` };
     }
     const result = { ok: true, values };
     secretsCache.set(vaultProfile, result);

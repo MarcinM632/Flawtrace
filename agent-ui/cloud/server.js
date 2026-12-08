@@ -63,7 +63,10 @@ async function readJson(req) {
   try { return JSON.parse(raw.toString('utf8') || '{}'); } catch (_) { throw Object.assign(new Error('Invalid JSON.'), { code: 400 }); }
 }
 
-function cookies(req) { return Object.fromEntries(String(req.headers.cookie || '').split(';').map((c) => { const i = c.indexOf('='); return i < 0 ? [] : [c.slice(0, i).trim(), decodeURIComponent(c.slice(i + 1).trim())]; }).filter((p) => p.length)); }
+// A malformed value ("x=%", e.g. tossed in from a sibling domain) is skipped: decodeURIComponent would throw and turn
+// every request of that browser into a 500.
+const decodeCookie = (v) => { try { return decodeURIComponent(v); } catch (_) { return null; } };
+function cookies(req) { return Object.fromEntries(String(req.headers.cookie || '').split(';').map((c) => { const i = c.indexOf('='); if (i < 0) return []; const v = decodeCookie(c.slice(i + 1).trim()); return v === null ? [] : [c.slice(0, i).trim(), v]; }).filter((p) => p.length)); }
 const sessionCookie = (token, maxAgeSec) => `${COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${cfg.SECURE ? '; Secure' : ''}`;
 const sessionOf = (req) => auth.sessionFor(cookies(req)[COOKIE]);
 
@@ -375,6 +378,14 @@ async function ciPass(req, res, p) {
   const acc = auth.access(org);
   if (!acc.ok) return json(res, 402, { error: acc.label, state: acc.state });
   if (!auth.allow('ci:' + org.id, 900, 3600000)) return json(res, 429, { error: 'Too many requests from this workspace.' });
+  if (hook) {
+    // The workspace checks the signature, but only once it runs: a call that carries no signature at all is refused
+    // here, and waking a sleeping workspace by webhook is limited, so a known workspace id cannot keep it (and room
+    // on the server) busy.
+    const signed = hook[2] === 'github' ? /^sha256=[a-f0-9]{64}$/.test(String(req.headers['x-hub-signature-256'] || '')) : !!req.headers['x-gitlab-token'];
+    if (!signed) return json(res, 401, { error: 'The webhook carries no signature (set the secret in the repository\'s webhook settings).' });
+    if (!tenants.tenants.has(org.id) && !auth.allow('hook-wake:' + org.id, 30, 3600000)) return json(res, 429, { error: 'Too many webhook calls for a sleeping workspace.' });
+  }
   let t;
   try { t = await tenants.ensure(org.id); } catch (e) { return json(res, e.code || 503, { error: e.message }); }
   tenants.touch(org.id);

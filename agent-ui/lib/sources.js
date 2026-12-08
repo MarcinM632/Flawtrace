@@ -59,6 +59,21 @@ function save(patch) {
   // A masked or missing secret means "keep the stored one".
   for (const [a, b] of SECRETS) if (!patch[a] || patch[a][b] === MASK || patch[a][b] === undefined) next[a][b] = cur[a][b];
   next.repos = Array.isArray(patch.repos) ? patch.repos.map(cleanRepo).filter(Boolean) : cur.repos;
+  // The name is the clone's folder: org1/app and org2/app would share one copy and the wrong code would be reviewed.
+  // A repeated name gets a suffix; the same address twice is kept once.
+  {
+    const seen = new Map();
+    next.repos = next.repos.filter((r) => {
+      if ([...seen.values()].includes(r.url)) return false;
+      // A taken name: the address keeps the name it had before, if it had one, else it gets a suffix. (syncRepos clones
+      // again when a folder holds another address, so a renamed repository never reads the wrong code.)
+      const kept = cur.repos.find((x) => x.url === r.url);
+      let name = r.name;
+      if (seen.has(name) && kept && !seen.has(kept.name)) name = kept.name;
+      for (let k = 2; seen.has(name); k++) name = `${r.name}-${k}`;
+      seen.set(name, r.url); r.name = name; return true;
+    });
+  }
   // A private repository's read token: a masked or missing one keeps the token stored for the same address.
   next.repos = next.repos.map((r) => {
     const old = cur.repos.find((x) => x.url === r.url);
@@ -515,10 +530,17 @@ async function syncRepos() {
     const p = repoPath(r);
     if (isLocal(r.url)) { out.push({ name: r.name, ok: true, message: 'Local folder' }); continue; }
     let res;
+    // A folder of that name holding a clone of another address (a repository removed, then another one with the same
+    // name added) is cloned again: fetching would update the old repository and its code would be reviewed.
+    if (fs.existsSync(path.join(p, '.git'))) {
+      const o = await git(['-C', p, 'remote', 'get-url', 'origin'], ROOT);
+      if (o.code === 0 && o.out.trim() && o.out.trim() !== r.url) fs.rmSync(p, { recursive: true, force: true });
+    }
     if (fs.existsSync(path.join(p, '.git'))) {
       res = await git(['-C', p, 'fetch', '--prune', 'origin'], ROOT, undefined, authEnv(r.url, r.token));
       if (res.code === 0) {
-        const branch = r.branch || (await git(['-C', p, 'rev-parse', '--abbrev-ref', 'origin/HEAD'], ROOT)).out.replace(/^origin\//, '') || 'main';
+        const hr = await git(['-C', p, 'rev-parse', '--abbrev-ref', 'origin/HEAD'], ROOT); // a failed rev-parse prints its argument
+        const branch = r.branch || (hr.code === 0 ? hr.out.trim().replace(/^origin\//, '') : '') || 'main';
         res = await git(['-C', p, 'checkout', '-q', '-B', branch, 'origin/' + branch], ROOT);
       }
     } else {

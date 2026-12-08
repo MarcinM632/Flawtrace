@@ -32,7 +32,9 @@ const cleanPath = (p) => String(p || '').trim().replace(/^"(.*)"$/, '$1').replac
  */
 function parseDiff(text) {
   const files = [];
-  let f = null, h = null, o = 0, n = 0;
+  // left: lines of the current hunk still to come (old, new), from its @@ header. Inside a hunk every line is content,
+  // even one that reads "--- x" (a removed SQL comment) or "+++ x"; only after it do header lines count again.
+  let f = null, h = null, o = 0, n = 0, leftO = 0, leftN = 0;
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
   const start = (pathA, pathB) => {
     f = { path: cleanPath(pathB || pathA), oldPath: cleanPath(pathA || pathB), status: 'modified', binary: false, hunks: [], added: new Map() };
@@ -40,8 +42,19 @@ function parseDiff(text) {
   };
   for (const line of lines) {
     let m;
+    if (h && (leftO > 0 || leftN > 0)) {
+      if (line.startsWith('\\')) continue; // "\ No newline at end of file"
+      let used = true;
+      if (line.startsWith('+')) { h.lines.push({ t: '+', text: line.slice(1), n }); f.added.set(n, line.slice(1)); n++; leftN--; }
+      else if (line.startsWith('-')) { h.lines.push({ t: '-', text: line.slice(1), o }); o++; leftO--; }
+      else if (line.startsWith(' ') || line === '') { h.lines.push({ t: ' ', text: line.slice(1), n, o }); n++; o++; leftO--; leftN--; }
+      else used = false;
+      if (!used || (leftO <= 0 && leftN <= 0)) { leftO = leftN = 0; h = null; } // the hunk is complete (or was cut short)
+      if (used) continue;
+    }
     if ((m = /^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/.exec(line))) { start(m[1], m[2]); continue; }
-    if (!f && /^--- /.test(line)) start('', '');
+    // A plain unified diff (no "diff --git" lines): each "--- " after a file's hunks starts the next file.
+    if (/^--- /.test(line) && (!f || (!h && f.hunks.length))) start('', '');
     if (!f) continue;
     if (/^new file mode/.test(line)) { f.status = 'added'; continue; }
     if (/^deleted file mode/.test(line)) { f.status = 'deleted'; continue; }
@@ -50,8 +63,11 @@ function parseDiff(text) {
     if (/^Binary files /.test(line) || /^GIT binary patch/.test(line)) { f.binary = true; continue; }
     if (!h && (m = /^--- (.+)$/.exec(line))) { if (m[1] !== '/dev/null') f.oldPath = cleanPath(m[1].split('\t')[0]); else f.status = 'added'; continue; }
     if (!h && (m = /^\+\+\+ (.+)$/.exec(line))) { if (m[1] !== '/dev/null') f.path = cleanPath(m[1].split('\t')[0]); else { f.status = 'deleted'; f.path = f.oldPath; } continue; }
-    if ((m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line))) {
-      h = { header: line, lines: [] }; f.hunks.push(h); o = +m[1]; n = +m[2]; continue;
+    if ((m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/.exec(line))) {
+      h = { header: line, lines: [] }; f.hunks.push(h); o = +m[1]; n = +m[3];
+      leftO = m[2] === undefined ? 1 : +m[2]; leftN = m[4] === undefined ? 1 : +m[4];
+      if (!leftO && !leftN) h = null;
+      continue;
     }
     if (!h) continue;
     if (line.startsWith('+') && !line.startsWith('+++ ')) { h.lines.push({ t: '+', text: line.slice(1), n }); f.added.set(n, line.slice(1)); n++; }

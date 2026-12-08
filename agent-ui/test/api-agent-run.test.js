@@ -104,7 +104,9 @@ test('QA MCP runs on the API loop: tools started, call logged, report extracted'
 
 test('Autotests (they run code) are refused on a hosted deployment', async () => {
   const start = await post('/api/runs', { agent: 'autotest', ticket: 'Check that the pet can be added and read back' });
-  if (start.status !== 201) return; // not startable without a repository: nothing to assert
+  // The run must start and then be refused by the hosted guard: a test that returned early on any other status
+  // passed without checking anything.
+  assert.equal(start.status, 201, await start.clone().text());
   const run = await finished((await start.json()).id);
   assert.equal(run.meta.status, 'failed');
   assert.match(run.meta.error, /not part of Flawtrace Cloud/);

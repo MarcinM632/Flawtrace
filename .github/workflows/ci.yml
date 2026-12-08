@@ -8,7 +8,13 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 24 is what the cloud image runs (Dockerfile); 22 is the oldest Node a local install supports.
+        node: [22, 24]
+    name: test (Node ${{ matrix.node }})
     defaults:
       run:
         working-directory: agent-ui
@@ -16,12 +22,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Python test tooling
-        run: pip install pytest pytest-playwright requests
+        # pyyaml: the generated pipeline files (GitHub, GitLab, Bitbucket, Azure) are parsed as YAML in the tests.
+        run: pip install pytest pytest-playwright requests pyyaml
       - name: Unit and API tests
         # On failure the failing tests become annotations, readable on the run page and in the e-mail without the full log.
         run: |
@@ -37,6 +44,29 @@ jobs:
             done
             exit 1
           }
+
+  # The tests that drive a real browser (AI assistant test, MCP widgets, explorer, DOM XSS check). They skip where no
+  # Playwright is installed, so the job above never ran them; here a missing browser fails the job instead.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: agent-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: The browser is found
+        run: |
+          node -e "process.exit(require('./lib/pentest-browser').loadPlaywright() ? 0 : 1)"
+      - name: Browser tests
+        run: node --test test/aitest.test.js test/mcptest.test.js test/ai-ci.test.js test/explorer.test.js test/pentest-blind.test.js test/ui-preflight.test.js
 
   # The cloud image must keep building (browser, git and the app in one image). Nothing is pushed anywhere.
   docker:

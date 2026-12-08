@@ -312,7 +312,8 @@ async function pushMain(pc) {
   }
   if (failed) { log('Failing because of the change review findings (the rule\'s "fail on" setting).'); process.exit(1); }
   // Rules that say "the pipeline waits for the autotests" (or for everything): follow the push until that part is done.
-  const waits = list.filter((e) => e.id && (e.waitFor === 'all' || (e.waitFor === 'autotests' && e.autotests)));
+  // A queued push has no autotests listed yet: it is followed too, and settles once it runs.
+  const waits = list.filter((e) => e.id && (e.waitFor === 'all' || (e.waitFor === 'autotests' && (e.autotests || e.status === 'queued'))));
   const limit = Date.now() + Math.max(1, Number(env.FLAWTRACE_WAIT_MIN) || 90) * 60000;
   for (const first of waits) {
     let e = first;
@@ -324,6 +325,12 @@ async function pushMain(pc) {
       if (now !== said) { log(`Rule "${e.ruleName}": ${now}…`); said = now; }
       await sleep(10000);
       e = await call('GET', `/api/ci/push/${e.id}`);
+    }
+    // Superseded by a newer push on the branch, or could not start: nothing was checked for this commit.
+    if (e.status === 'superseded' || e.status === 'failed') {
+      log(`Rule "${e.ruleName}": ${e.status === 'superseded' ? 'replaced by a newer push on this branch' : 'could not start'}; this commit was not checked.${STRICT ? '' : ' FLAWTRACE_STRICT=1 fails the job on it.'}`);
+      if (STRICT) failed = true;
+      continue;
     }
     for (const k of ['api', 'ui']) {
       const p = e.autotests && e.autotests[k];

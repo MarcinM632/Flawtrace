@@ -174,6 +174,25 @@ test('two workspaces cannot see each other', async () => {
   assert.ok(raw.includes('only-a'));
 });
 
+test('a webhook without a signature does not wake the workspace', async () => {
+  await signedIn('hook@x.test');
+  const db = new DatabaseSync(path.join(data, 'gateway.db'));
+  const orgId = db.prepare('select org_id from users where email = ?').get('hook@x.test').org_id; db.close();
+  const logOf = () => { try { return fs.readFileSync(path.join(data, 'orgs', orgId, 'server.log'), 'utf8'); } catch (_) { return ''; } };
+  const before_ = logOf();
+  const r = await req(APPH, 'POST', `/api/ci/hook/${orgId}/github`, { raw: '{}', headers: { 'x-github-event': 'push' } });
+  assert.equal(r.status, 401);
+  assert.match(r.json.error, /no signature/);
+  assert.equal(logOf(), before_, 'the workspace process was not started');
+});
+
+test('a malformed cookie from another site does not break the gateway', async () => {
+  const cookie = await signedIn('cookie@x.test');
+  const r = await req(APPH, 'GET', '/_gw/api/me', { cookie: 'tossed=%; ' + cookie });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.email, 'cookie@x.test');
+});
+
 test('changing the password signs out every other device', async () => {
   const first = await signedIn('carol@x.test');
   const other = cookieOf(await req(APPH, 'POST', '/_gw/api/login', { body: { email: 'carol@x.test', password: 'correct horse battery' } }));

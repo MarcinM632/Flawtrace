@@ -237,9 +237,12 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && p === '/api/ci/review') {
         const now = Date.now(), seen = (ciLimit.get(tok.id) || []).filter((t) => now - t < 3600000);
         if (seen.length >= 60) return json(res, 429, { error: 'Too many reviews from this token in the last hour.' });
+        // The slot is taken before the body is read: parallel requests all see it and cannot slip past the limit.
+        seen.push(now); ciLimit.set(tok.id, seen);
+        const unreserve = () => { const i = seen.indexOf(now); if (i >= 0) seen.splice(i, 1); };
         const b = await body(req, 12e6);
-        if (!b || b.__tooLarge) return json(res, 413, { error: 'The change is too large to review (over 12 MB of diff).' });
-        try { const r = ci.submit(b, tok); seen.push(now); ciLimit.set(tok.id, seen); return json(res, 202, r); } catch (e) { return json(res, e.code || 500, { error: e.message }); }
+        if (!b || b.__tooLarge) { unreserve(); return json(res, 413, { error: 'The change is too large to review (over 12 MB of diff).' }); }
+        try { return json(res, 202, ci.submit(b, tok)); } catch (e) { unreserve(); return json(res, e.code || 500, { error: e.message }); }
       }
       // AI testing in a pipeline: an MCP server test, or a saved AI assistant test repeated (regression).
       if (req.method === 'POST' && p === '/api/ci/mcp') {
@@ -1031,7 +1034,7 @@ const server = http.createServer(async (req, res) => {
       const f = require('./lib/ui-replay').file(path.join(DATA_DIR, 'replays'), path.join(RUNS_DIR, 'work', m[1]), m[1], m[2]);
       if (!f) return json(res, 404, { error: 'Not found' });
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
-      return fs.createReadStream(f).pipe(res);
+      return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res); // the file pruned meanwhile: end the response
     }
     // UI Tests: run the written Playwright project on the page and keep the evidence (HTML report with screenshots, video, trace).
     if ((m = p.match(/^\/api\/runs\/([\w-]+)\/test-run$/)) && ['POST', 'DELETE'].includes(req.method)) {

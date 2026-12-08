@@ -671,7 +671,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
           }
         }
       });
-      proc.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+      proc.stderr.on('data', (c) => { stderr = (stderr + c.toString('utf8')).slice(-65536); }); // the tail is what explains a failure
       proc.on('error', (e) => end({ spawnError: e }));
       proc.on('close', (code) => end({ code }));
     });
