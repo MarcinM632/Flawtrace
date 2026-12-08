@@ -39,8 +39,8 @@ function savedBlock(m){
   return h;
 }
 /* ---------- TypeScript Playwright project: run it on the page and see the evidence ---------- */
-const TR_BUSY=['preparing','installing','running'];
-const TR_LABEL={preparing:'Preparing the project',installing:'Installing Playwright and the browser (only the first time, about a minute)',running:'Running the tests in a browser'};
+const TR_BUSY=['preparing','installing','running','stability'];
+const TR_LABEL={preparing:'Preparing the project',installing:'Installing Playwright and the browser (only the first time, about a minute)',running:'Running the tests in a browser',stability:'Checking stability: running the passing tests again'};
 function tsRunBlock(m){
   if(m.stack!=='ts-playwright'||m.status!=='done'||!(m.staging&&m.staging.state==='pending'))return '';
   const tr=m.testRun,busy=!!tr&&TR_BUSY.includes(tr.state);
@@ -57,10 +57,12 @@ function tsRunBlock(m){
   if(tr&&!busy){
     const ok=tr.state==='passed',cls=ok?'ok':tr.state==='failed'||tr.state==='error'?'bad':'warn';
     const s=tr.stats;
-    h+='<div class="chk '+cls+'"><b>'+esc({passed:'PASSED',failed:'FAILED',error:'DID NOT RUN',cancelled:'CANCELLED'}[tr.state]||tr.state)+'</b>'
+    h+='<div class="chk '+cls+'"><b>'+esc({passed:'PASSED',failed:'FAILED',flaky:'UNSTABLE',error:'DID NOT RUN',cancelled:'CANCELLED'}[tr.state]||tr.state)+'</b>'
+      +(tr.stability&&tr.stability.checked&&ok?' · stable in '+(tr.stability.repeats+1)+' runs':'')
       +(s?' · '+s.passed+' passed, '+s.failed+' failed'+(s.flaky?', '+s.flaky+' flaky':'')+(s.skipped?', '+s.skipped+' skipped':''):'')
       +(tr.finishedAt?' · '+Math.round((tr.finishedAt-tr.startedAt)/1000)+' s':'')
       +(tr.error?'<div>'+esc(tr.error)+'</div>':'')
+      +(tr.stability&&tr.stability.unstable&&tr.stability.unstable.length?'<ul class="files">'+tr.stability.unstable.map(u=>'<li><span class="tg">'+u.passed+'/'+u.of+'</span><span>'+esc(u.title)+'</span>'+(u.error?'<pre>'+esc(u.error)+'</pre>':'')+'</li>').join('')+'</ul>':'')
       +(tr.selfHeal?'<div class="chk '+(tr.selfHeal.action==='redrive'?'warn':'')+'" style="margin:.4rem 0 0">'+ico(tr.selfHeal.action==='redrive'?'refresh':'wrench',13)+' <b>'+esc({redrive:'Re-drive from intent',patch:'Patch the test',investigate:'Investigate'}[tr.selfHeal.action]||tr.selfHeal.action)+'</b> · '+esc(tr.selfHeal.reason)+(tr.selfHeal.action==='redrive'?'<div class="stg-act"><button class="btn sm" id="shGo">'+ico('refresh',13)+' Re-drive from intent</button></div>':'')+'</div>':'')
       +((tr.tests||[]).length?'<ul class="files">'+tr.tests.map(t=>'<li><span class="tg'+(t.status==='expected'?' ok':'')+'">'+esc(t.status==='expected'?'PASS':t.status==='unexpected'?'FAIL':String(t.status).toUpperCase())+'</span><span>'+esc(t.title)+'</span> <span class="mono">'+(t.ms/1000).toFixed(1)+' s</span>'+(t.error?'<pre>'+esc(t.error)+'</pre>':'')+'</li>').join('')+'</ul>':'')
       +(tr.hasReport?'<div class="stg-act"><a class="btn" id="trReport" target="_blank" rel="noopener" href="/api/runs/'+encodeURIComponent(m.id)+'/test-report/">'+ico('chart',13)+' Open the report with screenshots and video</a></div>':'')

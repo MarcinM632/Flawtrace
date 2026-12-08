@@ -35,6 +35,36 @@ export default defineConfig({
   projects: ${projects},
 });
 `; };
+/** The stability check: the same projects, the evidence off (no screenshots, video or trace), so repeats are fast. */
+const stabilityConfigSource = () => `import { defineConfig } from '@playwright/test';
+import evidence from './flawtrace.config';
+
+export default defineConfig({
+  ...evidence,
+  reporter: [['list'], ['json', { outputFile: 'flawtrace-stability.json' }]],
+  outputDir: 'test-results-stability',
+  use: { ...evidence.use, screenshot: 'off', video: 'off', trace: 'off' },
+});
+`;
+/** How many more times a passing test runs before it counts as stable (QA_UI_REPEAT, default 2; 0 = no check). */
+const repeats = () => { const n = Number(process.env.QA_UI_REPEAT ?? 2); return Number.isFinite(n) ? Math.max(0, Math.min(10, Math.floor(n))) : 2; };
+
+/**
+ * The tests that did not pass every repeat: { title, project, passed, of, error }. A test that passed in the evidence run
+ * and fails in a repeat depends on timing, order or data an earlier run left behind: it would fail in CI now and then.
+ */
+function unstable(parsed) {
+  const by = new Map();
+  for (const t of (parsed && parsed.tests) || []) {
+    const k = t.project + '\u0000' + t.title;
+    const x = by.get(k) || { title: t.title, project: t.project, passed: 0, of: 0, error: '' };
+    x.of++;
+    if (t.status === 'expected') x.passed++; else if (!x.error) x.error = t.error;
+    by.set(k, x);
+  }
+  return [...by.values()].filter((x) => x.passed < x.of);
+}
+
 // Domyślny wariant (chromium) — używany przez naprawę testu (ui-fix) i sprawdzany przez testy.
 const CONFIG_SOURCE = configSource(['chromium']);
 
@@ -150,6 +180,24 @@ function startTestRun(r, creds) {
         const bad = (parsed.tests || []).filter((x) => x.status !== 'passed' && x.error).map((x) => x.error);
         tr.selfHeal = require('./self-heal').recommend({ failures: bad, hasIntent: !!require('./self-heal').intentFrom(m) });
       }
+      // Stable? A passing test runs again without evidence; one that fails in a repeat is not saved as a regression test
+      // without the tester seeing it. Data: the tests make their data unique at run time (lib/uitest.buildFlow).
+      const n = repeats();
+      if (tr.state === 'passed' && n > 0) {
+        set('stability'); log(`> npx playwright test --repeat-each=${n} (stability)\n`);
+        fs.writeFileSync(path.join(dir, 'flawtrace.stability.config.ts'), stabilityConfigSource());
+        fs.rmSync(path.join(dir, 'flawtrace-stability.json'), { force: true });
+        const st = await exec('npx', ['playwright', 'test', '-c', 'flawtrace.stability.config.ts', `--repeat-each=${n}`], { ...base, ms: TEST_MS });
+        if (entry.cancelled) return;
+        let rep = null;
+        try { rep = parseResults(JSON.parse(fs.readFileSync(path.join(dir, 'flawtrace-stability.json'), 'utf8'))); } catch (_) { /* below */ }
+        if (!rep) tr.stability = { repeats: n, checked: false, note: st.timedOut ? 'The repeats timed out.' : 'The repeats did not run.' };
+        else {
+          const bad = unstable(rep);
+          tr.stability = { repeats: n, checked: true, unstable: bad };
+          if (bad.length) { tr.state = 'flaky'; tr.error = `${bad.length} test(s) passed the first time and failed in a repeat: timing, order or data left by an earlier run.`; }
+        }
+      }
       if (t.timedOut) tr.error = `Stopped after ${TEST_MS / 60000} min (QA_UI_TEST_MIN).`;
       else if (!parsed.stats.total) tr.error = 'No tests were found to run.';
     } catch (e) {
@@ -165,7 +213,7 @@ function startTestRun(r, creds) {
 /** A run saved as busy by a server that has since restarted is not running: say so instead of showing it forever. */
 function reconcile(meta) {
   const tr = meta.testRun;
-  if (tr && ['preparing', 'installing', 'running'].includes(tr.state) && !active.has(meta.id)) { tr.state = 'error'; tr.error = tr.error || 'Interrupted: the server restarted while the test was running.'; tr.finishedAt = tr.finishedAt || Date.now(); }
+  if (tr && ['preparing', 'installing', 'running', 'stability'].includes(tr.state) && !active.has(meta.id)) { tr.state = 'error'; tr.error = tr.error || 'Interrupted: the server restarted while the test was running.'; tr.finishedAt = tr.finishedAt || Date.now(); }
 }
 
 function cancelTestRun(r) {
@@ -211,4 +259,4 @@ function serveReport(req, res, meta, rel) {
   return true;
 }
 
-module.exports = { CONFIG_SOURCE, configSource, cancelTestRun, exec, parseResults, reconcile, reportFile, serveReport, startTestRun, testEnv };
+module.exports = { CONFIG_SOURCE, configSource, stabilityConfigSource, unstable, repeats, cancelTestRun, exec, parseResults, reconcile, reportFile, serveReport, startTestRun, testEnv };

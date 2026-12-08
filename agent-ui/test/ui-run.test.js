@@ -99,3 +99,21 @@ test('startTestRun refuses what cannot be run, with the right status code', () =
   assert.strictEqual(run({ id: 'a', agent: 'autotest', stack: 'ts-playwright', status: 'running' }), 409);
   assert.strictEqual(run({ id: 'a', agent: 'autotest', stack: 'ts-playwright', status: 'done', staging: { dir: path.join(os.tmpdir(), 'no-such-dir-xyz') }, url: 'https://t.example.com' }), 410);
 });
+
+test('stability: repeats without evidence; a test that passed once and failed in a repeat is unstable', () => {
+  const ur = require('../lib/ui-run');
+  const src = ur.stabilityConfigSource();
+  assert.match(src, /import evidence from '\.\/flawtrace\.config'/);
+  assert.match(src, /screenshot: 'off', video: 'off', trace: 'off'/);
+  assert.match(src, /flawtrace-stability\.json/);
+  // The shape Playwright 1.63 writes with --repeat-each=2: one entry per repeat under the spec.
+  const spec = (title, statuses) => ({ title, file: 'a.spec.ts', tests: statuses.map((s) => ({ projectName: 'chromium', status: s, results: [{ duration: 5, ...(s === 'unexpected' ? { error: { message: 'Error: second run sees the data of the first' } } : {}) }] })) });
+  const parsed = ur.parseResults({ suites: [{ file: 'a.spec.ts', specs: [spec('stable one', ['expected', 'expected']), spec('flips', ['expected', 'unexpected'])] }], stats: { expected: 3, unexpected: 1 } });
+  assert.deepEqual(ur.unstable(parsed), [{ title: 'flips', project: 'chromium', passed: 1, of: 2, error: 'Error: second run sees the data of the first' }]);
+  const was = process.env.QA_UI_REPEAT;
+  try {
+    delete process.env.QA_UI_REPEAT; assert.equal(ur.repeats(), 2);
+    process.env.QA_UI_REPEAT = '0'; assert.equal(ur.repeats(), 0);
+    process.env.QA_UI_REPEAT = '99'; assert.equal(ur.repeats(), 10);
+  } finally { if (was === undefined) delete process.env.QA_UI_REPEAT; else process.env.QA_UI_REPEAT = was; }
+});

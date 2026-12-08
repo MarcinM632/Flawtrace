@@ -7,6 +7,8 @@
 //   not reproduced  some evidence did not come back: a flaky or timing-dependent result, OR data the first run left
 //                   behind (an account that now "already exists"); shown to the tester, nothing is hidden or changed
 //   no evidence     the line quotes nothing the browser showed: the replay cannot judge it
+// Data: the run put its tag (lib/uitest.dataTag) into every value it created; the replay types a fresh tag instead, so
+// it does not run into the data the run left ("already exists"), and reads it back as the run's tag before comparing.
 // The code is never evaluated: it is parsed into a short list of allowed Playwright calls with literal arguments
 // (strings, numbers, { name: 'x', exact: true }). Anything else stops the replay at that step, and only the page under
 // test is reachable. QA_UI_CONFIRM=0 turns it off.
@@ -116,16 +118,18 @@ function stepsOf(navLines) {
 
 const SECRET = /<secret>(\w+)<\/secret>/g;
 const withSecrets = (v, secrets) => (typeof v === 'string' ? v.replace(SECRET, (all, k) => (k in secrets ? secrets[k] : all)) : v);
+/** The run's tag swapped for the replay's own, in every string argument (typed values, addresses, locator names). */
+const retag = (v, tags) => (tags && typeof v === 'string' ? v.split(tags.run).join(tags.replay) : v && typeof v === 'object' && !Array.isArray(v) && tags ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, retag(x, tags)])) : v);
 
-async function runStep(page, step, { origin, secrets, timeout }) {
-  const args = step.call.args.map((a) => withSecrets(a, secrets));
+async function runStep(page, step, { origin, secrets, timeout, tags }) {
+  const args = step.call.args.map((a) => retag(withSecrets(a, secrets), tags));
   if (step.kind === 'page') {
     if (step.call.name === 'goto' && new URL(args[0], origin).origin !== origin) throw new Error('another site');
     return page[step.call.name](...(step.call.name === 'goto' ? [new URL(args[0], origin).href, { timeout: 30000 }] : [{ timeout: 30000 }]));
   }
   if (step.kind === 'keyboard') return page.keyboard[step.call.name](...args);
   let loc = page;
-  for (const c of step.chain) loc = loc[c.name](...c.args.map((a) => withSecrets(a, secrets)));
+  for (const c of step.chain) loc = loc[c.name](...c.args.map((a) => retag(withSecrets(a, secrets), tags)));
   const opts = ['click', 'dblclick', 'check', 'uncheck', 'hover', 'tap', 'clear', 'focus', 'blur'].includes(step.call.name) ? [{ timeout }] : [];
   return loc[step.call.name](...args, ...opts);
 }
@@ -134,7 +138,8 @@ async function runStep(page, step, { origin, secrets, timeout }) {
  * Replays the recorded actions. Returns { ran, of, stop, texts } where texts are the page texts read after each action.
  * opts.launch: () => browser (tests); otherwise Playwright from the server.
  */
-async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000 }) {
+async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '' }) {
+  const tags = tag && tag.length >= 4 ? { run: tag, replay: 'fr' + require('crypto').randomBytes(3).toString('hex') } : null;
   const origin = new URL(url).origin;
   const { steps, stop } = stepsOf(navLines);
   const out = { ran: 0, of: steps.length, stop, texts: [] };
@@ -154,11 +159,14 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
     await page.goto(url, { timeout: 30000 }).catch(() => {});
     for (const step of steps) {
       if (Date.now() - t0 > deadlineMs) { out.stop = 'the replay took too long'; break; }
-      try { await runStep(page, step, { origin, secrets, timeout }); } catch (e) { out.stop = `"${step.source.slice(0, 80)}" failed in the replay: ${String(e && e.message || e).split('\n')[0].slice(0, 120)}`; break; }
+      try { await runStep(page, step, { origin, secrets, timeout, tags }); } catch (e) { out.stop = `"${step.source.slice(0, 80)}" failed in the replay: ${String(e && e.message || e).split('\n')[0].slice(0, 120)}`; break; }
       out.ran++;
       await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
-      out.texts.push(await page.locator('body').innerText({ timeout: 3000 }).catch(() => ''));
-      out.texts.push(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => ''));
+      // Read back as the run's tag, so the evidence of the run can be found in it.
+      // (also in capitals: a page may show "ANNA_FR1A2B3C").
+      const back = (t) => (tags ? t.split(tags.replay).join(tags.run).split(tags.replay.toUpperCase()).join(tags.run.toUpperCase()) : t);
+      out.texts.push(back(await page.locator('body').innerText({ timeout: 3000 }).catch(() => '')));
+      out.texts.push(back(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '')));
     }
   } finally { await browser.close().catch(() => {}); }
   return out;
@@ -182,11 +190,11 @@ function judge(report, seen, replayTexts) {
 }
 
 /** The whole check: replay when the report has FAIL lines, then a verdict per line. Never throws. */
-async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch }) {
+async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '' }) {
   if (!/^\s*\[[sa]\d+\]\s*FAIL\b/im.test(String(report || ''))) return null;
   const t0 = Date.now();
   try {
-    const r = await replay({ url, navLines, secrets, storageFile, device, launch });
+    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag });
     const fails = judge(report, seen, r.texts);
     return { ran: r.ran, of: r.of, stop: r.stop || '', seconds: Math.round((Date.now() - t0) / 1000), fails, reproduced: fails.filter((f) => f.result === 'reproduced').length, notReproduced: fails.filter((f) => f.result === 'not reproduced').length };
   } catch (e) { return { ran: 0, of: 0, stop: String(e && e.message || e).slice(0, 200), fails: [], reproduced: 0, notReproduced: 0, seconds: Math.round((Date.now() - t0) / 1000) }; }

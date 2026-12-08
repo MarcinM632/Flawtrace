@@ -67,3 +67,34 @@ test('a real replay in a fresh browser: the refused sign-up still says "Saved!" 
     assert.equal(await uc.confirm({ report: '[s1] PASS — ok', seen, navLines, url: base }), null);
   } finally { (app.close ? app.close() : app.server.close()); }
 });
+
+test('the replay types a fresh data tag, so data the run left behind ("already taken") does not hide a real FAIL', { skip: pw ? false : 'Playwright is not installed', timeout: 120000 }, async () => {
+  const taken = new Set(['anna_ftabc123']); // left by the run itself
+  const page = `<!doctype html><title>Reg</title><label>Name <input id="n"></label><button id="go">Register</button><p id="out" role="status"></p>
+<script>document.getElementById('go').onclick = async () => { const r = await fetch('/register', { method: 'POST', body: document.getElementById('n').value }); document.getElementById('out').textContent = await r.text(); };</script>`;
+  const http = require('node:http');
+  const server = http.createServer((req, res) => {
+    if (req.method !== 'POST') { res.setHeader('content-type', 'text/html'); return res.end(page); }
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      if (taken.has(b)) return res.end('Name already taken');
+      taken.add(b);
+      res.end('Welcome, ' + b.toUpperCase()); // the defect: the name is shown in capitals
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const navLines = [
+      { kind: 'action', tool: 'browser_navigate', code: `await page.goto('${base}/');` },
+      { kind: 'action', tool: 'browser_type', code: "await page.getByRole('textbox', { name: 'Name' }).fill('anna_ftabc123');" },
+      { kind: 'action', tool: 'browser_click', code: "await page.getByRole('button', { name: 'Register' }).click();" },
+    ];
+    const report = '[a1] FAIL — expected "Welcome, anna_ftabc123", the page showed "Welcome, ANNA_FTABC123"';
+    const seen = ['- status: Welcome, ANNA_FTABC123'];
+    const without = await uc.confirm({ report, seen, navLines, url: base + '/' });
+    assert.equal(without.fails[0].result, 'not reproduced', 'the same name again: "already taken"');
+    const withTag = await uc.confirm({ report, seen, navLines, url: base + '/', tag: 'ftabc123' });
+    assert.equal(withTag.fails[0].result, 'reproduced', withTag.stop);
+    assert.ok([...taken].some((n) => /^anna_fr[0-9a-f]{6}$/.test(n)), 'the replay registered its own name');
+  } finally { server.close(); }
+});

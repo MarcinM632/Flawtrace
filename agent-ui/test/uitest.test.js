@@ -320,3 +320,13 @@ test('screenshots: allowed on request, a few per run, then refused alone without
   const m = require('../lib/ui-nav').metrics([{ t: 1, ms: 1, tool: 'browser_take_screenshot', kind: 'read' }, { t: 2, ms: 0, tool: 'browser_take_screenshot', kind: 'read', refused: 'shots', error: true }]);
   assert.deepEqual([m.shots, m.refused.shots, m.wasted], [1, 1, 1]);
 });
+
+test('data tag: one per run, in the prompt, and the test writer is told to make it fresh at run time', () => {
+  const u = require('../lib/uitest');
+  assert.equal(u.dataTag('3a9c1e7f0b2d'), 'ft3a9c1e');
+  assert.match(u.uiPrompt({ goal: 'x', url: 'https://t.example.com', tag: 'ft3a9c1e' }), /TEST DATA:[\s\S]*anna_ft3a9c1e/);
+  assert.doesNotMatch(u.uiPrompt({ goal: 'x', url: 'https://t.example.com' }), /TEST DATA:/);
+  const flow = u.buildFlow({ id: '3a9c1e7f0b2d', url: 'https://t.example.com', ticket: 't', report: '[s1] PASS — typed anna_ft3a9c1e' }, []);
+  assert.match(flow, /Date\.now\(\)\.toString\(36\)[\s\S]*ft3a9c1e/);
+  assert.doesNotMatch(u.buildFlow({ id: '3a9c1e7f0b2d', url: 'https://t.example.com', ticket: 't', report: '[s1] PASS — no data' }, []), /fresh tag/);
+});
