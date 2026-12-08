@@ -14,13 +14,31 @@ function gatewayOk(req) {
   return crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
 }
 
-// Paths that must not exist on a shared host: restarting the process, signing in a CLI tool, running customer code
-// (pytest) on the server, the outside integration API (the gateway has its own), and the local-folder helpers.
-const BLOCKED = [
-  /^\/api\/admin(\/|$)/, /^\/api\/llm\/(login|detect)$/, /^\/api\/suite(\/|$)/, /^\/api\/autotests?(\/|$)/,
-  /^\/api\/v1(\/|$)/, /^\/api\/integration(\/|$)/, /^\/api\/tools\/rescan$/,
-];
-const blocked = (method, p) => HOSTED && BLOCKED.some((re) => re.test(p));
+// Domyślnie zabronione: w chmurze istnieje tylko to, co jest tu jawnie wymienione. Nowa trasa w server.js pod nowym
+// /api/<obszar> odpowiada tam 403, dopóki ktoś świadomie nie doda jej tutaj (test/hosted-routes.test.js pilnuje, żeby
+// każdy obszar z server.js był albo tu, albo w HOSTED_DENIED_AREAS). Obszary w tabeli tras (routes/*.js) mają własną
+// flagę `hosted` i są sprawdzane przez router.
+const HOSTED_AREAS = new Set([
+  'agents', 'aitest', 'autotest-meta', 'bugs', 'costs', 'coverage', 'environment', 'fulltest', 'gateway', 'getstarted',
+  'guide', 'jira', 'jobs', 'knowledge', 'llm', 'mcpprompt', 'mcptest', 'metrics', 'onboarding', 'pentest', 'plat-status',
+  'prompt-engineer', 'quicktest', 'release-watch', 'run-summary', 'runs', 'sources', 'structure', 'test-flow', 'tools',
+  'workspace',
+]);
+// Obszary, których w chmurze świadomie nie ma: restart procesu, uruchamianie kodu klienta (pytest) na serwerze,
+// zewnętrzne API integracji (bramka ma własne).
+const HOSTED_DENIED_AREAS = new Set(['admin', 'autotests', 'integration', 'suite', 'v1']);
+// Pojedyncze trasy wyłączone w dozwolonym obszarze: logowanie narzędzia CLI, przeszukiwanie hosta.
+const DENIED = [/^\/api\/llm\/(login|detect)$/, /^\/api\/tools\/rescan$/];
+
+/** True, gdy w chmurze tej ścieżki nie ma. router: tabela tras (jej obszary decydują same). */
+function blocked(method, p, router) {
+  if (!HOSTED) return false;
+  if (p !== '/api' && !p.startsWith('/api/')) return false; // strona i pliki statyczne
+  if (router && router.areaFor(p)) return false; // router sam odpowie 403 dla obszaru bez `hosted: true`
+  const area = p.split('/')[2] || '';
+  if (!HOSTED_AREAS.has(area)) return true;
+  return DENIED.some((re) => re.test(p));
+}
 
 /** Async check of every address a customer can type into the Sources settings. Returns an error text, or '' when fine. */
 async function checkSources(patch) {
@@ -37,4 +55,4 @@ async function checkSources(patch) {
   return '';
 }
 
-module.exports = { HOSTED, blocked, checkSources, gatewayOk };
+module.exports = { HOSTED, HOSTED_AREAS, HOSTED_DENIED_AREAS, blocked, checkSources, gatewayOk };
