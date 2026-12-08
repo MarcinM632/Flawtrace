@@ -265,16 +265,16 @@ async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
   const byPath = new Map(files.map((f) => [f.path, f]));
   const { chunks, skipped } = plan(files, input);
   const dropped = [], model = [], summaries = [];
-  let proposed = 0, cost = 0, modelError = '';
+  let proposed = 0, cost = 0, modelError = '', unanswered = 0;
   if (chunks.length && complete) {
     const answers = await pool(chunks, CONCURRENCY, async (chunk) => {
       try { return await complete(SYSTEM, prompt(chunk, input), { timeoutMs }); } catch (e) { modelError = String(e && e.message || e).slice(0, 300); return null; }
     });
     for (const a of answers) {
-      if (!a) continue;
+      if (!a) { unanswered++; continue; }
       if (typeof a.costUsd === 'number') cost += a.costUsd;
       const j = parseJson(a.text);
-      if (!j) { modelError = modelError || 'The model did not answer in the expected format.'; continue; }
+      if (!j) { unanswered++; modelError = modelError || 'The model did not answer in the expected format.'; continue; }
       if (j.summary) summaries.push(String(j.summary).slice(0, 600));
       for (const raw of Array.isArray(j.findings) ? j.findings.slice(0, 25) : []) {
         proposed++;
@@ -283,13 +283,14 @@ async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
         else dropped.push({ file: String(raw && raw.file || ''), line: raw && raw.line, title: String(raw && raw.title || '').slice(0, 120), why: v.drop });
       }
     }
-  } else if (chunks.length && !complete) modelError = input.noModelReason || 'No AI provider is set up, so only the automatic checks ran.';
+  } else if (chunks.length && !complete) { modelError = input.noModelReason || 'No AI provider is set up, so only the automatic checks ran.'; if (input.noModelReason) unanswered = chunks.length; }
   const dep = await dependencies(files, input.files, { fetchImpl }).catch((e) => ({ checked: 0, findings: [], note: String(e && e.message || e) }));
   // Low confidence never fails a build: it is shown, capped at minor.
   for (const f of model) if (f.confidence === 'low') f.severity = 'minor';
   const cfg = input.config || {};
   const skipCats = new Set(cfg.skipCategories || []);
-  const ignored = (f) => (cfg.ignore || []).some((g) => globMatch(g, f.file));
+  // A leaked secret is reported wherever it is: `ignore` is for generated or vendored code, not for hiding a key.
+  const ignored = (f) => f.source !== 'secret-scan' && (cfg.ignore || []).some((g) => globMatch(g, f.file));
   let all = dedupe([...secrets(files), ...dep.findings, ...model]).filter((f) => !ignored(f) && (f.source !== 'model' || !skipCats.has(f.category)));
   const rank = { critical: 0, major: 1, minor: 2 };
   all.sort((a, b) => rank[a.severity] - rank[b.severity] || (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line));
@@ -300,18 +301,24 @@ async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
   all = all.filter((f) => !marks[f.fp]);
   const findings = all.slice(0, MAX_FINDINGS);
   const cfgFail = ['critical', 'major', 'minor', 'never'].includes(cfg.failOn) ? cfg.failOn : '';
-  const failOn = cfgFail || (SEVERITIES.includes(input.failOn) ? input.failOn : input.failOn === 'never' ? 'never' : 'critical');
+  // The repository's fail_on can only make the check stricter than the pipeline's (FLAWTRACE_FAIL_ON / the push rule), never
+  // looser: otherwise the change under review could lower its own bar.
+  const inputFail = SEVERITIES.includes(input.failOn) ? input.failOn : input.failOn === 'never' ? 'never' : 'critical';
+  const strictness = { never: 0, critical: 1, major: 2, minor: 3 };
+  const failOn = cfgFail && strictness[cfgFail] > strictness[inputFail] ? cfgFail : inputFail;
   // Critical paths (.flawtrace.yml): there a major finding fails too.
   const failsAt = (f) => (failOn !== 'never' && (cfg.criticalPaths || []).some((g) => globMatch(g, f.file)) ? Math.max(rank[failOn] === undefined ? -1 : rank[failOn], 1) : rank[failOn]);
   const failing = failOn === 'never' ? [] : findings.filter((f) => rank[f.severity] <= failsAt(f));
   const reviewed = chunks.flat().map((c) => c.f.path);
   return {
-    verdict: failing.length ? 'fail' : findings.length ? 'warn' : 'pass', failOn,
+    // Part of the change was meant for the model but got no usable answer (error, timeout, budget used up): never "pass",
+    // since nobody looked at that code. Findings that fail the check still fail it.
+    verdict: failing.length ? 'fail' : unanswered && failOn !== 'never' ? 'incomplete' : findings.length ? 'warn' : 'pass', failOn,
     summary: summaries.join(' ').slice(0, 1200),
     findings,
     counts: { critical: findings.filter((f) => f.severity === 'critical').length, major: findings.filter((f) => f.severity === 'major').length, minor: findings.filter((f) => f.severity === 'minor').length },
     stats: { files: files.length, reviewed: reviewed.length, addedLines: files.reduce((s, f) => s + f.added.size, 0), modelCalls: complete ? chunks.length : 0,
-      proposed, kept: model.length, dropped: dropped.length, dependenciesChecked: dep.checked, ms: Date.now() - t0, costUsd: cost || null },
+      unreviewedChunks: unanswered, proposed, kept: model.length, dropped: dropped.length, dependenciesChecked: dep.checked, ms: Date.now() - t0, costUsd: cost || null },
     reviewedFiles: reviewed, skipped, dropped: dropped.slice(0, 50), modelError, dependencyNote: dep.note || '',
     suppressed: suppressed.slice(0, 50), context: { definitions: (input.defs || []).length, filesWithSurroundings: Object.keys(input.sources || {}).length },
     config: input.config ? { ignore: (cfg.ignore || []).length, criticalPaths: (cfg.criticalPaths || []).length, instructions: !!cfg.instructions, failOn: cfgFail || null, error: cfg.error || '' } : null,
@@ -403,7 +410,7 @@ const esc = (s) => String(s || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
 /** Markdown for a pull/merge request comment. links: { file(path, line) → url } optional. */
 function markdown(r, { link, marker = '<!-- flawtrace-review -->', reportUrl } = {}) {
-  const head = r.verdict === 'fail' ? '❌ **Flawtrace change review: problems that block the merge**' : r.verdict === 'warn' ? '⚠️ **Flawtrace change review: things to check**' : '✅ **Flawtrace change review: nothing risky found in the added lines**';
+  const head = r.verdict === 'fail' ? '❌ **Flawtrace change review: problems that block the merge**' : r.verdict === 'incomplete' ? `⚠️ **Flawtrace change review: not finished, part of the change was not reviewed** (${r.modelError || 'the model did not answer'})` : r.verdict === 'warn' ? '⚠️ **Flawtrace change review: things to check**' : '✅ **Flawtrace change review: nothing risky found in the added lines**';
   const out = [marker, head, ''];
   if (r.summary) out.push(r.summary, '');
   out.push(`Reviewed ${r.stats.reviewed} of ${r.stats.files} files, ${r.stats.addedLines} added lines` + (r.stats.ms ? ` in ${Math.max(1, Math.round(r.stats.ms / 1000))} s` : '') + '.' + (r.stats.dropped ? ` ${r.stats.dropped} suggestion(s) were dropped because they did not point at changed code.` : ''), '');

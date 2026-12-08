@@ -25,7 +25,17 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=
 const CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 // ---------- small helpers ----------
-const clientIp = (req) => (process.env.TRUST_PROXY === '1' ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || '';
+// TRUST_PROXY=N: N proxies of ours stand in front (Caddy: 1). Each appends the address it saw to X-Forwarded-For, so the
+// client's address is the N-th entry from the RIGHT. Entries further left were sent by the client and are not trusted
+// (taking the first one let anyone pick their own address and step around every per-address limit).
+function clientIp(req) {
+  const hops = Number(process.env.TRUST_PROXY) || 0;
+  if (hops > 0) {
+    const list = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (list.length >= hops) return list[list.length - hops];
+  }
+  return req.socket.remoteAddress || '';
+}
 const hostOf = (req) => String(req.headers.host || '').toLowerCase();
 const wantsHtml = (req) => req.method === 'GET' && String(req.headers.accept || '').includes('text/html');
 
@@ -444,4 +454,4 @@ function stop() { tenants.stopAll(); server.close(); internal.close(); db.close(
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop(); process.exit(0); });
 
 if (require.main === module) start();
-module.exports = { start, stop, server, legalComplete };
+module.exports = { clientIp, start, stop, server, legalComplete };

@@ -941,6 +941,9 @@ const server = http.createServer(async (req, res) => {
         // UI Tests: the page is required; the login (user name and password) is optional and lives only in memory of this run.
         let u; try { u = new URL(String(b.url || '').trim()); } catch (_) { return json(res, 400, { error: 'Enter the address of the page to test, for example https://test.example.com/login.' }); }
         if (!/^https?:$/.test(u.protocol) || u.username || u.password) return json(res, 400, { error: 'Use an http(s) link without a user name or password in it. Type the login in the fields below.' });
+        // Hosted: the agent's browser must not be pointed at the cloud metadata service or the internal network.
+        // Its Playwright MCP stays on this origin (--allowed-origins), so checking the origin here covers the run.
+        if (hostedLib.HOSTED) { try { await require('./lib/net-guard').assertPublicUrl(u.href); } catch (e) { return json(res, 400, { error: e.message }); } }
         extra.url = u.href;
         const username = String(b.username || '').slice(0, 200), password = String(b.password || '').slice(0, 200);
         if (username || password) extra.credentials = { username, password };

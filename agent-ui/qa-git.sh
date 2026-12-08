@@ -30,11 +30,32 @@ safe_git() {
   if [ "${1:-}" = "-C" ]; then dir="$2"; shift 2; allowed_dir "$dir"; fi
   local sub="${1:-}"; [ -n "$sub" ] || die "brak podkomendy"; shift
   case "$READ_ONLY" in *" $sub "*) ;; *) die "podkomenda zabroniona (tylko odczyt): $sub" ;; esac
+  # Git accepts any unambiguous abbreviation of a long option (--open= for --open-files-in-pager, --upl= for
+  # --upload-pack) and bundled short options (-iOcmd), so a list of exact spellings is not enough.
+  local -a DANGER=(output upload-pack receive-pack exec ext-diff textconv filters open-files-in-pager no-index config git-dir work-tree)
+  local positional=0 after_dd=0 a name d
   for a in "$@"; do
-    case "$a" in
-      --output|--output=*|-c|--upload-pack*|--receive-pack*|--exec*|--ext-diff|--textconv|--open-files-in-pager*)
-        die "opcja zabroniona: $a" ;;
-    esac
+    if [ "$after_dd" = 1 ] || [ "$a" = "-" ] || [ "${a#-}" = "$a" ]; then
+      # fetch / ls-remote: the only remote is the clone's own origin; a URL or a path would read another folder or host.
+      if [ "$after_dd" = 0 ] && { [ "$sub" = fetch ] || [ "$sub" = ls-remote ]; }; then
+        positional=$((positional + 1))
+        [ "$positional" -gt 1 ] || [ "$a" = origin ] || die "tylko zdalne origin: $a"
+        case "$a" in *::*|*://*|/*|.*|*:/*) die "niedozwolony refspec: $a" ;; esac
+      fi
+      continue
+    fi
+    [ "$a" = "--" ] && { after_dd=1; continue; }
+    if [ "${a#--}" != "$a" ]; then
+      name="${a#--}"; name="${name%%=*}"; name="${name#no-}"
+      [ "$name" = index ] && die "opcja zabroniona: $a"
+      [ -n "$name" ] || continue
+      for d in "${DANGER[@]}"; do
+        case "$d" in "$name"*) die "opcja zabroniona: $a" ;; esac
+      done
+    else
+      # Short options: -c (config), -O (grep: run a command), -u (ls-remote: upload-pack), also inside a bundle.
+      case "$a" in -*[cOu]*) die "opcja zabroniona: $a" ;; esac
+    fi
   done
   if [ -n "$dir" ]; then exec git -C "$dir" "$sub" "$@"; else exec git "$sub" "$@"; fi
 }

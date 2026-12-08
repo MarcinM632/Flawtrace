@@ -92,7 +92,7 @@ function collect(c) {
     if (!DEP_FILE.test(n)) continue;
     try { const t = fs.readFileSync(n, 'utf8'); if (size + t.length > 2.5e6) continue; files[n] = t; size += t.length; } catch (_) { /* deleted or unreadable */ }
   }
-  return { diff, files, changed: names.length, ...around(diff), config: readConfig(), repoInfo: repoInfo() };
+  return { diff, files, changed: names.length, ...around(diff), config: readConfig(c.base), repoInfo: repoInfo() };
 }
 
 // The context module is inlined here when Flawtrace serves this script; running the file from a checkout requires it.
@@ -147,9 +147,18 @@ function repoInfo() {
   return { testFiles, deps: [...new Set(deps)].slice(0, 150) };
 }
 
-/** The repository's own settings for the review: .flawtrace.yml (ignore, fail_on, critical_paths, instructions). */
-function readConfig() {
-  for (const f of ['.flawtrace.yml', '.flawtrace.yaml', '.flawtrace.json']) { try { const t = fs.readFileSync(f, 'utf8'); if (t.length < 20000) return t; } catch (_) { /* next */ } }
+/**
+ * The repository's own settings for the review: .flawtrace.yml (ignore, fail_on, critical_paths, instructions), read
+ * from the BASE of the change, never from the change itself: a pull request must not be able to switch off its own check
+ * (fail_on: never, ignore: ['**']). A change to .flawtrace.yml takes effect once it is merged.
+ */
+function readConfig(base) {
+  let rev = base;
+  if (!/^[0-9a-f]{40}$/.test(base || '')) { try { rev = git('merge-base', base, 'HEAD').trim(); } catch (_) { rev = base; } }
+  if (!rev) return '';
+  for (const f of ['.flawtrace.yml', '.flawtrace.yaml', '.flawtrace.json']) {
+    try { const t = execFileSync('git', ['show', `${rev}:${f}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).toString(); if (t.length < 20000) return t; } catch (_) { /* next */ }
+  }
   return '';
 }
 
@@ -299,6 +308,7 @@ async function pushMain(pc) {
     for (const f of j.result.findings) log(`${f.severity.toUpperCase()} ${f.file}:${f.line} ${f.title}`);
     log(`Change review: ${j.result.verdict}`);
     if (j.result.verdict === 'fail') failed = true;
+    else if (j.result.verdict === 'incomplete') { warnIncomplete(j.result); if (STRICT) failed = true; }
   }
   if (failed) { log('Failing because of the change review findings (the rule\'s "fail on" setting).'); process.exit(1); }
   // Rules that say "the pipeline waits for the autotests" (or for everything): follow the push until that part is done.
@@ -410,6 +420,13 @@ async function main() {
   for (const f of r.findings) log(`${f.severity.toUpperCase()} ${f.file}:${f.line} ${f.title}`);
   log(`Verdict: ${r.verdict} (${r.counts.critical} critical, ${r.counts.major} major, ${r.counts.minor} minor; ${r.stats.addedLines} added lines in ${Math.round(r.stats.ms / 1000)} s)`);
   if (r.verdict === 'fail') { log(`Failing because of findings at or above "${r.failOn}". Set FLAWTRACE_FAIL_ON to change this.`); process.exit(1); }
+  if (r.verdict === 'incomplete') { warnIncomplete(r); process.exit(STRICT ? 1 : 0); }
+}
+
+/** Part of the change got no answer from the model: said loudly (a warning on the run), fails only with FLAWTRACE_STRICT=1. */
+function warnIncomplete(r) {
+  const msg = `The change review did not finish: ${r.stats && r.stats.unreviewedChunks || 'some'} part(s) of the change were not reviewed (${r.modelError || 'no answer from the model'}).${STRICT ? '' : ' Set FLAWTRACE_STRICT=1 to fail the job when this happens.'}`;
+  console.log(env.GITHUB_ACTIONS ? `::warning title=Flawtrace::${msg}` : `[flawtrace] warning: ${msg}`);
 }
 
 main().catch((e) => soft(String(e && e.stack || e)));

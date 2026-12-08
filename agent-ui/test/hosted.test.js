@@ -149,3 +149,11 @@ test('pentest engine on a hosted deployment: scope only within the hosts connect
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /Sources/);
 });
+
+test('a UI test cannot point the agent\'s browser at an internal address', async () => {
+  for (const url of ['http://169.254.169.254/latest/meta-data', 'http://127.0.0.1:8080/', 'http://10.0.0.5/login']) {
+    const r = await call('/api/runs', { method: 'POST', body: JSON.stringify({ agent: 'uitest', ticket: 'Check that the login page opens', url }) });
+    assert.equal(r.status, 400, url + ' ' + await r.clone().text());
+    assert.match((await r.json()).error, /private|internal/);
+  }
+});

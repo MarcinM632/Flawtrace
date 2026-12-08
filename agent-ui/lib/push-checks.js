@@ -438,7 +438,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     try { await startInner(e, rule, inlineDiff); } catch (x) { e.status = 'failed'; e.finishedAt = now(); e.note = 'Could not start: ' + clip(x && x.message, 200); saveEvents(); } finally { starting.delete(e.id); }
   }
   /** Context for the quick review from the local copy at the pushed commit: changed files, called definitions, .flawtrace.yml. */
-  async function contextFromCopy(p, after, diff) {
+  async function contextFromCopy(p, after, diff, base) {
     const cr = require('./change-review'), cc = require('./change-context');
     const show = async (f) => { const r = await git(['-C', p, 'show', `${after}:${f}`]); return r.code === 0 && r.out.length < 400000 && !r.out.includes('\u0000') ? r.out : null; };
     const files = cr.parseDiff(diff).filter((f) => f.added.size && !f.binary);
@@ -454,7 +454,9 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     }
     const byPath = new Map(files.map((f) => [f.path, f]));
     const defs = cc.findDefs({ names, grep: (n) => hits[n] || [], read: (f) => texts[f] || null, inChange: (f, n) => !!(byPath.get(f) && byPath.get(f).added.has(n)) });
-    const cfgFile = (await show('.flawtrace.yml')) || (await show('.flawtrace.yaml')) || (await show('.flawtrace.json')) || '';
+    // .flawtrace.yml as it was BEFORE the push: the pushed commits must not be able to switch off their own check.
+    const showAt = async (rev, f) => { if (!rev) return null; const r = await git(['-C', p, 'show', `${rev}:${f}`]); return r.code === 0 && r.out.length < 400000 && !r.out.includes('\u0000') ? r.out : null; };
+    const cfgFile = (await showAt(base, '.flawtrace.yml')) || (await showAt(base, '.flawtrace.yaml')) || (await showAt(base, '.flawtrace.json')) || '';
     const all = await git(['-C', p, 'ls-tree', '-r', '--name-only', after]);
     const testFiles = all.code === 0 ? all.out.split('\n').filter((f) => f && !/node_modules|vendor\//.test(f) && (/(^|\/)(tests?|spec|__tests__)\//i.test(f) || /\.(spec|test)\.[a-z]+$/i.test(f) || /(^|\/)test_[^/]+\.py$/.test(f) || /Tests?\.(java|kt|cs)$/.test(f))).slice(0, 150) : [];
     let deps = [];
@@ -493,7 +495,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       if (diff && diff.trim()) {
         try {
           const first = (e.commits[e.commits.length - 1] || {}).message || '';
-          const ctx = codeOk ? await contextFromCopy(src.path, e.after, diff).catch(() => ({})) : {};
+          const ctx = codeOk ? await contextFromCopy(src.path, e.after, diff, e.base).catch(() => ({})) : {};
           const r = ci.submit({ diff, ...ctx, title: clip(first.split('\n')[0] || `Push to ${e.branch}`, 300), description: e.commits.map((c) => c.message).join('\n\n').slice(0, 4000), repo: e.repo, ref: e.branch, base: e.base, head: e.after, provider: e.provider, failOn: rule.failOn, blobUrl: e.webUrl ? (e.provider === 'gitlab' ? `${e.webUrl}/-/blob/${e.after}/` : `${e.webUrl}/blob/${e.after}/`) : '', prUrl: e.compareUrl }, { name: 'push' });
           e.reviewId = r.id;
         } catch (x) { e.skipped.push({ check: 'review', why: clip(x.message, 200) }); }
@@ -597,7 +599,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
         let fail = false, broken = false;
         if (rv) {
           if (rv.status === 'error') { broken = true; parts.push('review failed'); }
-          else { const c = rv.result.counts; parts.push(`review ${rv.result.verdict} (${c.critical} critical, ${c.major} major, ${c.minor} minor)`); if (rv.result.verdict === 'fail') fail = true; }
+          else { const c = rv.result.counts; parts.push(`review ${rv.result.verdict} (${c.critical} critical, ${c.major} major, ${c.minor} minor)`); if (rv.result.verdict === 'fail') fail = true; else if (rv.result.verdict === 'incomplete') broken = true; }
         }
         if (cs) {
           parts.push(cs.text);

@@ -26,14 +26,21 @@ adds. Low-confidence findings are shown but never fail the check.
 
 ### `.flawtrace.yml` in the repository root (optional)
 ```yaml
-fail_on: major                 # overrides FLAWTRACE_FAIL_ON
-ignore: [docs/**, "*.generated.ts"]
+fail_on: major                 # stricter than FLAWTRACE_FAIL_ON only; it never loosens it
+ignore: [docs/**, "*.generated.ts"]   # committed secrets are reported even here
 critical_paths:                # here a major finding fails too
   - src/payments/**
 skip_categories: [performance]
 instructions: |                # house rules the reviewer follows
   Services return Result objects and never throw.
 ```
+The file is read from the **base** of the change (the target branch, or the commit before a push), never from the change
+itself, so a pull request cannot switch off its own check. A change to `.flawtrace.yml` applies once it is merged. To stop
+failing builds, set `FLAWTRACE_FAIL_ON: never` in the pipeline (or "fail on" in the push rule).
+
+When the model gives no usable answer for part of the change (an error, a timeout, the daily AI budget used up), the
+verdict is **incomplete**, never pass: the job shows a warning, and fails when `FLAWTRACE_STRICT=1`. A push check counts it
+as "needs a look".
 
 ### Teaching it what is not a bug
 Every finding in Flawtrace › CI/CD › Activity › Change reviews has three buttons: **Real problem**, **Not a bug**,

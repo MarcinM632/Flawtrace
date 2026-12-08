@@ -2,7 +2,7 @@
    "Send generated tests to a repository". The repositories, the setup wizard and the pushes are in 33-cicd-push.js. */
 let CI = null, CI_SEL = null, CI_T = null;
 const ciSev = (s) => s === 'critical' ? 'bad' : s === 'major' ? 'warn' : 'muted';
-const ciVerdict = (v) => v === 'fail' ? ['bad', 'blocks merge'] : v === 'warn' ? ['warn', 'check'] : v === 'pass' ? ['ok', 'clean'] : ['muted', ''];
+const ciVerdict = (v) => v === 'fail' ? ['bad', 'blocks merge'] : v === 'warn' ? ['warn', 'check'] : v === 'incomplete' ? ['warn', 'not fully reviewed'] : v === 'pass' ? ['ok', 'clean'] : ['muted', ''];
 const ciWhen = (t) => { try { return new Date(t).toLocaleString(); } catch (e) { return ''; } };
 const ciAgo = (t) => {
   const s = Math.max(0, (Date.now() - t) / 1000);
