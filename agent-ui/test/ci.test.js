@@ -151,8 +151,14 @@ test('CI tokens: shown once, only a hash on disk, revocable; reviews survive a r
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-'));
   const ci = require('../lib/ci').create({ dataDir: dir, workspaceId: 'a'.repeat(24) });
   const t = ci.createToken('GitHub');
-  assert.match(t.token, /^ftci_a{24}_[A-Za-z0-9_-]{32}$/);
-  assert.ok(!fs.readFileSync(path.join(dir, 'ci', 'tokens.json'), 'utf8').includes(t.token.split('_').pop()));
+  assert.match(t.token, /^ftci_a{24}_[A-Za-z0-9]{32}$/, 'letters and digits only: one double-click selects it, `_` only separates');
+  assert.ok(!fs.readFileSync(path.join(dir, 'ci', 'tokens.json'), 'utf8').includes(t.token.slice(-32)));
+  // A token made before (base64url secret with `_` and `-`) still works.
+  const old = 'ftci_' + 'a'.repeat(24) + '_ab_-cd' + 'e'.repeat(25), store = JSON.parse(fs.readFileSync(path.join(dir, 'ci', 'tokens.json'), 'utf8'));
+  store.push({ id: 'old000000000', name: 'old', hash: require('crypto').createHash('sha256').update(old).digest('hex'), hint: 'eeee', created: 1 });
+  fs.writeFileSync(path.join(dir, 'ci', 'tokens.json'), JSON.stringify(store));
+  assert.equal(ci.authenticate({ headers: { authorization: `Bearer ${old}` } }).name, 'old');
+  ci.revokeToken('old000000000');
   assert.equal(ci.authenticate({ headers: { authorization: `Bearer ${t.token}` } }).name, 'GitHub');
   assert.equal(ci.authenticate({ headers: { authorization: `Bearer ${t.token}x` } }), null);
   assert.equal(ci.authenticate({ headers: { authorization: t.token } }), null);

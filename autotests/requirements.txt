@@ -1,0 +1,5 @@
+# What the suite needs to run anywhere (the pipeline Flawtrace generates installs this file).
+# pytest-playwright: pytest.ini passes its options (--tracing, --screenshot) to every run, and the UI tests use its page.
+pytest>=8
+pytest-playwright>=0.5
+requests>=2.31

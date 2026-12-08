@@ -47,12 +47,13 @@ function mcpRender(j) {
     ${j.error ? `<div class="chk bad">${esc(j.error)}</div>` : ''}
     ${s ? `<div class="qt-cards">${[['Checks', s.checks], ['Passed', s.passed, 'ok'], ['Failed', s.failed, s.failed ? 'bad' : ''], ['Warnings', s.warnings, s.warnings ? 'warn' : ''], ['Tools', (j.tools || []).length], ['Tool calls', s.calls]].map(([k, v, c]) => `<div class="qt-card ${c || ''}"><b>${v}</b><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
     ${j.compare ? `<div class="qt-notes">Compared with the test of ${esc(qtWhen(j.compare.at))}: ${j.compare.newlyFailing.length ? `<b class="qt-crit">newly failing: ${esc(j.compare.newlyFailing.join(', '))}</b>` : 'nothing newly failing'}${j.compare.fixed.length ? ` · fixed: ${esc(j.compare.fixed.join(', '))}` : ''}.</div>` : ''}
-    ${j.status === 'done' && j.url ? `<div class="qt-notes">In a pipeline: <code>node flawtrace-ci.js mcp ${esc(j.url)}</code> (CI/CD › Settings for the token and the script).</div>` : ''}
+    ${j.status === 'done' && j.url ? ciPipeBox('mcp', j.url) : ''}
     ${j.evalError ? `<div class="chk warn">Tool selection evals did not run: ${esc(j.evalError)}</div>` : ''}
     ${j.checks ? `<div class="qt-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-v="${k}" aria-selected="${MCP_VIEW === k}">${esc(l)}</button>`).join('')}</div><div class="qt-body">${mcpBody(j)}</div>` : ''}
   </div>`;
   el.querySelectorAll('.qt-tabs [data-v]').forEach((b) => { b.onclick = () => { MCP_VIEW = b.dataset.v; mcpRender(j); }; });
   const stop = document.getElementById('mcpStop'); if (stop) stop.onclick = async () => { await api(`/api/mcptest/${j.id}/cancel`, { method: 'POST' }).catch(() => {}); mcpOpen(j.id); };
+  ciPipeBind(el);
   const del = document.getElementById('mcpDel'); if (del) del.onclick = async () => { if (!confirm('Delete this test?')) return; await api('/api/mcptest/' + j.id, { method: 'DELETE' }).catch(() => {}); MCP_SEL = null; el.innerHTML = ''; mcpLoad(); };
   const again = document.getElementById('mcpAgain'); if (again) again.onclick = async () => {
     let token = '';

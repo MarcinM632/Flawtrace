@@ -39,7 +39,7 @@ test('select_tests returns the affected subset', async () => {
 
 test('ci_config generates a pipeline', async () => {
   assert.match(await byName('ci_config').handler({ provider: 'github' }), /actions\/checkout@v4/);
-  assert.match(await byName('ci_config').handler({ provider: 'gitlab' }), /image: node:20/);
+  assert.match(await byName('ci_config').handler({ provider: 'gitlab' }), /image: node:22/);
 });
 
 test('scan_transport inspects a live URL', async () => {
@@ -74,6 +74,6 @@ test('server: initialize, lists local tools, and calls ci_config over stdio', as
   for (const n of ['scan_repo', 'scan_transport', 'select_tests', 'ci_config']) assert.ok(names.includes(n), n + ' listed');
   assert.ok(names.includes('get_run'), 'app-proxy tools still present');
   const call = await rpc('tools/call', { name: 'ci_config', arguments: { provider: 'gitlab' } });
-  assert.match(call.result.content[0].text, /image: node:20/);
+  assert.match(call.result.content[0].text, /image: node:22/);
   assert.ok(!call.result.isError);
 });

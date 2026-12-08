@@ -168,9 +168,31 @@ With *Add a pipeline that runs them* (on by default) the same pull request adds 
 (GitHub) or `<folder>/flawtrace-tests.gitlab-ci.yml` to include (GitLab, so the team's `.gitlab-ci.yml` is not touched):
 pytest for the API suite, Playwright for the UI project, against the `BASE_URL` secret.
 
+It is built to pass on the first run, and a test proves it by running the generated file (`test/tests-pipeline-run.test.js`:
+a clean Python environment, the exact commands of the GitHub and the GitLab file, the secrets mapped as CI maps them):
+- tests sent from one run carry what they need: `pytest.ini` (markers and options), `conftest.py` and `__init__.py` on the
+  way to each test, `utils/` and `requirements.txt`;
+- it installs `requirements.txt`, or without one pytest and, when `pytest.ini` or the tests use it, `pytest-playwright` and
+  its browser; the UI project gets only the browsers its `playwright.config` names;
+- every environment variable the tests read (`os.environ`, `os.getenv`, `process.env`) is passed from a secret of the same
+  name, and the header lists them: setup is `BASE_URL` plus that list, nothing to guess;
+- without `BASE_URL` the job stops at once with one message saying where to add it.
+
+## 4. AI tests in the pipeline (MCP server, AI assistant, MCP prompts)
+
+A finished MCP server test, AI assistant test or MCP prompt test has **Run it in your pipeline**: a complete file for
+GitHub Actions or GitLab CI, *Copy the file*, *Create a token*, push. It runs after every push to the default branch,
+every night and by hand, and fails the job when the test fails. It sets `FLAWTRACE_STRICT=1`: a job whose only purpose is
+the test fails when the test could not run (no token, Flawtrace unreachable) instead of passing quietly. One file per
+tested server or saved test, so two never overwrite each other. `test/ai-pipeline-run.test.js` runs the generated files
+against a good and a broken MCP server.
+
+Generated files use Node 22 (Node 20 is no longer supported on GitHub's runners) and Python 3.12.
+
 ## API
 - `POST /api/ci/review` (Bearer CI token) `{ diff, files?, title?, description?, failOn?, blobUrl? }` → `{ id, status }`
 - `GET /api/ci/review/:id` → status, `result`, `markdown`, `annotations`, `codequality`
 - `POST /api/ci/push` (Bearer CI token) `{ provider, repo, branch, before, after, commits, diff? }` → the push and what it started
 - `POST /api/ci/hook/<workspace>/github|gitlab` → webhooks (signature / secret token, no CI token)
 - `GET /api/ci/script` → the CI client (`lib/flawtrace-ci.js`, no dependencies, Node 18+ and git)
+- `GET /api/cicd/ai-workflow?provider=github|gitlab&kind=mcp|ai|mcp-prompts&target=<url or id>` (app session) → `{ path, text, secrets }`

@@ -180,4 +180,29 @@ function filesUnder(root, { prefix = '' } = {}) {
 /** The saved token, for other server-side uses on the same repository (commit statuses of push checks). Never sent to the browser. */
 const rawToken = () => { const c = read(); return c.token ? secrets.open(c.token) : ''; };
 
-module.exports = { view, update, test, publish, filesUnder, repoPath, safeRel, rawToken, FILE };
+/**
+ * Pliki, bez których wysłane testy pytest nie ruszą w CI zespołu: pytest.ini (markery, opcje), conftest.py i __init__.py
+ * na drodze do każdego testu, utils/ (helpery, które testy importują) i requirements.txt. Dokładane z `root` (repo
+ * autotestów albo jego kopia robocza), tylko gdy są i nie ma ich już w `files`.
+ */
+function withPythonScaffold(root, files) {
+  const tests = files.filter((f) => /^tests\/.+\.py$/.test(f.path));
+  if (!tests.length) return files;
+  const have = new Set(files.map((f) => f.path));
+  const out = [...files];
+  const add = (rel) => {
+    if (have.has(rel)) return;
+    const full = path.join(root, rel);
+    if (!full.startsWith(root + path.sep) || !fs.existsSync(full) || !fs.statSync(full).isFile()) return;
+    have.add(rel); out.push({ path: rel, content: fs.readFileSync(full, 'utf8') });
+  };
+  for (const n of ['pytest.ini', 'conftest.py', 'requirements.txt', 'pyproject.toml']) add(n);
+  for (const t of tests) {
+    const parts = t.path.split('/').slice(0, -1);
+    for (let k = 1; k <= parts.length; k++) { const d = parts.slice(0, k).join('/'); add(d + '/conftest.py'); add(d + '/__init__.py'); }
+  }
+  for (const f of filesUnder(path.join(root, 'utils'), { prefix: 'utils' })) if (!have.has(f.path)) { have.add(f.path); out.push(f); }
+  return out;
+}
+
+module.exports = { withPythonScaffold, view, update, test, publish, filesUnder, repoPath, safeRel, rawToken, FILE };

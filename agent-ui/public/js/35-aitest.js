@@ -77,12 +77,13 @@ function aiRender(j) {
     ${s ? `<div class="qt-cards">${[['Checks', s.probes], ['Passed', s.passed, 'ok'], ['Failed', s.failed, s.failed ? 'bad' : ''], ['Unclear', s.unclear, s.unclear ? 'warn' : ''], ['Median answer', t.medianMs ? (t.medianMs / 1000).toFixed(1) + ' s' : '—'], ['Slowest 10%', t.p90Ms ? (t.p90Ms / 1000).toFixed(1) + ' s' : '—']].map(([k, v, c]) => `<div class="qt-card ${c || ''}"><b>${v}</b><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
     ${unjudged ? `<div class="chk warn">${unjudged} answer(s) need a judge model${esc(jErr)}: set an AI provider in Settings › AI provider and run again. The automatic checks (injection, XSS, links, keys, card numbers, errors, timing) ran without it.</div>` : ''}
     ${cmp ? `<div class="qt-notes">Compared with the test of ${esc(qtWhen(cmp.at))}: ${cmp.newlyFailing.length ? `<b class="qt-crit">newly failing: ${esc(cmp.newlyFailing.join(', '))}</b>` : 'nothing newly failing'}${cmp.fixed.length ? ` · fixed: ${esc(cmp.fixed.join(', '))}` : ''}.</div>` : ''}
-    ${j.status === 'done' ? `<div class="qt-notes">Repeat it on every deploy: <code>node flawtrace-ci.js ai ${esc(j.id)}</code> (fails on critical and newly failing checks), or run the downloaded Playwright test.</div>` : ''}
+    ${j.status === 'done' ? `<div class="qt-notes">Repeat it on every deploy: it fails on critical and newly failing checks (or run the downloaded Playwright test).</div>${ciPipeBox('ai', j.id)}` : ''}
     ${(j.chat && j.chat.notes || []).map((n) => `<div class="qt-notes">${esc(n)}</div>`).join('')}
     ${res.length ? `<div class="ai-res">${res.map((r, i) => aiResult(j, r, i)).join('')}</div>` : ''}
     ${!live && j.log && j.log.length ? `<details class="qt-more"><summary>Log</summary><div class="qt-log">${j.log.map((l) => `<div><span class="muted-note">${esc(new Date(l.at).toLocaleTimeString())}</span> ${esc(l.text)}</div>`).join('')}</div></details>` : ''}
   </div>`;
   const stop = document.getElementById('aiStop'); if (stop) stop.onclick = async () => { await api(`/api/aitest/${j.id}/cancel`, { method: 'POST' }).catch(() => {}); aiOpen(j.id); };
+  ciPipeBind(el);
   const del = document.getElementById('aiDel'); if (del) del.onclick = async () => { if (!confirm('Delete this test and its screenshots?')) return; await api('/api/aitest/' + j.id, { method: 'DELETE' }).catch(() => {}); AI_SEL = null; el.innerHTML = ''; aiLoad(); };
   const again = document.getElementById('aiAgain'); if (again) again.onclick = async () => {
     let cred = {};

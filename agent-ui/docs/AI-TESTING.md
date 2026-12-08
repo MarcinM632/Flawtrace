@@ -102,7 +102,8 @@ previous test of the same server, and a **JUnit report**.
 
 ## In a pipeline
 
-With a CI token (CI/CD › Settings) and the client script:
+The simplest way: on a finished test, **Run it in your pipeline** gives the whole file (GitHub Actions or GitLab CI) and a
+token; copy, add the secret, push (docs/CI-CD.md, section 4). By hand, with a CI token (CI/CD › Settings) and the client script:
 
 ```sh
 curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o flawtrace-ci.js

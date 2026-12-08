@@ -65,9 +65,10 @@ function mpRender(j) {
     ${live ? `<div class="qt-progress"><span class="qt-spin"></span>${esc(j.progress || 'Starting')}</div>` : ''}
     ${j.error ? `<div class="chk bad">${esc(j.error)}</div>` : ''}
     ${body}
-    ${r ? `<div class="qt-notes">In a pipeline: <code>node flawtrace-ci.js mcp-prompts ${esc(j.id)}</code> repeats these prompts and fails when P(correct) drops below <code>FLAWTRACE_MIN_CORRECT</code> (default 0.9) or below the last result's interval.</div>` : ''}
+    ${r ? `<div class="qt-notes">In a pipeline it repeats these prompts and fails when P(correct) drops below <code>FLAWTRACE_MIN_CORRECT</code> (default 0.9) or below the last result's interval.</div>${ciPipeBox('mcp-prompts', j.id)}` : ''}
   </div>`;
   const stop = document.getElementById('mpStop'); if (stop) stop.onclick = async () => { await api(`/api/mcpprompt/${j.id}/cancel`, { method: 'POST' }).catch(() => {}); mpOpen(j.id); };
+  ciPipeBind(el);
   const del = document.getElementById('mpDel'); if (del) del.onclick = async () => { if (!confirm('Delete this test?')) return; await api('/api/mcpprompt/' + j.id, { method: 'DELETE' }).catch(() => {}); MP_SEL = null; el.innerHTML = ''; mpLoad(); };
   const again = document.getElementById('mpAgain'); if (again) again.onclick = async () => {
     let token = '';

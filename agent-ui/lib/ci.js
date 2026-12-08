@@ -42,7 +42,11 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
   function createToken(name) {
     const list = readTokens();
     if (list.length >= MAX_TOKENS) throw Object.assign(new Error(`At most ${MAX_TOKENS} CI tokens. Revoke one you no longer use.`), { code: 409 });
-    const secret = crypto.randomBytes(24).toString('base64url');
+    // Tylko litery i cyfry (32 znaki, ~190 bitów): token zaznacza się w całości dwuklikiem, a `_` zostaje wyłącznie
+    // separatorem ftci_<workspace>_<sekret>. Starsze tokeny z `_`/`-` w sekrecie są nadal przyjmowane.
+    const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    let secret = '';
+    while (secret.length < 32) for (const b of crypto.randomBytes(48)) if (b < 248 && secret.length < 32) secret += ABC[b % 62];
     const token = `ftci_${workspaceId}_${secret}`;
     const t = { id: crypto.randomBytes(6).toString('hex'), name: String(name || '').trim().slice(0, 60) || 'CI', hash: sha(token), hint: secret.slice(-4), created: Date.now() };
     list.push(t); writeTokens(list);
@@ -322,7 +326,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Review the change
         env:
           FLAWTRACE_URL: ${yamlStr(url)}
@@ -346,7 +350,7 @@ function gitlabJob({ url, failOn = 'critical', push = false }) {
 # Optional: GITLAB_TOKEN = a project access token with the "api" scope, to comment on the changed lines and the MR.
 flawtrace-review:
   stage: test
-  image: node:20${push ? '\n  timeout: 2h' : ''}
+  image: node:22${push ? '\n  timeout: 2h' : ''}
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"${push ? `
     - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH` : ''}
@@ -383,7 +387,7 @@ pipelines:
     '**':
       - step:
           name: Flawtrace change review
-          image: node:20
+          image: node:22
           clone:
             depth: full
           script:
@@ -408,7 +412,7 @@ steps:
     fetchDepth: 0
   - task: NodeTool@0
     inputs:
-      versionSpec: '20.x'
+      versionSpec: '22.x'
   - script: |
       ${FETCH}
     displayName: Flawtrace change review
@@ -445,4 +449,97 @@ const OTHER_CI = {
   jenkins: { path: 'Jenkinsfile (a stage)', make: jenkinsStage },
 };
 
-module.exports = { create, githubWorkflow, gitlabJob, script, OTHER_CI };
+/* AI testing in the team's pipeline: one ready file per saved test, nothing to assemble by hand. */
+const AI_KINDS = {
+  mcp: { title: 'MCP server test', what: (t) => `tests the MCP server ${t} (tools, schemas, errors, safety) and fails on a major finding`, args: (t) => `mcp ${yamlArg(t)}`, mcpToken: true, failOn: true },
+  ai: { title: 'AI assistant test', what: () => 'repeats a saved AI assistant test and fails on a critical or newly failing check', args: (t) => `ai ${yamlArg(t)}`, mcpToken: false },
+  'mcp-prompts': { title: 'MCP prompt test', what: () => 'repeats a saved MCP prompt test and fails when P(correct) drops below FLAWTRACE_MIN_CORRECT or below the last result', args: (t) => `mcp-prompts ${yamlArg(t)}`, mcpToken: true },
+};
+// A shell word in a YAML block: the target is a URL or an id; anything else is refused before it reaches the file.
+function yamlArg(t) {
+  const v = String(t || '');
+  if (!/^[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{1,500}$/.test(v) || /'/.test(v)) throw Object.assign(new Error('That test target cannot be put in a pipeline file.'), { code: 400 });
+  return `'${v}'`;
+}
+/**
+ * A complete pipeline file that repeats one AI test: after every push to the default branch, every night and by hand.
+ * FLAWTRACE_STRICT=1: a job whose only purpose is this test fails when the test could not run (no token, Flawtrace
+ * unreachable, the test did not finish) instead of passing quietly.
+ */
+function aiWorkflow({ provider = 'github', kind, target, url, failOn = 'major' }) {
+  const k = AI_KINDS[kind];
+  if (!k) throw Object.assign(new Error('kind is mcp, ai or mcp-prompts'), { code: 400 });
+  const args = k.args(target);
+  const fo = ['critical', 'major', 'minor'].includes(failOn) ? failOn : 'major';
+  const secrets = ['FLAWTRACE_TOKEN', ...(k.mcpToken ? ['MCP_TOKEN'] : [])];
+  // A name per target: two MCP servers (or two saved tests) get two files, not one overwriting the other.
+  let slug = String(target);
+  try { if (/^https?:/.test(slug)) { const u = new URL(slug); slug = u.hostname + u.pathname; } } catch (_) { /* id */ }
+  slug = slug.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || kind;
+  const name = `flawtrace-${kind}-${slug}`;
+  if (provider === 'gitlab') {
+    return { provider, path: '.gitlab-ci.yml (a job to add)', secrets, text: `# Flawtrace ${k.title}: ${k.what(target)}.
+# Setup (once): Settings > CI/CD > Variables (masked): FLAWTRACE_TOKEN (Flawtrace > CI/CD > Create token)${k.mcpToken ? ', MCP_TOKEN (the server\'s access token, only if it needs one)' : ''}.
+# Runs on the default branch, on a schedule (Build > Pipeline schedules) and by hand. Put it after your deploy job.
+${name}:
+  image: node:22
+  timeout: 1h
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  variables:
+    FLAWTRACE_URL: ${yamlStr(url)}
+    FLAWTRACE_STRICT: "1"${k.failOn ? `\n    FLAWTRACE_FAIL_ON: ${fo}` : ''}
+  script:
+    - 'curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o flawtrace-ci.js'
+    - node flawtrace-ci.js ${args}
+  artifacts:
+    when: always
+    paths:
+      - flawtrace-*.md
+      - flawtrace-*.xml${kind === 'mcp' ? '\n    reports:\n      junit: flawtrace-mcp.junit.xml' : ''}
+` };
+  }
+  return { provider: 'github', path: `.github/workflows/${name}.yml`, secrets, text: `# Flawtrace ${k.title}: ${k.what(target)}.
+# Setup (once): Settings > Secrets and variables > Actions > New repository secret:
+#   FLAWTRACE_TOKEN (Flawtrace > CI/CD > Create token)${k.mcpToken ? '\n#   MCP_TOKEN (the server\'s access token, only if it needs one)' : ''}
+# Runs after every push to the default branch, every night and by hand (Actions > this workflow > Run workflow).
+# If this repository deploys what is tested, add "needs: <your deploy job>" or trigger it after the deploy.
+name: Flawtrace ${k.title}
+on:
+  push:
+    branches: [main, master]  # your default branch
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+concurrency:
+  group: ${name}
+  cancel-in-progress: false
+jobs:
+  ai-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: ${k.title}
+        env:
+          FLAWTRACE_URL: ${yamlStr(url)}
+          FLAWTRACE_TOKEN: \${{ secrets.FLAWTRACE_TOKEN }}
+          FLAWTRACE_STRICT: "1"${k.failOn ? `\n          FLAWTRACE_FAIL_ON: ${fo}` : ''}${k.mcpToken ? '\n          MCP_TOKEN: ${{ secrets.MCP_TOKEN }}' : ''}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o "$RUNNER_TEMP/flawtrace-ci.js"
+          node "$RUNNER_TEMP/flawtrace-ci.js" ${args}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${name}-report
+          path: |
+            flawtrace-*.md
+            flawtrace-*.xml
+          if-no-files-found: ignore
+` };
+}
+
+module.exports = { create, githubWorkflow, gitlabJob, script, aiWorkflow, AI_KINDS, OTHER_CI };

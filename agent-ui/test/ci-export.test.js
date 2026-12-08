@@ -18,7 +18,7 @@ test('GitHub Actions: checkout, node, install, browsers, test with BASE_URL, art
 test('GitLab CI: image, script with BASE_URL, artifacts', () => {
   const y = ci.gitlabCi('ts-playwright');
   assert.match(y, /^e2e:/m);
-  assert.match(y, /image: node:20/);
+  assert.match(y, /image: node:22/);
   assert.match(y, /BASE_URL="\$BASE_URL" npx playwright test/);
   assert.match(y, /paths:\n\s+- playwright-report/);
 });
@@ -37,7 +37,7 @@ test('unknown stack falls back to ts-playwright', () => {
 test('forProvider returns the right path and content', () => {
   assert.equal(ci.forProvider('github').path, '.github/workflows/e2e.yml');
   assert.equal(ci.forProvider('gitlab').path, '.gitlab-ci.yml');
-  assert.match(ci.forProvider('gitlab', 'ts-playwright').content, /image: node:20/);
+  assert.match(ci.forProvider('gitlab', 'ts-playwright').content, /image: node:22/);
 });
 
 test('CI: osobny job mutation testing — ręcznie i co tydzień, nie na push; Node także dla stosu Python', () => {

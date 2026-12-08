@@ -459,7 +459,7 @@ test('CI/CD: a pipeline reaches its own workspace with a CI token only, and noth
   assert.match(r.json.markdown, new RegExp(`http://${APPH().replace('.', '\\.')}/#cicd`));
   // Workspace B's token cannot read A's review (it is routed to B), a forged secret for A is refused by A's process.
   assert.equal((await req(APPH, 'GET', `/api/ci/review/${sub.json.id}`, { headers: bearer(tokB.token) })).status, 404);
-  const forged = tok.token.replace(/_[^_]+$/, '_' + 'x'.repeat(32));
+  const forged = tok.token.slice(0, -32) + 'x'.repeat(32);
   assert.equal((await req(APPH, 'GET', `/api/ci/review/${sub.json.id}`, { headers: bearer(forged) })).status, 401);
   assert.equal((await req(APPH, 'GET', '/api/ci/script', { headers: bearer('ftci_' + 'f'.repeat(24) + '_' + 'x'.repeat(32)) })).status, 401);
   assert.equal((await req(APPH, 'GET', '/api/ci/script')).status, 401);
