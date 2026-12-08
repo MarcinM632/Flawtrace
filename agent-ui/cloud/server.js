@@ -228,7 +228,7 @@ async function api(req, res, p) {
     if (t) mailer.verifyMail(s.user.email, t);
     return json(res, 200, { ok: true, already: !t });
   }
-  if (p === '/_gw/api/change-password') { const b = await readJson(req); await auth.changePassword(s.user.id, b.current, b.next); return json(res, 200, { ok: true }); }
+  if (p === '/_gw/api/change-password') { const b = await readJson(req); await auth.changePassword(s.user.id, b.current, b.next, s.hash); return json(res, 200, { ok: true }); }
   if (p === '/_gw/api/invite') {
     needOwner(); const b = await readJson(req);
     const token = auth.invite(s.org.id, s.user.id, b.email);
@@ -261,6 +261,7 @@ async function api(req, res, p) {
     return json(res, 200, { url: await billing.checkoutUrl({ ...s.org, stripe_customer: customer }, s.user, { customer, plan }) });
   }
   if (p === '/_gw/api/checkout/confirm') {
+    needOwner();
     const b = await readJson(req);
     const r = await billing.confirmSession(s.org, b.sessionId);
     const org = db.one('select * from orgs where id = ?', s.org.id);
@@ -321,16 +322,26 @@ function forward(req, res, t, { inject = false, retry = true, orgId }) {
     res.writeHead(pr.statusCode, out);
     if (String(pr.headers['content-type'] || '').includes('text/event-stream')) { res.flushHeaders(); pr.on('data', (c) => { res.write(c); }); pr.on('end', () => res.end()); }
     else pr.pipe(res);
-    req.on('close', () => pr.destroy());
   });
+  // The browser left (a closed tab ends a live log): close the upstream stream too, or it holds one of the shared
+  // upstream sockets until the run ends. Registered before anything is piped, so the close is never missed.
+  let clientGone = false, tooLarge = false;
+  res.on('close', () => { if (!res.writableFinished) { clientGone = true; up.destroy(); } });
   up.setTimeout(0);
-  up.on('error', async () => {
+  up.on('error', async (e) => {
+    if (clientGone) return;
+    if (tooLarge) return; // answered 413 below
     if (res.headersSent) return res.destroy();
-    tenants.stop(orgId); // the process died: forget it, start it again once
+    // Only a refused connection means the workspace process is gone. A reset keep-alive socket or a cut-off request is
+    // not a reason to stop it: stopping cancels every run of the whole team.
+    if (e && e.code === 'ECONNREFUSED') tenants.stop(orgId);
     if (retry && ['GET', 'HEAD'].includes(req.method)) { try { return forward(req, res, await tenants.ensure(orgId), { inject, retry: false, orgId }); } catch (_) { /* fall through */ } }
     send(res, 502, 'Your workspace is restarting. Reload in a few seconds.');
   });
-  req.on('data', (c) => { sent += c.length; if (sent > MAX_UPLOAD) { up.destroy(); req.destroy(); } });
+  req.on('data', (c) => { sent += c.length; if (sent > MAX_UPLOAD && !tooLarge) {
+    tooLarge = true; req.unpipe(up); up.destroy();
+    if (!res.headersSent) send(res, 413, 'The upload is too large.', 'text/plain; charset=utf-8', { connection: 'close' });
+  } });
   req.pipe(up);
 }
 

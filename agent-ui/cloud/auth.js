@@ -162,12 +162,15 @@ async function resetPassword(raw, password) {
   db.run('delete from sessions where user_id = ?', t.user_id); // every device is signed out
   db.audit('password_reset', { user: t.user_id });
 }
-async function changePassword(userId, current, next) {
+/** keepSession: the hash of the session that made the change; every other device is signed out. */
+async function changePassword(userId, current, next, keepSession = '') {
   const u = db.one('select * from users where id = ?', userId);
   if (!(await checkHash(current, u.pass_salt, u.pass_hash))) throw err('The current password is wrong.', 403);
   checkPassword(next, u.email);
   const { salt, hash } = await hashPassword(next);
   db.run('update users set pass_salt = ?, pass_hash = ? where id = ?', salt, hash, userId);
+  // A new password after a leak has to lock out whoever used the old one: other sessions end here.
+  db.run('delete from sessions where user_id = ? and token_hash != ?', userId, keepSession || '');
   db.audit('password_changed', { user: userId, org: u.org_id });
 }
 async function confirmPassword(userId, password) {

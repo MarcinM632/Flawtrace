@@ -88,7 +88,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
   if (signIn) {
     if (result.login && result.login.ok && result.storageState) {
       out.storageFile = path.join(workDir, 'ui-session.json');
-      fs.writeFileSync(out.storageFile, JSON.stringify(result.storageState));
+      fs.writeFileSync(out.storageFile, JSON.stringify(result.storageState), { mode: 0o600 });
       out.signedIn = true;
       out.notes.push(`Signed in as ${login.username} before the run; the agent's browser starts with that session.`);
     } else out.notes.push(`Sign-in before the run did not work${(result.notes || []).length ? ' (' + result.notes[result.notes.length - 1] + ')' : ''}; the agent signs in itself.`);

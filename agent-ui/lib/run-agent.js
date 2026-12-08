@@ -37,6 +37,16 @@ const verifierLib = require('./verifier');
 const metricsLib = require('./metrics');
 
 // Twardy zakaz zapisu do repo (deny ma pierwszeństwo nad allow).
+// Secrets of the app itself that no agent needs. A prompt-injected ticket or page could otherwise make an agent print one
+// into its report (`echo $QA_API_KEY`). QA_MASTER_KEY stays for the Claude Code and ACP agents: the MCP servers they
+// start (sources, qa) need it to open the sealed Jira/Confluence tokens; those agents only run locally (Flawtrace Cloud
+// runs the API agents, whose shell gets no QA_MASTER_KEY either, see apiTools).
+const AGENT_ENV_STRIP = ['QA_API_KEY', 'QA_GATEWAY_TOKEN', 'CLOUD_MASTER_SECRET', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'RESEND_API_KEY'];
+function agentEnv(extra = {}, also = []) {
+  const env = { ...process.env, ...extra };
+  for (const k of [...AGENT_ENV_STRIP, ...also]) delete env[k];
+  return env;
+}
 const DENY_WRITE = ['push', 'commit', 'merge', 'rebase', 'reset', 'checkout', 'switch', 'restore', 'cherry-pick', 'revert', 'tag', 'branch', 'stash', 'clean', 'add', 'rm', 'mv', 'pull', 'apply', 'am', 'config', 'remote', 'gc', 'update-ref']
   .flatMap((c) => [`Bash(git ${c} *)`, `Bash(git -C * ${c} *)`, `Bash(git -c * ${c} *)`]);
 
@@ -245,20 +255,25 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   // nadpisywały sobie regułę (runy 130b i c049 na PRJ-508 dostały HTTP 500 na PUT). Czeka więc na wolne środowisko.
   // Slot na run (limit równoległych agentów na serwerze i w workspace): nadmiarowe runy czekają w kolejce.
   // Bez limitu (lokalnie, domyślnie) start jest synchroniczny jak wcześniej.
+  // Any error while starting (writing mcp.json or the prompt, building the MCP server list) ends the run as failed.
+  // Without this a run without a slot limit started synchronously, and a throw left it "running" for ever: it blocked a
+  // rerun of the same ticket and kept a hosted workspace "busy", so it was never put to sleep.
+  const failStart = (e) => { if (!meta.finishedAt) { meta.status = 'failed'; meta.error = 'Could not start: ' + ((e && e.message) || e); finish(r); } };
   const begin = (jiraText, jiraErr) => {
-    if (runSlots.unlimited()) return beginEnv(jiraText, jiraErr);
+    if (runSlots.unlimited()) { try { return beginEnv(jiraText, jiraErr); } catch (e) { return failStart(e); } }
     runSlots.acquire(id, { onWait: (w) => emit(r, { type: 'status', text: runSlots.waitText(w) }), isCancelled: () => meta.status === 'cancelled' })
       .then((release) => {
         r.slotRelease = release;
         if (r.meta.finishedAt) { if (release) release(); r.slotRelease = null; return; }
-        try { beginEnv(jiraText, jiraErr); } catch (e) { if (!meta.finishedAt) { meta.status = 'failed'; meta.error = 'Could not start: ' + ((e && e.message) || e); finish(r); } }
-      });
+        try { beginEnv(jiraText, jiraErr); } catch (e) { failStart(e); }
+      })
+      .catch(failStart);
   };
   const beginEnv = (jiraText, jiraErr) => {
     if (!isQamcpLike(agent.mode) || process.env.QA_HEDGE_GUARD === '0') return beginNow(jiraText, jiraErr);
     envLock.acquire(`QA MCP run ${id}`, (h) => emit(r, { type: 'status', text: `Waiting for the environment: ${h.label} is using it…` }))
       .then((release) => { r.envRelease = release; beginNow(jiraText, jiraErr); })
-      .catch((e) => { meta.status = 'failed'; meta.error = 'Could not start: ' + ((e && e.message) || e); finish(r); });
+      .catch(failStart);
   };
   const beginNow = (jiraText, jiraErr) => {
   if (meta.status === 'cancelled') return finish(r);
@@ -527,7 +542,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     if (cred && cred.password) {
       secretsFile = path.join(workDir, 'secrets.env');
       r.secretsFile = secretsFile; // removed in finish(): the password does not stay on disk after the run
-      fs.writeFileSync(secretsFile, `UI_PASSWORD=${JSON.stringify(cred.password)}\n`);
+      fs.writeFileSync(secretsFile, `UI_PASSWORD=${JSON.stringify(cred.password)}\n`, { mode: 0o600 });
     }
     // Mobile UI Tests: the per-run device picker (meta.device) emulates a phone/tablet so the agent drives the
     // mobile UI; UITEST_DEVICE stays a fallback for runs started without the picker (e.g. the API).
@@ -584,7 +599,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       // (np. o podejrzanym zachowaniu), które wpływały na werdykt. Agent ma pracować na instrukcjach i danych z runu.
       // QA_CLAUDE_CMD: a Node script that stands in for the claude CLI (end-to-end tests of the flow without a model).
       const [bin, pre] = process.env.QA_CLAUDE_CMD ? [process.execPath, [process.env.QA_CLAUDE_CMD]] : ['claude', []];
-      proc = spawn(bin, [...pre, ...args, ...extraArgs], { cwd, env: { ...process.env, QA_REPOS_DIR: path.join(DATA_DIR, 'repos').replace(/\\/g, '/'), WORK_DIR: workDir.replace(/\\/g, '/'), CLAUDE_CODE_SUBAGENT_MODEL: MODEL, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT || '1800000' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      proc = spawn(bin, [...pre, ...args, ...extraArgs], { cwd, env: agentEnv({ QA_REPOS_DIR: path.join(DATA_DIR, 'repos').replace(/\\/g, '/'), WORK_DIR: workDir.replace(/\\/g, '/'), CLAUDE_CODE_SUBAGENT_MODEL: MODEL, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT || '1800000' }), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: require('./kill-tree').detached });
     } catch (e) {
       if (e && e.code === 'ENAMETOOLONG') e.message += ` (command line ${[...args, ...extraArgs].reduce((n, a) => n + String(a).length + 3, 0)} characters; Windows allows 32767)`;
       out.spawnError = e; out.done = Promise.resolve({ spawnError: e }); return out;
@@ -674,7 +689,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     emit(r, { type: 'status', text: `Running on your own agent: ${runner.label || runner.command} (ACP)` });
     out.done = runAcp({
       command: runner.command, args: runner.args, cwd,
-      env: { ...process.env, QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/') },
+      env: agentEnv({ QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/') }),
       mcpServers: toAcpServers(acpServers), systemPrompt: sysFor(agent.mode), prompt: promptText,
       // The Claude adapter takes the same built-in tool list as the CLI path (--tools), so Bash and Write stay unavailable.
       sessionMeta: runner.limitsTools ? { claudeCode: { options: { tools: BUILTIN_TOOLS[agent.mode] || BUILTIN_TOOLS.qa, allowDangerouslySkipPermissions: false } } } : undefined,
@@ -709,8 +724,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     const wanted = (BUILTIN_TOOLS[agent.mode] || BUILTIN_TOOLS.qa).filter((n) => ['Read', 'Grep', 'Glob', 'Bash', 'Write', 'Edit', 'Skill', 'Agent'].includes(n));
     if (!wanted.length || isQamcpLike(agent.mode) || agent.mode === 'uitest') return { builtin: [], readRoots: [] };
     const skills = path.join(cwd, '.claude', 'skills');
-    const cleanEnv = { ...process.env, QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/'), GIT_TERMINAL_PROMPT: '0' };
-    for (const k of ['QA_MASTER_KEY', 'QA_GATEWAY_TOKEN', 'QA_API_KEY']) delete cleanEnv[k];
+    const cleanEnv = agentEnv({ QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/'), GIT_TERMINAL_PROMPT: '0' }, ['QA_MASTER_KEY']);
     return {
       builtin: wanted, readRoots: [workDir, path.join(DATA_DIR, 'repos'), cwd, path.join(AGENTS_ROOT, '_shared')], writeRoots: [workDir], skillDirs: [skills],
       shell: { workDir, qaGit: QA_GIT, validateRoots: [skills], env: cleanEnv },
@@ -972,7 +986,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
     // A part of a split run (lib/ui-split.js) gets the parent's sign-in and map: a copy of the session in its own folder.
     const inherited = extra.uiPre ? (() => {
       const p = { ...extra.uiPre, notes: [] };
-      if (p.storageFile) { const f = path.join(workDir, 'ui-session.json'); try { fs.copyFileSync(p.storageFile, f); p.storageFile = f; } catch (_) { p.storageFile = ''; p.signedIn = false; } }
+      if (p.storageFile) { const f = path.join(workDir, 'ui-session.json'); try { fs.copyFileSync(p.storageFile, f); fs.chmodSync(f, 0o600); p.storageFile = f; } catch (_) { p.storageFile = ''; p.signedIn = false; } }
       return p;
     })() : null;
     if (extra.uiPart) meta.parent = extra.uiPart.parent;
@@ -1099,6 +1113,12 @@ function pruneWork() {
   let dirs;
   try { dirs = fs.readdirSync(base); } catch (_) { return; }
   const active = new Set([...runs.values()].filter((r) => r.meta.status === 'running').map((r) => r.meta.id));
+  // A UI test's password (secrets.env) and session cookies (ui-session.json) are removed when the run finishes; a run cut
+  // short by a crash, a kill or a restart never got there, so every folder that is not running is swept here too.
+  for (const d of dirs) {
+    if (active.has(d)) continue;
+    for (const f of ['secrets.env', 'ui-session.json']) { try { fs.rmSync(path.join(base, d, f), { force: true }); } catch (_) { /* best effort */ } }
+  }
   // Poczekalnia autotestów (kopia repo) czeka na decyzję najwyżej STAGING_DAYS dni, potem jest uznawana za odrzuconą.
   const cutoff = Date.now() - STAGING_DAYS * 86400000;
   for (const r of runs.values()) {
@@ -1166,7 +1186,7 @@ function pushToNext(id, { auto } = {}) {
   return next;
 }
 
-module.exports = {
+module.exports = { agentEnv,
   pathRules,
   pruneWork,
   pushToNext,

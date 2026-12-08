@@ -41,10 +41,10 @@ function runAcp(opts) {
     const state = { text: '', lastText: '', stopReason: null, usage: null, stderr: '', timedOut: false, cancelled: false, error: null };
     let settled = false, nextId = 1, buf = '', sessionId = null;
     const pending = new Map();
-    const kill = () => { try { if (win) spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); else proc.kill('SIGKILL'); } catch (_) { /* gone */ } };
+    const kill = () => { try { if (win) spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); else require('./kill-tree').killTree(proc); } catch (_) { /* gone */ } };
     const done = (extra) => { if (settled) return; settled = true; clearTimeout(timer); clearInterval(poll); kill(); resolve({ ...state, ...extra, proc }); };
 
-    try { proc = spawn(cmd, argv, { cwd: opts.cwd, env: opts.env || process.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
+    try { proc = spawn(cmd, argv, { cwd: opts.cwd, env: opts.env || process.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: require('./kill-tree').detached }); }
     catch (e) { return resolve({ ...state, error: 'Could not start the agent: ' + e.message }); }
     if (opts.onProc) opts.onProc(proc);
     proc.on('error', (e) => done({ error: 'Could not start the agent: ' + e.message }));

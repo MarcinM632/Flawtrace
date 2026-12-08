@@ -1264,10 +1264,19 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// Pojedynczy wyjątek w callbacku (np. zapis do zamkniętego połączenia SSE) nie może ubić serwera
-// razem z trwającymi analizami.
-process.on('uncaughtException', (e) => console.error('uncaughtException:', e && e.stack || e));
-process.on('unhandledRejection', (e) => console.error('unhandledRejection:', e && e.stack || e));
+// A write to a closed live-log connection (SSE) must not take the server and the running analyses down with it.
+// Only errors of a connection that went away are that harmless. Anything else means a state no one planned for (a lock
+// held, a run stuck "running"): Flawtrace Cloud stops the process, the gateway starts it again on the next request and
+// the runs it cut short are marked failed (store.loadAll). A local install keeps serving, but says so loudly.
+const CONNECTION_GONE = new Set(['EPIPE', 'ECONNRESET', 'ECONNABORTED', 'ERR_STREAM_WRITE_AFTER_END', 'ERR_STREAM_DESTROYED', 'ERR_HTTP_HEADERS_SENT']);
+function onUnexpected(kind, e) {
+  console.error(kind + ':', e && e.stack || e);
+  if (e && CONNECTION_GONE.has(e.code)) return;
+  if (require('./lib/hosted').HOSTED) { stopAgents(); for (const r of runs.values()) if (r.meta.status === 'running') { r.meta.status = 'failed'; r.meta.error = 'The server stopped after an internal error'; try { persist(r); } catch (_) { /* restarted anyway */ } } process.exit(1); }
+  console.error('Flawtrace hit an internal error it did not expect (above). It keeps running; if a run looks stuck, cancel it or restart Flawtrace.');
+}
+process.on('uncaughtException', (e) => onUnexpected('uncaughtException', e));
+process.on('unhandledRejection', (e) => onUnexpected('unhandledRejection', e));
 
 // Restartuje się sam, zachowując argv/env (PORT, QA_DATA_DIR, …): nowy proces odpala się w tle,
 // próbując nasłuchiwać aż ten się zwolni (listenWithRetry), dopiero potem ten proces się kończy —

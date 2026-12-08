@@ -15,7 +15,7 @@ const APP = path.resolve(__dirname, '..');
 const WH_SECRET = 'whsec_test_secret';
 let gw, port, data, stripe, stripeBase, stripeCalls = [], out = '';
 // Fake Stripe: prices, customers, checkout sessions (created and read back), billing portal, subscriptions.
-const stripeSessions = {}; let custN = 0;
+const stripeSessions = {}, stripeSubs = {}; let custN = 0;
 function fakeStripe(method, url) {
   if (url.startsWith('/v1/prices/')) {
     const id = url.split('/').pop();
@@ -25,6 +25,7 @@ function fakeStripe(method, url) {
   if (method === 'POST' && url === '/v1/customers') return { id: 'cus_new_' + (++custN) };
   if (url.startsWith('/v1/customers/')) return { id: url.split('/').pop() };
   if (method === 'GET' && url.startsWith('/v1/checkout/sessions/')) return stripeSessions[decodeURIComponent(url.split('/').pop())] || { id: 'cs_x', status: 'open' };
+  if (method === 'GET' && url.startsWith('/v1/subscriptions/')) return stripeSubs[decodeURIComponent(url.split('/').pop())] || { id: url.split('/').pop(), status: 'active' };
   if (url.includes('checkout')) return { url: 'https://checkout.stripe.test/pay' };
   if (url.includes('portal')) return { url: 'https://billing.stripe.test/portal' };
   return { id: 'sub_1', status: 'canceled' };
@@ -140,6 +141,27 @@ test('sign-up, confirmation, the product behind the gateway, cross-site writes r
   assert.equal((await req(APPH, 'POST', '/api/admin/restart', { cookie, body: {}, headers: { origin: `http://${APPH()}` } })).status, 403, 'blocked paths stay blocked behind the gateway');
 });
 
+test('a too-large upload or a request the browser drops does not restart the workspace', async () => {
+  const cookie = await signedIn('big@x.test');
+  assert.equal((await req(APPH, 'GET', '/api/agents', { cookie })).status, 200);
+  const logs = () => fs.readdirSync(path.join(data, 'orgs')).map((d) => { try { return fs.readFileSync(path.join(data, 'orgs', d, 'server.log'), 'utf8'); } catch (_) { return ''; } }).filter((t) => t.includes('Agent UI:'));
+  const starts = () => logs().reduce((n, t) => n + (t.match(/Agent UI:/g) || []).length, 0);
+  const before_ = starts();
+  const send = (bytes, abortAt) => new Promise((resolve) => {
+    const q = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/runs', agent: false, headers: { host: APPH(), cookie, origin: `http://${APPH()}`, 'content-type': 'application/json', 'content-length': bytes } }, (r) => { r.resume(); r.on('end', () => resolve(r.statusCode)); });
+    q.on('error', (e) => resolve(e.code));
+    const chunk = Buffer.alloc(1024 * 1024, 32); let n = 0;
+    const pump = () => { while (n < bytes) { if (abortAt && n >= abortAt) { q.destroy(); return; } n += chunk.length; if (!q.write(chunk)) return q.once('drain', pump); } q.end(); };
+    pump();
+  });
+  const big = await send(41 * 1024 * 1024);
+  assert.ok([413, 'EPIPE', 'ECONNRESET'].includes(big), String(big));
+  await send(20 * 1024 * 1024, 4 * 1024 * 1024); // the browser goes away in the middle of an upload
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal((await req(APPH, 'GET', '/api/agents', { cookie })).status, 200);
+  assert.equal(starts(), before_, 'the same workspace process is still serving');
+});
+
 test('two workspaces cannot see each other', async () => {
   const a = await signedIn('iso-a@x.test'), b = await signedIn('iso-b@x.test');
   const set = await req(APPH, 'POST', '/api/sources', { cookie: a, body: { jira: { url: 'https://only-a.atlassian.net' } }, headers: { origin: `http://${APPH()}` } });
@@ -150,6 +172,16 @@ test('two workspaces cannot see each other', async () => {
   assert.ok(dirs.length >= 3, 'one folder per workspace');
   const raw = fs.readFileSync(path.join(data, 'orgs', dirs.find((d) => fs.existsSync(path.join(data, 'orgs', d, 'sources.json')) && /only-a/.test(fs.readFileSync(path.join(data, 'orgs', d, 'sources.json'), 'utf8'))), 'sources.json'), 'utf8');
   assert.ok(raw.includes('only-a'));
+});
+
+test('changing the password signs out every other device', async () => {
+  const first = await signedIn('carol@x.test');
+  const other = cookieOf(await req(APPH, 'POST', '/_gw/api/login', { body: { email: 'carol@x.test', password: 'correct horse battery' } }));
+  assert.equal((await req(APPH, 'GET', '/_gw/api/me', { cookie: other })).status, 200);
+  const ch = await req(APPH, 'POST', '/_gw/api/change-password', { cookie: first, headers: { origin: `http://${APPH()}` }, body: { current: 'correct horse battery', next: 'a brand new passphrase 42' } });
+  assert.equal(ch.status, 200, ch.text);
+  assert.equal((await req(APPH, 'GET', '/_gw/api/me', { cookie: other })).status, 401, 'the other device is signed out');
+  assert.equal((await req(APPH, 'GET', '/_gw/api/me', { cookie: first })).status, 200, 'the device that changed it stays signed in');
 });
 
 test('sign-in: generic error, rate limit, sessions, sign-out', async () => {
@@ -319,6 +351,10 @@ test('checkout flow: pages, plan from Stripe, consent required, customer + sessi
   assert.equal((await req(APPH, 'POST', '/_gw/api/checkout/confirm', { ...o, body: { sessionId: 'cs_other' } })).json.confirmed, false);
   assert.equal((await req(APPH, 'POST', '/_gw/api/checkout/confirm', { ...o, body: { sessionId: 'cs_open' } })).json.confirmed, false);
   assert.equal((await req(APPH, 'POST', '/_gw/api/checkout/confirm', { ...o, body: { sessionId: '../../v1/customers' } })).json.confirmed, false, 'only a session id is accepted');
+  // an old completed session whose subscription has since been canceled does not bring access back
+  stripeSessions.cs_old = { id: 'cs_old', status: 'complete', payment_status: 'paid', client_reference_id: orgId, customer: 'cus_new_1', subscription: 'sub_old', metadata: { org: orgId } };
+  stripeSubs.sub_old = { id: 'sub_old', status: 'canceled' };
+  assert.equal((await req(APPH, 'POST', '/_gw/api/checkout/confirm', { ...o, body: { sessionId: 'cs_old' } })).json.confirmed, false);
   assert.equal((await req(APPH, 'GET', '/_gw/api/me', { cookie })).json.access.state, 'trial');
   // the real one activates the workspace at once, before the webhook arrives
   // the annual period is chosen; an unknown period is refused

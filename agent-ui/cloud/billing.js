@@ -110,6 +110,13 @@ async function confirmSession(org, sessionId) {
   if (!mine) return { confirmed: false, reason: 'not this workspace' };
   if (s.status !== 'complete') return { confirmed: false, reason: 'not complete' };
   if (!['paid', 'no_payment_required'].includes(s.payment_status)) return { confirmed: false, pending: true, reason: 'payment pending' };
+  // A completed session stays readable for ever: replaying an old one must not bring back a subscription that has since
+  // been canceled or stopped being paid. The subscription it created has to be live now.
+  const subId = s.subscription && typeof s.subscription === 'object' ? s.subscription.id : s.subscription;
+  if (subId) {
+    const sub = await stripe('GET', '/v1/subscriptions/' + encodeURIComponent(subId));
+    if (!['active', 'trialing'].includes(sub.status)) return { confirmed: false, reason: 'the subscription is not active' };
+  }
   db.run("update orgs set status = 'active', plan = coalesce(?, plan), stripe_customer = coalesce(?, stripe_customer), stripe_subscription = coalesce(?, stripe_subscription), past_due_since = null where id = ?", planOf(s.metadata), s.customer || null, s.subscription || null, org.id);
   db.audit('subscribed', { org: org.id, detail: 'confirmed on return from checkout' });
   return { confirmed: true, trial: s.payment_status === 'no_payment_required' };

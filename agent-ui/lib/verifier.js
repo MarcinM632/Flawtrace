@@ -149,8 +149,8 @@ function verifyReport({ report, kind, task, workDir, onProc, isCancelled }) {
       fs.rm(sysFile, { force: true }, () => {}); fs.rm(cfg, { force: true }, () => {});
       resolve({ ...base, ...extra, issues: [...(extra.issues || []), ...long] });
     };
-    const timer = setTimeout(() => { try { proc.kill(); } catch (_) { /* już zakończony */ } end({ error: `The verifier hit its ${Math.round(LIMIT_MS() / 60000)}-minute limit` }); }, LIMIT_MS());
-    try { proc = spawn('claude', args, { cwd: workDir || dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }); }
+    const timer = setTimeout(() => { require('./kill-tree').killTree(proc); end({ error: `The verifier hit its ${Math.round(LIMIT_MS() / 60000)}-minute limit` }); }, LIMIT_MS());
+    try { proc = spawn('claude', args, { cwd: workDir || dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: require('./kill-tree').detached, env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }); }
     catch (e) { return end({ error: 'Could not start the verifier: ' + e.message }); }
     if (onProc) onProc(proc);
     proc.stdout.on('data', (c) => { out += c; });
