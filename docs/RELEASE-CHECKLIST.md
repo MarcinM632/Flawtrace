@@ -138,6 +138,8 @@ Przejdź to **jako zwykły klient, z innej przeglądarki lub okna prywatnego**. 
 - [ ] Konto: usuń workspace. Sprawdź, że nie da się zalogować i że folder zniknął (`docker compose exec gateway ls /data/orgs`).
 - [ ] Zatrzymaj na chwilę kontener (`docker compose restart gateway`) i sprawdź, że po minucie wszystko wraca, a dane klienta są na miejscu.
 - [ ] Drugi workspace nie widzi danych pierwszego (zrób dwa konta, w jednym wpisz źródła).
+- [ ] Każdy workspace działa jako osobny użytkownik: `docker compose exec gateway ps -eo uid,args | grep server.js` pokazuje różne uid (200000, 200001…), a `docker compose exec gateway ls -ln /data/orgs` foldery z prawami `drwx------` należące do tych uid. Jeśli w logu bramki jest ostrzeżenie `TENANT_ISOLATION` albo workspace nie startuje z błędem `EPERM`, sprawdź `cap_add` w `docker-compose.yml`.
+- [ ] Aktualizacja z wersji bez izolacji: przy pierwszym starcie każdego workspace bramka sama zmienia właściciela jego folderu (przy dużym folderze to chwila dłużej). Nic nie trzeba robić ręcznie.
 
 Jeśli UI test nie startuje przeglądarki w kontenerze: `docker compose logs gateway` i plik `server.log` w folderze workspace'u (`docker compose exec gateway sh -c 'tail -50 /data/orgs/*/server.log'`). Typowa przyczyna to brak uprawnień Chromium. Obraz używa `--no-sandbox`, więc granicą bezpieczeństwa jest kontener (ograniczony, bez uprawnień, nieuprzywilejowany użytkownik).
 

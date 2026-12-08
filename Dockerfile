@@ -33,10 +33,11 @@ COPY agents /app/agents
 COPY knowledge /app/knowledge
 COPY agent-ui /app/agent-ui
 
-# Customers' processes run as this user, never as root.
-RUN useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin flawtrace \
- && mkdir -p /data && chown flawtrace /data
-USER flawtrace
+# Izolacja klientów: bramka działa jako root (w kontenerze z obciętymi uprawnieniami, patrz docker-compose.yml)
+# tylko po to, żeby każdy workspace uruchomić jako OSOBNEGO, nieuprzywilejowanego użytkownika (uid 200000+, folder 0700).
+# Procesy klientów nie mają żadnych uprawnień roota. /data: 0711, czyli klient wejdzie do swojego folderu, ale nie
+# wylistuje cudzych; baza bramki i sekret główny mają prawa 0600 (tylko root).
+RUN mkdir -p /data && chmod 0711 /data && chmod -R a+rX /app
 
 EXPOSE 8080
 VOLUME ["/data"]

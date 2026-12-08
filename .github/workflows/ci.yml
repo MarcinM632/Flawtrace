@@ -83,3 +83,8 @@ jobs:
           curl -fsS http://127.0.0.1:8080/healthz
           docker logs ft
           docker rm -f ft
+      - name: Workspaces run as separate OS users with the capabilities from docker-compose.yml
+        run: |
+          docker run --rm --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL --cap-add SETUID --cap-add SETGID \
+            --security-opt no-new-privileges:true -e CLOUD_DATA=/data flawtrace-cloud:ci \
+            node --test agent-ui/test/tenant-isolation.test.js

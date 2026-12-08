@@ -1,6 +1,8 @@
 // Lokalny UI do zlecania analiz agentom QA (claudeAgent / claudeAgentB / claudeAgentMcp).
 // Zero zależności: node server.js  ->  http://localhost:4317
 // Ten plik to tylko router HTTP; logika siedzi w lib/.
+// Bramka chmury ustawia QA_UMASK=077: pliki klienta (i jego dzieci: git, przeglądarka) są czytelne tylko dla niego.
+if (process.env.QA_UMASK && /^[0-7]{3}$/.test(process.env.QA_UMASK)) process.umask(parseInt(process.env.QA_UMASK, 8));
 require('./lib/net-guard').install(); // hosted only: outbound calls reach public addresses only
 const http = require('http');
 const fs = require('fs');

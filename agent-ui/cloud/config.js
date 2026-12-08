@@ -32,6 +32,12 @@ module.exports = {
   IDLE_MINUTES: int(env.TENANT_IDLE_MINUTES, 20),
   TENANT_DISK_MB: int(env.TENANT_DISK_MB, 2048),
   TENANT_MEMORY_MB: int(env.TENANT_MEMORY_MB, 768),
+  // Izolacja klientów w systemie: 'uid' = każdy workspace działa jako osobny, nieuprzywilejowany użytkownik (wymaga,
+  // żeby bramka działała jako root, np. w kontenerze z obciętymi uprawnieniami); 'none' = wszyscy jako użytkownik bramki.
+  // Domyślnie 'uid', gdy bramka jest rootem na Linuksie/macOS, inaczej 'none' (rozwój lokalny, Windows).
+  TENANT_ISOLATION: env.TENANT_ISOLATION || (typeof process.getuid === 'function' && process.getuid() === 0 ? 'uid' : 'none'),
+  TENANT_UID_BASE: int(env.TENANT_UID_BASE, 200000),
+  TENANT_UID_COUNT: int(env.TENANT_UID_COUNT, 100000),
   // Agent runs working at once on this server (all workspaces together) and per workspace; the rest wait in a queue.
   // Default: what the memory allows, ~RUN_MEMORY_MB per run (agent + browser) after 1.5 GB for the system and gateway.
   MAX_ACTIVE_RUNS: int(env.MAX_ACTIVE_RUNS, Math.max(2, Math.floor((os.totalmem() / 1048576 - 1536) / int(env.RUN_MEMORY_MB, 900)))),

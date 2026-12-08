@@ -19,11 +19,60 @@ let timer = null;
 
 function init() {
   fs.mkdirSync(cfg.DATA, { recursive: true });
+  if (cfg.TENANT_ISOLATION === 'uid' && !isolated()) console.warn('TENANT_ISOLATION=uid needs the gateway to run as root: workspaces now run as the gateway user and can read each other\'s files.');
+  else if (!isolated() && process.platform !== 'win32') console.warn('TENANT_ISOLATION is off: all workspaces run as one OS user. Fine for development, not for real customers (see docs/CLOUD.md).');
   if (!secret) {
     const f = path.join(cfg.DATA, '.master-secret');
     if (fs.existsSync(f)) secret = fs.readFileSync(f, 'utf8').trim();
     else { secret = cfg.randomSecret(); fs.writeFileSync(f, secret, { mode: 0o600 }); console.warn('CLOUD_MASTER_SECRET is not set: a random one was written to ' + f + '. Set it in the environment and back it up, or customers lose their saved keys.'); }
   }
+}
+
+// --- Izolacja w systemie: każdy workspace jako osobny użytkownik (uid/gid), folder 0700 tylko dla niego. ---
+// Bez tego jeden proces klienta (albo agent, który w nim działa) mógłby czytać pliki innego klienta, bo wszystkie
+// działały jako ten sam użytkownik. uid przydzielony raz na workspace i zapisany (stały między restartami bramki).
+const isolated = () => cfg.TENANT_ISOLATION === 'uid' && typeof process.getuid === 'function' && process.getuid() === 0;
+const uidFile = () => path.join(cfg.DATA, 'tenant-uids.json');
+let uidMap = null;
+function uidFor(orgId) {
+  if (!uidMap) { try { uidMap = JSON.parse(fs.readFileSync(uidFile(), 'utf8')); } catch (_) { uidMap = {}; } }
+  const key = String(orgId);
+  if (uidMap[key]) return uidMap[key];
+  const used = new Set(Object.values(uidMap));
+  let uid = cfg.TENANT_UID_BASE;
+  while (used.has(uid)) uid++;
+  if (uid >= cfg.TENANT_UID_BASE + cfg.TENANT_UID_COUNT) throw Object.assign(new Error('No free workspace user ids left on this server.'), { code: 503 });
+  uidMap[key] = uid;
+  const tmp = uidFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(uidMap), { mode: 0o600 });
+  fs.renameSync(tmp, uidFile());
+  return uid;
+}
+/** chown -R bez podążania za dowiązaniami (lchown): dowiązanie od klienta nie przeniesie cudzego pliku na niego. */
+function chownTree(dir, uid) {
+  const walk = (d) => {
+    let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch (_) { return; }
+    for (const e of ents) {
+      const f = path.join(d, e.name);
+      try { fs.lchownSync(f, uid, uid); } catch (_) { /* gone */ }
+      if (e.isDirectory()) walk(f);
+    }
+  };
+  fs.lchownSync(dir, uid, uid);
+  walk(dir);
+}
+/** Folder workspace należy do jego uid, z prawami 0700; dane bramki (gateway.db, sekret) zostają tylko dla roota. */
+function prepareOwner(orgId, dir) {
+  const uid = uidFor(orgId);
+  // Klient musi przejść przez CLOUD_DATA i orgs/ do swojego folderu, ale nie może wylistować innych (0711).
+  fs.chmodSync(cfg.DATA, 0o711);
+  fs.chmodSync(path.join(cfg.DATA, 'orgs'), 0o711);
+  for (const f of ['gateway.db', 'gateway.db-wal', 'gateway.db-shm', '.master-secret', 'tenant-uids.json']) { try { fs.chmodSync(path.join(cfg.DATA, f), 0o600); } catch (_) { /* absent */ } }
+  // Pełne przejście drzewa tylko przy pierwszym starcie (albo po migracji ze starego układu bez izolacji).
+  if (fs.statSync(dir).uid !== uid) chownTree(dir, uid);
+  else for (const f of ['home', 'tmp', 'server.log']) { try { fs.lchownSync(path.join(dir, f), uid, uid); } catch (_) { /* absent */ } }
+  fs.chmodSync(dir, 0o700);
+  return uid;
 }
 
 const orgDir = (orgId) => path.join(cfg.DATA, 'orgs', String(orgId).replace(/[^\w-]/g, ''));
@@ -80,6 +129,7 @@ function tenantEnv(orgId, port, token) {
   return {
     ...base, HOME: path.join(dir, 'home'), USERPROFILE: path.join(dir, 'home'),
     TMPDIR: path.join(dir, 'tmp'), TEMP: path.join(dir, 'tmp'), TMP: path.join(dir, 'tmp'),
+    npm_config_cache: path.join(dir, 'home', '.npm'), QA_UMASK: '077',
     PORT: String(port), QA_HOST: '127.0.0.1', QA_DATA_DIR: dir, QA_HOSTED: '1', QA_GATEWAY_TOKEN: token, QA_ORG_ID: orgId, QA_APP_URL: cfg.appUrl, QA_MASTER_KEY: keyFor(orgId),
     QA_API_KEY: crypto.randomBytes(24).toString('hex'), JIRA_SYNC_MINUTES: '999999', QA_HEDGE_GUARD: '0', ...(slotUrl ? { QA_SLOT_URL: slotUrl } : {}),
     NODE_OPTIONS: `--max-old-space-size=${cfg.TENANT_MEMORY_MB}`,
@@ -117,10 +167,11 @@ async function launch(orgId) {
   if (await usedBytes(orgId, cfg.TENANT_DISK_MB * 1048576) > cfg.TENANT_DISK_MB * 1048576) { sizeCache.delete(orgId); throw Object.assign(new Error(`This workspace uses more than ${cfg.TENANT_DISK_MB} MB of storage. Delete old runs or contact support.`), { code: 507 }); }
   const port = await freePort();
   const token = crypto.randomBytes(24).toString('hex');
-  const logFd = fs.openSync(path.join(dir, 'server.log'), 'a');
+  const logFd = fs.openSync(path.join(dir, 'server.log'), 'a', 0o600);
+  const uid = isolated() ? prepareOwner(orgId, dir) : null;
   // Własna grupa procesów (poza Windows): stop() zabija cały proces klienta razem z jego dziećmi (przeglądarka, MCP…),
   // żeby nic nie zostało przy życiu i nie pisało do folderu klienta po zatrzymaniu albo usunięciu workspace.
-  const proc = spawn(process.execPath, [path.join(cfg.APP_DIR, 'server.js')], { cwd: cfg.APP_DIR, env: tenantEnv(orgId, port, token), stdio: ['ignore', logFd, logFd], windowsHide: true, detached: process.platform !== 'win32' });
+  const proc = spawn(process.execPath, [path.join(cfg.APP_DIR, 'server.js')], { cwd: cfg.APP_DIR, env: tenantEnv(orgId, port, token), stdio: ['ignore', logFd, logFd], windowsHide: true, detached: process.platform !== 'win32', ...(uid !== null ? { uid, gid: uid } : {}) });
   fs.closeSync(logFd);
   t = { proc, port, token, lastUsed: Date.now(), startedAt: Date.now(), exited: false };
   tenants.set(orgId, t);
@@ -192,4 +243,4 @@ async function remove(orgId) {
 /** The workspace that owns a gateway token (internal calls from workspace processes). */
 const orgByToken = (token) => { if (!token) return null; for (const [id, t] of tenants) if (t.token === token) return id; return null; };
 
-module.exports = { orgByToken, setSlotUrl, dirSize, ensure, init, keyFor, orgDir, remove, running: () => tenants.size, startSweeper, stop, stopAll, sweep, tenants, touch };
+module.exports = { isolated, uidFor, orgByToken, setSlotUrl, dirSize, ensure, init, keyFor, orgDir, remove, running: () => tenants.size, startSweeper, stop, stopAll, sweep, tenants, touch };

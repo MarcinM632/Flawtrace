@@ -20,6 +20,16 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    # Tylko to, czego bramka potrzebuje, żeby uruchamiać klientów jako osobnych użytkowników (setuid/setgid), oddać im
+    # ich foldery (chown, fowner) i je obsługiwać (eksport, usuwanie, zatrzymywanie procesów). Procesy klientów tracą
+    # wszystkie uprawnienia przy zmianie uid, a no-new-privileges nie pozwala ich odzyskać.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+      - SETUID
+      - SETGID
     pids_limit: 2048
     networks: [web]
 
