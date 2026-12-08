@@ -29,7 +29,7 @@ function playwrightServer({ origin, workDir, secretsFile, device, storageFile = 
     ...(secretsFile ? ['--secrets', secretsFile] : []),
     // The session of the pre-flight sign-in (lib/ui-preflight.js): the agent starts signed in.
     ...(storageFile ? ['--storage-state', storageFile] : [])]);
-  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), origin, String(MAX_SHOTS), String(REPLAY_SHOTS), '--', server.command, ...server.args] };
+  return { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), limitFile(workDir), String(MAX_STEPS), String(MAX_READS), origin, String(MAX_SHOTS), String(REPLAY_SHOTS), process.env.QA_UI_SIGNALS === '0' ? '0' : '1', '--', server.command, ...server.args] };
 }
 
 /** Written by the proxy when the browser budget ran out. Its reason makes the report a partial one. */
@@ -154,6 +154,9 @@ STATUS: VERIFIED | FAILED | BLOCKED
 - [other part] <a check that belongs to another part of a split scenario>
 <one line per check, never a FAIL, the tag first; leave this section out when there are none. Only [skipped] lines make
  the run partial, so use [UI cannot] only when no user could check it on the page>
+## Browser signals
+- <a failure the app added to an action's answer ("Browser signals after this action")> — finding <N> | expected: <why>
+<one line per failed call or console error that matters to the scenario; leave this section out when the app reported none>
 ## Findings
 <only what is wrong or unclear; "None" when everything passed. One numbered item per cause, its first line ending with
  every FAIL line it explains, e.g. "1. Rejected codes are shown as applied (s8, a6, a7, a10)". Every FAIL line belongs to
@@ -310,4 +313,4 @@ function buildFlow(meta, events) {
   ].join('\n');
 }
 
-module.exports = { MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, playwrightServer, scrub, skillsText, uiPrompt };
+module.exports = { MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, normText, quoted, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, playwrightServer, scrub, skillsText, uiPrompt };

@@ -778,7 +778,9 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     if (auditKind === 'uitest') {
       const actions = r.events.filter((e) => e.type === 'browser' && !/snapshot|screenshot|console|network|wait_for|tabs|find|verify|generate_locator/.test(e.text || '')).length;
       const inputs = r.events.filter((e) => e.type === 'browser' && e.input).map((e) => e.input);
-      return { checked: null, issues: uiTest.auditReport(meta.report, meta.reportStatus, { seen: [...(r.seen || []), ...inputs], actions, seenRecorded: !!(r.seen && r.seen.length) }) };
+      // Failures the browser reported after the agent's actions (lib/ui-signals.js) that the report leaves unexplained.
+      const signals = require('./ui-signals').fromNav(require('./ui-nav').read(workDir));
+      return { checked: null, issues: [...uiTest.auditReport(meta.report, meta.reportStatus, { seen: [...(r.seen || []), ...inputs], actions, seenRecorded: !!(r.seen && r.seen.length) }), ...require('./ui-signals').auditIssues(meta.report, signals)] };
     }
     if (auditKind === 'qamcp') {
       const issues = auditQamcp(meta.report, meta.reportStatus, r.events, workDir);
@@ -921,9 +923,20 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         let known = null;
         if (process.env.QA_UI_MEMORY !== '0') try { known = require('./ui-memory').locators(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin); } catch (_) { /* no memory yet */ }
         meta.nav = uiNav.metrics(navLines, { checks: uiTest.parseReport(meta.report).checks, known });
+        // What the browser reported after the agent's actions (failed calls, console errors), for the tester to see.
+        const signals = require('./ui-signals').fromNav(navLines);
+        if (signals.length) meta.signals = signals.slice(0, 50).map((x) => ({ ...x, line: require('./ui-signals').line(x) }));
         // Controls whose locators worked are remembered for the next run on this site (lib/ui-memory.js).
         if (process.env.QA_UI_MEMORY !== '0') try { require('./ui-memory').learn(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin, navLines); } catch (_) { /* the run's result does not depend on it */ }
         if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });
+        // Is each FAIL real? The app replays the recorded actions without a model and looks for the evidence again
+        // (lib/ui-confirm.js). Only when the report has FAIL lines; it never changes the report or its status.
+        if (process.env.QA_UI_CONFIRM !== '0' && meta.report && meta.status !== 'cancelled') {
+          emit(r, { type: 'status', text: 'Replaying the run without the model to confirm the FAIL lines…' });
+          const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
+          const c = await require('./ui-confirm').confirm({ report: meta.report, seen: r.seen || [], navLines, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev });
+          if (c) { meta.confirm = c; emit(r, { type: 'status', text: require('./ui-confirm').text(c) }); }
+        }
         // Odtworzenie przebiegu krok po kroku (lib/ui-replay.js): zrzuty z katalogu roboczego do trwałego miejsca.
         try { const rp = require('./ui-replay').persist(workDir, path.join(DATA_DIR, 'replays'), meta.id); if (rp) meta.replay = rp; } catch (_) { /* przebieg nie zależy od odtworzenia */ }
         // A part of a split run is reviewed together with the others, in the joined report (splitUi).

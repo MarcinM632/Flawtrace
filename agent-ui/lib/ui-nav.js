@@ -79,6 +79,7 @@ function metrics(lines, { checks = 0, known = null } = {}) {
     readsPerAction: actions.length ? r1(reads.length / actions.length) : null,
     wasted: nRefused + errors + back, refused, errors, back, shots,
     pages: seen.size, returns, seconds, browserSeconds,
+    signals: lines.reduce((n, l) => n + (Array.isArray(l.signals) ? l.signals.length : 0), 0),
   };
 }
 
@@ -91,6 +92,7 @@ function text(m) {
   parts.push(`${m.wasted} wasted (${ref} refused, ${m.errors} failed, ${m.back} back)`);
   parts.push(`${m.pages} page${m.pages === 1 ? '' : 's'}, ${m.returns} return${m.returns === 1 ? '' : 's'}`);
   if (m.memory && (m.memory.used || m.memory.failed)) parts.push(`${m.memory.used} from remembered controls${m.memory.failed ? ` (${m.memory.failed} no longer matched)` : ''}`);
+  if (m.signals) parts.push(`${m.signals} browser signal${m.signals === 1 ? '' : 's'} (failed calls, console errors)`);
   if (m.shots) parts.push(`${m.shots} screenshot${m.shots === 1 ? '' : 's'}`);
   parts.push(`${m.seconds} s (${m.browserSeconds} s in the browser)`);
   return 'Navigation: ' + parts.join(', ');

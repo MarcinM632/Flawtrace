@@ -465,6 +465,10 @@ async function open(id){
   if(m.parts&&m.parts.length)req.push(['Parts',m.parts.map((p,i)=>`<button class="linkbtn" data-tab="uitest" data-open-run="${esc(p.id||'')}">${i+1}. ${esc(p.title)}</button> <span class="mono">${esc(p.status||'')}</span>`).join('<br>')]);
   if(m.parent)req.push(['Part of','<button class="linkbtn" data-tab="uitest" data-open-run="'+esc(m.parent)+'">Open the whole UI run</button>']);
   if(m.nav)req.push(['Navigation',esc(`${m.nav.actions} actions, ${m.nav.reads} reads${m.nav.checks?`, ${m.nav.actionsPerCheck} actions per check`:''}, ${m.nav.wasted} wasted, ${m.nav.memory&&m.nav.memory.used?m.nav.memory.used+" from remembered controls, ":""}${m.nav.pages} pages, ${m.nav.seconds} s`)]);
+  /* FAIL lines replayed without the model (lib/ui-confirm.js): reproduced, or not (flaky, timing, data of the first run). */
+  if(m.confirm&&m.confirm.fails&&m.confirm.fails.length){const c=m.confirm;req.push(['FAIL replay',esc(`${c.reproduced} of ${c.fails.length} reproduced in a fresh browser (${c.ran}/${c.of} actions, ${c.seconds} s)`)+c.fails.filter(f=>f.result!=='reproduced').map(f=>`<br><span class="mono">${esc(f.ref)}</span> ${esc(f.result)}${f.missing?': '+f.missing.map(q=>'"'+esc(q)+'"').join(', ')+' did not come back':''}`).join('')+(c.stop?`<br><small class="muted">${esc(c.stop)}</small>`:'')]);}
+  /* What the browser reported after the agent's actions (lib/ui-signals.js): failed calls and console errors. */
+  if(m.signals&&m.signals.length)req.push(['Browser signals',m.signals.slice(0,12).map(x=>`<span class="mono">${esc(x.line)}</span>${x.after?` <small class="muted">after ${esc(String(x.after).slice(0,60))}</small>`:''}`).join('<br>')+(m.signals.length>12?`<br><small class="muted">and ${m.signals.length-12} more</small>`:'')]);
   $(panel).innerHTML=`
     <div class="detail-head">
       <div class="dh-main">

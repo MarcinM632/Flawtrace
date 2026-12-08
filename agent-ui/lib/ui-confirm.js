@@ -1,0 +1,204 @@
+// UI Tests: is a FAIL real? The app replays the run without a model and looks for the evidence again.
+// The browser answers each action of the agent with the Playwright code it ran; the proxy writes that code on the
+// action's line of the navigation log (lib/ui-nav.js). After the report, when it has FAIL lines, the same actions run
+// again in a fresh browser (the pre-flight session, the same viewport), and after each one the page text is read.
+// A FAIL line quotes what the page showed; the quotes the browser really returned in the run are its evidence.
+//   reproduced      every piece of evidence is on the page again: the defect does not depend on timing or luck
+//   not reproduced  some evidence did not come back: a flaky or timing-dependent result, OR data the first run left
+//                   behind (an account that now "already exists"); shown to the tester, nothing is hidden or changed
+//   no evidence     the line quotes nothing the browser showed: the replay cannot judge it
+// The code is never evaluated: it is parsed into a short list of allowed Playwright calls with literal arguments
+// (strings, numbers, { name: 'x', exact: true }). Anything else stops the replay at that step, and only the page under
+// test is reachable. QA_UI_CONFIRM=0 turns it off.
+const fs = require('fs');
+
+const LOCATORS = new Set(['getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId', 'getByTitle', 'getByAltText', 'locator', 'first', 'last', 'nth', 'filter', 'contentFrame']);
+const ACTIONS = new Set(['click', 'dblclick', 'fill', 'press', 'pressSequentially', 'type', 'check', 'uncheck', 'setChecked', 'selectOption', 'hover', 'clear', 'focus', 'blur', 'tap']);
+const PAGE = new Set(['goto', 'goBack', 'goForward', 'reload']);
+
+/** Literal JS values: 'str', "str", `str` (no ${}), numbers, true/false/null, [..], { key: value }. Throws on anything else. */
+function literals(src) {
+  let i = 0;
+  const ws = () => { while (i < src.length && /\s/.test(src[i])) i++; };
+  const str = () => {
+    const q = src[i++];
+    let out = '';
+    while (i < src.length && src[i] !== q) {
+      if (src[i] === '\\') { const c = src[++i]; out += c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c; i++; continue; }
+      if (q === '`' && src[i] === '$' && src[i + 1] === '{') throw new Error('template expression');
+      out += src[i++];
+    }
+    if (src[i] !== q) throw new Error('unterminated string');
+    i++;
+    return out;
+  };
+  const value = () => {
+    ws();
+    const c = src[i];
+    if (c === "'" || c === '"' || c === '`') return str();
+    if (c === '{') {
+      i++; const o = {};
+      for (;;) {
+        ws(); if (src[i] === '}') { i++; return o; }
+        const k = src[i] === "'" || src[i] === '"' ? str() : (src.slice(i).match(/^[A-Za-z_]\w*/) || [''])[0];
+        if (!k) throw new Error('object key');
+        if (!(src[i] === "'" || src[i] === '"')) i += k.length;
+        ws(); if (src[i++] !== ':') throw new Error('expected :');
+        o[k] = value(); ws();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === '}') { i++; return o; }
+        throw new Error('object');
+      }
+    }
+    if (c === '[') {
+      i++; const a = [];
+      for (;;) { ws(); if (src[i] === ']') { i++; return a; } a.push(value()); ws(); if (src[i] === ',') i++; else if (src[i] === ']') { i++; return a; } else throw new Error('array'); }
+    }
+    const m = src.slice(i).match(/^(-?\d+(?:\.\d+)?|true|false|null)\b/);
+    if (!m) throw new Error('not a literal: ' + src.slice(i, i + 20));
+    i += m[0].length;
+    return JSON.parse(m[0]);
+  };
+  const args = [];
+  ws();
+  while (i < src.length) { args.push(value()); ws(); if (src[i] === ',') i++; ws(); }
+  return args;
+}
+
+/** Splits "a(...).b(...)" into calls, respecting strings and nesting. */
+function calls(expr) {
+  const out = [];
+  let i = 0;
+  while (i < expr.length) {
+    if (expr[i] === '.') { i++; continue; }
+    const name = (expr.slice(i).match(/^[A-Za-z_]\w*/) || [''])[0];
+    if (!name) throw new Error('unexpected ' + expr.slice(i, i + 10));
+    i += name.length;
+    if (expr[i] !== '(') { out.push({ name, prop: true }); continue; }
+    let depth = 0, j = i, q = '';
+    for (; j < expr.length; j++) {
+      const c = expr[j];
+      if (q) { if (c === '\\') j++; else if (c === q) q = ''; continue; }
+      if (c === "'" || c === '"' || c === '`') q = c;
+      else if (c === '(') depth++;
+      else if (c === ')' && --depth === 0) break;
+    }
+    out.push({ name, args: literals(expr.slice(i + 1, j)) });
+    i = j + 1;
+  }
+  return out;
+}
+
+/** One line of recorded code as a step, or throws when it is not a plain Playwright call the replay allows. */
+function parseLine(line) {
+  const m = String(line).trim().match(/^await\s+page\.(.+?);?$/);
+  if (!m) throw new Error('not a page call');
+  const chain = calls(m[1]);
+  if (chain[0].name === 'keyboard' && chain[0].prop && chain.length === 2 && ['press', 'type', 'insertText'].includes(chain[1].name)) return { kind: 'keyboard', call: chain[1] };
+  if (chain.length === 1 && PAGE.has(chain[0].name)) return { kind: 'page', call: chain[0] };
+  const last = chain[chain.length - 1];
+  if (!ACTIONS.has(last.name) || chain.slice(0, -1).some((c) => c.prop || !LOCATORS.has(c.name))) throw new Error('not allowed: ' + chain.map((c) => c.name).join('.'));
+  return { kind: 'locator', chain: chain.slice(0, -1), call: last };
+}
+
+/** The recorded code of a run as steps. Stops at the first line it cannot replay. */
+function stepsOf(navLines) {
+  const steps = [];
+  for (const l of navLines || []) {
+    if (l.kind !== 'action' || l.error || l.refused) continue;
+    if (!l.code) return { steps, stop: `step ${steps.length + 1} (${l.tool}) recorded no code` };
+    for (const line of String(l.code).split('\n').map((x) => x.trim()).filter(Boolean)) {
+      try { steps.push({ ...parseLine(line), source: line, target: l.target || l.tool }); } catch (e) { return { steps, stop: `"${line.slice(0, 80)}" cannot be replayed (${e.message})` }; }
+    }
+  }
+  return { steps, stop: '' };
+}
+
+const SECRET = /<secret>(\w+)<\/secret>/g;
+const withSecrets = (v, secrets) => (typeof v === 'string' ? v.replace(SECRET, (all, k) => (k in secrets ? secrets[k] : all)) : v);
+
+async function runStep(page, step, { origin, secrets, timeout }) {
+  const args = step.call.args.map((a) => withSecrets(a, secrets));
+  if (step.kind === 'page') {
+    if (step.call.name === 'goto' && new URL(args[0], origin).origin !== origin) throw new Error('another site');
+    return page[step.call.name](...(step.call.name === 'goto' ? [new URL(args[0], origin).href, { timeout: 30000 }] : [{ timeout: 30000 }]));
+  }
+  if (step.kind === 'keyboard') return page.keyboard[step.call.name](...args);
+  let loc = page;
+  for (const c of step.chain) loc = loc[c.name](...c.args.map((a) => withSecrets(a, secrets)));
+  const opts = ['click', 'dblclick', 'check', 'uncheck', 'hover', 'tap', 'clear', 'focus', 'blur'].includes(step.call.name) ? [{ timeout }] : [];
+  return loc[step.call.name](...args, ...opts);
+}
+
+/**
+ * Replays the recorded actions. Returns { ran, of, stop, texts } where texts are the page texts read after each action.
+ * opts.launch: () => browser (tests); otherwise Playwright from the server.
+ */
+async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000 }) {
+  const origin = new URL(url).origin;
+  const { steps, stop } = stepsOf(navLines);
+  const out = { ran: 0, of: steps.length, stop, texts: [] };
+  if (!steps.length) return out;
+  const guard = require('./net-guard');
+  if (require('./hosted').HOSTED) await guard.assertPublicUrl(url);
+  const pw = launch ? null : require('./pentest-browser').loadPlaywright();
+  if (!launch && !pw) return { ...out, stop: 'the browser library (Playwright) is not installed on this server' };
+  const browser = launch ? await launch() : await pw.chromium.launch({ headless: true, executablePath: process.env.QA_CHROME_PATH || undefined, args: process.env.QA_PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox'] : [] });
+  const t0 = Date.now();
+  try {
+    const dev = device && pw && pw.devices && pw.devices[device];
+    const ctx = await browser.newContext({ ...(dev || { viewport: { width: 1280, height: 720 } }), serviceWorkers: 'block', ...(storageFile && fs.existsSync(storageFile) ? { storageState: storageFile } : {}) });
+    // Only the page under test, as in the agent's browser (--allowed-origins).
+    await ctx.route('**/*', (route) => { let o = ''; try { o = new URL(route.request().url()).origin; } catch (_) { /* data: */ } return o && o !== origin && /^https?:/.test(o) ? route.abort() : route.continue(); });
+    const page = await ctx.newPage();
+    await page.goto(url, { timeout: 30000 }).catch(() => {});
+    for (const step of steps) {
+      if (Date.now() - t0 > deadlineMs) { out.stop = 'the replay took too long'; break; }
+      try { await runStep(page, step, { origin, secrets, timeout }); } catch (e) { out.stop = `"${step.source.slice(0, 80)}" failed in the replay: ${String(e && e.message || e).split('\n')[0].slice(0, 120)}`; break; }
+      out.ran++;
+      await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+      out.texts.push(await page.locator('body').innerText({ timeout: 3000 }).catch(() => ''));
+      out.texts.push(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => ''));
+    }
+  } finally { await browser.close().catch(() => {}); }
+  return out;
+}
+
+/** The verdict per FAIL line: what it quotes that the run's browser showed, and whether the replay showed it again. */
+function judge(report, seen, replayTexts) {
+  const { quoted, normText } = require('./uitest');
+  const page = normText((seen || []).join('\n'));
+  const again = normText((replayTexts || []).join('\n'));
+  const out = [];
+  for (const l of String(report || '').split('\n')) {
+    const m = l.match(/^\s*\[([sa]\d+)\]\s*FAIL\b/i);
+    if (!m) continue;
+    const evidence = quoted(l).filter((q) => page.includes(normText(q)));
+    if (!evidence.length) { out.push({ ref: m[1], result: 'no evidence' }); continue; }
+    const missing = evidence.filter((q) => !again.includes(normText(q)));
+    out.push({ ref: m[1], result: missing.length ? 'not reproduced' : 'reproduced', evidence: evidence.slice(0, 4), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
+  }
+  return out;
+}
+
+/** The whole check: replay when the report has FAIL lines, then a verdict per line. Never throws. */
+async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch }) {
+  if (!/^\s*\[[sa]\d+\]\s*FAIL\b/im.test(String(report || ''))) return null;
+  const t0 = Date.now();
+  try {
+    const r = await replay({ url, navLines, secrets, storageFile, device, launch });
+    const fails = judge(report, seen, r.texts);
+    return { ran: r.ran, of: r.of, stop: r.stop || '', seconds: Math.round((Date.now() - t0) / 1000), fails, reproduced: fails.filter((f) => f.result === 'reproduced').length, notReproduced: fails.filter((f) => f.result === 'not reproduced').length };
+  } catch (e) { return { ran: 0, of: 0, stop: String(e && e.message || e).slice(0, 200), fails: [], reproduced: 0, notReproduced: 0, seconds: Math.round((Date.now() - t0) / 1000) }; }
+}
+
+/** One line for the run log. */
+function text(c) {
+  if (!c) return '';
+  const parts = [`Replay without the model: ${c.ran} of ${c.of} action(s) in ${c.seconds} s`];
+  if (c.fails.length) parts.push(`${c.reproduced} FAIL line(s) reproduced${c.notReproduced ? `, ${c.notReproduced} not reproduced (flaky, timing, or data left by the first run)` : ''}`);
+  if (c.stop) parts.push(`stopped: ${c.stop}`);
+  return parts.join('; ');
+}
+
+module.exports = { confirm, judge, literals, parseLine, replay, stepsOf, text };

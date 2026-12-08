@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Sits between the agent and the Playwright MCP server (stdio, one JSON message per line) and applies lib/ui-budget.js.
-// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] -- <command> <args...>
+// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] [<signals>] -- <command> <args...>
+// signals (1 = on): after each successful action the proxy asks the browser for its console and network calls
+// (lib/ui-signals.js), outside the budget; what failed since the last action is added to the action's answer and to its
+// line of the navigation log. The answer waits for those two calls (a few milliseconds).
 // replay: after each successful action the proxy itself asks the browser for a JPEG screenshot saved to a file
 // (replay-<n>.jpeg in the output folder) and swallows the answer — the model never sees it and it does not use the
 // agent's screenshot budget. The file name goes on the action's line of the navigation log, which makes the replay.
@@ -15,8 +18,13 @@ const nav = require('../lib/ui-nav');
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
-const [limitFile, actions, reads, origin, shots, replay] = argv.slice(0, sep);
+const [limitFile, actions, reads, origin, shots, replay, signals] = argv.slice(0, sep);
 const REPLAY = Math.max(0, Number(replay) || 0);
+const SIGNALS = signals === '1';
+const sig = require('../lib/ui-signals').tracker();
+const sigNote = require('../lib/ui-signals').note;
+const held = new Map(); // "fxs-<n>" -> { m, entry, url, console, network }: an action answer waiting for the browser's signals
+let sigN = 0;
 let replayN = 0;
 const [command, ...args] = argv.slice(sep + 1);
 let exhausted = '';
@@ -56,9 +64,30 @@ input.on('line', (line) => {
 });
 input.on('close', () => child.stdin.end());
 
+/** Sends a held action answer on, with the signals the browser reported since the last action. */
+function release(key) {
+  const h = held.get(key);
+  if (!h || h.console === undefined || h.network === undefined) return;
+  held.delete(key);
+  const found = sig.fresh(h.url, h.console, h.network);
+  logCall({ ...h.entry, signals: found.length ? found : undefined });
+  const text = sigNote(found);
+  if (text && h.m.result && Array.isArray(h.m.result.content)) h.m.result.content.push({ type: 'text', text });
+  toAgent(JSON.stringify(h.m));
+}
+const textOf = (m) => ((m.result && m.result.content) || []).map((c) => (c && c.type === 'text' ? c.text : '')).join('\n');
+
 readline.createInterface({ input: child.stdout }).on('line', (line) => {
   // Odpowiedź na zrzut zlecony przez proxy nie trafia do agenta.
   if (replayN && line.includes('"fxr-')) { try { const x = JSON.parse(line); if (typeof x.id === 'string' && x.id.startsWith('fxr-')) return; } catch (_) { /* nie JSON */ } }
+  // Answers to the proxy's own console / network reads: they complete a held action answer.
+  if (line.includes('"fxs-')) {
+    try {
+      const x = JSON.parse(line);
+      const k = typeof x.id === 'string' && x.id.match(/^(fxs-\d+)-(c|n)$/);
+      if (k) { const h = held.get(k[1]); if (h) { h[k[2] === 'c' ? 'console' : 'network'] = x.error ? '' : textOf(x); release(k[1]); } return; }
+    } catch (_) { /* nie JSON */ }
+  }
   if (!notes.size && !pending.size) return toAgent(line);
   let m = null; try { m = JSON.parse(line); } catch (_) { return toAgent(line); }
   const call = m.method === undefined && m.id != null && pending.get(m.id);
@@ -69,9 +98,22 @@ readline.createInterface({ input: child.stdout }).on('line', (line) => {
     if (url) lastUrl = url;
     const failed = !!(m.error || (m.result && m.result.isError));
     const shot = call.kind === 'action' && !failed && replayN < REPLAY ? `replay-${++replayN}.jpeg` : undefined;
-    logCall({ ...call, ms: Date.now() - call.t, url: url || undefined, error: failed || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined, shot });
+    const done = { ...call, ms: Date.now() - call.t, url: url || undefined, error: failed || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined, shot };
     // Zrzut do odtworzenia przebiegu: żądanie proxy (id "fxr-…"), odpowiedź połykana niżej.
     if (shot) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: `fxr-${replayN}`, method: 'tools/call', params: { name: 'browser_take_screenshot', arguments: { type: 'jpeg', filename: shot } } }) + '\n');
+    if (SIGNALS && call.kind === 'action' && !failed && m.result) {
+      const key = `fxs-${++sigN}`;
+      const note = notes.get(m.id);
+      if (note) { notes.delete(m.id); if (Array.isArray(m.result.content)) m.result.content.push({ type: 'text', text: note }); }
+      held.set(key, { m, entry: done, url: url || lastUrl });
+      for (const [suffix, name] of [['c', 'browser_console_messages'], ['n', 'browser_network_requests']]) {
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: `${key}-${suffix}`, method: 'tools/call', params: { name, arguments: {} } }) + '\n');
+      }
+      // A browser that does not answer must not hold the agent: after 5 s the answer goes on without the signals.
+      setTimeout(() => { const h = held.get(key); if (h) { h.console = h.console || ''; h.network = h.network || ''; release(key); } }, 5000).unref();
+      return;
+    }
+    logCall(done);
   }
   const note = m.method === undefined && notes.get(m.id);
   if (!note) return toAgent(line);
