@@ -13,8 +13,45 @@ const cxVerdict = (e) => e.status === 'done'
   : e.status === 'running' ? ['warn', 'checking'] : e.status === 'queued' ? ['muted', 'waiting'] : e.status === 'failed' ? ['bad', 'could not start'] : ['muted', e.status];
 const cxWhat = (r) => {
   const at = r.autotests || {};
-  return [r.checks.review ? 'Change review' : '', ...CX_AGENTS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' : '', at.ui ? 'UI autotests' : ''].filter(Boolean);
+  return [r.checks.review ? 'Change review' : '', ...CX_AGENTS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' : '', at.ui ? 'UI autotests' : '', ...cxAiNames(r)].filter(Boolean);
 };
+const CX_AI_KIND = { mcp: 'MCP server', ai: 'AI assistant', 'mcp-prompts': 'MCP prompts' };
+const cxAiNames = (r) => (r.aiTests || []).map((t) => `${CX_AI_KIND[t.kind] || t.kind}: ${(CX_AI.find((x) => x.kind === t.kind && x.target === t.target) || {}).label || t.target}`);
+/** What can be tested in the pipeline: MCP servers by address, saved AI assistant and MCP prompt tests. */
+let CX_AI = [];
+async function cxAiLoad() {
+  const get = (u) => api(u).then((r) => r.items || []).catch(() => []);
+  const [mcp, ai, mp] = await Promise.all([get('/api/mcptest'), get('/api/aitest'), get('/api/mcpprompt')]);
+  const seen = new Set(), out = [];
+  const add = (x) => { const k = x.kind + ' ' + x.target; if (!seen.has(k)) { seen.add(k); out.push(x); } };
+  mcp.filter((j) => /^https?:\/\//i.test(j.target || '')).forEach((j) => add({ kind: 'mcp', target: j.target, label: j.server && j.server.name ? `${j.server.name} (${j.target})` : j.target }));
+  ai.filter((j) => j.status === 'done').forEach((j) => add({ kind: 'ai', target: j.id, label: j.url }));
+  mp.filter((j) => j.status === 'done').forEach((j) => add({ kind: 'mcp-prompts', target: j.id, label: j.server ? `${j.server.name} (${j.target})` : j.target }));
+  CX_AI = out;
+  return out;
+}
+function cxAiRender(r) {
+  const chosen = r.aiTests || [];
+  const list = [...CX_AI];
+  for (const t of chosen) if (!list.some((x) => x.kind === t.kind && x.target === t.target)) list.push({ kind: t.kind, target: t.target, label: t.target + ' (no longer saved)' });
+  $w('cxAi').innerHTML = list.map((x, i) => {
+    const c = chosen.find((t) => t.kind === x.kind && t.target === x.target);
+    const tok = x.kind !== 'ai' ? `<input class="cx-ai-tok" data-ai-tok="${i}" type="password" autocomplete="new-password" placeholder="${c && c.tokenSet ? 'access token saved, type to replace' : 'access token, if the server needs one'}"${c ? '' : ' hidden'}>` : '';
+    return `<label class="cx-opt"><input type="checkbox" data-ai="${i}"${c ? ' checked' : ''}><span><b>${esc(CX_AI_KIND[x.kind])}</b><small class="mono">${esc(x.label)}</small>${tok}</span></label>`;
+  }).join('');
+  $w('cxAi').querySelectorAll('[data-ai]').forEach((cb) => { cb.onchange = () => { const t = $w('cxAi').querySelector(`[data-ai-tok="${cb.dataset.ai}"]`); if (t) t.hidden = !cb.checked; }; });
+  $w('cxAi').querySelectorAll('.cx-ai-tok').forEach((t) => { t.onclick = (e) => e.preventDefault(); });
+  $w('cxAi').dataset.list = JSON.stringify(list.map(({ kind, target }) => ({ kind, target })));
+  $w('cxAiInfo').textContent = list.length ? 'They run from the pipeline file of step 3 and fail it on a critical finding. MCP tokens are stored encrypted in Flawtrace, not in the repository.'
+    : 'Nothing to choose yet. Run a test in AI Testing, MCP Testing or MCP Prompts first; it appears here.';
+}
+function cxAiBody() {
+  const list = JSON.parse($w('cxAi').dataset.list || '[]');
+  return [...$w('cxAi').querySelectorAll('[data-ai]:checked')].map((cb) => {
+    const x = list[Number(cb.dataset.ai)], t = $w('cxAi').querySelector(`[data-ai-tok="${cb.dataset.ai}"]`);
+    return { kind: x.kind, target: x.target, ...(t && t.value.trim() ? { token: t.value.trim() } : {}) };
+  });
+}
 const cxHost = (r) => (r.apiUrl ? r.apiUrl.replace(/\/api\/v4$/, '') : 'https://gitlab.com');
 
 /* =============================================== repositories =============================================== */
@@ -138,7 +175,12 @@ function cxOpen(r, step = 1) {
   const L = (CI.push && CI.push.autotests) || { api: [], ui: false, uiSpecs: 0, uiFolder: 'ts-playwright' };
   r = r || { id: '', name: '', provider: 'github', repo: '', branches: '', sourceRepo: '', checks: { review: true, whitebox: true }, family: 'core', url: '', username: '', budgetUsd: 5, failOn: 'critical', failOnProblems: true, apiUrl: '', autotests: {}, waitFor: 'review' };
   W.id = r.id; W.prov = r.provider === 'gitlab' ? 'gitlab' : 'github';
-  W.how = (CI.push.events || []).some((e) => e.ruleId === r.id && e.via === 'pipeline') ? 'pipeline' : 'webhook';
+  // The pipeline file is the default: one file, one secret, and the AI tests run only there. A repository already
+  // connected by webhook (and never by the pipeline) stays on the webhook.
+  const via = (CI.push.events || []).filter((e) => e.ruleId === r.id).map((e) => e.via);
+  W.how = via.includes('webhook') && !via.includes('pipeline') ? 'webhook' : 'pipeline';
+  $w('cxAi').innerHTML = ''; $w('cxAiInfo').textContent = 'Loading…';
+  cxAiLoad().then(() => { if (W.id === r.id) cxAiRender(r); });
   $w('cxWizTitle').textContent = r.id ? `Edit ${r.repo || r.name}` : 'Add a repository';
   cxSeg($w('cxProv'), W.prov);
   $w('cxRepo').value = r.repo;
@@ -235,6 +277,7 @@ function cxBody() {
     budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, username: $w('cxUser').value,
     apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked,
     autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
+    aiTests: cxAiBody(),
     ...(pass ? { password: pass } : {}),
   };
 }
@@ -249,7 +292,7 @@ $w('cxSave').onclick = async () => {
     ciPushRender();
     cxStep(3);
   } catch (e) { $w('cxMsg2').textContent = e.message; }
-  function missing(x) { return Object.values(x.checks).some(Boolean) || x.autotests.api || x.autotests.ui ? '' : 'Choose at least one thing to check.'; }
+  function missing(x) { return Object.values(x.checks).some(Boolean) || x.autotests.api || x.autotests.ui || x.aiTests.length ? '' : 'Choose at least one thing to check.'; }
 };
 
 /* ---- step 3: connect ---- */
@@ -278,18 +321,19 @@ async function cxConnect() {
       cxStepRow(3, `Paste the secret${gh ? ' as <b>Secret</b>, and set <b>Content type</b> to <code>application/json</code>' : ' as <b>Secret token</b>'}:${cxCopyRow('Secret', CI.push.secret, true)}`),
       cxStepRow(4, gh ? 'Keep <b>Just the push event</b> and press <b>Add webhook</b>.' : 'Tick <b>Push events</b> and press <b>Add webhook</b>.'),
       cxStepRow(5, 'Push a commit. It appears under Activity, and the card of the repository shows it is connected.'),
+      ...((r.aiTests || []).length ? ['<li class="cx-hint warn">The AI tests you chose run only from the pipeline file. Choose <b>Pipeline file</b> above to run them.</li>'] : []),
     ].join('');
   } else {
     let w = null;
     try { w = await api(`/api/cicd/workflow?provider=${gh ? 'github' : 'gitlab'}&failOn=${r.failOn || 'critical'}&push=1`); } catch (e) { toast(e.message, 'bad'); return; }
     const secrets = gh ? `https://github.com/${repo}/settings/secrets/actions/new` : `${cxHost(r)}/${repo}/-/settings/ci_cd`;
     todo.innerHTML = [
-      cxStepRow(1, `Create a token for the pipeline: <button class="btn sm" type="button" id="cxTokNew">Create token</button><div id="cxTokOut" hidden></div>`),
+      cxStepRow(1, `Create a token for the pipeline (the only secret it needs): <button class="btn sm" type="button" id="cxTokNew">Create token</button><div id="cxTokOut" hidden></div>`),
       cxStepRow(2, `Save it in the <a href="${esc(secrets)}" target="_blank" rel="noopener">${gh ? 'Actions secrets' : 'CI/CD variables'} of ${esc(repo)}</a> as <b>FLAWTRACE_TOKEN</b>${gh ? '' : ' (masked)'}.`),
       cxStepRow(3, `Add this file to the repository as <code>${esc(w.path)}</code>${gh ? '' : ' (or add the job to your existing one)'}:
         <div class="cx-inline"><button class="btn sm" type="button" id="cxWfCopy">Copy the file</button><button class="btn sm" type="button" id="cxWfDl">Download</button></div>
         <details class="cx-more"><summary>Show the file</summary><pre class="ci-pre">${esc(w.text)}</pre></details>`),
-      cxStepRow(4, `Push it. Pull requests get a change review${gh ? '; to block merging, make "Flawtrace change review" a required check in the branch protection rules' : ''}.`),
+      cxStepRow(4, `Push it. Pull requests get a change review${gh ? '; to block merging, make the "review" job a required check in the branch protection rules' : ''}.${(r.aiTests || []).length ? ` The AI tests (${r.aiTests.length}) run after each push to the default branch and every night${gh ? '' : ' (add a pipeline schedule under Build › Pipeline schedules)'}.` : ''} What runs is chosen here, in Flawtrace: change it any time, the file stays the same.`),
     ].join('');
     $w('cxTokNew').onclick = async (e) => { e.currentTarget.disabled = true; try { await ciNewToken(`${gh ? 'GitHub' : 'GitLab'} ${repo}`, $w('cxTokOut')); } catch (x) { toast(x.message, 'bad'); e.currentTarget.disabled = false; } };
     $w('cxWfCopy').onclick = (e) => copyText(w.text, e.currentTarget);

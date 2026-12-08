@@ -294,29 +294,36 @@ function syntaxCheck(rel, code) {
 /* ------------------------------------------- pipeline files (pure) ------------------------------------------- */
 const yamlStr = (s) => JSON.stringify(String(s)); // a JSON string is a valid YAML double-quoted scalar
 
-function githubWorkflow({ url, failOn = 'critical', push = false }) {
-  return `# Flawtrace change review: on every pull request, a white-box review of the ADDED lines only.
+function githubWorkflow({ url, failOn = 'critical', push = false, ai = push }) {
+  return `# Flawtrace${ai ? ' (one file for everything)' : ' change review'}: on every pull request, a white-box review of the ADDED lines only.
 # Findings appear as comments on the changed lines, as annotations, and as one PR comment (updated on each push).${push ? `
 # On a push to a branch, Flawtrace runs the agents and saved autotests its rules choose (Flawtrace > CI/CD > Agents on
 # every push); they report back as the commit status "Flawtrace". When a rule says "the pipeline waits", this job waits
 # for the autotests (or everything) and fails with them. Autotests test the deployed app: if this workflow deploys,
-# add "needs: <your deploy job>" to the job below.` : ''}
+# add "needs: <your deploy job>" to the job below.` : ''}${ai ? `
+# AI tests: the MCP servers, AI assistants and MCP prompt tests chosen for this repository in Flawtrace run after every
+# push to the default branch, every night and by hand (Actions > Flawtrace > Run workflow). Change the choice in
+# Flawtrace, not here: this file stays the same.` : ''}
 # Setup: Settings > Secrets and variables > Actions > New repository secret: FLAWTRACE_TOKEN (from Flawtrace > CI/CD).
-name: Flawtrace change review
+# That is the only secret.
+name: ${ai ? 'Flawtrace' : 'Flawtrace change review'}
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]${push ? `
   push:
-    branches: ['**']` : ''}
+    branches: ['**']` : ''}${ai ? `
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:` : ''}
 permissions:
   contents: read
   pull-requests: write
 concurrency:
-  group: flawtrace-review-\${{ github.event.pull_request.number || github.ref }}
+  group: flawtrace-${ai ? '\${{ github.event_name }}-' : 'review-'}\${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   review:
-    if: \${{ github.event_name == 'push' || !github.event.pull_request.draft }}
+    if: \${{ github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: ${push ? 120 : 20}
     steps:
@@ -336,10 +343,35 @@ jobs:
         run: |
           curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o "$RUNNER_TEMP/flawtrace-ci.js"
           node "$RUNNER_TEMP/flawtrace-ci.js"
-`;
+${ai ? `  ai-tests:
+    # None chosen in Flawtrace: this job says so and ends in seconds.
+    if: \${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: AI tests chosen in Flawtrace
+        env:
+          FLAWTRACE_URL: ${yamlStr(url)}
+          FLAWTRACE_TOKEN: \${{ secrets.FLAWTRACE_TOKEN }}
+          FLAWTRACE_STRICT: "1"
+        run: |
+          curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o "$RUNNER_TEMP/flawtrace-ci.js"
+          node "$RUNNER_TEMP/flawtrace-ci.js" ai-tests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flawtrace-ai-tests
+          path: |
+            flawtrace-*.md
+            flawtrace-*.xml
+          if-no-files-found: ignore
+` : ''}`;
 }
 
-function gitlabJob({ url, failOn = 'critical', push = false }) {
+function gitlabJob({ url, failOn = 'critical', push = false, ai = push }) {
   return `# Flawtrace change review: on every merge request, a white-box review of the ADDED lines only.
 # Findings appear in the merge request's Code Quality widget and diff, and (with GITLAB_TOKEN) as one MR comment.${push ? `
 # On a push to a branch, Flawtrace runs the agents and saved autotests its rules choose (Flawtrace > CI/CD > Agents on
@@ -367,7 +399,26 @@ flawtrace-review:
     paths: [flawtrace-review.md]
     reports:
       codequality: gl-code-quality-report.json
-`;
+${ai ? `
+# AI tests chosen for this project in Flawtrace (MCP servers, AI assistants, MCP prompts): after every push to the
+# default branch, on a schedule (Build > Pipeline schedules) and by hand. Change the choice in Flawtrace, not here.
+flawtrace-ai-tests:
+  stage: test
+  image: node:22
+  timeout: 1h
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    FLAWTRACE_URL: ${yamlStr(url)}
+    FLAWTRACE_STRICT: "1"
+  script:
+    - 'curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o /tmp/flawtrace-ci.js'
+    - node /tmp/flawtrace-ci.js ai-tests
+  artifacts:
+    when: always
+    paths: [flawtrace-*.md, flawtrace-*.xml]
+` : ''}`;
 }
 
 const SCRIPT_FILE = path.join(__dirname, 'flawtrace-ci.js');

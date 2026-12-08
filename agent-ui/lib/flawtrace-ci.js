@@ -11,6 +11,7 @@
 //   FLAWTRACE_STRICT=1               fail the job when Flawtrace cannot be reached (default: warn and pass)
 //   FLAWTRACE_WAIT_MIN               on a push whose rule makes the pipeline wait (autotests / everything): how long (default 90)
 //   GITHUB_TOKEN / GITLAB_TOKEN      optional: post or update one comment on the PR/MR
+// `node flawtrace-ci.js ai-tests` runs the AI tests chosen for the repository in Flawtrace (FLAWTRACE_REPO overrides it).
 'use strict';
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -21,7 +22,7 @@ const TOKEN = env.FLAWTRACE_TOKEN || '';
 const STRICT = env.FLAWTRACE_STRICT === '1';
 const MARKER = '<!-- flawtrace-review -->';
 const log = (...a) => console.log('[flawtrace]', ...a);
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).toString();
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function soft(msg) { // a problem on our side must not block a merge unless the team asks for that
@@ -392,7 +393,56 @@ async function promptsMain(id) {
   if (j.verdict === 'fail') { console.log(env.GITHUB_ACTIONS ? `::error title=MCP prompt test::${j.why}` : `[flawtrace] ${j.why}`); process.exit(1); }
 }
 
+/**
+ * `node flawtrace-ci.js ai-tests`: the AI tests chosen for this repository in Flawtrace (CI/CD > the repository > What to
+ * check): MCP servers, AI assistants, MCP prompts. They run at once on the server; this waits for all of them and fails
+ * when one fails or could not finish. The choice lives in Flawtrace, so this command never changes in the pipeline.
+ */
+async function aiTestsMain() {
+  if (!URL_ || !TOKEN) soft('FLAWTRACE_URL or FLAWTRACE_TOKEN is not set. Skipping.');
+  const c = context();
+  const repo = env.FLAWTRACE_REPO || c.repo;
+  if (!repo) soft('Cannot tell which repository this is: set FLAWTRACE_REPO=owner/name.');
+  const plan = await call('POST', '/api/ci/ai-tests', { provider: c.provider, repo });
+  if (!plan.tests.length) { log(`No AI tests are chosen for ${repo} in Flawtrace (CI/CD > the repository > What to check). Nothing to run.`); return; }
+  log(`Running ${plan.tests.length} AI test(s) chosen for ${repo}…`);
+  const KIND = { mcp: 'MCP server', ai: 'AI assistant', 'mcp-prompts': 'MCP prompts' };
+  const pathOf = (t) => t.kind === 'mcp' ? `/api/ci/mcp/${t.id}?failOn=${encodeURIComponent(env.FLAWTRACE_FAIL_ON || 'major')}`
+    : t.kind === 'ai' ? `/api/ci/aitest/${t.id}` : `/api/ci/mcp-prompts/${t.id}?min=${encodeURIComponent(env.FLAWTRACE_MIN_CORRECT || '0.9')}`;
+  const until = Date.now() + Number(env.FLAWTRACE_WAIT_MIN || 55) * 60000;
+  const results = await Promise.all(plan.tests.map(async (t, i) => {
+    if (t.error) return { t, state: 'error', text: t.error };
+    let j = {};
+    for (;;) {
+      try { j = await call('GET', pathOf(t)); } catch (e) { return { t, state: 'error', text: String(e.message || e) }; }
+      if (j.verdict || j.status === 'failed' || j.status === 'cancelled') break;
+      if (Date.now() > until) return { t, state: 'error', text: 'took too long (still visible in Flawtrace > Quick test)' };
+      await sleep(5000);
+    }
+    if (j.junit) fs.writeFileSync(`flawtrace-${t.kind}-${i + 1}.junit.xml`, j.junit);
+    if (j.markdown) fs.writeFileSync(`flawtrace-${t.kind}-${i + 1}.md`, j.markdown);
+    if (!j.verdict) return { t, state: 'error', text: `did not finish: ${j.error || j.status}` };
+    const s = j.summary || {};
+    const text = t.kind === 'mcp-prompts' ? (j.why || (j.result && j.result.correct ? `P(correct) ${(j.result.correct.p * 100).toFixed(1)}%` : 'passed'))
+      : `${s.passed || 0} passed, ${s.failed || 0} failed${s.unclear ? `, ${s.unclear} unclear` : ''}`;
+    return { t, state: j.verdict, text, failing: j.failing || [] };
+  }));
+  const icon = { pass: 'passed', fail: 'FAILED', error: 'COULD NOT RUN' };
+  for (const r of results) {
+    log(`${icon[r.state]}  ${KIND[r.t.kind]} ${r.t.label || r.t.target}: ${r.text}`);
+    for (const f of r.failing || []) console.log(env.GITHUB_ACTIONS ? `::error title=${KIND[r.t.kind]}: ${String(f.title).replace(/[:,\n]/g, ' ')}::${String(f.detail || f.reason || '').replace(/\n/g, ' ')}` : `[flawtrace]    ${String(f.severity || '').toUpperCase()} ${f.title}`);
+    if (r.state === 'error' && env.GITHUB_ACTIONS) console.log(`::error title=${KIND[r.t.kind]} test could not run::${String(r.text).replace(/\n/g, ' ')}`);
+  }
+  const md = ['### Flawtrace AI tests', '', '| Test | Target | Result |', '|---|---|---|', ...results.map((r) => `| ${KIND[r.t.kind]} | ${String(r.t.label || r.t.target).replace(/\|/g, '\\|')} | ${icon[r.state]}: ${String(r.text).replace(/\|/g, '\\|')} |`)].join('\n');
+  fs.writeFileSync('flawtrace-ai-tests.md', md + '\n');
+  if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, md + '\n');
+  const bad = results.filter((r) => r.state !== 'pass');
+  if (bad.length) { log(`${bad.length} of ${results.length} AI test(s) did not pass.`); process.exit(1); }
+  log(`All ${results.length} AI test(s) passed.`);
+}
+
 async function main() {
+  if (process.argv[2] === 'ai-tests') return aiTestsMain();
   if (process.argv[2] === 'mcp-prompts') return promptsMain(process.argv[3]);
   if (process.argv[2] === 'mcp' || process.argv[2] === 'ai') return aiMain(process.argv[2], process.argv[3]);
   const pc = pushContext();

@@ -2267,6 +2267,8 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .cx-choice button{display:grid;gap:3px;text-align:left;padding:12px 14px;border:1px solid var(--border-default);border-radius:var(--r-sm,8px);background:var(--bg-surface);cursor:pointer;color:var(--text-primary);font:inherit}
 .cx-choice button b{font-size:14px}
 .cx-choice button small{color:var(--text-secondary);font-size:12px;line-height:1.4}
+.cx-rec{font-size:11px;font-weight:500;padding:1px 6px;border-radius:999px;background:var(--bg-subtle);color:var(--text-secondary);margin-left:4px}
+.cx-ai-tok{margin-top:6px;max-width:340px}
 .cx-choice button.on{border-color:var(--text-primary);box-shadow:inset 0 0 0 1px var(--text-primary);background:var(--bg-subtle)}
 .cx-todo{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .cx-todo li{display:grid;grid-template-columns:26px 1fr;gap:10px;font-size:13px;line-height:1.5}

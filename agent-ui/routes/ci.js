@@ -82,6 +82,21 @@ function register(router, d) {
       return json(res, 200, { ...aiTest.summary(j), verdict: j.status !== 'done' ? null : failing.length ? 'fail' : 'pass', failing: failing.map((r) => ({ id: r.id, severity: r.severity, title: r.title, reason: r.reason })) });
     } catch (e) { return json(res, e.status || 500, { error: e.message }); }
   })
+  // The AI tests chosen for this repository in Flawtrace (CI/CD > the repository > What to check), started at once.
+  // The pipeline file never lists them: changing the choice in Flawtrace needs no change in the repository.
+  .post('/api/ci/ai-tests', async (req, res) => {
+    const b = await body(req, 8192) || {};
+    const list = pushChecks.aiTestsFor({ provider: ['github', 'gitlab'].includes(b.provider) ? b.provider : '', repo: String(b.repo || '') });
+    const tests = [];
+    for (const t of list) {
+      try {
+        const started = t.kind === 'mcp' ? await mcpTest.start({ url: t.target, token: t.token, widgets: true, evals: false })
+          : t.kind === 'ai' ? await aiTest.rerun(t.target, {}) : await mcpPrompt.rerun(t.target, { token: t.token });
+        tests.push({ kind: t.kind, target: t.target, rule: t.rule, id: started.id, label: t.kind === 'mcp' ? t.target : (started.url || t.target) });
+      } catch (e) { tests.push({ kind: t.kind, target: t.target, rule: t.rule, error: e.message }); }
+    }
+    return json(res, 202, { repo: String(b.repo || ''), tests });
+  })
   .post('/api/ci/push', async (req, res) => {
     const b = await body(req, 12e6);
     if (!b || b.__tooLarge) return json(res, 413, { error: 'The push is too large (over 12 MB of diff).' });

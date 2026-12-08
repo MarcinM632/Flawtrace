@@ -209,7 +209,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
       family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, budgetUsd: r.budgetUsd || 0,
       failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
-      autotests: autotestsOf(r), waitFor: r.waitFor || 'review',
+      autotests: autotestsOf(r), waitFor: r.waitFor || 'review', aiTests: (r.aiTests || []).map((t) => ({ kind: t.kind, target: t.target, tokenSet: !!t.token })),
       notifySet: !!r.notifyUrl, notifyHint: r.notifyUrl ? hostOf(secrets.open(r.notifyUrl)) : '', notifyOn: r.notifyOn || 'problems',
     };
   }
@@ -247,7 +247,25 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       if (v) { let u; try { u = new URL(v); } catch (_) { throw err('The team notification address is not a valid URL.'); } if (u.protocol !== 'https:' || u.username || u.password) throw err('The team notification address must be https, without a user name or password.'); r.notifyUrl = secrets.seal(u.href.slice(0, 600)); } else delete r.notifyUrl;
     }
     if (b.notifyOn !== undefined) r.notifyOn = ['problems', 'all'].includes(b.notifyOn) ? b.notifyOn : 'problems';
-    if (!Object.values(r.checks).some(Boolean) && !(r.autotests && (r.autotests.api || r.autotests.ui))) throw err('Choose at least one check or autotests to run on a push.');
+    if (b.aiTests !== undefined) {
+      // AI tests the pipeline repeats (MCP server, AI assistant, MCP prompts). An MCP access token is kept here, sealed,
+      // so the pipeline needs one secret only (FLAWTRACE_TOKEN); it is never shown again.
+      const list = Array.isArray(b.aiTests) ? b.aiTests : [];
+      if (list.length > 10) throw err('At most 10 AI tests per repository.');
+      const before = old.aiTests || [];
+      r.aiTests = list.map((t) => {
+        const kind = String(t && t.kind || ''), target = String(t && t.target || '').trim();
+        if (kind === 'mcp') { let u; try { u = new URL(target); } catch (_) { throw err('An MCP server test needs the server address (https://...).'); } if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw err('Use an http(s) MCP server address without a user name or password in it.'); }
+        else if (kind === 'ai' || kind === 'mcp-prompts') { if (!/^[a-f0-9]{12}$/.test(target)) throw err('Pick a saved AI test.'); }
+        else throw err('An AI test is an MCP server test, an AI assistant test or an MCP prompt test.');
+        const was = before.find((x) => x.kind === kind && x.target === target) || {};
+        const out = { kind, target: kind === 'mcp' ? new URL(target).href : target };
+        if (typeof t.token === 'string' && t.token.trim()) out.token = secrets.seal(t.token.trim().slice(0, 2000));
+        else if (t.token !== null && was.token) out.token = was.token;
+        return out;
+      }).filter((t, i, a) => a.findIndex((x) => x.kind === t.kind && x.target === t.target) === i);
+    }
+    if (!Object.values(r.checks).some(Boolean) && !(r.autotests && (r.autotests.api || r.autotests.ui)) && !(r.aiTests && r.aiTests.length)) throw err('Choose at least one check, autotests or AI test.');
     if (b.waitFor !== undefined) r.waitFor = ['review', 'autotests', 'all'].includes(b.waitFor) ? b.waitFor : 'review';
     r.family = ['core', 'svc', 'mcp'].includes(b.family) ? b.family : (old.family || 'core');
     if (b.url !== undefined) {
@@ -404,7 +422,10 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (ev.commits.length && ev.commits.every((c) => SKIP_MARK.test(c.message))) return { ignored: 'every commit asks to skip Flawtrace ([skip flawtrace])' };
     const dup = events.find((e) => e.after === ev.after && repoKey(e.repo) === repoKey(ev.repo) && !['no rule', 'failed', 'superseded'].includes(e.status) && e.via !== 'app'); // a redelivery may retry a push that failed
     if (dup) return { duplicate: true, event: publicEvent(dup) };
-    const rules = cfg().rules.filter((r) => matches(r, ev));
+    const all = cfg().rules.filter((r) => matches(r, ev));
+    // A rule with only AI tests has nothing to do on a push: its tests run from the pipeline's ai-tests job.
+    const rules = all.filter((r) => r.checks.review || STAGES.some((k) => r.checks[k]) || wantsAutotests(r));
+    if (all.length && !rules.length) return { ignored: 'only AI tests are chosen for this repository; they run in the ai-tests job' };
     const base = { at: now(), via: ev.via || 'webhook', provider: ev.provider, repo: ev.repo, branch: ev.branch, before: ev.before || '', after: ev.after, commits: ev.commits, urls: ev.urls || [], webUrl: ev.webUrl || '', compareUrl: ev.compareUrl || '', pusher: ev.pusher || '', projectId: ev.projectId || null, forced: !!ev.forced };
     if (!rules.length) {
       const e = { id: crypto.randomBytes(6).toString('hex'), ...base, status: 'no rule', note: `No rule in CI/CD > Checks on push matches ${ev.repo} @ ${ev.branch}.` };
@@ -714,7 +735,22 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
 
   function removeEvent(id) { const n = events.length; events = events.filter((e) => e.id !== id || e.status === 'running'); if (events.length === n) throw err('No such push, or it is still running.', 404); saveEvents(); return { ok: true }; }
 
-  return { view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, testNotify, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
+  /**
+   * The AI tests the pipeline of a repository repeats: those of every enabled rule for that repository (provider and
+   * repository must match; branches do not, since the job runs on the default branch and on a schedule). With the
+   * MCP access token opened, for the server only, never for the pipeline.
+   */
+  function aiTestsFor({ provider, repo }) {
+    const key = repoKey(repo || '');
+    if (!key) return [];
+    const out = [];
+    for (const r of cfg().rules) {
+      if (r.enabled === false || (r.provider && r.provider !== 'any' && provider && r.provider !== provider) || (r.repo && r.repo !== key)) continue;
+      for (const t of r.aiTests || []) if (!out.some((x) => x.kind === t.kind && x.target === t.target)) out.push({ kind: t.kind, target: t.target, token: t.token ? secrets.open(t.token) : '', rule: r.name });
+    }
+    return out;
+  }
+  return { aiTestsFor, view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, testNotify, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
 }
 
 module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor, changedFiles, areasOfTestFile, impactedApiFiles };

@@ -84,11 +84,11 @@ test('the CI/CD area moved to routes/ci.js with every route it had', () => {
   require('../routes/ci').register(r, {});
   const have = r.list().map((x) => `${x.method} ${x.pattern}`);
   const want = [
-    'GET /api/ci/script', 'POST /api/ci/review', 'POST /api/ci/mcp', 'POST /api/ci/push', 'GET /api/demo', 'POST /api/demo/start', 'POST /api/demo/stop', 'POST /api/demo/review',
+    'GET /api/ci/script', 'POST /api/ci/review', 'POST /api/ci/mcp', 'POST /api/ci/ai-tests', 'POST /api/ci/push', 'GET /api/demo', 'POST /api/demo/start', 'POST /api/demo/stop', 'POST /api/demo/review',
     'GET /api/cicd', 'PUT /api/cicd/push/rules', 'POST /api/cicd/push/secret', 'POST /api/cicd/push/notify-test', 'POST /api/cicd/push/run', 'POST /api/cicd/tokens', 'GET /api/cicd/workflow',
     'GET /api/cicd/settings', 'GET /api/cicd/ai-workflow', 'PUT /api/cicd/settings', 'GET /api/cicd/feedback', 'PUT /api/cicd/publish', 'POST /api/cicd/publish/test', 'POST /api/cicd/publish', 'POST /api/cicd/review',
   ];
   for (const w of want) assert.ok(have.includes(w), w);
-  assert.equal(have.length, 39, 'route count: 12 in /api/ci, 4 in /api/demo, 23 in /api/cicd (update when routes are added)');
+  assert.equal(have.length, 40, 'route count: 13 in /api/ci, 4 in /api/demo, 23 in /api/cicd (update when routes are added)');
   for (const x of r.list()) assert.equal(x.hosted, true, `${x.pattern} is available in the cloud, as before`);
 });

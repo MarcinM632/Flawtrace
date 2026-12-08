@@ -431,3 +431,35 @@ test('the team chat hears about a failed push (not a passed one, unless asked); 
   await h.m.testNotify(v.rules[0].id);
   assert.match(h.calls.statuses.at(-1).body.text, /Test message from Flawtrace/);
 });
+
+test('AI tests chosen per repository: checked, the MCP token sealed and never shown, kept on edit, found for the pipeline', (t) => {
+  const was = process.env.QA_MASTER_KEY;
+  process.env.QA_MASTER_KEY = 'test-master-key';
+  t.after(() => { if (was === undefined) delete process.env.QA_MASTER_KEY; else process.env.QA_MASTER_KEY = was; });
+  const { m, dataDir } = harness();
+  assert.throws(() => m.saveRule({ name: 'x', repo: 'acme/shop', checks: {}, aiTests: [{ kind: 'mcp', target: 'file:///etc/passwd' }] }), /http/i);
+  assert.throws(() => m.saveRule({ name: 'x', repo: 'acme/shop', checks: {}, aiTests: [{ kind: 'ai', target: '../x' }] }));
+  assert.throws(() => m.saveRule({ name: 'x', repo: 'acme/shop', checks: {}, aiTests: [{ kind: 'shell', target: 'ls' }] }));
+  assert.throws(() => m.saveRule({ name: 'x', repo: 'acme/shop', checks: {}, aiTests: [] }), /at least one/);
+  // AI tests alone are enough for a rule.
+  let v = m.saveRule({ name: 'shop', provider: 'github', repo: 'https://github.com/Acme/Shop', checks: {}, aiTests: [
+    { kind: 'mcp', target: 'https://mcp.example.com/mcp', token: 'mcp-secret-token' }, { kind: 'mcp', target: 'https://mcp.example.com/mcp' }, { kind: 'ai', target: '0123456789ab' }] });
+  const r = v.rules[0];
+  assert.deepEqual(r.aiTests, [{ kind: 'mcp', target: 'https://mcp.example.com/mcp', tokenSet: true }, { kind: 'ai', target: '0123456789ab', tokenSet: false }]);
+  assert.ok(!JSON.stringify(v).includes('mcp-secret-token'), 'the token never goes back to the browser');
+  const all = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? all(path.join(d, e.name)) : [fs.readFileSync(path.join(d, e.name), 'utf8')]);
+  const stored = all(dataDir).join('\n');
+  assert.match(stored, /mcp\.example\.com/, 'the rule is stored');
+  assert.ok(!stored.includes('mcp-secret-token'), 'stored sealed');
+  // Editing without a new token keeps the saved one.
+  v = m.saveRule({ id: r.id, aiTests: [{ kind: 'mcp', target: 'https://mcp.example.com/mcp' }] });
+  assert.equal(v.rules[0].aiTests[0].tokenSet, true);
+  const found = m.aiTestsFor({ provider: 'github', repo: 'acme/shop' });
+  assert.deepEqual(found, [{ kind: 'mcp', target: 'https://mcp.example.com/mcp', token: 'mcp-secret-token', rule: 'shop' }]);
+  assert.deepEqual(m.aiTestsFor({ provider: 'github', repo: 'acme/other' }), []);
+  assert.deepEqual(m.aiTestsFor({ provider: 'gitlab', repo: 'acme/shop' }), [], 'another provider');
+  assert.deepEqual(m.aiTestsFor({ repo: '' }), []);
+  // A null token removes it.
+  v = m.saveRule({ id: r.id, aiTests: [{ kind: 'mcp', target: 'https://mcp.example.com/mcp', token: null }] });
+  assert.equal(v.rules[0].aiTests[0].tokenSet, false);
+});

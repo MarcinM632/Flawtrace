@@ -1,5 +1,19 @@
 # CI/CD: shift left with Flawtrace
 
+## Setup in one place: one wizard, one file, one secret
+
+CI/CD › **+ Add a repository**:
+1. **Repository** (`owner/name`) and the branches.
+2. **What to check**: the change review, the agents, your saved autotests and **Test your AI** (the MCP servers,
+   AI assistants and MCP prompt tests you already ran in Flawtrace; an MCP access token, if any, is stored encrypted).
+3. **Connect** (Pipeline file, the default): *Create token* → save it as `FLAWTRACE_TOKEN` → *Copy the file* → push.
+
+That file (`.github/workflows/flawtrace-review.yml` or a `.gitlab-ci.yml` job) does everything: the review of pull
+requests, the checks of each push, and an `ai-tests` job after each push to the default branch, every night and by hand,
+which runs what you chose in step 2 (`node flawtrace-ci.js ai-tests`). What runs is chosen in Flawtrace, so adding or
+removing a test needs no change to the file. Nothing chosen: the job says so and passes. The Webhook alternative adds
+nothing to the repository, but the AI tests do not run that way.
+
 ## 1. Change review on every pull/merge request
 
 The white-box tester reads **only what the pull request adds** (plus 12 lines of context) and reports, on those lines,
@@ -180,6 +194,9 @@ a clean Python environment, the exact commands of the GitHub and the GitLab file
 
 ## 4. AI tests in the pipeline (MCP server, AI assistant, MCP prompts)
 
+The simplest way is step 2 of the repository wizard (above): the repository's one file runs them. The per-test file
+below is for a repository that should run only that one test.
+
 A finished MCP server test, AI assistant test or MCP prompt test has **Run it in your pipeline**: a complete file for
 GitHub Actions or GitLab CI, *Copy the file*, *Create a token*, push. It runs after every push to the default branch,
 every night and by hand, and fails the job when the test fails. It sets `FLAWTRACE_STRICT=1`: a job whose only purpose is
@@ -192,6 +209,7 @@ Generated files use Node 22 (Node 20 is no longer supported on GitHub's runners)
 ## API
 - `POST /api/ci/review` (Bearer CI token) `{ diff, files?, title?, description?, failOn?, blobUrl? }` → `{ id, status }`
 - `GET /api/ci/review/:id` → status, `result`, `markdown`, `annotations`, `codequality`
+- `POST /api/ci/ai-tests` (Bearer CI token) `{ provider, repo }` → starts the AI tests chosen for the repository: `{ tests: [{ kind, target, id } | { error }] }`
 - `POST /api/ci/push` (Bearer CI token) `{ provider, repo, branch, before, after, commits, diff? }` → the push and what it started
 - `POST /api/ci/hook/<workspace>/github|gitlab` → webhooks (signature / secret token, no CI token)
 - `GET /api/ci/script` → the CI client (`lib/flawtrace-ci.js`, no dependencies, Node 18+ and git)

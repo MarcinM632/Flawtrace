@@ -915,6 +915,11 @@ Log in, open Settings, change the display name and save. The new name must appea
         <label class="cx-radio" id="cxAtImpactRow"><input type="checkbox" id="cxAtImpact"> Run only the API tests the change can affect <small>(faster; when unsure, all of them run)</small></label>
         <details class="cx-more" id="cxAtFilesBox" hidden><summary>Only some API test files <span id="cxAtFilesN"></span></summary><div id="cxAtFiles" class="cx-files"></div></details>
       </div>
+      <div class="cx-group">
+        <div class="cx-gh"><b>Test your AI</b><small>after each push to the default branch, every night and by hand · needs the pipeline file</small></div>
+        <div id="cxAi" class="cx-opts"></div>
+        <small class="cx-hint" id="cxAiInfo"></small>
+      </div>
       <div class="cx-group" id="cxEnv" hidden>
         <div class="cx-gh"><b>Where is the change deployed?</b><small>UI tests and autotests run against the deployed app</small></div>
         <div class="cx-grid">
@@ -939,8 +944,8 @@ Log in, open Settings, change the display name and save. The new name must appea
       <div class="cx-warn" id="cxReach3" hidden></div>
       <div class="cx-field"><span class="cx-lbl">How should pushes reach Flawtrace?</span>
         <div class="cx-choice" id="cxHow">
-          <button type="button" data-v="webhook" class="on"><b>Webhook</b><small>Nothing to add to the repository. The result shows on the commit.</small></button>
-          <button type="button" data-v="pipeline"><b>Pipeline file</b><small>Also reviews pull requests, and the job can block merging.</small></button>
+          <button type="button" data-v="pipeline" class="on"><b>Pipeline file <span class="cx-rec">recommended</span></b><small>One file and one secret for everything: pushes, pull requests (can block merging) and the AI tests.</small></button>
+          <button type="button" data-v="webhook"><b>Webhook</b><small>Nothing to add to the repository. The result shows on the commit. AI tests do not run this way.</small></button>
         </div></div>
       <ol class="cx-todo" id="cxTodo"></ol>
       <div class="cx-group" id="cxWaitBox" hidden>
