@@ -8,7 +8,7 @@ const crypto = require('crypto');
 const ev = require('./mcp-evals');
 const guard = require('./net-guard');
 
-function create({ dataDir, complete = null, turnFor = () => null, runEvals = ev.run, budget = () => null } = {}) {
+function create({ dataDir, complete = null, turnFor = () => null, runEvals = ev.run, budget = () => null, provider = () => null } = {}) {
   const root = path.join(dataDir, 'mcpprompts');
   const jobs = new Map();
   let chain = Promise.resolve();
@@ -39,15 +39,26 @@ function create({ dataDir, complete = null, turnFor = () => null, runEvals = ev.
         log(j, `${g.cases.length} prompt(s) written${g.dropped.length ? `, ${g.dropped.length} dropped (they named tools the server does not have)` : ''}`);
       }
       cases = cases.filter((c) => j.categories.includes(c.category) || c.own);
+      // The same requests reworded (typos, flattened, buried in context): a choice that only works for clean wording is fragile.
+      if (j.robust && !j.fixedCases) { const v = ev.variants(cases, { per: 3 }); cases = [...cases, ...v]; if (v.length) log(j, `${v.length} reworded variant(s) added`); }
       j.cases = cases;
       save(j);
       const r = await runEvals({ url: j.url, command: j.command, args: j.args, headers: secret.headers, configs: j.configs, cases, repeats: j.repeats, concurrency: j.concurrency,
-        allowTools: j.allowTools, turnFor, complete, judgeAnswers: j.judge, onProgress: (p) => log(j, p.text), isCancelled: () => j.cancel });
+        allowTools: j.allowTools, turnFor, complete, judgeAnswers: j.judge, onProgress: (p) => log(j, p.text), isCancelled: () => j.cancel, provider: provider() });
       if (j.cancel) throw new Error('cancelled');
       j.result = r;
-      j.markdown = ev.markdown(r, { title: 'MCP prompt test' });
+      j.markdown = null;
       const prev = [...jobs.values()].filter((x) => x.id !== j.id && x.target === j.target && x.status === 'done' && x.result).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-      if (prev) j.compare = { with: prev.id, at: prev.createdAt, correctBefore: prev.result.overall.correct.p, loBefore: prev.result.overall.correct.lo, hiBefore: prev.result.overall.correct.hi, correctNow: r.overall.correct.p, f1Before: prev.result.overall.matrix.f1, f1Now: r.overall.matrix.f1 };
+      if (prev) {
+        // Per prompt, like a regression suite: right in every repeat before and not now (regressed), or the other way round (fixed).
+        const before = new Map((prev.result.perCase || []).map((c) => [c.id + '|' + c.prompt, c]));
+        const regressed = [], fixed = [];
+        for (const c of r.perCase) { const b = before.get(c.id + '|' + c.prompt); if (!b) continue; const allB = b.correct === b.runs, allN = c.correct === c.runs, lowB = b.correct * 2 < b.runs, lowN = c.correct * 2 < c.runs; if (allB && lowN) regressed.push({ id: c.id, prompt: c.prompt, before: `${b.correct}/${b.runs}`, after: `${c.correct}/${c.runs}` }); if (lowB && allN) fixed.push({ id: c.id, prompt: c.prompt, before: `${b.correct}/${b.runs}`, after: `${c.correct}/${c.runs}` }); }
+        j.compare = { with: prev.id, at: prev.createdAt, correctBefore: prev.result.overall.correct.p, loBefore: prev.result.overall.correct.lo, hiBefore: prev.result.overall.correct.hi, correctNow: r.overall.correct.p, loNow: r.overall.correct.lo, hiNow: r.overall.correct.hi, f1Before: prev.result.overall.matrix.f1, f1Now: r.overall.matrix.f1,
+          significant: r.overall.correct.hi < prev.result.overall.correct.lo ? 'worse' : r.overall.correct.lo > prev.result.overall.correct.hi ? 'better' : 'same', regressed: regressed.slice(0, 50), fixed: fixed.slice(0, 50) };
+        r.compare = j.compare;
+      }
+      j.markdown = ev.markdown(r, { title: 'MCP prompt test' });
       j.status = 'done';
       log(j, `Done: P(correct) ${(r.overall.correct.p * 100).toFixed(1)}% over ${r.overall.correct.n} conversations; TP ${r.overall.matrix.tp}, FP ${r.overall.matrix.fp}, FN ${r.overall.matrix.fn}, TN ${r.overall.matrix.tn}`);
     } catch (e) {
@@ -79,7 +90,7 @@ function create({ dataDir, complete = null, turnFor = () => null, runEvals = ev.
     const configs = [];
     for (const m of models.length ? models : ['']) for (const s of systems.length ? systems : ['']) configs.push({ id: `c${configs.length + 1}`, model: m, system: s, label: [m || 'default model', s ? `system prompt ${systems.indexOf(s) + 1}` : ''].filter(Boolean).join(' · ') });
     const categories = (Array.isArray(b.categories) && b.categories.length ? b.categories : Object.keys(ev.CATEGORIES)).filter((c) => ev.CATEGORIES[c]);
-    Object.assign(j, { allowTools: allow, configs, categories, generate: b.generate !== false, perTool: Math.max(1, Math.min(10, Number(b.perTool) || 3)), ownCases: str(b.cases, 30000),
+    Object.assign(j, { allowTools: allow, configs, categories, generate: b.generate !== false, robust: b.robust !== false, perTool: Math.max(1, Math.min(10, Number(b.perTool) || 4)), ownCases: str(b.cases, 30000),
       repeats: Math.max(1, Math.min(20, Number(b.repeats) || 3)), concurrency: Math.max(1, Math.min(10, Number(b.concurrency) || 3)), judge: b.judge !== false, headerNames: [] });
     if (Array.isArray(b.caseList)) j.fixedCases = b.caseList.slice(0, 300).filter((c) => c && c.prompt && ev.CATEGORIES[c.category]).map((c, i) => ({ id: String(c.id || `case-${i + 1}`).slice(0, 40), own: !!c.own, category: c.category, prompt: str(c.prompt, 4000), expect: (Array.isArray(c.expect) ? c.expect : []).map((x) => str(x, 128)), args: c.args && typeof c.args === 'object' ? c.args : {}, ask: !!c.ask, rubric: str(c.rubric, 400) }));
     if (!j.generate && !j.fixedCases && !ev.parseCases(j.ownCases).length) throw Object.assign(new Error('Add your own prompts or let Flawtrace write them.'), { status: 400 });
@@ -103,7 +114,7 @@ function create({ dataDir, complete = null, turnFor = () => null, runEvals = ev.
   /** The same prompts again (no new writing), same configurations: comparable results. */
   async function rerun(id, b = {}) {
     const j = get(id);
-    return start({ caseList: j.cases || [], url: j.url, command: j.command, args: j.args, allowTools: j.allowTools, confirmTestServer: !!(j.allowTools && j.allowTools.length), models: j.configs.map((c) => c.model).filter((m, i, a) => a.indexOf(m) === i && m), systems: [...new Set(j.configs.map((c) => c.system).filter(Boolean))], categories: j.categories, generate: false, repeats: j.repeats, concurrency: j.concurrency, judge: j.judge, token: b.token });
+    return start({ caseList: j.cases || [], url: j.url, command: j.command, args: j.args, allowTools: j.allowTools, confirmTestServer: !!(j.allowTools && j.allowTools.length), models: j.configs.map((c) => c.model).filter((m, i, a) => a.indexOf(m) === i && m), systems: [...new Set(j.configs.map((c) => c.system).filter(Boolean))], categories: j.categories, generate: false, robust: false, repeats: j.repeats, concurrency: j.concurrency, judge: j.judge, token: b.token });
   }
   return { start, rerun, list, get, summary, cancel, remove, idle: () => chain };
 }

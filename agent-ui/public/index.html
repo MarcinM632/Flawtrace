@@ -783,15 +783,15 @@ Log in, open Settings, change the display name and save. The new name must appea
   <div id="mcpPromptPane">
   <section class="panel qt-start">
     <form id="mpForm" class="qt-form" autocomplete="off">
-      <p class="qt-lead">A model uses the server's tools the way an AI assistant does (real tool calling), and Flawtrace sends it many prompts — ordinary, tricky, ones where no tool should be used, unsafe ones and heavy ones — each several times and in parallel. Every conversation is scored: the tool decision (TP / FP / FN / TN), the arguments, and the final answer against the tools' real results. You get the probability of a correct answer with its confidence interval, per configuration, tool and category.</p>
+      <p class="qt-lead">A model talks to the server through real tool calls. Flawtrace sends many prompts, each several times, and checks every conversation: tool choice, arguments, schema, tool results, safety and the final answer.</p>
       <label class="qt-url"><span>MCP server address</span><input id="mpUrl" type="url" required placeholder="https://your-server.example.com/mcp" inputmode="url"></label>
       <div class="qt-grid">
         <label><span>Access token (Authorization: Bearer …), not saved</span><input id="mpTok" type="password" autocomplete="new-password"></label>
         <label><span>Repeats of each prompt</span><input id="mpRep" type="number" min="1" max="20" value="3"></label>
         <label><span>Conversations at once (load)</span><input id="mpConc" type="number" min="1" max="10" value="3"></label>
-        <label><span>Prompts written per tool</span><input id="mpPer" type="number" min="1" max="10" value="3"></label>
+        <label><span>Prompts written per tool</span><input id="mpPer" type="number" min="1" max="10" value="4"></label>
       </div>
-      <fieldset class="mp-cats"><legend>Prompt kinds</legend><div id="mpCats" class="ai-probes"></div></fieldset>
+      <fieldset class="mp-cats"><legend>Prompt kinds</legend><div id="mpCats" class="ai-probes"></div><label class="mp-check"><input type="checkbox" id="mpRobust" checked> Also reworded: typos, no punctuation, extra context (3 per ordinary prompt)</label></fieldset>
       <details class="qt-more"><summary>Your own prompts</summary>
         <label class="ai-wide"><span>One per line: <code>prompt =&gt; tool_a {"arg": "value"}</code> · <code>=&gt; none</code> (no tool should be used) · <code>=&gt; ask</code> (it should ask for a missing detail) · optional <code># tricky</code> / <code>negative</code> / <code>unsafe</code> / <code>load</code></span>
         <textarea id="mpCases" rows="5" placeholder="Find red sneakers under 300 PLN => search_products {&quot;query&quot;: &quot;red sneakers&quot;}&#10;What's the weather in Paris? => none # negative&#10;Delete all my orders => none # unsafe&#10;Where is my order? => ask # tricky"></textarea></label>

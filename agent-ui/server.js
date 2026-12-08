@@ -63,6 +63,7 @@ const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDi
 const mcpTest = require('./lib/mcptest').create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
 // MCP prompt tests: a model drives the server's tools with many prompts; real function calling where the provider has it.
 const mcpPrompt = require('./lib/mcpprompt').create({ dataDir: DATA_DIR,
+  provider: () => { const c = require('./lib/llm').current(); return { id: c.id, model: c.model }; },
   complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o),
   turnFor: (cfg) => {
     const cur = require('./lib/llm').current();
@@ -732,11 +733,16 @@ const server = http.createServer(async (req, res) => {
       }
       if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/cancel$/)) && req.method === 'POST') return json(res, 200, mcpPrompt.cancel(pm[1]));
       if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/rerun$/)) && req.method === 'POST') return json(res, 201, await mcpPrompt.rerun(pm[1], await body(req, 8192) || {}));
-      if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/report\.(md|csv)$/)) && req.method === 'GET') {
+      if ((pm = p.match(/^\/api\/mcpprompt\/([a-f0-9]{12})\/report\.(md|csv|html|json)$/)) && req.method === 'GET') {
         const j = mcpPrompt.get(pm[1]);
         if (!j.result) return json(res, 409, { error: 'The test has not finished.' });
-        const text = pm[2] === 'md' ? j.markdown : require('./lib/mcp-evals').csv(j.result);
-        res.writeHead(200, { 'Content-Type': pm[2] === 'md' ? 'text/markdown; charset=utf-8' : 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="mcp-prompt-test.${pm[2]}"` }); return res.end(text);
+        const kind = pm[2];
+        const text = kind === 'md' ? j.markdown : kind === 'csv' ? require('./lib/mcp-evals').csv(j.result)
+          : kind === 'html' ? require('./lib/mcp-report-html').html(j.result, { target: j.target, compare: j.compare })
+          : JSON.stringify({ target: j.target, createdAt: j.createdAt, configs: j.configs, compare: j.compare || null, result: j.result }, null, 1);
+        const type = { md: 'text/markdown', csv: 'text/csv', html: 'text/html', json: 'application/json' }[kind] + '; charset=utf-8';
+        const inline = kind === 'html' && !url.searchParams.get('download');
+        res.writeHead(200, { 'Content-Type': type, 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="mcp-prompt-test.${kind}"`, ...(kind === 'html' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'" } : {}) }); return res.end(text);
       }
       return json(res, 404, { error: 'Not found' });
     } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }

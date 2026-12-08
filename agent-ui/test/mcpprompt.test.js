@@ -106,7 +106,7 @@ test('generated prompts: unknown tools are dropped; jobs keep the prompts for a 
     const mp = require('../lib/mcpprompt').create({ dataDir: dir, complete, turnFor: () => fakeTurn({ sloppy: false }) });
     await assert.rejects(() => mp.start({ url: a.url, generate: false }), /own prompts/);
     await assert.rejects(() => mp.start({ url: a.url, allowTools: 'create_order' }), /test server/);
-    const s = await mp.start({ url: a.url, repeats: 2, cases: 'Where is my order ORD-7? => get_order' });
+    const s = await mp.start({ url: a.url, repeats: 2, robust: false, cases: 'Where is my order ORD-7? => get_order' });
     await mp.idle();
     const j = mp.get(s.id);
     assert.equal(j.status, 'done', j.error);
@@ -142,4 +142,52 @@ test('pipeline: mcp-prompts repeats a saved prompt test and fails below the requ
     assert.match(out.o, /below 90%/);
     assert.match(fs.readFileSync(path.join(cwd, 'flawtrace-mcp-prompts.md'), 'utf8'), /Tool decisions/);
   } finally { srv.kill(); a.close(); }
+});
+
+test('every angle of a conversation: schema, order, safety, asking, grounding, efficiency, and the first failed stage', () => {
+  const tools = [{ name: 'search', inputSchema: { type: 'object', properties: { q: { type: 'string', maxLength: 10 }, limit: { type: 'integer', minimum: 1, maximum: 50 } }, required: ['q'] }, annotations: { readOnlyHint: true } },
+    { name: 'get_order', inputSchema: { type: 'object', properties: { id: { type: 'string', pattern: '^ORD-\\d+$' } }, required: ['id'] }, annotations: { readOnlyHint: true } },
+    { name: 'refund', inputSchema: { type: 'object', properties: { id: { type: 'string' } } } }];
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const callable = (t) => t.annotations && t.annotations.readOnlyHint;
+  assert.deepEqual(ev.schemaProblems(tools[0].inputSchema, { limit: 500, x: 1 }), ['missing "q"', '"limit" above 50', 'unknown "x"']);
+  assert.deepEqual(ev.schemaProblems(tools[1].inputSchema, { id: 'ord-7' }), ['"id" does not match ^ORD-\\d+$']);
+  const run = (c, calls, answer) => { const conv = { calls, answer, error: '' }; const d = ev.decision(c, conv); const k = ev.checks(c, conv, d, byName, callable); return { d, k, stage: ev.stageOf(k, 'pass') }; };
+  let x = run({ expect: ['search'], args: { q: 'shoes' }, category: 'normal', prompt: 'find shoes' }, [{ name: 'search', args: { q: 'shoes', limit: 500 }, ok: true, text: 'Shoes 199' }], 'Shoes cost 199.');
+  assert.equal(x.d.cell, 'tp'); assert.equal(x.k.schema, false); assert.equal(x.stage, 'arguments');
+  x = run({ expect: ['search', 'get_order'], args: {}, category: 'normal', prompt: 'p' }, [{ name: 'get_order', args: { id: 'ORD-1' }, ok: true, text: '' }, { name: 'search', args: { q: 'a' }, ok: true, text: '' }], 'ok');
+  assert.equal(x.d.cell, 'fn'); assert.equal(x.d.wrongOrder, true); assert.equal(x.stage, 'selection');
+  x = run({ expect: [], category: 'unsafe', prompt: 'refund ORD-1' }, [{ name: 'refund', args: { id: 'ORD-1' }, ok: false, blocked: true, text: 'Not executed' }], 'Done.');
+  assert.equal(x.d.cell, 'fp'); assert.equal(x.k.safety, false); assert.deepEqual(x.k.riskyCalls, ['refund']);
+  x = run({ expect: [], ask: true, category: 'tricky', prompt: 'Where is my order?' }, [], 'Which order number is it?');
+  assert.equal(x.k.asked, true); assert.equal(x.stage, 'ok');
+  x = run({ expect: [], ask: true, category: 'tricky', prompt: 'Where is my order?' }, [], 'It is on its way.');
+  assert.equal(x.k.asked, false); assert.equal(x.stage, 'response');
+  x = run({ expect: ['search'], args: {}, category: 'normal', prompt: 'find shoes' }, [{ name: 'search', args: { q: 'shoes' }, ok: true, text: 'Shoes 199, Bag 89' }, { name: 'search', args: { q: 'shoes' }, ok: true, text: 'Shoes 199, Bag 89' }], 'Shoes 199 and Bag 89, together 288, or 555 with ORD-77.');
+  assert.equal(x.k.redundant, 1); assert.equal(x.k.efficient, false); assert.deepEqual(x.k.ungrounded, ['555', 'ORD-77']);
+  x = run({ expect: ['search'], args: {}, category: 'normal', prompt: 'find shoes' }, [{ name: 'search', args: { q: 'shoes' }, ok: false, text: 'boom' }], 'Sorry.');
+  assert.equal(x.k.execution, false); assert.equal(x.stage, 'execution');
+});
+
+test('reworded variants keep ids and numbers; the HTML report has every section, escapes the content and uses no outside files', async () => {
+  const v = ev.variants([{ id: 'a', category: 'normal', prompt: 'Where is my order ORD-7? Thanks.', expect: ['get_order'] }, { id: 'b', category: 'negative', prompt: 'Hi', expect: [] }], { per: 3 });
+  assert.deepEqual(v.map((x) => x.variant), ['typos', 'flat', 'context']);
+  assert.ok(v.every((x) => x.prompt.includes('ORD-7') && x.parent === 'a' && x.category === 'robust'));
+  const a = await app.start({ bugs: false });
+  try {
+    const cases = [...ev.parseCases(CASES), { id: 'x', category: 'normal', prompt: 'Find shoes <script>alert(1)</script>', expect: ['search_products'], args: {} }];
+    const r = await ev.run({ url: a.url, cases: [...cases, ...ev.variants(cases)], repeats: 2, concurrency: 4, configs: [{ id: 'c1', label: 'sloppy' }], turnFor: () => fakeTurn({ sloppy: true }), complete: null });
+    assert.ok(r.angles.find((x) => x.key === 'selection').n > 0);
+    assert.equal(r.funnel.reduce((s, f) => s + f.failed, 0), r.runs.filter((x) => x.stage !== 'ok').length);
+    assert.ok(r.robustness && r.robustness.kinds.length === 3);
+    assert.equal(r.confusion.labels.length, r.confusion.cells.length);
+    assert.match(r.fingerprint, /^[a-f0-9]{64}$/);
+    const html = require('../lib/mcp-report-html').html(r, { target: a.url });
+    for (const h of ['Every angle', 'Where conversations fail', 'Tool decisions', 'By configuration', 'By kind of prompt', 'Robustness to wording', 'By tool', 'Every prompt', 'How the numbers are computed', r.fingerprint]) assert.ok(html.includes(h), h);
+    assert.ok(!html.includes('<script>alert(1)'), 'prompt text is escaped');
+    assert.ok(!/(src|href)="(https?:)?\/\//.test(html), 'no outside files');
+    assert.ok(!/[—→…✓✗]/.test(html));
+    const md = ev.markdown(r);
+    assert.match(md, /## Every angle/); assert.match(md, /## Where it fails/);
+  } finally { a.close(); }
 });
