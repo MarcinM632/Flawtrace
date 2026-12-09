@@ -48,6 +48,7 @@ function apiSteps(calls, refs) {
 async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000 }) {
   const out = { results: [], stop: '' };
   if (!baseUrl) return { ...out, stop: 'no API address of the test environment under Sources' };
+  if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(baseUrl); // in the cloud: never an internal host
   for (const s of steps) {
     const e = endpoints.get(s.endpoint);
     if (!e) { out.stop = `the endpoint ${s.endpoint} of call ${s.ref} is no longer in the specification`; break; }
