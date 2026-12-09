@@ -95,7 +95,26 @@ const fullTests = require('./lib/pipeline').create({
   dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib, onUiAccepted: (meta) => { try { return require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), meta); } catch (_) { return false; } },
   sources, parseAnalysis, parseDesign, parseReport,
   cancelRun: (r) => { r.meta.status = 'cancelled'; if (r.proc) { killTree(r.proc); } },
+  envCheck: (x) => fullTestEnvCheck(x),
 });
+// Before the execution tracks: is the environment up, do the sign-in and the API key work, is the expected version deployed.
+async function fullTestEnvCheck({ url, tracks, expect, login }) {
+  const envCheck = require('./lib/env-check');
+  const cfg = sources.read();
+  let api = null;
+  if (tracks.api && cfg.api && cfg.api.baseUrl) {
+    const eps = [];
+    try { for (const n of fs.readdirSync(sources.SPECS_DIR).filter((f) => f.endsWith('.json')).slice(0, 5)) { try { eps.push(...require('./lib/openapi').parseSpec(JSON.parse(fs.readFileSync(path.join(sources.SPECS_DIR, n), 'utf8')), n.slice(0, -5)).endpoints); } catch (_) { /* a damaged spec */ } } } catch (_) { /* no specs */ }
+    api = { baseUrl: cfg.api.baseUrl, headers: cfg.api.authValue ? { [cfg.api.authHeader || 'Authorization']: cfg.api.authValue } : {}, probes: envCheck.readProbes(eps) };
+  }
+  const loginCheck = async ({ url: u, username, password }) => {
+    const m = await require('./lib/explorer').explore({ url: u, login: { username, password }, maxPages: 1, maxClicksPerPage: 0, timeoutMs: 60000 });
+    if (m.login && m.login.ok) return { ok: true };
+    const n = (m.notes || []).find((x) => /sign-in|sign in/i.test(x)) || '';
+    return /No sign-in form/i.test(n) ? { warn: true, note: 'no sign-in form found from the start page, so the login could not be checked' } : { ok: false, note: n || 'the sign-in did not succeed with the given user' };
+  };
+  return envCheck.check({ api, ui: tracks.ui && url ? { url } : null, login, loginCheck, expect });
+}
 // Checks on push: a push to GitHub/GitLab (webhook or the pipeline file) starts the agents a rule in CI/CD selects.
 const pushChecks = require('./lib/push-checks').create({
   dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
@@ -384,7 +403,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'POST' && p === '/api/fulltest') {
           const b = await body(req, 2 * 1024 * 1024);
-          return json(res, 201, fullTests.createCase(b.task, b.details, { whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password }));
+          return json(res, 201, fullTests.createCase(b.task, b.details, { whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));

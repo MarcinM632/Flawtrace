@@ -155,6 +155,17 @@ Static read the code from the repository **connected in Sources** (found by its 
 fetches it and prepares the exact range with `qa-git.sh prepare <repo> <KEY> <WORK_DIR> <before>..<after>`. For a new
 branch the range starts where it forked from the default branch.
 
+Before the API and UI tracks start, the Full test checks the environment (seconds, no model): the page answers, the test
+user signs in, the API key under Sources is accepted on a read endpoint, and the pushed commit is the one deployed. The
+version is read from a version header (`X-App-Version`, `X-Commit`, `X-Build`, …), a JSON field (`commit`, `version`,
+Spring's `git.commit.id`) under `/version`, `/api/version`, `/version.json`, `/build-info.json`, `/actuator/info` or
+`/health`, or a `<meta name="version|commit|build" …>` tag. While another commit is reported, the check repeats every 30 s
+until the deploy lands (up to 15 minutes; `waitDeployMin` in the rule), so the agents never test the old build. An
+application that reports no version is not held up: the check says the commit could not be confirmed and goes on. A
+failure (environment down, 5xx, sign-in or key refused, the deploy never landed) pauses the case with *Check again*, *Run
+anyway* and *Stop*; the pipeline job sees it as "waits for a decision". `QA_FT_ENV_CHECK=0` switches the check off. A Full
+test started by hand can name the expected version (a commit or a version) under *Options*.
+
 How a push reaches Flawtrace — one of the two:
 - **Webhook** (nothing in the repository): GitHub *Settings › Webhooks* with the GitHub address and the secret from the
   page (content type `application/json`, push events); GitLab *Settings › Webhooks* with the GitLab address, the secret as

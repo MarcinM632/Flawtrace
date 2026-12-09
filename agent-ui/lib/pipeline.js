@@ -154,7 +154,7 @@ const STAGE_KEYS = ['static', 'whitebox', 'design', 'api', 'ui'];
 const newStage = (status = 'pending', note = '') => ({ status, note, runId: null, startedAt: 0, finishedAt: 0, costUsd: 0 });
 
 /**
- * deps: { dir, runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun, uiTest, sources, parseAnalysis, parseDesign, parseReport, cancelRun, now? }
+ * deps: { dir, runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun, uiTest, sources, parseAnalysis, parseDesign, parseReport, cancelRun, envCheck?, envRecheckMs?, now? }
  * Everything the engine touches from the app comes through deps, so tests can drive it without agents.
  */
 function create(deps) {
@@ -169,13 +169,13 @@ function create(deps) {
   const save = (c) => { c.updatedAt = now(); try { require('./safe-write').safeWrite(file(c.id), JSON.stringify(c)); } catch (_) { /* the case stays in memory */ } };
   function load() {
     let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (_) { return; }
-    for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } cases.set(c.id, c); } } catch (_) { /* skip a damaged file */ } }
+    for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } if (c.env && c.env.status === 'running') c.env = { ...c.env, status: 'recheck', nextAt: 0 }; cases.set(c.id, c); } } catch (_) { /* skip a damaged file */ } }
   }
 
   const runMeta = (id) => { const r = id && runs.get(id); return r ? r.meta : null; };
   const available = (key) => { const a = AGENTS[key]; return !!a && deps.agentAvailable(a); };
 
-  /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', api, ui, url, budgetUsd, username, password } */
+  /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', api, ui, url, budgetUsd, username, password, commit, expectVersion, waitDeployMin } */
   function createCase(task, details, opts = {}) {
     const raw = String(task || '').trim();
     if (raw.length < 3) throw Object.assign(new Error('Enter a ticket key or a task description (at least 3 characters).'), { status: 400 });
@@ -197,9 +197,11 @@ function create(deps) {
     const longText = [raw.length > 300 ? raw : '', String(details || '').trim()].filter(Boolean).join('\n\n');
     const c = {
       id, ticket: short, taskText: longText, createdAt: now(), updatedAt: now(), status: 'running', pause: null,
-      options: { whitebox: want.whitebox ? 'auto' : 'skip', family, api: want.api, ui: want.ui, static: want.static, design: want.design, url, budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0) },
+      options: { whitebox: want.whitebox ? 'auto' : 'skip', family, api: want.api, ui: want.ui, static: want.static, design: want.design, url, budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0),
+        ...(String(opts.commit || '').trim() ? { commit: String(opts.commit).trim().slice(0, 40) } : {}), ...(String(opts.expectVersion || '').trim() ? { expectVersion: String(opts.expectVersion).trim().slice(0, 80) } : {}),
+        ...(Number(opts.waitDeployMin) > 0 ? { waitDeployMin: Math.min(120, Number(opts.waitDeployMin)) } : {}) },
       stages: { static: newStage(), whitebox: newStage(), design: newStage(), api: newStage(), ui: newStage() },
-      ack: { static: false, budget: 0 }, costUsd: 0,
+      ack: { static: false, budget: 0, env: false }, costUsd: 0, env: null,
       confirm: { status: 'pending', items: [], note: '', auto: false },
       autotests: {}, docs: null,
     };
@@ -256,6 +258,38 @@ function create(deps) {
 
   const pause = (c, stage, reason, actions) => { c.status = 'paused'; c.pause = { stage, reason, actions }; };
   const overBudget = (c) => c.options.budgetUsd > 0 && c.costUsd >= c.options.budgetUsd + (c.ack.budget || 0);
+
+  /**
+   * The environment check before the execution tracks. True when they may start. The check itself runs asynchronously
+   * (deps.envCheck); the tick that follows its answer moves on. An old version on a case with waitDeployMin is checked again
+   * every 30 s until the deploy lands or the time is up; anything else that fails pauses the case with retry / continue / stop.
+   */
+  function envReady(c) {
+    if (!deps.envCheck || c.ack.env || process.env.QA_FT_ENV_CHECK === '0') return true;
+    const tracks = { api: c.stages.api.status === 'pending', ui: c.stages.ui.status === 'pending' };
+    const e = c.env;
+    if (e && e.status === 'ok') return true;
+    if (e && e.status === 'running') return false;
+    if (e && e.status === 'deploy-wait' && now() < e.nextAt) return false;
+    if (e && e.status === 'failed') { pause(c, 'env', e.reason || 'The environment is not ready.', ['retry', 'continue', 'stop']); return false; }
+    const token = crypto.randomBytes(4).toString('hex');
+    const since = (e && e.since) || now();
+    c.env = { status: 'running', token, since, at: now(), checks: (e && e.checks) || [], version: (e && e.version) || null, tries: ((e && e.tries) || 0) + 1 };
+    const expect = { commit: c.options.commit || '', version: c.options.expectVersion || '' };
+    Promise.resolve().then(() => deps.envCheck({ id: c.id, url: c.options.url, tracks, expect, login: creds.get(c.id) || null }))
+      .then((r) => r || { status: 'ok', checks: [], version: null }, (err) => ({ status: 'failed', reason: 'The check itself failed: ' + clip((err && err.message) || err, 200), checks: [], version: null }))
+      .then((r) => {
+        if (!c.env || c.env.token !== token || TERMINAL.has(c.status)) return;
+        const base = { since, at: now(), checks: r.checks || [], version: r.version || null, tries: c.env.tries };
+        const waitMs = (Number(c.options.waitDeployMin) || 0) * 60000;
+        if (r.status === 'ok') c.env = { ...base, status: 'ok' };
+        else if (r.status === 'old-version' && waitMs > 0 && now() - since < waitMs) c.env = { ...base, status: 'deploy-wait', reason: r.reason, nextAt: now() + (deps.envRecheckMs || 30000), until: since + waitMs };
+        else c.env = { ...base, status: 'failed', reason: (r.status === 'old-version' && waitMs > 0 ? `Waited ${Math.round(waitMs / 60000)} min for the deploy. ` : '') + (r.reason || 'The environment is not ready.') };
+        save(c);
+        if (c.status === 'running') { try { advance(c); } catch (_) { /* the next tick tries again */ } }
+      });
+    return false;
+  }
 
   /** One step of the state machine. Idempotent: calling it twice changes nothing the second time. */
   function advance(c) {
@@ -320,6 +354,8 @@ function create(deps) {
     // 4. Execution: both tracks together, one run each.
     if (st.api.status === 'pending' || st.ui.status === 'pending') {
       if (overBudget(c)) { pause(c, 'execute', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
+      // 4a. Is the environment ready (up, the sign-in and the key work, the right version deployed)? Seconds, no model.
+      if (!envReady(c)) { save(c); return; }
       if (st.api.status === 'pending') begin(c, 'api', 'execution', apiProcedure(plan));
       if (st.ui.status === 'pending') {
         const cr = creds.get(c.id);
@@ -352,12 +388,14 @@ function create(deps) {
     if (action === 'continue') {
       if (c.status !== 'paused') throw Object.assign(new Error('Nothing is waiting for a decision.'), { status: 409 });
       if (c.pause && c.pause.stage === 'static' && c.static) c.ack.static = true;
+      if (c.pause && c.pause.stage === 'env') c.ack.env = true;
       if (c.pause && /budget/i.test(c.pause.reason)) c.ack.budget = (c.ack.budget || 0) + (c.options.budgetUsd || 0);
       c.status = 'running'; c.pause = null; advance(c); return view(c);
     }
     if (action === 'retry') {
-      if (c.status !== 'paused' || !c.pause || !['static', 'design', 'whitebox', 'execute'].includes(c.pause.stage)) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
-      const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : [c.pause.stage];
+      if (c.status !== 'paused' || !c.pause || !['static', 'design', 'whitebox', 'execute', 'env'].includes(c.pause.stage)) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
+      const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : c.pause.stage === 'env' ? [] : [c.pause.stage];
+      if (c.pause.stage === 'env') c.env = null;
       for (const k of keys) if (['failed', 'cancelled'].includes(c.stages[k].status)) c.stages[k] = newStage();
       if (c.pause.stage === 'static') c.static = null;
       if (b.username || b.password) creds.set(c.id, { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) });
@@ -449,13 +487,14 @@ function create(deps) {
     refresh(c);
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
-      costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, static: c.static || null, confirm: c.confirm, autotests: c.autotests, docs: c.docs,
+      costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, autotests: c.autotests, docs: c.docs,
       hasLogin: creds.has(c.id),
     };
   }
   const list = () => [...cases.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => { const v = view(c); return { id: v.id, ticket: v.ticket, status: v.status, createdAt: v.createdAt, costUsd: v.costUsd, stage: currentStage(c) }; });
   function currentStage(c) {
     if (c.status === 'done') return 'done';
+    if (c.env && ['running', 'deploy-wait'].includes(c.env.status)) return 'env';
     for (const k of STAGE_KEYS) if (['running', 'pending'].includes(c.stages[k].status)) return k;
     return c.status === 'waiting' ? 'confirm' : '';
   }

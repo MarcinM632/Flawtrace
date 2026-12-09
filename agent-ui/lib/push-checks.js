@@ -536,7 +536,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (STAGES.some((k) => stages[k])) {
       const t = taskFor({ ...e, stat }, codeOk ? src.name : '');
       try {
-        const c = fullTests.createCase(t.ticket, t.details, { stages, family: rule.family, url: rule.url, budgetUsd: rule.budgetUsd || 0, username: rule.username || '', password: rule.password ? secrets.open(rule.password) : '' });
+        const c = fullTests.createCase(t.ticket, t.details, { stages, family: rule.family, url: rule.url, budgetUsd: rule.budgetUsd || 0, username: rule.username || '', password: rule.password ? secrets.open(rule.password) : '', commit: e.after || '', waitDeployMin: rule.waitDeployMin != null ? rule.waitDeployMin : 15 });
         e.caseId = c.id;
       } catch (x) { e.skipped.push({ check: 'agents', why: clip(x.message, 200) }); }
     }

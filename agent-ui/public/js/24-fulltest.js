@@ -8,7 +8,7 @@ const FT_STAGES=[
   ['ui','UI Tests','Runs the checks that are visible on the page',()=> 'uitest'],
 ];
 const FT_PILL={running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
-const FT_STAGE_OF={static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
+const FT_STAGE_OF={env:'Environment check',static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
 let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null};
 const ftPill=s=>{const [c,l]=FT_PILL[s]||FT_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
 const ftMoney=n=>n?'$'+Number(n).toFixed(2):'$0';
@@ -72,7 +72,7 @@ async function ftStart(){
   FT.readySig=null;
   try{
     ftSaveOpts();
-    const v=await post('/api/fulltest',{task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,stages,url:$('#ftUrl').value,username:$('#ftUser').value,password:$('#ftPass').value,budgetUsd:$('#ftBudget').value});
+    const v=await post('/api/fulltest',{task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,stages,url:$('#ftUrl').value,username:$('#ftUser').value,password:$('#ftPass').value,budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value});
     $('#ftTask').value='';$('#ftDetails').value='';$('#ftPass').value='';
     FT.sel=v.id;FT.decisions={};FT.docs=null;await ftRefresh(true);
   }catch(e){$('#ftErr').textContent=e.message}
@@ -116,6 +116,18 @@ function ftStageRow(v,[k,name,desc,agentOf]){
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
   return `<div class="ft-row"><div class="ft-main"><b>${name}</b> ${ftPill(s.status)}<div class="ft-sub">${esc(s.note||desc)}</div></div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
 }
+/* The environment check before execution: up, sign-in, API key, the expected version. */
+const FT_ENV={running:['p-running','Checking'],ok:['p-done','Ready'],failed:['p-failed','Not ready'],'deploy-wait':['p-running','Waiting for deploy'],recheck:['p-running','Checking']};
+function ftEnvRow(v){
+  const e=v.env;
+  const exp=v.options.commit?'commit '+v.options.commit.slice(0,7):v.options.expectVersion?'version '+v.options.expectVersion:'';
+  if(!e)return (v.stages.api.status==='pending'||v.stages.ui.status==='pending')?`<div class="ft-row"><div class="ft-main"><b>Environment check</b> ${ftPill('pending')}<div class="ft-sub">Before execution: the environment answers, the sign-in and the API key work${exp?', '+esc(exp)+' is deployed':''}. Seconds, no model.</div></div></div>`:'';
+  const [c,l]=FT_ENV[e.status]||FT_ENV.running;
+  const wait=e.status==='deploy-wait'&&e.until?` Checking again every 30 s until ${new Date(e.until).toLocaleTimeString()}.`:'';
+  const lines=(e.checks||[]).map(x=>`<li>${x.ok?(x.warn?'⚠':'✓'):'✗'} <b>${esc(x.name)}</b>: ${esc(x.detail)}</li>`).join('');
+  const ver=e.version?` · reports ${esc(e.version.value)}`:'';
+  return `<div class="ft-row"><div class="ft-main"><b>Environment check</b> <span class="pill ${c}"><span class="d"></span>${l}</span><div class="ft-sub">${exp?'Expected '+esc(exp)+ver+'. ':ver?'Version'+ver+'. ':''}${esc(e.status==='deploy-wait'?String(e.reason||'').replace(/\.?$/,'.'):'')}${wait}</div>${lines?`<ul class="ft-list">${lines}</ul>`:''}</div></div>`;
+}
 function ftConfirmHtml(v){
   const c=v.confirm;
   if(c.status==='pending')return '<div class="ft-sub">Appears when the execution tracks have finished.</div>';
@@ -157,11 +169,11 @@ function ftRenderDetail(){
   if(!v){box.innerHTML=emptyBox('inbox','No full test selected','Run one above, or pick one from the history.');return}
   const busy=['running','paused','waiting'].includes(v.status);
   const pause=v.pause?`<div class="ft-pause"><b>${esc(FT_STAGE_OF[v.pause.stage]||'Flow')}</b>: ${esc(v.pause.reason)}
-    <div class="ft-actions">${v.pause.actions.includes('continue')?'<button class="go" data-ft-act="continue">Continue</button>':''}${v.pause.actions.includes('retry')?'<button class="btn" data-ft-act="retry">Retry this phase</button>':''}</div></div>`:'';
+    <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':'Retry this phase'}</button>`:''}</div></div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(v.static.verdict)}</span>`:'';
   box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
   <div class="panel-b ft-body">${pause}
-    <h5 class="ft-h">1 · Run ${gate}</h5>${FT_STAGES.map(s=>ftStageRow(v,s)).join('')}
+    <h5 class="ft-h">1 · Run ${gate}</h5>${FT_STAGES.slice(0,3).map(s=>ftStageRow(v,s)).join('')}${ftEnvRow(v)}${FT_STAGES.slice(3).map(s=>ftStageRow(v,s)).join('')}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}
     <h5 class="ft-h">3 · Autotests</h5>${ftAutotestsHtml(v)}
     <h5 class="ft-h">4 · Documentation</h5>${ftDocsHtml(v)}</div>`;
@@ -176,7 +188,7 @@ async function ftRefresh(force){
   if(FT.sel){
     try{
       const v=await api('/api/fulltest/'+FT.sel);
-      const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status]);
+      const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status,v.env&&v.env.status,v.env&&v.env.at]);
       if(force||sig!==FT.sig){FT.view=v;FT.sig=sig;ftRenderDetail()}
     }catch(e){FT.view=null;ftRenderDetail()}
   }else ftRenderDetail();
