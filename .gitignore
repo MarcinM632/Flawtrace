@@ -32,3 +32,7 @@ cloud-data/
 
 # Live benchmark runs (reports of each run); the summary line of every run is kept in eval/history.jsonl
 agent-ui/eval/results/
+
+# Test lab (lab/README.md): the cloned Toolshop code and the record of what was created in Atlassian
+lab/toolshop/
+lab/.atlassian-seed.json

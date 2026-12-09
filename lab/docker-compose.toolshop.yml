@@ -1,0 +1,67 @@
+# Test lab: a real application to test Flawtrace on, end to end, on your own computer.
+#
+#   Toolshop (testsmith-io/practice-software-testing), version "sprint5-with-bugs": a web shop with a REST API,
+#   a Swagger/OpenAPI spec, an Angular UI and bugs put in on purpose. Prebuilt images from Docker Hub.
+#   Mailpit catches every e-mail the shop sends (registration, password reset); Flawtrace reads it.
+#
+# Do not start this by hand: `node agent-ui/scripts/lab.js up` clones the code, starts this file, fills the
+# database and checks every address. The ports are bound to 127.0.0.1 only. Never expose this on a server:
+# the Toolshop licence allows private practice only, not public hosting.
+#
+#   API      http://localhost:8091          (spec: http://localhost:8091/docs/api-docs.json)
+#   Swagger  http://localhost:8091/api/documentation
+#   UI       http://localhost:4200
+#   Mail     http://localhost:8025          (Mailpit)
+name: flawtrace-lab
+services:
+  # The shop's images exist for amd64 only; Docker Desktop on Apple silicon runs them through emulation.
+  laravel-api:
+    image: testsmith/practice-software-testing-sprint5-with-bugs-api
+    platform: linux/amd64
+    environment:
+      - PHP_OPCACHE_VALIDATE_TIMESTAMPS=1
+      - DB_PORT=3306
+      - DB_HOST=mariadb
+      - host=localhost
+      - DISABLE_LOGGING=false
+    volumes:
+      - laravel-app-code:/var/www
+    depends_on: [mariadb]
+    restart: "no"
+
+  angular-ui:
+    image: testsmith/practice-software-testing-sprint5-with-bugs-ui
+    platform: linux/amd64
+    ports: ["127.0.0.1:4200:4200"]
+    command: bash -c "ng serve --host 0.0.0.0 --port 4200"
+    restart: "no"
+
+  # nginx in front of the API, built from the shop's own Dockerfile in the clone (the published image is arm64 only).
+  web:
+    build:
+      context: ./toolshop/_docker
+      dockerfile: web.docker
+    pull_policy: build
+    volumes:
+      - laravel-app-code:/var/www
+    ports: ["127.0.0.1:8091:80"]
+    depends_on: [laravel-api]
+    restart: "no"
+
+  mariadb:
+    image: yobasystems/alpine-mariadb:10.6.11
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_USER: user
+      MYSQL_PASSWORD: root
+      MYSQL_DATABASE: toolshop
+    restart: "no"
+
+  # The shop's own settings send mail to the host "mailcatcher" on port 1025: Mailpit answers under that name.
+  mailcatcher:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:8025:8025"]
+    restart: "no"
+
+volumes:
+  laravel-app-code:
