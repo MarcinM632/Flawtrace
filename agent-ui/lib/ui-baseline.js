@@ -33,6 +33,7 @@ function accept(dir, meta) {
   const b = { runId: meta.id, at: Date.now(), goal: meta.ticket, url: meta.url, device: meta.device || '', report: meta.report || '', steps };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, key(meta.url, meta.ticket) + '.json'), JSON.stringify(b));
+  fs.rmSync(path.join(dir, 'visual', key(meta.url, meta.ticket)), { recursive: true, force: true }); // the look is taken again from the new flow
   return true;
 }
 
@@ -64,18 +65,27 @@ function judgePasses(report, replayTexts) {
  * Replays the baseline and judges its checks. allHeld is true only when every action ran and every PASS line has
  * evidence that came back: a check without a quote cannot be confirmed by a machine, so the agent runs then.
  */
-async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null, mail = null }) {
+async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null, mail = null, visual = null }) {
   const t0 = Date.now();
   const { replay } = require('./ui-confirm');
   const { dataTag } = require('./uitest');
+  // Visual check (lib/ui-visual.js): visual = { dir, key, runId }. The first replay in which every check holds makes
+  // the visual baseline (each checkpoint taken twice, for the noise mask); later ones are compared with it.
+  const vis = visual ? require('./ui-visual') : null;
+  const making = vis && !vis.has(visual.dir, visual.key);
+  const rec = vis ? vis.recorder({ twice: making }) : null;
   let r;
   try {
-    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail });
+    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail, visual: rec });
   } catch (e) { r = { ran: 0, of: (baseline.steps || []).length, stop: String(e && e.message || e).slice(0, 200), texts: [] }; }
   const checks = judgePasses(baseline.report, r.texts);
   const held = checks.filter((c) => c.result === 'held').length;
   const allHeld = !r.stop && r.ran === r.of && r.of > 0 && checks.length > 0 && held === checks.length;
-  return { runId: baseline.runId, acceptedAt: baseline.at, ran: r.ran, of: r.of, stop: r.stop || '', checks, held, allHeld, seconds: Math.round((Date.now() - t0) / 1000) };
+  let look = null;
+  if (rec && !r.stop && rec.points.length) {
+    try { look = making ? (allHeld ? vis.saveBaseline(visual.dir, visual.key, rec.points, { runId: visual.runId }) : null) : vis.compare(visual.dir, visual.key, rec.points, { runId: visual.runId }); } catch (e) { look = { error: String(e.message || e).slice(0, 160), points: [], changed: 0 }; }
+  }
+  return { ...(look ? { visual: look } : {}), runId: baseline.runId, acceptedAt: baseline.at, ran: r.ran, of: r.of, stop: r.stop || '', checks, held, allHeld, seconds: Math.round((Date.now() - t0) / 1000) };
 }
 
 /** One line for the run log. */

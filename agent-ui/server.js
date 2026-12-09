@@ -206,6 +206,7 @@ require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLi
 // Test mail inbox: the built-in SMTP receiver starts when it is chosen in Settings (never in the hosted version).
 const mailReceiver = require('./lib/mail-inbox').receiver(DATA_DIR, { hosted: require('./lib/hosted').HOSTED });
 mailReceiver.apply().then(() => { const st = mailReceiver.state(); if (st.listening) console.log(`Test mail inbox: SMTP on ${st.address}`); else if (st.error) console.log('Test mail inbox: ' + st.error); });
+require('./routes/visual').register(router, { dir: path.join(DATA_DIR, 'ui-baselines'), runs, persist });
 require('./routes/mail').register(router, { dataDir: DATA_DIR, mailReceiver, hosted: require('./lib/hosted').HOSTED });
 const runChatCache = new Map(); // run id -> { stamp, report, data }: wyniki czatu MCP w widoku runu
 

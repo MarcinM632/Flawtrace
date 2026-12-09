@@ -470,6 +470,11 @@ async function open(id){
   /* What the browser reported after the agent's actions (lib/ui-signals.js): failed calls and console errors. */
   /* The accepted run of the scenario replayed first, without the model (lib/ui-baseline.js). */
   if(m.baseline){const b=m.baseline;req.push(['Accepted run replay',esc(`${b.ran} of ${b.of} action(s), ${b.held} of ${b.checks.length} check(s) held (${b.seconds} s)`)+(b.allHeld?' — <b>nothing changed, the agent did not run</b>':'')+b.checks.filter(x=>x.result==='changed').map(x=>`<br><span class="mono">${esc(x.ref)}</span> changed: ${x.missing.map(q=>'"'+esc(q)+'"').join(', ')} did not come back`).join('')+(b.stop?`<br><small class="muted">${esc(b.stop)}</small>`:'')]);}
+  /* Visual check of the accepted scenario (lib/ui-visual.js): baseline, now and the difference, no model. */
+  if(m.baseline&&m.baseline.visual&&m.baseline.visualKey){const v=m.baseline.visual,k=m.baseline.visualKey,img=(kind,n)=>`<a href="/api/ui-visual/${k}/${kind}/${n}?run=${encodeURIComponent(m.id)}" target="_blank" rel="noopener"><img class="vis-img" alt="${kind}" loading="lazy" src="/api/ui-visual/${k}/${kind}/${n}?run=${encodeURIComponent(m.id)}"></a>`;
+    const bad=(v.points||[]).filter(p=>p.status!=='same'&&p.status!=='baseline');
+    req.push(['Visual check',v.created?esc(`Baseline made: ${v.points.length} checkpoint(s)`):!bad.length?esc(`All ${v.points.length} checkpoint(s) look the same`):esc(`${bad.length} of ${v.points.length} checkpoint(s) look different`)+(v.accepted?' — <b>new look accepted</b>':` <button class="btn sm" data-vis-accept="${esc(k)}" data-run="${esc(m.id)}">Accept new look</button>`)
+      +bad.map(p=>`<div class="vis-row"><div><span class="mono">${esc(p.path)}</span> ${esc(p.status)}${p.ratio?' · '+(p.ratio*100).toFixed(2)+' %':''}${p.size?' · '+esc(p.size):''}</div>${p.status==='changed'?`<div class="vis-imgs"><figure>${img('base',p.n)}<figcaption>baseline</figcaption></figure><figure>${img('now',p.n)}<figcaption>now</figcaption></figure><figure>${img('diff',p.n)}<figcaption>difference</figcaption></figure></div>`:''}</div>`).join('')]);}
   /* Accessibility of the visited pages (lib/ui-a11y.js): deterministic, outside the model and the report status. */
   if(m.a11y&&(m.a11y.pages||[]).length){const a=m.a11y;req.push(['Accessibility',esc(`${a.pages.filter(p=>!p.error).length} page(s), ${a.engine}: `)+(a.issues.length?esc(`${a.issues.length} issue(s)`):'no issues')+a.issues.slice(0,12).map(i=>`<br><span class="mono">${esc(i.impact)}</span> WCAG ${esc(i.wcag)} — ${esc(i.detail)} <small class="muted">${esc(i.pages.join(', '))}</small>`).join('')+(a.issues.length>12?`<br><small class="muted">and ${a.issues.length-12} more</small>`:'')+(a.stop?`<br><small class="muted">${esc(a.stop)}</small>`:'')]);}
   if(m.signals&&m.signals.length)req.push(['Browser signals',m.signals.slice(0,12).map(x=>`<span class="mono">${esc(x.line)}</span>${x.after?` <small class="muted">after ${esc(String(x.after).slice(0,60))}</small>`:''}`).join('<br>')+(m.signals.length>12?`<br><small class="muted">and ${m.signals.length-12} more</small>`:'')]);
@@ -559,3 +564,10 @@ function replayRender(running){
   box.querySelectorAll('.rp-th').forEach(b=>{b.onclick=()=>go(Number(b.dataset.i))});
   const on=box.querySelector('.rp-th.on');if(on)on.scrollIntoView({block:'nearest',inline:'center'});
 }
+/* Visual check: the tester accepts the new look of a run (lib/ui-visual.js); its images become the baseline. */
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('button[data-vis-accept]');if(!b)return;
+  b.disabled=true;
+  try{const r=await post(`/api/ui-visual/${b.dataset.visAccept}/accept`,{run:b.dataset.run});b.replaceWith(Object.assign(document.createElement('b'),{textContent:`new look accepted (${r.accepted} image(s))`}))}
+  catch(err){b.disabled=false;alert(err.message)}
+});

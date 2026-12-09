@@ -153,7 +153,7 @@ async function runStep(page, step, { origin, secrets, timeout, tags, mail = null
  * Replays the recorded actions. Returns { ran, of, stop, texts } where texts are the page texts read after each action.
  * opts.launch: () => browser (tests); otherwise Playwright from the server.
  */
-async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null }) {
+async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null, visual = null }) {
   const tags = tag && tag.length >= 4 ? { run: tag, replay: 'fr' + require('crypto').randomBytes(3).toString('hex') } : null;
   const origin = new URL(url).origin;
   const { steps, stop } = stepsOf(navLines);
@@ -199,7 +199,9 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
       await settle();
       out.texts.push(back(await page.locator('body').innerText({ timeout: 3000 }).catch(() => '')));
       out.texts.push(back(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '')));
+      if (visual) await visual.after(page); // checkpoints of the visual check (lib/ui-visual.js)
     }
+    if (visual) await visual.end();
   } finally { await browser.close().catch(() => {}); }
   return out;
 }

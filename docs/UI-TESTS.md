@@ -13,6 +13,7 @@ Każdy krok ma przełącznik w zmiennej środowiskowej, domyślnie włączony.
 | Sygnały przeglądarki | po każdej akcji | Konsola i nieudane żądania sieciowe, dopisane do odpowiedzi akcji. Kontrola raportu pyta o te, których raport nie wyjaśnia. | `lib/ui-signals.js` | `QA_UI_SIGNALS=0` |
 | Potwierdzenie FAIL | po agencie | Odtworzenie akcji bez modelu. Każda linia FAIL dostaje werdykt: odtworzona, nieodtworzona albo bez dowodu. | `lib/ui-confirm.js` | `QA_UI_CONFIRM=0` |
 | Dostępność | po agencie | Odwiedzone strony (najwyżej 8) w przeglądarce tylko do odczytu. Silnikiem jest axe-core, jeśli jest zainstalowany (`npm i axe-core` albo `QA_AXE_PATH`); bez niego działają wbudowane reguły WCAG: lang, title, alt, etykiety, nazwy przycisków i linków, zdublowane id, kolejność nagłówków, kontrast 1.4.3. Wynik jest osobną sekcją i nie zmienia statusu raportu. | `lib/ui-a11y.js` | `QA_UI_A11Y=0` |
+| Regresja wizualna | w odtworzeniu zaakceptowanego przebiegu | Zrzut ekranu w punktach kontrolnych: stan każdej strony tuż przed jej opuszczeniem oraz stan końcowy, najwyżej 10. Porównanie piksel po pikselu ze wzorcem. Model nie ogląda żadnego zrzutu. Wynik jest osobnym wierszem w widoku runu (wzorzec, teraz, różnica) z przyciskiem „Accept new look” i nie zmienia statusu. | `lib/ui-visual.js`, `lib/png.js` | `QA_UI_VISUAL=0` |
 | Stabilność | po teście Playwright | Zaliczony test idzie jeszcze `--repeat-each=n`. Jeśli choć jedno powtórzenie nie przejdzie, wynik to FLAKY. | `lib/ui-run.js` | `QA_UI_REPEAT=0` (domyślnie 2, najwyżej 10) |
 
 ## Zaakceptowany przebieg jako baseline
@@ -46,3 +47,18 @@ Run widzi tylko maile, które przyszły po jego starcie. Bez podanego adresu wid
 **Odtworzenia bez modelu** (potwierdzenie FAIL i zaakceptowany przebieg) też przechodzą przez maila. Odtworzenie czeka na nowego maila na adres ze swoim świeżym znacznikiem, a jego n-ty link i kod podstawia tam, gdzie run użył n-tego linku i kodu ze swojego maila. Bez skonfigurowanej skrzynki odtworzenie zatrzymuje się na tym kroku i podaje powód.
 
 Wyłączenie dla przebiegów: `QA_UI_MAIL=0`. Wyłączenie samego odbiornika SMTP: `QA_MAIL_SMTP=0`.
+
+## Regresja wizualna
+
+- **Wzorzec** tworzy pierwsze odtworzenie po akceptacji, w którym wszystkie sprawdzenia się zgadzają. Każdy punkt kontrolny jest wtedy fotografowany dwa razy, w odstępie 0,4 s. To, co różni się między tymi zrzutami (zegar, karuzela, reklama), jest od tej pory ignorowane.
+- **Maskowane automatycznie przed zrzutem:**
+  - znaczniki danych runów (`ft…`, `fr…`), daty, godziny, „5 minutes ago”;
+  - numery zamówień i rekordów;
+  - `video`, `canvas`, `iframe`.
+
+  Animacje i kursor są wyłączone, a zrzut czeka na załadowanie czcionek.
+- **Próg:** różnica poniżej 0,1% pikseli się nie liczy (`QA_UI_VISUAL_RATIO`). Pojedynczy piksel liczy się, gdy któryś kanał koloru zmienia się o więcej niż 32.
+- **Koszt:** zrzut to ok. 30–50 ms, porównanie to ok. 30 ms na punkt. Na scenariuszu z 5 stronami odtworzenie trwa ok. 0,35 s dłużej, a tworzenie wzorca jednorazowo ok. 2,5 s dłużej. Tokenów: 0.
+- **Akceptacja** nowego przebiegu (nowy scenariusz) kasuje wzorzec wyglądu; następne zgodne odtworzenie zrobi nowy.
+- **Na razie** porównywany jest widoczny obszar okna, nie cała długość strony. Zmiana poniżej pierwszego ekranu nie zostanie wykryta.
+- Obrazy różnic: `data/ui-baselines/visual/<scenariusz>/runs/<run>/`, trzymane dla 5 ostatnich runów.

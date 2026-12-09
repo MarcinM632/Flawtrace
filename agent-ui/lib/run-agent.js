@@ -1118,16 +1118,17 @@ async function replayBaseline(r, { cred, extra, ticket }) {
   emit(r, { type: 'status', text: `Replaying the accepted run ${baseline.runId} of this scenario without the model…` });
   const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
   let c;
-  try { c = await bl.check({ baseline, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev, mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null }); } catch (e) {
+  try { c = await bl.check({ baseline, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev, mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null, visual: process.env.QA_UI_VISUAL !== '0' ? { dir, key: bl.key(extra.url, ticket), runId: meta.id } : null }); } catch (e) {
     emit(r, { type: 'status', text: 'Replay of the accepted run failed (' + String(e && e.message || e).slice(0, 160) + '); the agent verifies the scenario.' });
     return false;
   }
-  meta.baseline = c;
+  meta.baseline = { ...c, ...(c.visual ? { visualKey: bl.key(extra.url, ticket) } : {}) };
   emit(r, { type: 'status', text: bl.text(c) });
+  if (c.visual) emit(r, { type: 'status', text: require('./ui-visual').text(c.visual) });
   if (meta.status === 'cancelled') return false; // begin() ends a cancelled run
   if (!c.allHeld) { r.baselineHint = bl.promptText(c); return false; }
   const day = new Date(c.acceptedAt).toISOString().slice(0, 10);
-  meta.report = `Replayed without the model: the accepted run ${c.runId} (${day}) of this scenario, ${c.ran} action(s) in ${c.seconds} s. Every check showed the same evidence again, so the agent did not run.\n\n${baseline.report}`;
+  meta.report = `Replayed without the model: the accepted run ${c.runId} (${day}) of this scenario, ${c.ran} action(s) in ${c.seconds} s. Every check showed the same evidence again, so the agent did not run.${c.visual && c.visual.changed ? `\nVisual check: ${c.visual.changed} of ${c.visual.points.length} checkpoint(s) look different; see the run view.` : ''}\n\n${baseline.report}`;
   meta.reportStatus = 'VERIFIED';
   meta.finalText = `STATUS: VERIFIED\n--- TREŚĆ ---\n${meta.report}\n--- KONIEC TREŚCI ---`;
   meta.costUsd = 0;

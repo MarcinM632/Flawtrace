@@ -81,3 +81,4 @@
 .st-table{width:100%;border-collapse:collapse;font-size:12.5px;margin:10px 0}.st-table th,.st-table td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--border-default);vertical-align:top}.st-form small{font-weight:400}
 .st-hint{font-size:12.5px;color:var(--text-secondary);font-weight:400}
 .st-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.vis-row{margin-top:8px}.vis-imgs{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}.vis-imgs figure{margin:0;flex:1 1 30%;min-width:160px}.vis-img{width:100%;border:1px solid var(--border-default);border-radius:var(--r-xs);display:block}.vis-imgs figcaption{font-size:11.5px;color:var(--text-secondary);text-align:center}
