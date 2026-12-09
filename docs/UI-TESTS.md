@@ -27,3 +27,22 @@ Każdy krok ma przełącznik w zmiennej środowiskowej, domyślnie włączony.
 ## Pomiar
 
 Benchmark z historią: `cd agent-ui && npm run eval -- --phases design,ui --repeat 2` (`eval/README.md`).
+
+## Skrzynka testowa na maile
+
+Dzięki niej agent przechodzi ścieżki, w których aplikacja wysyła maila: potwierdzenie konta, reset hasła, kod jednorazowy, zaproszenie, potwierdzenie zamówienia. Konfiguracja: **Settings → Test mail** (`lib/mail-inbox.js`, trasy `/api/mail`).
+
+**Skąd biorą się maile**
+- **Wbudowany odbiornik.** Flawtrace nasłuchuje SMTP (domyślnie `127.0.0.1:2525`; `0.0.0.0`, gdy środowisko testowe jest na innej maszynie albo w Dockerze). W środowisku testowym ustaw host SMTP na ten adres, bez TLS i logowania. Odbiornik tylko przyjmuje pocztę, niczego nie przekazuje dalej. Trzyma 500 ostatnich maili, nie dłużej niż 7 dni. W wersji hostowanej go nie ma.
+- **Mailpit albo MailHog zespołu.** Flawtrace czyta je przez API (adres interfejsu WWW, opcjonalnie login). Hasło jest zaszyfrowane na dysku.
+
+**Co dostaje agent** (narzędzia poza limitem kroków):
+- `mail_address`: świeży adres ze znacznikiem runu, np. `anna.ft1a2b3c@mail.flawtrace.test`;
+- `mail_wait`: czeka na kolejnego maila na dany adres i zwraca temat, tekst, linki i kody;
+- `mail_list`, `mail_read`: przegląd maili z tego runu.
+
+Run widzi tylko maile, które przyszły po jego starcie. Bez podanego adresu widzi tylko maile na adresy ze swoim znacznikiem. Treść maila liczy się jako „widziana” przy sprawdzaniu cytatów w raporcie.
+
+**Odtworzenia bez modelu** (potwierdzenie FAIL i zaakceptowany przebieg) też przechodzą przez maila. Odtworzenie czeka na nowego maila na adres ze swoim świeżym znacznikiem, a jego n-ty link i kod podstawia tam, gdzie run użył n-tego linku i kodu ze swojego maila. Bez skonfigurowanej skrzynki odtworzenie zatrzymuje się na tym kroku i podaje powód.
+
+Wyłączenie dla przebiegów: `QA_UI_MAIL=0`. Wyłączenie samego odbiornika SMTP: `QA_MAIL_SMTP=0`.

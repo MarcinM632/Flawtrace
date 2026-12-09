@@ -9,7 +9,7 @@ function applyTheme(pref){
 themeMq.addEventListener('change',()=>{if(themePref()==='auto')applyTheme('auto')});
 
 /* ---------- settings window ---------- */
-const ST={tab:'look',info:null,test:null,llm:null,llmMsg:null};
+const ST={tab:'look',info:null,test:null,llm:null,llmMsg:null,mail:null,mailMsg:null,mailList:null};
 const stCode=(t)=>`<div class="st-code"><button type="button" class="btn sm st-copy" data-copy>Copy</button><pre>${esc(t)}</pre></div>`;
 const stStep=(n,title,body)=>`<li class="st-step"><span class="st-n">${n}</span><div><b>${title}</b>${body}</div></li>`;
 
@@ -110,6 +110,33 @@ async function llmSave(extra){
   catch(e){ST.llmMsg={ok:false,text:e.message}}
 }
 
+/* Test mail inbox (lib/mail-inbox.js): the e-mails the tested app sends reach the UI Tests agent. */
+function stMail(){
+  const v=ST.mail;
+  if(!v)return '<p class="st-lead">Loading…</p>';
+  const s=v.settings,pr=s.provider,m=ST.mailMsg,rc=v.receiver;
+  const opt=(k,t)=>`<option value="${k}" ${pr===k?'selected':''} ${k==='builtin'&&v.hosted?'disabled':''}>${t}</option>`;
+  const recv=pr==='builtin'?(rc&&rc.listening?`<div class="chk">Listening for SMTP on <code>${esc(rc.address)}</code>. In your test environment set the SMTP host to this machine and the port to <b>${s.smtpPort}</b>, without TLS or login (for example <code>SMTP_HOST</code>, <code>MAIL_PORT</code>).</div>`:`<div class="chk warn">The receiver is not listening${rc&&rc.error?': '+esc(rc.error):''}.</div>`):'';
+  const list=ST.mailList;
+  return `<p class="st-lead">Lets <b>UI Tests</b> read the e-mails your application sends: sign-up confirmation, password reset, one-time codes, invitations. The agent gets a fresh address per run and opens the link or types the code from the e-mail, so these flows are tested end to end. Replays without the model receive the e-mail again too.</p>
+  <div class="st-form">
+    <label>Where the mail comes from<select id="mailProv">${opt('off','Off')}${opt('builtin','Built-in receiver (SMTP in Flawtrace)')}${opt('mailpit','Mailpit of your team')}${opt('mailhog','MailHog of your team')}</select></label>
+    ${pr==='builtin'?`<label>Listen on address<input id="mailHost" value="${esc(s.smtpHost)}" placeholder="127.0.0.1"><small class="muted">0.0.0.0 when the test environment runs on another machine or in Docker.</small></label><label>Port<input id="mailPort" type="number" value="${esc(String(s.smtpPort))}"></label>`:''}
+    ${pr==='mailpit'||pr==='mailhog'?`<label>Address of its web interface<input id="mailUrl" value="${esc(s.url)}" placeholder="http://localhost:8025"></label><label>User (if it asks for one)<input id="mailUser" value="${esc(s.username)}" autocomplete="off"></label><label>Password<input id="mailPass" type="password" placeholder="${s.passwordSet?'saved, leave empty to keep':''}" autocomplete="new-password"></label>`:''}
+    ${pr!=='off'?`<label>Domain of the test addresses<input id="mailDomain" value="${esc(s.domain)}" placeholder="${esc(v.domain)}"><small class="muted">The agent's addresses look like <code>anna.ft1a2b3c@${esc(s.domain||v.domain)}</code>. The inbox catches every address, so any domain your app accepts works.</small></label>`:''}
+  </div>
+  ${recv}
+  <div class="st-help" style="flex-direction:row;flex-wrap:wrap"><button type="button" class="btn" id="mailSave">Save</button>${pr!=='off'?'<button type="button" class="btn" id="mailTest">Test</button><button type="button" class="btn" id="mailShow">Show recent e-mails</button>':''}</div>
+  ${m?`<p class="${m.ok?'ok-t':'bad-t'}">${esc(m.text)}</p>`:''}
+  ${list?(list.length?`<table class="st-table"><tr><th>Received</th><th>To</th><th>Subject</th></tr>${list.map(x=>`<tr><td>${esc(new Date(x.received).toLocaleString())}</td><td class="mono">${esc((x.to||[]).join(', '))}</td><td>${esc(x.subject)}</td></tr>`).join('')}</table>`:'<p class="muted">No e-mails in the inbox.</p>'):''}`;
+}
+async function mailLoad(){try{ST.mail=await api('/api/mail')}catch(e){ST.mail=null;ST.mailMsg={ok:false,text:e.message}}}
+const mailBody=()=>({provider:$('#mailProv').value,url:$('#mailUrl')?$('#mailUrl').value:ST.mail.settings.url,username:$('#mailUser')?$('#mailUser').value:ST.mail.settings.username,password:$('#mailPass')?$('#mailPass').value:'',domain:$('#mailDomain')?$('#mailDomain').value:ST.mail.settings.domain,smtpHost:$('#mailHost')?$('#mailHost').value:ST.mail.settings.smtpHost,smtpPort:$('#mailPort')?$('#mailPort').value:ST.mail.settings.smtpPort});
+async function mailSave(){
+  try{ST.mail=await fetch('/api/mail',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(mailBody())}).then(async r=>{const j=await r.json();if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j});ST.mailMsg={ok:true,text:'Saved.'};return true}
+  catch(e){ST.mailMsg={ok:false,text:e.message};return false}
+}
+
 function stHelp(){
   return `<p class="st-lead">New here? These re-open the guided parts of the app.</p>
   <div class="st-help">
@@ -123,7 +150,7 @@ function stHelp(){
 
 function stRender(){
   document.querySelectorAll('.st-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.st===ST.tab));
-  $('#stBody').innerHTML=ST.tab==='look'?stLook():ST.tab==='ai'?stAi():ST.tab==='connect'?stConnect():stHelp();
+  $('#stBody').innerHTML=ST.tab==='look'?stLook():ST.tab==='ai'?stAi():ST.tab==='mail'?stMail():ST.tab==='connect'?stConnect():stHelp();
 }
 async function openSettings(tab){
   ST.tab=tab||ST.tab;$('#settingsModal').hidden=false;document.body.classList.add('modal-open');stRender();
@@ -138,7 +165,7 @@ $('#settingsBtn').onclick=()=>openSettings('look');
 $('#stClose').onclick=closeSettings;
 $('#settingsModal').addEventListener('mousedown',e=>{if(e.target===$('#settingsModal'))closeSettings()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#settingsModal').hidden){e.stopPropagation();closeSettings()}},true);
-document.querySelector('.st-tabs').addEventListener('click',async e=>{const b=e.target.closest('button[data-st]');if(!b)return;ST.tab=b.dataset.st;if(ST.tab==='ai'){ST.llmMsg=null;await llmLoad()}stRender()});
+document.querySelector('.st-tabs').addEventListener('click',async e=>{const b=e.target.closest('button[data-st]');if(!b)return;ST.tab=b.dataset.st;if(ST.tab==='ai'){ST.llmMsg=null;await llmLoad()}if(ST.tab==='mail'){ST.mailMsg=null;ST.mailList=null;await mailLoad()}stRender()});
 async function copyText(t,btn){
   const o=btn.textContent;
   try{await navigator.clipboard.writeText(t);btn.textContent='Copied'}catch(_){btn.textContent='Select and copy by hand'}
@@ -146,6 +173,7 @@ async function copyText(t,btn){
 }
 $('#stBody').addEventListener('change',async e=>{
   if(e.target.id==='llmAcpPreset'){await llmSave();stRender();return}
+  if(e.target.id==='mailProv'){ST.mail.settings.provider=e.target.value;ST.mailMsg=null;ST.mailList=null;stRender();return}
   if(e.target.id==='llmFbProv'){const fb=ST.llm.fallbacks||[];ST.llm.fallbacks=e.target.value?[{...(fb[0]||{}),provider:e.target.value,model:fb[0]&&fb[0].provider===e.target.value?fb[0].model:'',keySet:false,keyHint:''}]:[];stRender();return}
   if(e.target.id!=='llmProv')return;
   const id=e.target.value;ST.llmMsg=null;
@@ -157,6 +185,9 @@ $('#stBody').addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;
   if(t.dataset.themePick){applyTheme(t.dataset.themePick);stRender()}
   else if(t.id==='llmSave'){await llmSave();stRender()}
+  else if(t.id==='mailSave'){await mailSave();stRender()}
+  else if(t.id==='mailTest'){if(!(await mailSave())){stRender();return}ST.mailMsg={ok:true,text:'Testing…'};stRender();try{const r=await post('/api/mail/test',{});ST.mailMsg={ok:r.ok,text:r.text}}catch(err){ST.mailMsg={ok:false,text:err.message}}stRender()}
+  else if(t.id==='mailShow'){try{ST.mailList=(await api('/api/mail/messages')).messages}catch(err){ST.mailMsg={ok:false,text:err.message}}stRender()}
   else if(t.id==='llmClear'){await llmSave({clearKey:true,key:''});stRender()}
   else if(t.id==='llmTest'){
     await llmSave();ST.llmMsg={ok:true,text:'Testing…'};stRender();

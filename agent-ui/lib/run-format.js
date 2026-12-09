@@ -23,7 +23,7 @@ const isBrowser = (name) => typeof name === 'string' && name.startsWith(BROWSER_
 function summarizeBrowser(name, input) {
   const short = name.slice(BROWSER_PREFIX.length);
   const i = input || {};
-  const what = i.url || i.element || (Array.isArray(i.fields) ? i.fields.map((f) => f.name || f.ref).filter(Boolean).join(', ') : '') || i.text || i.key || '';
+  const what = i.url || i.element || i.to || i.id || (Array.isArray(i.fields) ? i.fields.map((f) => f.name || f.ref).filter(Boolean).join(', ') : '') || i.text || i.key || '';
   return what ? `${short} · ${String(what).replace(/\s+/g, ' ').slice(0, 120)}` : short;
 }
 

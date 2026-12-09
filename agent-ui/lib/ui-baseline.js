@@ -17,8 +17,8 @@ const stepsFile = (dir, runId) => path.join(dir, 'steps', String(runId).replace(
 
 /** Keeps the replayable actions of a finished run (small: the code lines only), so it can become a baseline on accept. */
 function saveSteps(dir, runId, navLines) {
-  const lines = (navLines || []).filter((l) => l.kind === 'action' && !l.error && !l.refused && l.code)
-    .map((l) => ({ kind: 'action', tool: l.tool, code: String(l.code).slice(0, 4000), from: l.from, url: l.url, target: l.target }));
+  const lines = (navLines || []).filter((l) => (l.kind === 'action' && !l.error && !l.refused && l.code) || (l.kind === 'mail' && !l.error && l.to && (l.tool === 'mail_wait' || l.tool === 'mail_read')))
+    .map((l) => (l.kind === 'mail' ? { kind: 'mail', tool: l.tool, to: l.to, subject: l.subject, links: l.links, codes: l.codes } : { kind: 'action', tool: l.tool, code: String(l.code).slice(0, 4000), from: l.from, url: l.url, target: l.target }));
   if (!lines.length) return false;
   fs.mkdirSync(path.dirname(stepsFile(dir, runId)), { recursive: true });
   fs.writeFileSync(stepsFile(dir, runId), JSON.stringify(lines.slice(0, 300)));
@@ -64,13 +64,13 @@ function judgePasses(report, replayTexts) {
  * Replays the baseline and judges its checks. allHeld is true only when every action ran and every PASS line has
  * evidence that came back: a check without a quote cannot be confirmed by a machine, so the agent runs then.
  */
-async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null }) {
+async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null, mail = null }) {
   const t0 = Date.now();
   const { replay } = require('./ui-confirm');
   const { dataTag } = require('./uitest');
   let r;
   try {
-    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId) });
+    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail });
   } catch (e) { r = { ran: 0, of: (baseline.steps || []).length, stop: String(e && e.message || e).slice(0, 200), texts: [] }; }
   const checks = judgePasses(baseline.report, r.texts);
   const held = checks.filter((c) => c.result === 'held').length;

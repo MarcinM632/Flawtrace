@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Sits between the agent and the Playwright MCP server (stdio, one JSON message per line) and applies lib/ui-budget.js.
-// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] [<signals>] -- <command> <args...>
+// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] [<signals>] [<mailFile>] -- <command> <args...>
+// mailFile: the test mail inbox of the run (lib/mail-inbox.js runConfig, JSON). The proxy then adds the tools mail_address,
+// mail_wait, mail_list and mail_read to the browser's tool list and answers them itself, outside the budget; each call
+// is a line of the navigation log, so a replay can receive the same e-mail again.
 // signals (1 = on): after each successful action the proxy asks the browser for its console and network calls
 // (lib/ui-signals.js), outside the budget; what failed since the last action is added to the action's answer and to its
 // line of the navigation log. The answer waits for those two calls (a few milliseconds).
@@ -18,7 +21,7 @@ const nav = require('../lib/ui-nav');
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
-const [limitFile, actions, reads, origin, shots, replay, signals] = argv.slice(0, sep);
+const [limitFile, actions, reads, origin, shots, replay, signals, mailFile] = argv.slice(0, sep);
 const REPLAY = Math.max(0, Number(replay) || 0);
 const SIGNALS = signals === '1';
 const sig = require('../lib/ui-signals').tracker();
@@ -37,6 +40,14 @@ const pending = new Map(); // request id -> the line of a call that waits for it
 let lastUrl = ''; // the page the browser is on, from the last answer: the page an action starts from
 const logCall = (line) => { try { fs.appendFileSync(navLog, JSON.stringify(line) + '\n'); } catch (_) { /* the run goes on without it */ } };
 
+// The test mail inbox (optional).
+const mailLib = require('../lib/mail-inbox');
+let mail = null;
+if (mailFile && mailFile !== '-') {
+  try { mail = mailLib.tools(JSON.parse(fs.readFileSync(mailFile, 'utf8')), { log: (l) => logCall({ t: Date.now(), ms: 0, from: lastUrl || undefined, ...l }) }); } catch (e) { console.error('Test mail inbox not available: ' + e.message); }
+}
+const listIds = new Set(); // ids of the agent's tools/list requests: the answer gets the mail tools
+
 const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
 child.on('error', (e) => { console.error('Browser server did not start: ' + e.message); process.exit(1); });
 child.on('exit', (code) => process.exit(code || 0));
@@ -46,6 +57,14 @@ const toAgent = (line) => process.stdout.write(line + '\n');
 const input = readline.createInterface({ input: process.stdin });
 input.on('line', (line) => {
   let m = null; try { m = JSON.parse(line); } catch (_) { /* passed on as it is */ }
+  if (mail && m && m.method === 'tools/list') listIds.add(m.id);
+  if (mail && m && m.method === 'tools/call' && m.params && mailLib.isMailTool(m.params.name)) {
+    const h = mail[m.params.name];
+    Promise.resolve().then(() => h(m.params.arguments || {}))
+      .then((text) => toAgent(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: String(text) }] } })))
+      .catch((e) => toAgent(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'Error: ' + (e && e.message || e) }], isError: true } })));
+    return;
+  }
   if (m && m.method === 'tools/call' && m.params) {
     const tool = String(m.params.name || '');
     const t = b.take(tool, m.params.arguments);
@@ -86,6 +105,12 @@ readline.createInterface({ input: child.stdout }).on('line', (line) => {
       const x = JSON.parse(line);
       const k = typeof x.id === 'string' && x.id.match(/^(fxs-\d+)-(c|n)$/);
       if (k) { const h = held.get(k[1]); if (h) { h[k[2] === 'c' ? 'console' : 'network'] = x.error ? '' : textOf(x); release(k[1]); } return; }
+    } catch (_) { /* nie JSON */ }
+  }
+  if (listIds.size && line.includes('"tools"')) {
+    try {
+      const x = JSON.parse(line);
+      if (listIds.has(x.id) && x.result && Array.isArray(x.result.tools)) { listIds.delete(x.id); x.result.tools.push(...mailLib.TOOLS); return toAgent(JSON.stringify(x)); }
     } catch (_) { /* nie JSON */ }
   }
   if (!notes.size && !pending.size) return toAgent(line);

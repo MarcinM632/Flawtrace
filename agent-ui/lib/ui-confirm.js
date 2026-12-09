@@ -107,6 +107,9 @@ function parseLine(line) {
 function stepsOf(navLines) {
   const steps = [];
   for (const l of navLines || []) {
+    // An e-mail the run read (lib/mail-inbox.js): the replay waits for the same e-mail to its own address and uses its
+    // links and codes where the run used the old ones.
+    if (l.kind === 'mail' && !l.error && (l.tool === 'mail_wait' || l.tool === 'mail_read') && l.to) { steps.push({ kind: 'mail', to: l.to, subject: l.subject || '', links: l.links || [], codes: l.codes || [], source: `${l.tool} ${l.to}`, target: l.tool }); continue; }
     if (l.kind !== 'action' || l.error || l.refused) continue;
     if (!l.code) return { steps, stop: `step ${steps.length + 1} (${l.tool}) recorded no code` };
     for (const line of String(l.code).split('\n').map((x) => x.trim()).filter(Boolean)) {
@@ -121,8 +124,20 @@ const withSecrets = (v, secrets) => (typeof v === 'string' ? v.replace(SECRET, (
 /** The run's tag swapped for the replay's own, in every string argument (typed values, addresses, locator names). */
 const retag = (v, tags) => (tags && typeof v === 'string' ? v.split(tags.run).join(tags.replay) : v && typeof v === 'object' && !Array.isArray(v) && tags ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, retag(x, tags)])) : v);
 
-async function runStep(page, step, { origin, secrets, timeout, tags }) {
-  const args = step.call.args.map((a) => retag(withSecrets(a, secrets), tags));
+async function runStep(page, step, { origin, secrets, timeout, tags, mail = null, subs = new Map(), mailSeen = new Set() }) {
+  if (step.kind === 'mail') {
+    if (!mail) throw new Error('the run read an e-mail and no test mail inbox is set up for the replay');
+    const to = retag(step.to, tags);
+    const m = await require('./mail-inbox').waitFor(mail, { to, subject: step.subject, timeoutMs: 30000, skip: mailSeen });
+    if (!m) throw new Error(`no e-mail to ${to} arrived in 30 s`);
+    mailSeen.add(m.id);
+    // The n-th link and code of the new e-mail stand for the n-th of the run's e-mail.
+    step.links.forEach((old, i) => { if (m.links[i]) subs.set(old, m.links[i]); });
+    step.codes.forEach((old, i) => { if (m.codes[i]) subs.set(old, m.codes[i]); });
+    return m;
+  }
+  const swap = (v) => (typeof v === 'string' && subs.has(v) ? subs.get(v) : v);
+  const args = step.call.args.map((a) => retag(withSecrets(swap(a), secrets), tags));
   if (step.kind === 'page') {
     if (step.call.name === 'goto' && new URL(args[0], origin).origin !== origin) throw new Error('another site');
     return page[step.call.name](...(step.call.name === 'goto' ? [new URL(args[0], origin).href, { timeout: 30000 }] : [{ timeout: 30000 }]));
@@ -138,7 +153,7 @@ async function runStep(page, step, { origin, secrets, timeout, tags }) {
  * Replays the recorded actions. Returns { ran, of, stop, texts } where texts are the page texts read after each action.
  * opts.launch: () => browser (tests); otherwise Playwright from the server.
  */
-async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '' }) {
+async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null }) {
   const tags = tag && tag.length >= 4 ? { run: tag, replay: 'fr' + require('crypto').randomBytes(3).toString('hex') } : null;
   const origin = new URL(url).origin;
   const { steps, stop } = stepsOf(navLines);
@@ -156,15 +171,32 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
     // Only the page under test, as in the agent's browser (--allowed-origins).
     await ctx.route('**/*', (route) => { let o = ''; try { o = new URL(route.request().url()).origin; } catch (_) { /* data: */ } return o && o !== origin && /^https?:/.test(o) ? route.abort() : route.continue(); });
     const page = await ctx.newPage();
+    // Requests in flight: after a click a page often sends a fetch whose answer changes the text, and the load state
+    // ("networkidle") was reached long before, so it does not wait for it. settle() does.
+    let inflight = 0, lastNet = Date.now();
+    page.on('request', () => { inflight++; lastNet = Date.now(); });
+    const done = () => { inflight = Math.max(0, inflight - 1); lastNet = Date.now(); };
+    page.on('requestfinished', done); page.on('requestfailed', done);
+    const settle = async (maxMs = 3000) => {
+      const end = Date.now() + maxMs;
+      await new Promise((r) => setTimeout(r, 50));
+      while (Date.now() < end && (inflight > 0 || Date.now() - lastNet < 300)) await new Promise((r) => setTimeout(r, 50));
+    };
     await page.goto(url, { timeout: 30000 }).catch(() => {});
+    // The test inbox of the replay: only mail that arrives from now on.
+    const inbox = mail ? { ...mail, since: Date.now() } : null;
+    const subs = new Map(), mailSeen = new Set();
     for (const step of steps) {
       if (Date.now() - t0 > deadlineMs) { out.stop = 'the replay took too long'; break; }
-      try { await runStep(page, step, { origin, secrets, timeout, tags }); } catch (e) { out.stop = `"${step.source.slice(0, 80)}" failed in the replay: ${String(e && e.message || e).split('\n')[0].slice(0, 120)}`; break; }
+      let got;
+      try { got = await runStep(page, step, { origin, secrets, timeout, tags, mail: inbox, subs, mailSeen }); } catch (e) { out.stop = `"${step.source.slice(0, 80)}" failed in the replay: ${String(e && e.message || e).split('\n')[0].slice(0, 120)}`; break; }
       out.ran++;
-      await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
       // Read back as the run's tag, so the evidence of the run can be found in it.
       // (also in capitals: a page may show "ANNA_FR1A2B3C").
       const back = (t) => (tags ? t.split(tags.replay).join(tags.run).split(tags.replay.toUpperCase()).join(tags.run.toUpperCase()) : t);
+      if (step.kind === 'mail') { out.texts.push(back(`${got.subject}\n${got.text}`)); continue; } // the e-mail is evidence too
+      await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+      await settle();
       out.texts.push(back(await page.locator('body').innerText({ timeout: 3000 }).catch(() => '')));
       out.texts.push(back(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '')));
     }
@@ -190,11 +222,11 @@ function judge(report, seen, replayTexts) {
 }
 
 /** The whole check: replay when the report has FAIL lines, then a verdict per line. Never throws. */
-async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '' }) {
+async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null }) {
   if (!/^\s*\[[sa]\d+\]\s*FAIL\b/im.test(String(report || ''))) return null;
   const t0 = Date.now();
   try {
-    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag });
+    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag, mail });
     const fails = judge(report, seen, r.texts);
     return { ran: r.ran, of: r.of, stop: r.stop || '', seconds: Math.round((Date.now() - t0) / 1000), fails, reproduced: fails.filter((f) => f.result === 'reproduced').length, notReproduced: fails.filter((f) => f.result === 'not reproduced').length };
   } catch (e) { return { ran: 0, of: 0, stop: String(e && e.message || e).slice(0, 200), fails: [], reproduced: 0, notReproduced: 0, seconds: Math.round((Date.now() - t0) / 1000) }; }
