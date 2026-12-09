@@ -212,7 +212,7 @@ test('a real replay through an e-mail: the new confirmation link replaces the ru
     const steps = require('../lib/ui-baseline');
     fs.mkdirSync(path.join(dir, 'bl'), { recursive: true });
     assert.ok(steps.saveSteps(path.join(dir, 'bl'), 'abc123', navLines), 'the mail step is kept with the actions');
-    assert.ok(steps.accept(path.join(dir, 'bl'), { id: 'abc123', url: base + '/', ticket: 'Sign up and confirm', report }));
+    assert.ok(steps.accept(path.join(dir, 'bl'), { id: 'abc123', url: base + '/', ticket: 'Sign up and confirm', report, reportStatus: 'VERIFIED' }));
     const baseline = steps.find(path.join(dir, 'bl'), { url: base + '/', goal: 'Sign up and confirm' });
     assert.equal(baseline.steps.filter((s) => s.kind === 'mail').length, 1);
     const ok = await steps.check({ baseline, url: base + '/', mail: cfg });

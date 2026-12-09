@@ -89,8 +89,27 @@ function callsOf(runId) {
   for (const line of text.split('\n')) { try { const c = JSON.parse(line); if (c && c.ref) out[c.ref] = c; } catch (_) { /* a cut line */ } }
   return out;
 }
+// Defects confirmed in Full tests: filed in Jira with the evidence, retested without a model after the fix (lib/defects.js).
+const defects = require('./lib/defects').create({
+  dataDir: DATA_DIR, sources, callsOf,
+  runMeta: (id) => { const r = runs.get(id); return r ? r.meta : null; },
+  uiSteps: (runId) => require('./lib/ui-baseline').readSteps(path.join(DATA_DIR, 'ui-baselines'), runId),
+  replayUi: (o) => {
+    const dev = o.device ? (require('./lib/browsers').DEVICE_PRESETS[o.device] || {}).device || '' : '';
+    return require('./lib/ui-confirm').replay({ ...o, device: dev, deadlineMs: 180000, mail: process.env.QA_UI_MAIL !== '0' ? require('./lib/mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null });
+  },
+  endpoints: () => {
+    const map = new Map();
+    try { for (const e of require('./lib/openapi').loadFolder(sources.SPECS_DIR).endpoints) map.set(e.name, e); } catch (_) { /* no specs */ }
+    return map;
+  },
+  envCheck: (x) => require('./lib/env-check').check(x),
+  appUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
+});
+if (process.env.QA_DEFECT_RETEST !== '0') { let ticking = false; setInterval(() => { if (ticking) return; ticking = true; defects.tick().catch(() => {}).finally(() => { ticking = false; }); }, 20000).unref(); }
 const fullTests = require('./lib/pipeline').create({
   callsOf,
+  onConfirmed: (c, login) => defects.fromCase(c, login),
   lessons: { record: (x) => lessonsLib.record(sources.knowledgeDir(), x) },
   dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib, onUiAccepted: (meta) => { try { return require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), meta); } catch (_) { return false; } },
   sources, parseAnalysis, parseDesign, parseReport,
@@ -120,6 +139,7 @@ const pushChecks = require('./lib/push-checks').create({
   dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
   autotests: require('./lib/push-autotests').create({ autotestRepo: AUTOTEST_REPO, dataDir: DATA_DIR, suiteLib, uiRun: require('./lib/ui-run'), scrub: require('./lib/uitest').scrub }),
   publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
+  onPushed: (ev) => defects.onPush(ev),
   caseSummary: (id) => {
     const c = fullTests.cases.get(id);
     if (!c) return null;
@@ -411,6 +431,19 @@ const server = http.createServer(async (req, res) => {
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/docs$/)) && req.method === 'GET') return json(res, 200, fullTests.docsDraft(m[1]));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/publish$/)) && req.method === 'POST') return json(res, 200, await fullTests.publish(m[1]));
       } catch (e) { return fail(e); }
+    }
+    // Confirmed defects: the list, filing in Jira, the retest without a model (lib/defects.js).
+    if (p === '/api/defects' || p.startsWith('/api/defects/')) {
+      try {
+        if (req.method === 'GET' && p === '/api/defects') return json(res, 200, { defects: defects.list({ caseId: url.searchParams.get('case') || '' }), jira: !!sources.jiraRest() });
+        if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/file$/)) && req.method === 'POST') return json(res, 200, await defects.file(m[1]));
+        if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/retest$/)) && req.method === 'POST') {
+          const b = await body(req).catch(() => ({}));
+          const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : null;
+          return json(res, 200, await defects.retest(m[1], { login, reason: 'by hand' }));
+        }
+        return json(res, 404, { error: 'Not found' });
+      } catch (e) { return json(res, e.status || 500, { error: String((e && e.message) || e) }); }
     }
     // Metrics generation: katalog (statystyki + dostępne apki/serwisy/wydania), zapisane wykresy, generowanie, usuwanie.
     if (req.method === 'GET' && p === '/api/metrics/catalog') {

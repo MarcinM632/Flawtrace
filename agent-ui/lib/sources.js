@@ -280,6 +280,33 @@ async function jiraPost(c, p, payload) {
   return JSON.parse(text);
 }
 
+/**
+ * A Bug in Jira (REST v2: a plain-text description works on Cloud and on Data Center). Links it to the tested ticket when
+ * one is given; a refused link never undoes the issue. Returns { key, url, linked }.
+ */
+async function jiraCreateBug({ project, summary, description, labels = [], linkTo = '' }) {
+  const c = jiraCfg();
+  const r = await jiraPost(c, '/rest/api/2/issue', { fields: { project: { key: project }, issuetype: { name: 'Bug' }, summary: String(summary).slice(0, 250), description, labels } });
+  let linked = false;
+  if (linkTo && /^[A-Z][A-Z0-9_]*-\d+$/.test(linkTo)) {
+    try { await jiraPost(c, '/rest/api/2/issueLink', { type: { name: 'Relates' }, inwardIssue: { key: r.key }, outwardIssue: { key: linkTo } }); linked = true; } catch (_) { /* the link type may not exist there */ }
+  }
+  return { key: r.key, url: c.jira.url + '/browse/' + r.key, linked };
+}
+async function jiraComment(key, body) {
+  const c = jiraCfg();
+  await jiraPost(c, `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, { body: String(body).slice(0, 30000) });
+}
+/** Status of the given issues: key -> { status, category } (category: new | indeterminate | done). */
+async function jiraStatuses(keys) {
+  const ok = [...new Set(keys)].filter((k) => /^[A-Z][A-Z0-9_]*-\d+$/.test(k)).slice(0, 100);
+  if (!ok.length) return {};
+  const issues = await jiraSearchAll(`key in (${ok.join(',')})`, ['status'], 100);
+  const out = {};
+  for (const i of issues) { const st = (i.fields && i.fields.status) || {}; out[i.key] = { status: st.name || '', category: (st.statusCategory && st.statusCategory.key) || '' }; }
+  return out;
+}
+
 const projectClause = (keys) => (keys.length ? `project in (${keys.map((k) => `"${k}"`).join(', ')})` : '');
 const jql = (...parts) => {
   const order = parts.find((x) => /^ORDER BY/i.test(x || '')) || '';
@@ -741,7 +768,7 @@ function brief(mode) {
 
 module.exports = { atlassianUrl,
   apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch,
-  adfText, jiraCheck, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
+  adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
   knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, test, uploadSpec, view,
   SPECS_DIR, FILE,
 };

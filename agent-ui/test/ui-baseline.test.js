@@ -16,7 +16,10 @@ test('a VERIFIED run kept on accept becomes the baseline of its scenario on its 
     { kind: 'action', tool: 'browser_navigate', code: "await page.goto('http://h/');", url: 'http://h/' },
     { kind: 'action', tool: 'browser_click', error: true, code: "await page.getByText('x').click();" },
   ]));
-  const meta = { id: 'r1', url: 'http://h/start', ticket: 'Sign up  works', report: '[a1] PASS — "Welcome"' };
+  const meta = { id: 'r1', url: 'http://h/start', ticket: 'Sign up  works', report: '[a1] PASS — "Welcome"', reportStatus: 'VERIFIED' };
+  assert.equal(bl.accept(dir, { ...meta, reportStatus: 'FAILED' }), false, 'a failed run keeps its actions for retests, but is no baseline');
+  assert.equal(bl.accept(dir, { ...meta, partial: 'time' }), false, 'nor a partial one');
+  assert.deepEqual(bl.readSteps(dir, 'r1').length, 1);
   assert.ok(bl.accept(dir, meta));
   const b = bl.find(dir, { url: 'http://h/other', goal: 'sign up works' });
   assert.equal(b.runId, 'r1');

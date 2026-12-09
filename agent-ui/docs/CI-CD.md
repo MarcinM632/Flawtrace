@@ -166,6 +166,28 @@ failure (environment down, 5xx, sign-in or key refused, the deploy never landed)
 anyway* and *Stop*; the pipeline job sees it as "waits for a decision". `QA_FT_ENV_CHECK=0` switches the check off. A Full
 test started by hand can name the expected version (a commit or a version) under *Options*.
 
+**Confirmed defects: filing and retest after the fix.** Each result the tester confirms as a defect becomes a record
+(`DATA_DIR/defects.json`) with what is needed to show the failure again, copied at that moment: for the API the calls of
+the run in order up to the failing one, with the answers the environment gave; for the UI the recorded browser actions
+and the texts the page showed as evidence (only texts the replay check found on the page; a quote of the report may be
+the *expected* text). *File in Jira* creates a Bug in the project of the tested ticket (else the first project under
+Sources) with steps, the failing request and answer or the page texts, label `flawtrace`, linked to the tested ticket
+(*Relates*). Needs Jira with a token under Sources.
+
+*Retest* replays the steps without a model: API calls over HTTP against the current address and key from Sources (a
+read-only environment does not replay writing calls), browser actions in a fresh browser. The verdict:
+- **still reproduces** — the failing call gives the same status and content (ids and times ignored) / the page shows the
+  same evidence again;
+- **no longer reproduces** — the replay went all the way and the failing answer or evidence is gone (verify the expected
+  result before closing; the retest proves the faulty behaviour is gone, not that the new one is right);
+- **inconclusive** — the replay stopped early, or a setup call answered differently than in the run.
+
+The result is commented on the Jira issue; statuses are never changed by Flawtrace. A retest also starts by itself when
+the issue moves to a done status (*Done*, *Resolved*, *Fixed*, *Ready for QA*…; polled every 5 minutes,
+`QA_DEFECT_POLL_MIN`), and when a push names the issue key in a commit message: it waits until that commit is deployed
+(the environment check above, up to 15 minutes), then retests. `QA_DEFECT_RETEST=0` switches the automatic retests off.
+A UI retest that needs to sign in uses the login of the Full test while the server runs; it is never written to disk.
+
 How a push reaches Flawtrace — one of the two:
 - **Webhook** (nothing in the repository): GitHub *Settings › Webhooks* with the GitHub address and the secret from the
   page (content type `application/json`, push events); GitLab *Settings › Webhooks* with the GitLab address, the secret as

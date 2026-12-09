@@ -178,7 +178,7 @@ function taskFor(ev, repoName) {
 
 /* ------------------------------------------------------- module ------------------------------------------------------- */
 
-function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, publicUrl = () => '', caseSummary = () => null, fetchImpl = (...a) => fetch(...a), gitImpl, retryMs = 15000 } = {}) {
+function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, publicUrl = () => '', caseSummary = () => null, onPushed = null, fetchImpl = (...a) => fetch(...a), gitImpl, retryMs = 15000 } = {}) {
   const dir = path.join(dataDir, 'ci');
   fs.mkdirSync(dir, { recursive: true });
   const cfgFile = path.join(dir, 'push.json');
@@ -422,6 +422,8 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (ev.commits.length && ev.commits.every((c) => SKIP_MARK.test(c.message))) return { ignored: 'every commit asks to skip Flawtrace ([skip flawtrace])' };
     const dup = events.find((e) => e.after === ev.after && repoKey(e.repo) === repoKey(ev.repo) && !['no rule', 'failed', 'superseded'].includes(e.status) && e.via !== 'app'); // a redelivery may retry a push that failed
     if (dup) return { duplicate: true, event: publicEvent(dup) };
+    // A push that names a filed defect (its Jira key) retests it once the commit is deployed (lib/defects.js), whatever the rules.
+    if (onPushed) { try { onPushed(ev); } catch (_) { /* the checks of the push do not depend on it */ } }
     const all = cfg().rules.filter((r) => matches(r, ev));
     // A rule with only AI tests has nothing to do on a push: its tests run from the pipeline's ai-tests job.
     const rules = all.filter((r) => r.checks.review || STAGES.some((k) => r.checks[k]) || wantsAutotests(r));

@@ -25,8 +25,13 @@ function saveSteps(dir, runId, navLines) {
   return true;
 }
 
+/** The kept actions of a run, or null. */
+function readSteps(dir, runId) { try { return JSON.parse(fs.readFileSync(stepsFile(dir, runId), 'utf8')); } catch (_) { return null; } }
+
 /** The accepted run becomes the baseline of its scenario. Returns false when its actions were not kept. */
 function accept(dir, meta) {
+  // Only a fully passed run is a baseline: the actions of failed runs are kept too, for the retest of defects.
+  if (!/^VERIFIED\b/i.test(meta.reportStatus || '') || meta.partial) return false;
   let steps;
   try { steps = JSON.parse(fs.readFileSync(stepsFile(dir, meta.id), 'utf8')); } catch (_) { return false; }
   if (!meta.url || !meta.ticket || !steps.length) return false;
@@ -110,4 +115,4 @@ function promptText(c) {
     + 'Your report is about the page as it is now; the replay is only a hint where to look first.\n\n';
 }
 
-module.exports = { accept, check, find, judgePasses, key, normGoal, promptText, saveSteps, text };
+module.exports = { accept, check, find, judgePasses, key, normGoal, promptText, readSteps, saveSteps, text };

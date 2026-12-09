@@ -9,7 +9,7 @@ const FT_STAGES=[
 ];
 const FT_PILL={running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
 const FT_STAGE_OF={env:'Environment check',static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
-let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null};
+let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null,defects:[],jira:false};
 const ftPill=s=>{const [c,l]=FT_PILL[s]||FT_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
 const ftMoney=n=>n?'$'+Number(n).toFixed(2):'$0';
 
@@ -133,7 +133,7 @@ function ftConfirmHtml(v){
   if(c.status==='pending')return '<div class="ft-sub">Appears when the execution tracks have finished.</div>';
   if(c.status==='done'){
     if(c.auto)return '<div class="ft-sub">Nothing failed, so nothing needed confirmation.</div>';
-    return '<ul class="ft-list">'+c.items.map(i=>`<li>${i.decision==='defect'?'<b>Defect</b>':'Not a defect'} · ${i.layer.toUpperCase()} · ${esc(i.title)}</li>`).join('')+'</ul>'+(c.note?`<div class="ft-sub">Your note: ${esc(c.note)}</div>`:'');
+    return '<ul class="ft-list">'+c.items.filter(i=>i.decision!=='defect').map(i=>`<li>Not a defect · ${i.layer.toUpperCase()} · ${esc(i.title)}</li>`).join('')+'</ul>'+(c.note?`<div class="ft-sub">Your note: ${esc(c.note)}</div>`:'')+ftDefectsHtml();
   }
   const broken=['api','ui'].filter(k=>['failed','cancelled'].includes(v.stages[k].status));
   return `<div class="ft-sub">Decide for each result: one row is one problem, the surest first. Confirmed defects go to the documentation, and autotests will assert the correct behaviour for them. Nothing is run again.</div>`
@@ -142,6 +142,22 @@ function ftConfirmHtml(v){
       <div class="seg" data-ft-dec="${esc(i.id)}"><button data-v="defect" class="${d==='defect'?'on':''}">Defect</button><button data-v="not-defect" class="${d==='not-defect'?'on':''}">Not a defect</button></div></div>`}).join('')
     +`<div class="field"><label for="ftNote">Note <span class="opt">optional</span></label><textarea id="ftNote" rows="2" placeholder="Anything the autotests and the documentation should know."></textarea></div>
       <button class="go" data-ft-act="confirm">Confirm results</button>`;
+}
+/* Confirmed defects: filed in Jira with the evidence, retested without a model after the fix (lib/defects.js). */
+const FT_DSTATE={open:['Open',''],retesting:['Retesting…',''],reproduces:['Still reproduces','warn'],fixed:['No longer reproduces','ok']};
+function ftDefectsHtml(){
+  const ds=FT.defects||[];if(!ds.length)return '';
+  return '<div class="ft-sub">Confirmed defects. A retest replays the steps of the run without a model (API calls over HTTP, browser actions in a fresh browser) and looks for the same faulty behaviour. It also runs by itself when the Jira issue moves to a done status, or when a push names the issue and its commit is deployed.</div>'
+    +ds.map(d=>{const [st,cl]=FT_DSTATE[d.state]||[d.state,''];const last=d.retests[0];
+      return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="chk ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}</div>
+        <b>${esc(d.title)}</b>${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
+        ${d.pending?`<div class="ft-sub">Retest queued: ${esc(d.pending.reason)}${d.pending.note?', '+esc(d.pending.note):''}</div>`:''}${d.retestable?`<div class="ft-sub">No retest without a model: ${esc(d.retestable)}.</div>`:''}</div>
+        <div class="ft-side"><button class="btn sm" data-df-file="${esc(d.id)}" ${d.jira||!FT.jira?'disabled':''} title="${FT.jira?'':'Connect Jira with a token under Sources'}">${d.jira?'Filed':'File in Jira'}</button>
+        <button class="btn sm" data-df-retest="${esc(d.id)}" ${d.retestable||d.state==='retesting'?'disabled':''}>Retest</button></div></div>`}).join('');
+}
+async function ftDefects(){
+  if(!FT.view||FT.view.confirm.status!=='done'||FT.view.confirm.auto){FT.defects=[];return}
+  try{const r=await api('/api/defects?case='+encodeURIComponent(FT.view.id));FT.defects=r.defects;FT.jira=r.jira}catch(_){FT.defects=[]}
 }
 function ftAutotestsHtml(v){
   const ok=v.confirm.status==='done';
@@ -189,7 +205,9 @@ async function ftRefresh(force){
     try{
       const v=await api('/api/fulltest/'+FT.sel);
       const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status,v.env&&v.env.status,v.env&&v.env.at]);
-      if(force||sig!==FT.sig){FT.view=v;FT.sig=sig;ftRenderDetail()}
+      FT.view=v;await ftDefects();
+      const dsig=JSON.stringify((FT.defects||[]).map(d=>[d.state,d.jira&&d.jira.key,d.jira&&d.jira.status,d.retests.length,!!d.pending]));
+      if(force||sig+dsig!==FT.sig){FT.sig=sig+dsig;ftRenderDetail()}
     }catch(e){FT.view=null;ftRenderDetail()}
   }else ftRenderDetail();
   if(force)ftRenderForm();
@@ -225,6 +243,14 @@ $('#ftList').onclick=e=>{const it=e.target.closest('[data-ft]');if(it){FT.sel=it
 $('#ftDetail').onclick=async e=>{
   const o=e.target.closest('[data-ft-open]');
   if(o){const a=o.dataset.ftAgent;showTab(a==='static'||a==='core'||a==='svc'||a==='mcp'?'runs':TAB_OF(a));try{await open(o.dataset.ftOpen)}catch(_){}return}
+  const df=e.target.closest('[data-df-file],[data-df-retest]');
+  if(df){
+    const id=df.dataset.dfFile||df.dataset.dfRetest,retest=!!df.dataset.dfRetest;
+    if(!retest&&!confirm('Create a Bug in Jira with the steps and the evidence of this defect?'))return;
+    df.disabled=true;df.textContent=retest?'Retesting…':'Filing…';
+    try{const d=await post('/api/defects/'+id+'/'+(retest?'retest':'file'),{});toast(retest?'Retest: '+((d.retests[0]||{}).result||d.state):'Filed: '+d.jira.key)}catch(err){toast(err.message,'err')}
+    await ftRefresh(true);return;
+  }
   const dec=e.target.closest('[data-ft-dec] button');
   if(dec){const id=dec.parentNode.dataset.ftDec;FT.decisions[id]=dec.dataset.v;dec.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===dec));return}
   const at=e.target.closest('[data-ft-at]');

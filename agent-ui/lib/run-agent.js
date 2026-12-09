@@ -929,8 +929,9 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         // Controls whose locators worked are remembered for the next run on this site (lib/ui-memory.js).
         if (process.env.QA_UI_MEMORY !== '0') try { require('./ui-memory').learn(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin, navLines); } catch (_) { /* the run's result does not depend on it */ }
         if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });
-        // The actions of a fully passed run are kept, so accepting it makes it the baseline of the scenario (lib/ui-baseline.js).
-        if (/^VERIFIED\b/i.test(meta.reportStatus || '') && !meta.partial) try { require('./ui-baseline').saveSteps(path.join(DATA_DIR, 'ui-baselines'), meta.id, navLines); } catch (_) { /* accepting then keeps no baseline */ }
+        // The actions of the run are kept: a fully passed run can become the baseline of the scenario on accept
+        // (lib/ui-baseline.js), a failed one is replayed to retest a confirmed defect after the fix (lib/defects.js).
+        if (meta.report && meta.status !== 'cancelled') try { require('./ui-baseline').saveSteps(path.join(DATA_DIR, 'ui-baselines'), meta.id, navLines); } catch (_) { /* accepting then keeps no baseline */ }
         // Is each FAIL real? The app replays the recorded actions without a model and looks for the evidence again
         // (lib/ui-confirm.js). Only when the report has FAIL lines; it never changes the report or its status.
         if (process.env.QA_UI_CONFIRM !== '0' && meta.report && meta.status !== 'cancelled') {

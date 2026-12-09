@@ -1,0 +1,294 @@
+// Defects confirmed by the tester: filed in Jira with the evidence, and retested after the fix without a model.
+//
+// A defect is born when the tester confirms a result of a Full test as a defect. It keeps what is needed to show the
+// failure again, copied at that moment (the run's work folder is pruned later):
+//   UI   the recorded browser actions of the run and the texts the page showed as the evidence of the failure
+//   API  the calls of the run, in order, up to the failing one, with the answers the environment gave then
+// Retest = the same steps again, by the app: the UI actions through the replay engine of lib/ui-confirm.js, the API calls
+// straight over HTTP. The verdict is about the faulty behaviour itself, read the same way every time:
+//   reproduces      the page shows the same evidence again / the failing call gives the same answer again
+//   not reproduced  the replay went through and the evidence is gone / the failing call now answers differently
+//   inconclusive    the replay did not get as far as the failure, or its setup went differently than in the run
+// A retest starts by hand, when the Jira issue moves to a done status, or when a push names the issue and its commit is
+// deployed (lib/env-check.js). Each result is written to the Jira issue as a comment.
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
+const KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+const DONE_STATUS = /resolved|fixed|done|closed|ready for (qa|test)|in (qa|test)|to verify|verif/i;
+const VOLATILE = /(^|_)(id|uuid|created|updated|modified|timestamp|time|date|at|token|etag|version)$|At$|Id$/;
+
+/** A JSON value without the fields that differ on every call (ids, times), for "the same answer again". */
+function stable(v, depth = 0) {
+  if (depth > 6) return null;
+  if (Array.isArray(v)) return v.slice(0, 50).map((x) => stable(x, depth + 1));
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v).sort()) if (!VOLATILE.test(k)) out[k] = stable(v[k], depth + 1);
+    return out;
+  }
+  return v;
+}
+const statusClass = (s) => (s == null ? 'none' : String(s)[0] + 'xx');
+
+/** The steps of an API defect: the calls of the run in order (c1, c2, …) up to the last call named in its evidence. */
+function apiSteps(calls, refs) {
+  const num = (r) => Number(String(r).replace(/^c/, '')) || 0;
+  const last = Math.max(0, ...(refs || []).map(num));
+  if (!calls || !last) return [];
+  return Object.values(calls).filter((c) => c && c.ref && num(c.ref) <= last).sort((a, b) => num(a.ref) - num(b.ref)).slice(-60)
+    .map((c) => ({ ref: c.ref, endpoint: c.endpoint || '', args: c.args || {}, status: c.response ? c.response.status : null, body: c.response ? c.response.body : undefined, error: c.error || '' }));
+}
+
+/**
+ * Replays API steps over HTTP. endpoints: name -> { method, path, read }. Returns { results: [{ ref, status, body, error }], stop }.
+ */
+async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000 }) {
+  const out = { results: [], stop: '' };
+  if (!baseUrl) return { ...out, stop: 'no API address of the test environment under Sources' };
+  for (const s of steps) {
+    const e = endpoints.get(s.endpoint);
+    if (!e) { out.stop = `the endpoint ${s.endpoint} of call ${s.ref} is no longer in the specification`; break; }
+    if (readOnly && !e.read) { out.stop = `call ${s.ref} writes (${e.method}), and the environment is read only under Sources`; break; }
+    const a = s.args || {};
+    const pp = a.path_params || {};
+    let p;
+    try { p = e.path.replace(/\{([^}]+)\}/g, (_, k) => { if (pp[k] === undefined) throw new Error('missing path parameter ' + k); return encodeURIComponent(String(pp[k])); }); }
+    catch (x) { out.stop = `call ${s.ref}: ${x.message}`; break; }
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(a.query || {})) { if (Array.isArray(v)) v.forEach((x) => qs.append(k, String(x))); else if (v != null) qs.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v)); }
+    const h = { Accept: 'application/json', ...headers, ...(a.headers || {}) };
+    let body;
+    if (a.body !== undefined && !['GET', 'HEAD'].includes(e.method)) { body = typeof a.body === 'string' ? a.body : JSON.stringify(a.body); h['Content-Type'] = h['Content-Type'] || 'application/json'; }
+    try {
+      const res = await fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: h, body, signal: AbortSignal.timeout(timeoutMs) });
+      const text = await res.text();
+      let data = text; try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
+      out.results.push({ ref: s.ref, status: res.status, body: data });
+    } catch (x) { out.results.push({ ref: s.ref, status: null, error: clip((x && x.message) || x, 160) }); out.stop = `call ${s.ref} got no answer`; break; }
+  }
+  return out;
+}
+
+/** The verdict of an API retest: setup calls must go as in the run, the evidence calls are compared with the faulty answers. */
+function judgeApi(steps, replay, evidenceRefs) {
+  const ev = new Set(evidenceRefs);
+  const got = new Map(replay.results.map((r) => [r.ref, r]));
+  for (const s of steps) {
+    if (ev.has(s.ref)) continue;
+    const r = got.get(s.ref);
+    if (!r) break;
+    if (statusClass(r.status) !== statusClass(s.status)) return { result: 'inconclusive', why: `the setup went differently than in the run: call ${s.ref} (${s.endpoint}) answered ${r.status == null ? 'nothing' : 'HTTP ' + r.status}, the run got HTTP ${s.status}` };
+  }
+  const same = [], changed = [];
+  for (const s of steps.filter((x) => ev.has(x.ref))) {
+    const r = got.get(s.ref);
+    if (!r) return { result: 'inconclusive', why: replay.stop ? `the replay stopped before ${s.ref}: ${replay.stop}` : `call ${s.ref} was not replayed` };
+    const sameStatus = r.status === s.status;
+    const sameBody = JSON.stringify(stable(r.body)) === JSON.stringify(stable(s.body));
+    if (sameStatus && sameBody) same.push(`${s.ref} ${s.endpoint} answered HTTP ${r.status} with the same content as in the run`);
+    else changed.push(`${s.ref} ${s.endpoint} now answers HTTP ${r.status == null ? '—' : r.status}${sameStatus ? ' with different content' : ''} (the run got HTTP ${s.status})`);
+  }
+  if (!same.length && !changed.length) return { result: 'inconclusive', why: 'the defect names no call of the run to compare' };
+  return same.length ? { result: 'reproduces', why: same.join('; ') } : { result: 'not reproduced', why: changed.join('; ') };
+}
+
+/** The verdict of a UI retest: the evidence texts the page showed when it failed, looked for in the replay. */
+function judgeUi(evidence, replay) {
+  const { normText } = require('./uitest');
+  const page = normText((replay.texts || []).join('\n'));
+  const still = evidence.filter((q) => page.includes(normText(q)));
+  if (still.length) return { result: 'reproduces', why: `the page shows again: ${still.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
+  if (replay.stop || replay.ran < replay.of) return { result: 'inconclusive', why: `the replay did ${replay.ran} of ${replay.of} action(s)${replay.stop ? ': ' + replay.stop : ''}` };
+  return { result: 'not reproduced', why: `the replay did all ${replay.of} action(s) and the page no longer shows ${evidence.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
+}
+
+/** The description of the Jira issue: what happened, how to see it, the evidence, built from the data (no model). */
+function jiraText(d, appUrl = '') {
+  const L = [];
+  L.push('Found by Flawtrace in a Full test and confirmed as a defect by the tester.', '');
+  if (d.ticket) L.push(`*Tested ticket:* ${d.ticket}`);
+  if (d.url) L.push(`*Page:* ${d.url}`);
+  L.push(`*Layer:* ${d.layer === 'api' ? 'API' : 'UI'}${d.severity ? ` | *Severity:* ${d.severity}` : ''}`, '');
+  if (d.detail) L.push('h3. What happens', d.detail, '');
+  if (d.text && d.text !== d.title) L.push('h3. Result of the test', clip(d.text, 3000), '');
+  if (d.layer === 'api' && d.steps.length) {
+    L.push('h3. Steps (calls of the run, in order)');
+    d.steps.forEach((s, i) => L.push(`# ${s.endpoint} ${clip(JSON.stringify(s.args.body !== undefined ? s.args.body : s.args.query || s.args.path_params || {}), 300)} → HTTP ${s.status}${d.evidenceRefs.includes(s.ref) ? ' *(the failing call)*' : ''}`));
+    L.push('');
+    for (const s of d.steps.filter((x) => d.evidenceRefs.includes(x.ref))) L.push(`{code:title=${s.ref} answer (HTTP ${s.status})}${clip(JSON.stringify(s.body, null, 2), 2000)}{code}`);
+  }
+  if (d.layer === 'ui') {
+    if (d.members && d.members.length) { L.push('h3. Failed checks'); d.members.forEach((m) => L.push(`* [${m.ref}] ${m.text}`)); L.push(''); }
+    if (d.evidence.length) L.push('h3. What the page showed', ...d.evidence.map((q) => `* "${q}"`), '');
+    if (d.steps.length) L.push(`The browser actions of the run (${d.steps.length}) are kept by Flawtrace: the retest replays them after the fix.`);
+  }
+  if (appUrl) L.push('', `Flawtrace: ${appUrl}/#fulltest`);
+  L.push('', 'When this issue moves to a done status, Flawtrace retests it automatically and comments the result here.');
+  return L.join('\n');
+}
+
+const pollMinutes = () => { const v = Number(process.env.QA_DEFECT_POLL_MIN); return process.env.QA_DEFECT_POLL_MIN && v >= 0 ? v : 5; };
+const RESULT_TEXT = { reproduces: 'STILL REPRODUCES', 'not reproduced': 'NO LONGER REPRODUCES', inconclusive: 'INCONCLUSIVE' };
+
+/**
+ * deps: { dataDir, sources, runMeta(id), callsOf(runId), uiSteps(runId) -> navLines, replayUi(opts), envCheck, appUrl(),
+ *         now?, fetchImpl?, endpoints?() -> Map }
+ */
+function create(deps) {
+  const now = deps.now || Date.now;
+  const store = path.join(deps.dataDir, 'defects.json');
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(store, 'utf8')); } catch (_) { /* none yet */ }
+  for (const d of list) if (d.state === 'retesting') d.state = d.lastResult || 'open'; // a restart in the middle of a retest
+  const save = () => { try { require('./safe-write').safeWrite(store, JSON.stringify(list)); } catch (_) { /* stays in memory */ } };
+  const creds = new Map(); // defect id -> UI login for retests: only in memory, never on disk
+  const busy = new Set();
+  let lastPoll = 0;
+
+  const get = (id) => { const d = list.find((x) => x.id === id); if (!d) throw Object.assign(new Error('No such defect'), { status: 404 }); return d; };
+  const view = (d) => ({ ...d, steps: undefined, stepCount: d.steps.length, retestable: retestable(d), hasLogin: creds.has(d.id) });
+  const retestable = (d) => (d.layer === 'ui' ? (d.steps.length ? (d.evidence.length ? '' : 'the failure quoted no text of the page to look for') : 'the browser actions of the run were not kept')
+    : d.steps.length ? '' : 'the run kept no call log for this error');
+
+  /** Defects from the confirmed results of a Full test (decision "defect"). Idempotent per case and result. */
+  function fromCase(c, login = null) {
+    const added = [];
+    for (const i of (c.confirm && c.confirm.items) || []) {
+      if (i.decision !== 'defect') continue;
+      const fp = c.id + ':' + i.id;
+      if (list.some((d) => d.fingerprint === fp)) continue;
+      const stage = c.stages[i.layer] || {};
+      const runId = i.runId || stage.runId || '';
+      const m = runId ? deps.runMeta(runId) : null;
+      const d = {
+        id: 'd' + crypto.randomBytes(4).toString('hex'), fingerprint: fp, caseId: c.id, ticket: c.ticket, layer: i.layer, title: i.title, detail: i.detail || '',
+        text: i.text || '', severity: i.severity || '', runId, url: (m && m.url) || c.options.url || '', device: (m && m.device) || '', members: i.members || [],
+        evidence: [], evidenceRefs: [], steps: [], state: 'open', lastResult: '', jira: null, retests: [], createdAt: now(), pending: null,
+      };
+      if (i.layer === 'ui') {
+        const refs = new Set((i.members || []).map((x) => x.ref).concat([String(i.id).replace(/^ui:/, '').replace(/-\d+$/, '')]));
+        const fails = (m && m.confirm && m.confirm.fails) || [];
+        d.evidence = [...new Set(fails.filter((f) => refs.has(f.ref)).flatMap((f) => f.evidence || []))].slice(0, 6);
+        // Only texts the replay check found on the page of the run: a quote of the result may be the EXPECTED text.
+        d.steps = (deps.uiSteps && runId ? deps.uiSteps(runId) : null) || [];
+      } else {
+        d.evidenceRefs = (i.evidence || []).map((e) => e.ref).filter(Boolean);
+        d.steps = apiSteps(deps.callsOf ? deps.callsOf(runId) : null, d.evidenceRefs);
+      }
+      list.push(d); added.push(d);
+      if (login && (login.username || login.password)) creds.set(d.id, login);
+    }
+    if (added.length) save();
+    return added.map(view);
+  }
+
+  /** Project of the new issue: the tested ticket's project when it is one of Sources, else the first project there. */
+  function projectFor(d) {
+    const keys = deps.sources.jiraProjectKeys();
+    const m = String(d.ticket || '').match(/\b([A-Z][A-Z0-9_]*)-\d+\b/);
+    if (m && (keys.includes(m[1]) || !keys.length)) return m[1];
+    return keys[0] || '';
+  }
+
+  async function file(id) {
+    const d = get(id);
+    if (d.jira) return view(d);
+    if (!deps.sources.jiraRest()) throw Object.assign(new Error('Jira is not connected with a token under Sources, so the issue cannot be created from here.'), { status: 409 });
+    const project = projectFor(d);
+    if (!project) throw Object.assign(new Error('No Jira project: add one under Sources (Projects).'), { status: 409 });
+    const ticket = (String(d.ticket).match(/\b[A-Z][A-Z0-9_]*-\d+\b/) || [])[0] || '';
+    try {
+      const r = await deps.sources.jiraCreateBug({ project, summary: d.title, description: jiraText(d, deps.appUrl ? deps.appUrl() : ''), labels: ['flawtrace'], linkTo: ticket });
+      d.jira = { key: r.key, url: r.url, status: '', category: '', filedAt: now(), linked: r.linked };
+    } catch (e) { throw Object.assign(new Error('Jira refused the issue: ' + clip((e && e.message) || e, 300)), { status: 502 }); }
+    save();
+    return view(d);
+  }
+
+  /** The retest itself. Never throws for a failing replay: the result says what happened. */
+  async function retest(id, { login = null, reason = 'by hand' } = {}) {
+    const d = get(id);
+    const why = retestable(d);
+    if (why) throw Object.assign(new Error('This defect cannot be retested without a model: ' + why + '.'), { status: 409 });
+    if (busy.has(id)) throw Object.assign(new Error('A retest of this defect is already running.'), { status: 409 });
+    if (login && (login.username || login.password)) creds.set(id, login);
+    busy.add(id); const before = d.state; d.state = 'retesting'; save();
+    const t0 = now();
+    let v;
+    try {
+      if (d.layer === 'ui') {
+        const cr = creds.get(id);
+        const r = await deps.replayUi({ url: d.url, navLines: d.steps, secrets: cr && cr.password ? { UI_PASSWORD: cr.password } : {}, device: d.device, tag: require('./uitest').dataTag(d.runId) });
+        v = judgeUi(d.evidence, r);
+      } else {
+        const cfg = deps.sources.read().api || {};
+        const r = await replayApi(d.steps, { endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch });
+        v = judgeApi(d.steps, r, d.evidenceRefs);
+      }
+    } catch (e) { v = { result: 'inconclusive', why: 'the retest could not run: ' + clip((e && e.message) || e, 200) }; }
+    finally { busy.delete(id); }
+    const entry = { at: now(), result: v.result, why: clip(v.why, 600), reason, seconds: Math.round((now() - t0) / 1000) };
+    d.retests.unshift(entry); d.retests = d.retests.slice(0, 20);
+    d.lastResult = v.result;
+    d.state = v.result === 'not reproduced' ? 'fixed' : v.result === 'reproduces' ? 'reproduces' : (before === 'retesting' ? 'open' : before);
+    d.pending = null;
+    save();
+    if (d.jira && deps.sources.jiraRest()) {
+      const body = `Flawtrace retest (${reason}): *${RESULT_TEXT[v.result]}*.\n${v.why}.`
+        + (v.result === 'not reproduced' ? '\nThe faulty behaviour seen in the test is gone. Verify the expected result before closing.' : v.result === 'reproduces' ? '\nThe same faulty behaviour as in the test.' : '\nThe retest did not get as far as the failure, so it says nothing about the fix.');
+      try { await deps.sources.jiraComment(d.jira.key, body); entry.commented = true; save(); } catch (e) { entry.commentError = clip((e && e.message) || e, 200); save(); }
+    }
+    return view(d);
+  }
+
+  /** A push that names the issue (or the defect id) in a commit message: retest once its commit is deployed. */
+  function onPush(e) {
+    const text = (e.commits || []).map((c) => c.message || '').join('\n');
+    const hit = [];
+    for (const d of list) {
+      if (d.state === 'fixed' || retestable(d)) continue;
+      const named = (d.jira && new RegExp('\\b' + d.jira.key + '\\b').test(text)) || new RegExp('\\b' + d.id + '\\b').test(text);
+      if (named) { d.pending = { reason: `push ${String(e.after || '').slice(0, 7)} names it`, commit: e.after || '', since: now(), nextAt: 0 }; hit.push(d.id); }
+    }
+    if (hit.length) save();
+    return hit;
+  }
+
+  /** Called every few seconds: deploy checks of pushed fixes, the Jira status poll, the retests they start. */
+  async function tick() {
+    for (const d of list.filter((x) => x.pending && !busy.has(x.id))) {
+      if (now() < (d.pending.nextAt || 0)) continue;
+      const api = deps.sources.read().api || {};
+      if (d.pending.commit && deps.envCheck && (d.layer === 'ui' ? d.url : api.baseUrl)) {
+        const target = d.layer === 'ui' ? { ui: { url: d.url } } : { api: { baseUrl: api.baseUrl, headers: api.authValue ? { [api.authHeader || 'Authorization']: api.authValue } : {}, probes: [] } };
+          const r = await deps.envCheck({ ...target, expect: { commit: d.pending.commit } }).catch(() => null);
+        if (r && r.status === 'old-version' && now() - d.pending.since < 15 * 60000) { d.pending.nextAt = now() + 30000; d.pending.note = 'waiting for the deploy of ' + d.pending.commit.slice(0, 7); continue; }
+      }
+      const reason = d.pending.reason;
+      await retest(d.id, { reason }).catch((e) => { d.pending = null; d.retests.unshift({ at: now(), result: 'inconclusive', why: clip(e.message, 300), reason }); save(); });
+    }
+    // Jira: an issue that moved to a done status is retested once per move.
+    const filed = list.filter((d) => d.jira && d.state !== 'fixed' && !busy.has(d.id));
+    if (!filed.length || !deps.sources.jiraRest() || now() - lastPoll < pollMinutes() * 60000) return;
+    lastPoll = now();
+    let st = {};
+    try { st = await deps.sources.jiraStatuses(filed.map((d) => d.jira.key)); } catch (_) { return; }
+    for (const d of filed) {
+      const s = st[d.jira.key];
+      if (!s) continue;
+      const moved = s.status !== d.jira.status;
+      d.jira.status = s.status; d.jira.category = s.category;
+      if (moved && (s.category === 'done' || DONE_STATUS.test(s.status)) && !retestable(d)) d.pending = { reason: `Jira status ${s.status}`, commit: '', since: now(), nextAt: 0 };
+    }
+    save();
+  }
+
+  const listView = (filter = {}) => list.filter((d) => !filter.caseId || d.caseId === filter.caseId).sort((a, b) => b.createdAt - a.createdAt).map(view);
+
+  return { fromCase, file, retest, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
+}
+
+module.exports = { create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };
