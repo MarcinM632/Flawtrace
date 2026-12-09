@@ -127,7 +127,7 @@ header.topbar{
 .tb-title{min-width:0}
 .crumb{font-size:12px;font-weight:500;color:var(--text-tertiary);display:flex;align-items:center;gap:6px}
 .tb-title h1{margin:4px 0 0;font:600 22px/1.2 var(--sans);letter-spacing:-.028em}
-.tb-desc{margin:0 0 2px;font-size:13px;color:var(--text-secondary);max-width:60ch;text-align:right;line-height:1.5}
+
 
 main{
   display:grid;grid-template-columns:340px minmax(0,1fr);gap:20px;align-items:start;
@@ -366,6 +366,7 @@ body.modal-open{overflow:hidden}
 
 /* ================= run detail ================= */
 .detail{min-height:560px}
+.detail:has(> .empty:only-child){min-height:0}
 .detail-head{
   display:flex;justify-content:space-between;align-items:flex-start;gap:16px;
   padding:24px 26px 20px;border-bottom:1px solid var(--border-subtle);
@@ -1057,7 +1058,7 @@ pre.errpre{border-color:color-mix(in srgb,var(--danger) 35%,transparent);backgro
 .linkbtn{background:none;border:0;padding:0;color:var(--accent-text);font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 
 /* ================= responsive ================= */
-@media(max-width:1180px){main{grid-template-columns:330px minmax(0,1fr)}.tb-desc{display:none}}
+@media(max-width:1180px){main{grid-template-columns:330px minmax(0,1fr)}}
 @media(max-width:940px){
   main{grid-template-columns:1fr;padding:18px 16px 40px}
   .filters{grid-template-columns:1fr 1fr}
@@ -1690,16 +1691,16 @@ body.modal-open{overflow:hidden}
 .panel-b:has(.composer) .qenv:empty{display:none}
 
 /* ================= layout: big prompt on top, history and overview underneath ================= */
-#view-runs>.col,#view-qamcp>.col,#view-pentest>.col,#view-flow>.col,#view-fulltest>.col,#view-autotest>.col[data-pane="write"]{display:contents}
+#view-runs>.col,#view-uitest>.col,#view-qamcp>.col,#view-pentest>.col,#view-flow>.col,#view-fulltest>.col,#view-autotest>.col[data-pane="write"]{display:contents}
 #view-autotest>.col[data-pane="write"][hidden]{display:none}
-#view-runs>.col>section:first-of-type,#view-qamcp>.col>section:first-of-type,#view-pentest>.col>section:first-of-type,#view-flow>.col>section:first-of-type,#view-fulltest>.col>section:first-of-type,
+#view-runs>.col>section:first-of-type,#view-uitest>.col>section:first-of-type,#view-qamcp>.col>section:first-of-type,#view-pentest>.col>section:first-of-type,#view-flow>.col>section:first-of-type,#view-fulltest>.col>section:first-of-type,
 #view-autotest>.col[data-pane="write"]>section:first-of-type,#view-autotest>.col[data-pane="write"]>.at-tabs{grid-column:1/-1}
 .composer textarea{min-height:52px;max-height:50vh;resize:none;overflow-y:auto;field-sizing:content}
 /* Przycisk uruchomienia zawsze widoczny (Enter / Ctrl+Enter dalej działa): bez niego nowy użytkownik nie wie, jak
    zacząć, a na telefonie, gdzie nie ma Ctrl, nie dało się uruchomić UI Tests wcale. */
 .composer textarea{flex:1 1 100%}
 .composer .go{display:flex;margin-left:auto}
-@media(max-width:900px){#view-runs,#view-qamcp,#view-pentest,#view-flow,#view-fulltest,#view-autotest{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:900px){#view-runs,#view-uitest,#view-qamcp,#view-pentest,#view-flow,#view-fulltest,#view-autotest{grid-template-columns:minmax(0,1fr)}}
 
 /* ================= Autotests: Report ================= */
 .rp h4{margin:18px 0 8px;font-size:13px;font-weight:600;color:var(--text-primary)}
@@ -2374,3 +2375,51 @@ ul.lint .tg{margin-right:4px}
 .tag.ok{color:var(--success);border-color:var(--success-border)}
 .tag.bad{color:var(--danger);border-color:var(--danger-border)}
 .tag.warn{color:var(--warning);border-color:var(--warning-border)}
+
+/* ---------- help tooltips (js/00-tips.js): help text lives in a "?" next to its label, never as a paragraph ---------- */
+.tip{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:-3px 0 -3px 4px;vertical-align:-4px;border-radius:50%;color:var(--text-tertiary);cursor:help;flex:none;transition:color .12s,background .12s}
+.tip:hover,.tip[aria-describedby]{color:var(--text-primary);background:var(--bg-hover)}
+.tip:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
+.tip-pop{position:fixed;z-index:200;max-width:320px;padding:10px 12px;border-radius:var(--r-sm);background:var(--bg-inverse);color:var(--text-on-inverse);font:400 12.5px/1.5 var(--sans);letter-spacing:0;text-transform:none;text-align:left;white-space:normal;box-shadow:var(--elev-2);pointer-events:auto}
+.tip-pop[hidden]{display:none}
+.tip-pop a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.tip-pop code{font-family:var(--mono);font-size:11.5px;background:rgba(127,127,127,.25);padding:0 4px;border-radius:3px}
+.tip-pop b,.tip-pop strong{font-weight:600}
+.help{display:none}
+.tip-pop .tip-steps{margin:0;padding-left:18px}
+.tip-pop .tip-steps li+li{margin-top:6px}
+
+/* UI Tests: page and device on one line, sign-in folded away, the scenario with its button */
+.u-row{display:grid;grid-template-columns:minmax(0,1fr) 200px;gap:12px}
+.u-row .field{margin-bottom:0}
+.u-login{margin:14px 0 4px}
+.u-login>summary{cursor:pointer;font-size:13px;font-weight:500;color:var(--text-secondary);list-style:none;display:inline-flex;align-items:center;gap:6px}
+.u-login>summary::-webkit-details-marker{display:none}
+.u-login>summary::before{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-right:2px}
+.u-login[open]>summary::before{transform:rotate(45deg)}
+.u-login>summary:hover{color:var(--text-primary)}
+.u-login .u-cred{margin-top:10px;max-width:520px}
+#view-uitest .u-login+.field{margin-top:14px}
+.composer-bar{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:8px 8px 8px 12px;border-top:1px solid var(--border-subtle);background:var(--bg-subtle);border-radius:0 0 var(--r-sm) var(--r-sm)}
+#view-uitest .composer{display:block}
+#view-uitest .field:has(.composer)>label{display:block}
+.composer .composer-bar .go{width:auto;margin:0}
+@media(max-width:700px){.u-row{grid-template-columns:1fr}}
+.src-h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--text-primary)}
+.src-lead{color:var(--text-secondary);margin-top:2px}
+.qt-form-h{margin:0 0 14px;font-size:15px;font-weight:600;letter-spacing:-.01em}
+
+/* Full tests: phase cards hold a name only (what it does is the tooltip); a blocked phase says why */
+.ft-pick{align-items:center;min-height:0}
+.ft-pick-tx small{margin-top:2px}
+#ftPlan:empty{display:none}
+.chartbox:empty::before,#rStack:empty::before,#rPriority:empty::before{content:"No data yet";display:block;padding:18px 0;color:var(--text-tertiary);font-size:13px}
+.panel-b:has(> #wsAdviseOut:empty:only-child){display:none}
+/* compact layer legend + onboarding spacing */
+.st-level{padding:8px 10px}
+.st-level b{display:inline}
+#view-onboarding .ob-srcs{margin-bottom:14px}
+#view-onboarding .ob-acts{align-items:center}
+#view-onboarding .ob-acts .go{width:auto;margin:0;padding:0 20px}
+#view-onboarding .ft-grid{align-items:start}
+#stDetail>.empty{padding:40px 0}

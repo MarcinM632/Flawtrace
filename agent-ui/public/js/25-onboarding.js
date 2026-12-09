@@ -42,7 +42,7 @@ function obRenderProgress(){
 function obRenderFiles(){
   const d=OB.d,box=$('#obFiles');if(!d)return;
   const fs_=d.files||[];
-  if(!fs_.length){box.innerHTML='<div class="list-empty">Nothing yet. Run the onboarding above and the files appear here.</div>';$('#obView').hidden=true;return}
+  if(!fs_.length){box.innerHTML='<div class="list-empty">Nothing yet.</div>';$('#obView').hidden=true;return}
   box.innerHTML=fs_.map(f=>`<div class="item ${f.path===OB.sel?'on':''}" data-obf="${esc(f.path)}"><div class="top"><span class="tk">${esc(obName(f.path))}</span><span class="rv-kind">${f.generated?'generated':'edited by you'}</span></div><small>${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB · ${new Date(f.modified).toLocaleString()}</small></div>`).join('');
 }
 async function obOpen(p){

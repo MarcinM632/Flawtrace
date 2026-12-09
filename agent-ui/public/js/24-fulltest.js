@@ -44,14 +44,15 @@ function ftRenderForm(){
   /* The picker: one card per phase, any subset. A phase that cannot run says why and stays off. */
   $('#ftPicks').innerHTML=FT_STAGES.map(([k,name,desc])=>{
     const bl=ftBlocked(k),sel=on.has(k)&&!bl;
-    const sub=bl||(k==='whitebox'||k==='ui'?FT_NEEDS[k]:desc);
-    return `<button type="button" class="ft-pick${sel?' on':''}" data-pick="${k}" aria-pressed="${sel}" ${bl?'disabled':''}><span class="ft-pick-ck">${sel?'✓':''}</span><span class="ft-pick-tx"><b>${name}</b><small>${esc(sub)}</small></span></button>`;
+    /* The card shows only why a phase cannot run; what it does is in the tooltip. */
+    const what=k==='whitebox'||k==='ui'?desc+'. '+FT_NEEDS[k]+'.':desc;
+    return `<button type="button" class="ft-pick${sel?' on':''}" data-pick="${k}" aria-pressed="${sel}" ${bl?'disabled':''} title="${esc(what)}"><span class="ft-pick-ck">${sel?'✓':''}</span><span class="ft-pick-tx"><b>${name}</b>${bl?`<small>${esc(bl)}</small>`:''}</span></button>`;
   }).join('');
-  $('#ftPresets').innerHTML='<span class="muted-note">Quick choice:</span>'+FT_PRESETS.map(([id,label,keys])=>`<button type="button" class="chip${keys.filter(k=>!ftBlocked(k)).length===FT.pick.length&&keys.filter(k=>!ftBlocked(k)).every(k=>on.has(k))?' on':''}" data-preset="${id}">${label}</button>`).join('');
+  $('#ftPresets').innerHTML='<span class="muted-note">Presets</span>'+FT_PRESETS.map(([id,label,keys])=>`<button type="button" class="chip${keys.filter(k=>!ftBlocked(k)).length===FT.pick.length&&keys.filter(k=>!ftBlocked(k)).every(k=>on.has(k))?' on':''}" data-preset="${id}">${label}</button>`).join('');
   $('#ftUiBox').hidden=!on.has('ui');
   const names=Object.fromEntries(FT_STAGES.map(s=>[s[0],s[1]]));
   const plan=FT_STAGES.map(s=>s[0]).filter(k=>on.has(k)).map(k=>names[k]+(k==='ui'&&!$('#ftUrl').value.trim()?' (needs a page address)':''));
-  $('#ftPlan').textContent=plan.length?'Runs: '+plan.join(' → ')+'. One pass each, nothing repeated. You confirm the results before autotests and documentation.':'Pick at least one phase to run.';
+  $('#ftPlan').textContent=plan.length?'':'Pick at least one phase.';
   $('#ftGo').disabled=!plan.length;
 }
 /* Before anything is spent: is the task ready to be tested? Shown once per task text; pressing Run again starts anyway. */

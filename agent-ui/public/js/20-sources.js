@@ -67,7 +67,7 @@ function renderSources(){
   $('#srcSt').innerHTML=SRC_STEPS.map((t,i)=>`<li class="${done[i]?'done':''}" data-go="${i+1}"><span class="step-n${done[i]?' done':''}">${done[i]?SRC_TICK:i+1}</span><span>${t}</span></li>`).join('');
   document.querySelectorAll('#view-sources .step-h .step-n').forEach(el=>{const i=+el.dataset.step-1;el.classList.toggle('done',!!done[i]);el.innerHTML=done[i]?SRC_TICK:String(i+1)});
   const n=done.filter(Boolean).length;
-  $('#srcProgress').textContent=n+' of 6 done.';
+  $('#srcProgress').textContent=n+' of 6 done';
   const c=$('#srcCount');if(c){c.textContent=n+'/6';c.hidden=false}
   updateSetupBanner();
   $('#srcApiMeta').textContent=s.endpoints?s.endpoints+' endpoints':'';

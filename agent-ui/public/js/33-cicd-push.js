@@ -62,9 +62,7 @@ function ciPushRender() {
   document.getElementById('cxRepoList').innerHTML = P.repos.map((r) => `<option value="${esc(cxKey(r.url) || r.name)}">`).join('');
   const box = document.getElementById('cxRepos');
   if (!P.rules.length) {
-    box.innerHTML = `<div class="cx-empty"><b>No repository is checked yet</b>
-      <p>Add one and every push to it is checked automatically: a change review in seconds, the agents you pick, and your saved autotests.</p>
-      <div class="cx-flow"><span>1 Pick the repository</span><span>2 Choose what to check</span><span>3 Connect it</span></div></div>`;
+    box.innerHTML = `<div class="cx-empty"><b class="tip-anchor">No repositories</b><span class="help">Every push to an added repository gets a change review, the agents you pick and your saved autotests.</span></div>`;
   } else {
     box.innerHTML = P.rules.map((r) => {
       const evs = P.events.filter((e) => e.ruleId === r.id);
@@ -155,7 +153,7 @@ function cxPushes() {
       ${e.statusNote ? `<div class="ci-push-meta">${esc(e.statusNote)}</div>` : ''}
       ${e.notifyNote ? `<div class="ci-push-meta warn">${esc(e.notifyNote)}</div>` : ''}
     </div>`;
-  }).join('') : '<div class="cx-empty-s">No pushes yet. They appear here as soon as a connected repository gets a push, or after "Run now".</div>';
+  }).join('') : '<div class="cx-empty-s">No pushes yet.</div>';
   box.querySelectorAll('[data-cip-review]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); ciShowReview(a.dataset.cipReview); }; });
   box.querySelectorAll('[data-cip-case]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); FT.sel = a.dataset.cipCase; showTab('fulltest'); }; });
   box.querySelectorAll('[data-cip-del]').forEach((b) => { b.onclick = async () => { try { await api('/api/cicd/push/events/' + b.dataset.cipDel, { method: 'DELETE' }); await cipRefresh(); } catch (e) { toast(e.message, 'bad'); } }; });

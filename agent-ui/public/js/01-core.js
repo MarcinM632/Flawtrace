@@ -389,25 +389,25 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
   start:['Start','Get started',''],
-  cicd:['Test Flow','CI/CD','Check every push and pull request automatically, before it is merged.'],
-  quicktest:['Start','Quick test','Give the address of a web application. Flawtrace explores it in a real browser, finds defects, tests its forms and builds the knowledge the other agents use — no Jira, Confluence, repository or API specification needed.'],
-  workspace:['Workspace','Workspace','Your assigned Jira tasks ranked by priority and service risk, with a testing checklist for each.'],
-  structure:['Reference','Structure','Agents, their skills, the per-service knowledge base and the knowledge files — view the whole setup and edit the files the agents rely on.'],
-  runs:['Agents','Ticket analyses','Run a QA agent on a ticket and review its findings.'],
-  qamcp:['Agents','QA MCP','Run a test process on the configured test environment.'],
-  pentest:['Agents','Pentest','Run a thorough, persistent penetration test of the connected test environment — recon, threat modelling, every OWASP WSTG / API Security Top 10 category, many bypass tactics per control, and findings chained into real attack paths.'],
-  uitest:['Agents','UI Tests','Verify a web page through its interface, also behind a login, and turn a fully passed run into a Playwright test.'],
-  autotest:['Agents','Autotests','Write automated tests, run the Smoke and System packs or run any test from the suite.'],
-  flow:['Test Flow','Test Flow','One prompt runs the whole process on a ticket: planning, analysis, design, implementation, execution and completion.'],
-  tfmonitor:['Metrics','Release monitoring','Release progress, status and priority for each project, read from Jira.'],
-  fulltest:['Test Flow','Full tests','The whole testing flow of one task from 0 to 100%, with your confirmation before autotests and documentation.'],
-  runsummary:['Test Flow','Run summary','All phases of one ticket on a single page, built from the latest runs.'],
-  bugs:['Metrics','Bug registry','Record findings and see where defects concentrate.'],
-  risk:['Metrics','Risk','Defect density by service, calculated from the bug registry.'],
+  cicd:['Test Flow','CI/CD','Checks every push and pull request before it is merged.'],
+  quicktest:['Start','Quick test','Point it at a web app. It explores it in a real browser, reports what breaks and learns the app for the other agents. Nothing else has to be connected.'],
+  workspace:['Workspace','Workspace','Your open Jira tasks, ranked by priority and by how often the service breaks, with a checklist for each.'],
+  structure:['Reference','Structure','The agents, their skills and the knowledge files they read. Files can be edited here.'],
+  runs:['Agents','Ticket analyses','A QA agent reads the ticket, the specs and the code, and reports what does not add up.'],
+  qamcp:['Agents','QA MCP','Runs a test process against the connected test environment.'],
+  pentest:['Agents','Pentest','A security test of the connected test environment, OWASP WSTG and API Security Top 10, with evidence for every finding.'],
+  uitest:['Agents','UI Tests','Checks a page through its interface, signed in if needed. A fully passed run becomes a Playwright test.'],
+  autotest:['Agents','Autotests','Write automated tests, run the Smoke and System packs, or any test in the suite.'],
+  flow:['Test Flow','Test Flow','One prompt runs a ticket through planning, analysis, design, implementation, execution and completion.'],
+  tfmonitor:['Metrics','Release monitoring','Release progress, status and priority per project, from Jira.'],
+  fulltest:['Test Flow','Full tests','One task from start to finish: review, whitebox, design and tests. You confirm the results before autotests and docs are written.'],
+  runsummary:['Test Flow','Run summary','Every phase of one ticket on one page, from the latest runs.'],
+  bugs:['Metrics','Bug registry','Findings in one place, and where they cluster.'],
+  risk:['Metrics','Risk','Which services break most per change, from the bug registry. Weights: critical 5, major 3, minor 1. Fixed bugs count too.'],
   fix:['FIX Sessions','FIX client','Connect as a FIX client, send messages and review the message log.'],
-  onboarding:['Workspace','Onboarding','The app reads your sources and writes what the agents need to know about the product, with a source on every statement.'],
-  sources:['Workspace','Sources','Knowledge the agents learn from and the test environment they test on.'],
-  tools:['Reference','Tools','Endpoints of the test environment imported from its API specifications.'],
+  onboarding:['Workspace','Onboarding','Reads your sources and writes down what the agents should know about the product, each statement with its source.'],
+  sources:['Workspace','Sources','What the agents learn from, and the environment they test.'],
+  tools:['Reference','Tools','Endpoints of the test environment, from its API specifications.'],
   doc:['Reference','Manual testing','Test levels, design techniques and how to choose between them.'],
   ai:['Reference','AI testing','Testing AI systems and testing with generative AI.'],
   autodoc:['Reference','Automated testing','How a test automation suite is structured.'],
@@ -427,7 +427,7 @@ function showTab(t){
   });
   VIEWS.forEach(v=>{const el=$('#view-'+v);if(el)el.hidden=v!==t});
   const [crumb,title,desc]=PAGE[t];
-  $('#crumb').textContent=crumb; $('#pageTitle').textContent=title; $('#pageDesc').textContent=desc;
+  $('#crumb').textContent=crumb; $('#pageTitle').textContent=title; setTip($('#pageH'),esc(desc||''));
   document.title=title+' · Flawtrace';
   try{history.replaceState(null,'',t==='runs'?location.pathname+location.search:'#'+t)}catch(e){}
   scrollTo(0,0);
@@ -467,4 +467,4 @@ function applyHash(){
   if(!t&&typeof srcFirstRun==='function')srcFirstRun();
   if(t==='autotest'&&sub)atSetSub(sub);
 }
-(function(){const [c,t,d]=PAGE.runs;$('#crumb').textContent=c;$('#pageTitle').textContent=t;$('#pageDesc').textContent=d})();
+(function(){const [c,t,d]=PAGE.runs;$('#crumb').textContent=c;$('#pageTitle').textContent=t;setTip($('#pageH'),esc(d||''))})();

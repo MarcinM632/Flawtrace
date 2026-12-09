@@ -56,7 +56,7 @@ function renderTree() {
 
   const lv = g.levels || [];
   tree.innerHTML =
-    (lv.length ? `<div class="st-levels">${lv.map(l => `<div class="st-level ${l.id}"><b>${esc(l.title)}</b><span>${esc(l.desc)}</span></div>`).join('')}</div>` : '') +
+    (lv.length ? `<div class="st-levels">${lv.map(l => `<div class="st-level ${l.id}"><b class="tip-anchor">${esc(l.title)}</b><span class="help">${esc(l.desc)}</span></div>`).join('')}</div>` : '') +
     `<div class="st-group">Agents</div>${agentSec}` +
     `<div class="st-group st-l-shared">Shared — every agent</div>` +
     `<div class="st-note">Generic mechanics, methodology and the business-sense gate — the same whatever the app.</div>` +

@@ -57,12 +57,12 @@ async function autoPushCheck(list){
   }
 }
 const LIST_EMPTY={
-  runs:'No analyses yet. Run the first one above.',
-  qamcp:'No test processes run yet. Describe one above.',
-  pentest:'No pentests run yet. Describe an area above, or leave it blank for a full sweep.',
-  uitest:'No pages checked yet. Enter a page and what to verify above.',
-  autotest:'No autotests written yet. Describe a case above.',
-  flow:'No flows run yet. Enter a backlog task above.',
+  runs:'Nothing here yet.',
+  qamcp:'Nothing here yet.',
+  pentest:'Nothing here yet.',
+  uitest:'Nothing here yet.',
+  autotest:'Nothing here yet.',
+  flow:'Nothing here yet.',
 };
 const GUIDE={
   runs:[
@@ -103,18 +103,11 @@ let aLayer='api'; try{if(localStorage.getItem('at.layer')==='ui')aLayer='ui'}cat
 const runLayer=r=>r.layer==='ui'?'ui':'api';
 const tabRuns=t=>RUNS.filter(r=>TAB_OF(r.agent)===t&&(t!=='autotest'||runLayer(r)===aLayer));
 const LAYER_UI={
-  api:{title:'Write an API test',empty:'No API autotests written yet. Describe a case above.',
-    placeholder:`Describe it the way you would write it in a test plan, e.g.
-
-Changing a group's default setting must not change the
-setting of an account that already has its own value.`,
+  api:{title:'Write an API test',empty:'Nothing here yet.',
+    placeholder:`The case as in a test plan, e.g. changing a group's default must not overwrite an account's own value`,
     folder:'Picked by topic if left blank',notes:'e.g. add it to the existing test_create_item.py'},
-  ui:{title:'Write a UI test',empty:'No Playwright autotests written yet. Describe a case above.',
-    placeholder:`Describe what a user does on a screen of the web app, e.g.
-
-Notifications: filtering by a rule name shows only that rule's
-notifications, and the count under the table matches what the
-backend returns for the same filter.`,
+  ui:{title:'Write a UI test',empty:'Nothing here yet.',
+    placeholder:`What a user does on a screen, e.g. filtering notifications by rule shows only that rule's notifications`,
     folder:'Picked by menu section if left blank',notes:'e.g. extend the existing page object for this screen',
     hint:''},
 };
@@ -185,25 +178,28 @@ function renderOverview(t,rs){
   const cost=rs.reduce((s,r)=>s+(r.costUsd||0),0);
   const kpi=(l,v,c='')=>`<div class="kpi"><div class="l">${l}</div><div class="v ${c}">${v}</div></div>`;
   const recent=rs.slice(0,8);
+  const how=`<ol class="tip-steps">${GUIDE[t].map(([b,x])=>`<li><b>${b}.</b> ${x}</li>`).join('')}</ol>`;
+  if(!rs.length){
+    el.innerHTML=`<div class="empty">${ico('inbox',28)}<b class="tip-anchor">No runs yet</b><span class="help">${how}</span><span>Results show up here.</span></div>`;
+    return;
+  }
   el.innerHTML=`<div class="ov">
-    <div class="ov-head"><div><h3>Overview</h3><p>No run selected. Start a new one, or open a past run from the history.</p></div></div>
+    <div class="ov-head"><h3>Overview</h3><p class="help">${how}</p></div>
     <div class="kpis">
-      ${kpi('Total runs',rs.length)}
+      ${kpi('Runs',rs.length)}
       ${kpi('Running',n('running'),n('running')?'warn':'')}
       ${kpi('Completed',n('done'),n('done')?'ok':'')}
       ${kpi('Failed',n('failed'),n('failed')?'bad':'')}
-      ${kpi('Median duration',med==null?'—':fmtSecs(med))}
-      ${kpi('Total cost',cost?'$'+cost.toFixed(2):'—')}
+      ${kpi('Median time',med==null?'—':fmtSecs(med))}
+      ${kpi('Cost',cost?'$'+cost.toFixed(2):'—')}
     </div>
-    <div class="ov-sec"><h4>Recent runs</h4>${recent.length?`<div style="overflow-x:auto"><table class="dtbl">
-      <thead><tr><th>Subject</th><th>Agent</th><th>Started</th><th class="r">Duration</th><th class="r">Cost</th><th>Status</th></tr></thead>
+    <div class="ov-sec"><h4>Recent</h4><div style="overflow-x:auto"><table class="dtbl">
+      <thead><tr><th>Subject</th><th>Agent</th><th>Started</th><th class="r">Time</th><th class="r">Cost</th><th>Status</th></tr></thead>
       <tbody>${recent.map(r=>`<tr data-id="${r.id}">
         <td class="t" title="${esc(String(r.ticket).slice(0,300))}">${esc(String(r.ticket).slice(0,90))}</td>
         <td>${esc(r.label)}</td><td>${fmt(r.startedAt)}</td>
         <td class="r mono">${dur(r)}</td><td class="r mono">${r.costUsd?'$'+r.costUsd.toFixed(2):'—'}</td>
-        <td>${pill(r.status,STAT[r.status])}</td></tr>`).join('')}</tbody></table></div>`
-      :`<div class="ov-empty">Nothing has run here yet.</div>`}</div>
-    <div class="ov-sec"><h4>How it works</h4><ol class="steps">${GUIDE[t].map(([b,s],i)=>`<li><span class="n">0${i+1}</span><b>${b}</b>${s}</li>`).join('')}</ol></div>
+        <td>${pill(r.status,STAT[r.status])}</td></tr>`).join('')}</tbody></table></div></div>
   </div>`;
 }
 
@@ -214,12 +210,13 @@ function applyAvailability(){
   for(const [mode,[go,hint]] of Object.entries(AVAIL)){
     const a=agents.find(x=>x.mode===mode);if(!a||!$(go))continue;
     $(go).disabled=!a.available;
-    const h=$(hint);if(h)h.innerHTML=a.available?'':esc(a.reason||'Not available.')+(/Sources/.test(a.reason||'')?' <a href="#sources" data-tab-link="sources">Open Sources</a>':'');
+    /* A missing test environment is already shown by the status line above the prompt: no second message. */
+    const h=$(hint);if(h)h.innerHTML=a.available||/Sources/.test(a.reason||'')?'':esc(a.reason||'Not available.');
   }
   /* The flow button follows Planning; a later phase that cannot run is named in the hint instead of failing mid-chain. */
   const missing=FLOW_PHASES.map(k=>agents.find(a=>a.mode===k)).filter(a=>a&&!a.available&&a.mode!=='planning');
   const fh=$('#flHint');
-  if(missing.length&&fh&&!fh.textContent)fh.innerHTML='The flow will stop before '+esc(missing[0].label)+': '+esc(missing[0].reason||'not available.')+(/Sources/.test(missing[0].reason||'')?' <a href="#sources" data-tab-link="sources">Open Sources</a>':'');
+  if(missing.length&&fh&&!fh.textContent)fh.innerHTML='Stops before '+esc(missing[0].label)+(/Sources/.test(missing[0].reason||'')?': no test environment.':': '+esc(missing[0].reason||'not available.'));
   const at=agents.find(a=>a.mode==='autotest');
   if(at){AT_API_HINT=at.hint||''; if(!at.available)$('#aGo').disabled=true}
 }
@@ -290,12 +287,12 @@ $('#go').onclick=async()=>{
 async function loadPlatStatus(sel='#qEnv'){
   const el=$(sel);
   let s; try{s=await api('/api/plat-status')}catch(e){el.innerHTML=`<span class="b bad">status unavailable</span>`;return}
-  if(!s.configured){el.innerHTML=`<span class="b bad">No test environment</span><span class="note"><a href="#sources" data-tab-link="sources">Connect it in Sources</a></span>`;return}
+  if(!s.configured){el.innerHTML=`<span class="b bad">No test environment</span><a class="qenv-a" href="#sources" data-tab-link="sources">Connect in Sources</a>`;return}
   const host=(s.hosts[0]||'').replace(/^https?:\/\//,'').split('/')[0];
   el.innerHTML=[
     `<span class="b ok">${esc(host||'test environment')}</span>`,
     `<span class="b">${s.endpoints} endpoints</span>`,
-    `<span class="note">${s.readOnly?'Read only. Only GET requests are sent.':'Reads and writes are sent to this environment.'}</span>`,
+    s.readOnly?`<span class="b" title="Only GET requests are sent">read only</span>`:'',
   ].join('');
 }
 $('#qGo').onclick=async()=>{
@@ -384,7 +381,7 @@ function renderAutotestMeta(){
   $('#aEnv').innerHTML=[
     `<span class="b ok">autotests/${ui?'tests/ui/':''}</span>`,
     `<span class="b">${part.tests} test file${part.tests===1?'':'s'} · ${part.folders.length} area${part.folders.length===1?'':'s'}</span>`,
-    `<span class="note">${ui?'Playwright tests in the UI folder.':'Follows the style of the existing tests.'}</span>`,
+    '',
   ].join('');
 }
 function setALayer(l){

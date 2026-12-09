@@ -118,7 +118,7 @@ function renderBugs(){
       <select data-f="severity" aria-label="Severity">${severities.map(s=>`<option value="${s}"${s===b.severity?' selected':''}>${SEVL[s]}</option>`).join('')}</select>
       <input data-f="service" value="${esc(b.service)}" list="serviceList" aria-label="Service" title="Service">
     </div></article>`}).join('')
-    :emptyBox('bug','No reports','Nothing matches these filters. Adjust them, or log the first bug using the form on the left.');
+    :emptyBox('bug','No reports','Nothing matches these filters.');
   const lmore=$('#listMore');
   if(rows.length>LIST_CAP){
     lmore.hidden=false;

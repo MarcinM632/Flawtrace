@@ -13,7 +13,7 @@ async function ciLoad() {
   try { CI = await api('/api/cicd'); } catch (e) { toast(e.message, 'bad'); return; }
   const note = document.getElementById('ciReach');
   note.hidden = CI.reachable;
-  note.innerHTML = CI.reachable ? '' : `<b>GitHub and GitLab cannot reach ${esc(CI.url)}.</b> Webhooks and pipelines need an address they can reach: start Flawtrace with <code>QA_PUBLIC_URL</code> (for example a tunnel), or use Flawtrace Cloud. "Run now" works anyway.`;
+  note.innerHTML = CI.reachable ? '' : `<b>${esc(CI.url)} is not reachable from GitHub or GitLab.</b> Set <code>QA_PUBLIC_URL</code> to a public address for webhooks. "Run now" still works.`;
   ciTokens();
   ciReviews();
   ciPubFill();

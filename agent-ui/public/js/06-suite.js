@@ -53,7 +53,8 @@ function atSetSub(sub){
   AT_SUB=sub;
   document.querySelectorAll('#atSub [data-s]').forEach(b=>{const on=b.dataset.s===sub;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on))});
   document.querySelectorAll('#view-autotest .at-pane').forEach(el=>{el.hidden=el.dataset.pane!==sub});
-  $('#atSubDesc').textContent=AT_SUB_DESC[sub]||'';
+  /* What each pane does is the tooltip of its tab, not a line of text under the tabs. */
+  document.querySelectorAll('.at-tabs [data-s]').forEach(b=>{if(AT_SUB_DESC[b.dataset.s])b.title=AT_SUB_DESC[b.dataset.s]});
   try{history.replaceState(null,'','#autotest/'+sub)}catch(e){}
   if(sub==='write')return;
   if(sub==='report'){loadHealth();return}

@@ -39,7 +39,7 @@ async function loadWorkspace(){
 function wsAgo(ts){if(!ts)return'never fetched';const m=Math.max(0,Math.round((Date.now()-ts)/60000));return m<1?'just now':m+' min ago'}
 
 function renderWorkspace(){
-  $('#wsSub').textContent=`Your open Jira tasks, ranked by Jira priority, then by service risk from the bug registry. Last synced ${wsAgo(WS_META.fetchedAt)}${WS_META.busy?' · syncing…':''}.`;
+  $('#wsSub').textContent=`Synced ${wsAgo(WS_META.fetchedAt)}${WS_META.busy?' · syncing…':''}`;
   $('#wsErr').textContent=(WS_META.ok===false&&WS_META.error)?('Jira sync failed: '+WS_META.error):'';
   const next=WS_TASKS[0];
   $('#wsNextBox').innerHTML=next?`

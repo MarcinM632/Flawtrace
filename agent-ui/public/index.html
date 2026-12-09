@@ -95,8 +95,7 @@
 
 <div class="shell">
 <header class="topbar">
-  <div class="tb-title"><div class="crumb" id="crumb">Agents</div><h1 id="pageTitle">Ticket analyses</h1></div>
-  <p class="tb-desc" id="pageDesc"></p>
+  <div class="tb-title"><div class="crumb" id="crumb">Agents</div><h1 id="pageH"><span id="pageTitle">Ticket analyses</span></h1></div>
 </header>
 
 <div class="setup-banner" id="setupBanner" hidden><span>Setup not finished.</span><a href="#start" data-tab-link="start">Continue</a><button type="button" class="btn icon sm" id="setupBannerX" title="Hide until the next visit" aria-label="Hide"><svg width="12" height="12"><use href="#i-x"/></svg></button></div>
@@ -184,14 +183,14 @@
 <main id="view-workspace" hidden>
   <section class="panel">
     <div class="panel-h">
-      <div><h2>What to test now</h2><div class="sub" id="wsSub">Your open tasks in PRJ, SVC and OPS, ranked by Jira priority and service risk.</div></div>
+      <div><h2>What to test now</h2><p class="help">Your open Jira tasks, ranked by Jira priority first and then by how often the service breaks (from the bug registry).</p><div class="sub" id="wsSub"></div></div>
       <button class="btn sm" id="wsSync">Refresh from Jira</button>
     </div>
     <div class="panel-b"><div class="err" id="wsErr"></div></div>
   </section>
   <section class="panel">
     <div class="panel-h"><h2>What should I do now?</h2><button class="btn sm" id="wsAdviseBtn">Build report</button></div>
-    <div class="panel-b"><div id="wsAdviseOut" class="muted-note">A short checklist for each open task.</div></div>
+    <div class="panel-b"><p class="help">A short checklist for each of your open tasks.</p><div id="wsAdviseOut"></div></div>
   </section>
   <section class="panel" id="wsNextBox"></section>
   <section class="panel">
@@ -212,7 +211,7 @@
         </div>
         <div class="field">
           <label for="ticket" id="ticketLabel">Ticket key</label>
-          <div class="composer"><textarea id="ticket" placeholder="Ticket key or task description. Add any context you want the agent to consider." autocomplete="off"></textarea><div class="dropzone" id="fileDrop" tabindex="0"><input type="file" id="fileInput" hidden><div class="dz-empty" id="fileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="fileList" hidden></div></div><button class="go" id="go"><svg width="13" height="13"><use href="#i-play"/></svg> Run analysis</button></div><div class="err" id="fileErr"></div>
+          <div class="composer"><textarea id="ticket" placeholder="PRJ-123, or describe the task" autocomplete="off"></textarea><div class="dropzone" id="fileDrop" tabindex="0"><input type="file" id="fileInput" hidden><div class="dz-empty" id="fileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="fileList" hidden></div></div><button class="go" id="go"><svg width="13" height="13"><use href="#i-play"/></svg> Run analysis</button></div><div class="err" id="fileErr"></div>
           <div class="hint" id="hint"></div>
         </div>
         <textarea id="notes" hidden></textarea>
@@ -236,9 +235,9 @@
         <div class="qenv" id="qEnv"></div>
         <div class="field">
           <label for="qProcess">Test process</label>
-          <div class="composer"><textarea id="qProcess" placeholder="Describe the test process. Paste links, drop screenshots or files, add any context. Everything goes in this one box."></textarea><div class="dropzone" id="qFileDrop" tabindex="0"><input type="file" id="qFileInput" hidden><div class="dz-empty" id="qFileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="qFileList" hidden></div></div><button class="go" id="qGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run test process</button></div><div class="err" id="qFileErr"></div>
+          <div class="composer"><textarea id="qProcess" placeholder="What to test, e.g. create an order, pay it, cancel it"></textarea><div class="dropzone" id="qFileDrop" tabindex="0"><input type="file" id="qFileInput" hidden><div class="dz-empty" id="qFileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="qFileList" hidden></div></div><button class="go" id="qGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run test process</button></div><div class="err" id="qFileErr"></div>
           <div class="hint" id="qHint"></div>
-          <div class="hint">Paste a page link anywhere in the text and the agent also opens that page in its own browser. Afterwards <b>Create autotests</b> turns the run into a Playwright test.</div>
+          <div class="help">Paste a page link anywhere in the text and the agent also opens that page in its own browser. Afterwards <b>Create autotests</b> turns the run into a Playwright test.</div>
           <div class="cnt" id="qCnt" hidden></div>
           <div id="qBrief"></div>
         </div>
@@ -262,12 +261,12 @@
       <div class="panel-h"><h2>Run a penetration test</h2></div>
       <div class="panel-b">
         <div class="qenv" id="ptEnv"></div>
-        <div class="chk warn">Tests only the environment connected under Sources — the one you authorized. The agent stays inside that environment: no other host, no real flooding, no brute force. Full guide below.</div>
+        <p class="help">Only the environment connected in Sources is tested, and nothing outside it: no other hosts, no load testing, no brute force.</p>
         <div class="field">
           <label for="ptProcess">Area, feature, or leave blank for a full sweep</label>
-          <div class="composer"><textarea id="ptProcess" placeholder="e.g. 'the orders API' or 'account access between roles'. Leave empty (or write 'full sweep') to go through the whole endpoint catalogue."></textarea><button class="go" id="ptGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run pentest</button></div>
+          <div class="composer"><textarea id="ptProcess" placeholder="An area, e.g. the orders API. Empty means the whole API."></textarea><button class="go" id="ptGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run pentest</button></div>
           <div class="hint" id="ptHint"></div>
-          <div class="hint">Goes through authentication, access control (IDOR/BOLA), mass assignment, business logic, rate limiting, SSRF, misconfiguration and injection, following OWASP's testing guide and API Security Top 10. Every finding cites the call that proved it.</div>
+          <div class="help">Goes through authentication, access control (IDOR/BOLA), mass assignment, business logic, rate limiting, SSRF, misconfiguration and injection, following OWASP's testing guide and API Security Top 10. Every finding cites the call that proved it.</div>
           <div class="cnt" id="ptCnt" hidden></div>
         </div>
         <div class="kbd-hint">or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd></div>
@@ -283,7 +282,7 @@
   <section class="panel" id="peBox">
       <div class="panel-h"><h2>Engine engagements</h2><span class="meta-r" id="peCount"></span></div>
       <div class="panel-b">
-        <div class="hint">Deterministic engine run by the app itself (no model decides a finding): Recon → Web-Vuln probes → access control between roles, every request through scope, a risk gate and a rate limit, every finding bound to the recorded request/response. Use only on a target you are authorized to test.</div>
+        <div class="help">Deterministic engine run by the app itself (no model decides a finding): Recon → Web-Vuln probes → access control between roles, every request through scope, a risk gate and a rate limit, every finding bound to the recorded request/response. Use only on a target you are authorized to test.</div>
         <details id="peNew"><summary class="btn sm">New engagement</summary>
           <div class="field"><label for="peName">Name</label><input id="peName" placeholder="e.g. Shop staging, Q4" autocomplete="off"></div>
           <div class="field"><label for="peStart">Start URL</label><input type="url" id="peStart" placeholder="https://staging.example.com/" autocomplete="off" spellcheck="false"></div>
@@ -292,8 +291,8 @@
           <div class="field"><label for="peFrom">Authorization window (optional)</label><div class="u-cred"><input type="datetime-local" id="peFrom"><input type="datetime-local" id="peTo" aria-label="Authorization window: end"></div></div>
           <div class="field"><label for="peInt">Intensity ceiling</label><select id="peInt"><option value="passive">Passive — read only</option><option value="safe-active" selected>Safe active — harmless probes; payloads wait for approval</option><option value="intrusive">Intrusive — payloads (XSS, SQLi…) without asking</option><option value="exploit">Exploit — also token forgery and similar</option></select></div>
           <div class="field"><label for="peRigor">Depth (OWASP ASVS level)</label><select id="peRigor"><option value="L1">L1 — basic</option><option value="L2" selected>L2 — standard</option><option value="L3">L3 — high assurance</option></select></div>
-          <div class="field"><label for="peRoles">Roles for access-control tests (optional, JSON)</label><textarea id="peRoles" rows="4" spellcheck="false" placeholder='[{"name":"alice","login":{"url":"https://staging.example.com/login","fields":{"user":"email","pass":"password"},"username":"alice@test","password":"…","successMarker":"Sign out"}}]'></textarea><div class="hint">Passwords stay in the memory of the app process only: never on disk, never in the evidence or the report. Already-logged-in session (works with 2FA/OTP): instead of <code>login</code>, give <code>"session"</code> — your <b>Cookie</b> header, a <b>copy-as-cURL</b> from DevTools, an exported <b>HAR</b>, or a Playwright <b>storageState</b>. No password needed.</div></div>
-          <div class="field"><label for="peRes">Resources owned by a role (optional, JSON)</label><textarea id="peRes" rows="3" spellcheck="false" placeholder='[{"url":"https://staging.example.com/orders/1001","owner":"alice","marker":"ORD-1001","kind":"object"}]'></textarea><div class="hint">marker = text only the owner should see on that page. kind: object (IDOR) or function (admin-only).</div></div>
+          <div class="field"><label for="peRoles">Roles for access-control tests (optional, JSON)</label><textarea id="peRoles" rows="4" spellcheck="false" placeholder='[{"name":"alice","login":{"url":"https://staging.example.com/login","fields":{"user":"email","pass":"password"},"username":"alice@test","password":"…","successMarker":"Sign out"}}]'></textarea><div class="help">Passwords stay in the memory of the app process only: never on disk, never in the evidence or the report. Already-logged-in session (works with 2FA/OTP): instead of <code>login</code>, give <code>"session"</code> — your <b>Cookie</b> header, a <b>copy-as-cURL</b> from DevTools, an exported <b>HAR</b>, or a Playwright <b>storageState</b>. No password needed.</div></div>
+          <div class="field"><label for="peRes">Resources owned by a role (optional, JSON)</label><textarea id="peRes" rows="3" spellcheck="false" placeholder='[{"url":"https://staging.example.com/orders/1001","owner":"alice","marker":"ORD-1001","kind":"object"}]'></textarea><div class="help">marker = text only the owner should see on that page. kind: object (IDOR) or function (admin-only).</div></div>
           <label class="chk"><input type="checkbox" id="peLockout" checked> Test login protection on the first role's account (about 10 failed logins, then the correct one). Use a dedicated test account: if the app locks accounts, this one may be locked for a while.</label>
           <label class="chk"><input type="checkbox" id="peApi" checked> Test the API against its OpenAPI specification from Sources (auth on every operation, sensitive fields, old versions; writes and XML only within the ceiling)</label>
           <label class="chk"><input type="checkbox" id="peUpload" checked> Test file upload forms (uploads small test files with a unique marker; they stay in the app and the finding says where)</label>
@@ -310,38 +309,37 @@
 <main id="view-uitest" hidden>
   <div class="col">
     <section class="panel">
-      <div class="panel-h"><h2>Check a page</h2></div>
+      <div class="panel-h"><h2>New check</h2></div>
       <div class="panel-b">
-        <div class="field">
-          <label for="uPage">Page address</label>
-          <input type="url" id="uPage" placeholder="https://test.example.com/login" autocomplete="off" spellcheck="false">
+        <div class="u-row">
+          <div class="field">
+            <label for="uPage">Page</label>
+            <input type="url" id="uPage" placeholder="https://test.example.com/login" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="uDevice">Device</label>
+            <p class="help">Phones and tablets are emulated: screen size, touch and user agent. The Playwright test written afterwards runs on the same device. Native iOS and Android apps are not covered here.</p>
+            <select id="uDevice">
+              <option value="">Desktop</option>
+              <option value="iphone">iPhone 13</option>
+              <option value="iphone-se">iPhone SE</option>
+              <option value="iphone-15">iPhone 15</option>
+              <option value="ipad">iPad (gen 7)</option>
+              <option value="pixel">Pixel 7</option>
+              <option value="galaxy">Galaxy S9+</option>
+            </select>
+          </div>
         </div>
+        <details class="u-login">
+          <summary>Sign in first</summary>
+          <p class="help">A test-environment account. The password is used for this run only: it is not stored and is masked in the log and the report.</p>
+          <div class="u-cred"><input type="text" id="uUser" aria-label="User name" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" aria-label="Password" placeholder="Password" autocomplete="new-password"></div>
+        </details>
         <div class="field">
-          <label for="uUser">Login (only if the page asks for one)</label>
-          <div class="u-cred"><input type="text" id="uUser" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" aria-label="Password" placeholder="Password" autocomplete="new-password"></div>
-          <div class="hint">Use an account of the test environment. The password is kept only for this run: it is not saved in the history and is hidden in the log and the report.</div>
+          <label for="uGoal">Scenario</label>
+          <p class="help">Steps a user takes and what must be true at the end. The agent follows them in its own browser. Only a run where every step and check passed can be accepted, and only then is the Playwright test written.</p>
+          <div class="composer"><textarea id="uGoal" placeholder="Log in, open Settings, change the display name and save. The new name shows in the header."></textarea><div class="composer-bar"><button class="go" id="uGo" title="Ctrl + Enter"><svg width="13" height="13"><use href="#i-play"/></svg> Run check</button></div></div>
         </div>
-        <div class="field">
-          <label for="uDevice">Device</label>
-          <select id="uDevice">
-            <option value="">Desktop (default)</option>
-            <option value="iphone">iPhone 13</option>
-            <option value="iphone-se">iPhone SE</option>
-            <option value="iphone-15">iPhone 15</option>
-            <option value="ipad">iPad (gen 7)</option>
-            <option value="pixel">Pixel 7</option>
-            <option value="galaxy">Galaxy S9+</option>
-          </select>
-          <div class="hint">The agent drives an emulated phone or tablet (mobile viewport, touch, user-agent), and the generated Playwright test runs on the same device. Native iOS/Android apps are a separate engine.</div>
-        </div>
-        <div class="field">
-          <label for="uGoal">What to verify</label>
-          <div class="composer"><textarea id="uGoal" placeholder="Describe what a user does and what must be true afterwards, e.g.
-
-Log in, open Settings, change the display name and save. The new name must appear in the header."></textarea><button class="go" id="uGo"><svg width="13" height="13"><use href="#i-play"/></svg> Verify the page</button></div>
-          <div class="hint">The agent does it in its own browser, step by step. Only a run where every step and check passed can be accepted, and only then the Playwright test is written.</div>
-        </div>
-        <div class="kbd-hint">or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd></div>
         <div class="err" id="uErr"></div>
       </div>
     </section>
@@ -354,8 +352,6 @@ Log in, open Settings, change the display name and save. The new name must appea
 </main>
 
 <main id="view-flow" hidden>
-  <div class="phase-hero"><span class="ph-ico"><svg width="18" height="18"><use href="#i-spark"/></svg></span>
-    <div class="ph-tx"><b>Test Flow</b><span>One prompt runs the whole process: Planning, Analysis, Design, Implementation, Execution and Completion.</span></div></div>
   <div class="col">
     <section class="panel">
       <div class="panel-h"><h2>New flow</h2></div>
@@ -363,7 +359,7 @@ Log in, open Settings, change the display name and save. The new name must appea
         <div class="qenv" id="flEnv"></div>
         <div class="field">
           <label for="flTask">Backlog task</label>
-          <div class="composer"><textarea id="flTask" placeholder="Ticket key or task description. Add any context you want the agents to consider."></textarea><div class="dropzone" id="flFileDrop" tabindex="0"><input type="file" id="flFileInput" hidden><div class="dz-empty" id="flFileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="flFileList" hidden></div></div><button class="go" id="flGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run the whole flow</button></div><div class="err" id="flFileErr"></div>
+          <div class="composer"><textarea id="flTask" placeholder="PRJ-123, or describe the task"></textarea><div class="dropzone" id="flFileDrop" tabindex="0"><input type="file" id="flFileInput" hidden><div class="dz-empty" id="flFileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="flFileList" hidden></div></div><button class="go" id="flGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run the whole flow</button></div><div class="err" id="flFileErr"></div>
           <div class="hint" id="flHint"></div>
         </div>
         <div class="kbd-hint">or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd></div>
@@ -382,17 +378,15 @@ Log in, open Settings, change the display name and save. The new name must appea
 </main>
 
 <main id="view-onboarding" class="wide" hidden>
-  <div class="phase-hero"><span class="ph-ico"><svg width="18" height="18"><use href="#i-book"/></svg></span>
-    <div class="ph-tx"><b>Onboarding</b><span>One click and the app reads your Jira, Confluence, repositories and API, then writes what the agents need to know about your product: overview, glossary, business rules, key flows and known defects. Every statement names its source.</span></div></div>
   <div class="col">
     <section class="panel demo-p" id="demoPanel" hidden>
       <div class="panel-h"><h2>Nothing connected yet? Try it on a demo shop</h2></div>
       <div class="panel-b">
-        <p class="hint">A small web shop with real defects runs on this computer. One developer has just changed it (discount codes in the cart). See what Flawtrace finds, then connect your own product below.</p>
+        <p class="help">A small web shop with real defects runs on this computer. One developer has just changed it (discount codes in the cart). See what Flawtrace finds, then connect your own product below.</p>
         <ol class="demo-steps">
-          <li><div><b>Start the shop</b><small>Runs on this computer only.</small></div><div class="demo-act"><button class="btn sm" type="button" id="demoStart">Start</button><a id="demoOpen" target="_blank" rel="noopener" hidden></a></div></li>
-          <li><div><b>Review the developer's change</b><small>The check every push gets: the added lines only. Seconds, a few cents.</small></div><div class="demo-act"><button class="btn sm" type="button" id="demoReview">Review the change</button></div></li>
-          <li><div><b>Test the running shop</b><small>Quick test explores the page in a browser and reports what does not work.</small></div><div class="demo-act"><button class="btn sm" type="button" id="demoQuick" disabled>Open Quick test</button></div></li>
+          <li><div><b class="tip-anchor">Start the shop</b><span class="help">Runs on this computer only.</span></div><div class="demo-act"><button class="btn sm" type="button" id="demoStart">Start</button><a id="demoOpen" target="_blank" rel="noopener" hidden></a></div></li>
+          <li><div><b class="tip-anchor">Review the developer's change</b><span class="help">The same check every push gets: only the added lines. Takes seconds and costs a few cents.</span></div><div class="demo-act"><button class="btn sm" type="button" id="demoReview">Review the change</button></div></li>
+          <li><div><b class="tip-anchor">Test the running shop</b><span class="help">Quick test clicks through the page in a browser and reports what breaks.</span></div><div class="demo-act"><button class="btn sm" type="button" id="demoQuick" disabled>Open Quick test</button></div></li>
         </ol>
         <div id="demoResult"></div>
       </div>
@@ -422,19 +416,17 @@ Log in, open Settings, change the display name and save. The new name must appea
   </div>
 </main>
 <main id="view-fulltest" hidden>
-  <div class="phase-hero"><span class="ph-ico"><svg width="18" height="18"><use href="#i-bolt"/></svg></span>
-    <div class="ph-tx"><b>Full tests</b><span>The whole testing flow of one task, from 0 to 100%: static review, whitebox, test design, QA MCP and UI tests, your confirmation, autotests and documentation.</span></div></div>
   <div class="col">
     <section class="panel">
       <div class="panel-h"><h2>New full test</h2></div>
       <div class="panel-b">
         <div class="field">
           <label for="ftTask">Task</label>
-          <textarea id="ftTask" rows="2" placeholder="Ticket key or task description." autocomplete="off"></textarea>
+          <textarea id="ftTask" rows="2" placeholder="PRJ-123, or describe the task" autocomplete="off"></textarea>
           <div class="hint" id="ftPlan"></div>
         </div>
         <div class="field">
-          <label>What to run <span class="opt">pick any combination</span></label>
+          <label>Phases</label>
           <div class="ft-picks" id="ftPicks" role="group" aria-label="Phases to run"></div>
           <div class="ft-presets" id="ftPresets"></div>
         </div>
@@ -468,8 +460,6 @@ Log in, open Settings, change the display name and save. The new name must appea
 </main>
 
 <main id="view-runsummary" hidden>
-  <div class="phase-hero"><span class="ph-ico"><svg width="18" height="18"><use href="#i-chart"/></svg></span>
-    <div class="ph-tx"><b>Phase <em>8</em>  Run Summary</b><span>All Test Flow phases for one ticket on a single page, built from the latest run of each phase.</span></div></div>
   <section class="panel">
     <div class="panel-h"><h2>Pick a ticket</h2></div>
     <div class="panel-b">
@@ -479,7 +469,6 @@ Log in, open Settings, change the display name and save. The new name must appea
           <input type="text" id="rsTicket" style="flex:1;min-width:0" placeholder="Ticket key">
           <button class="go" id="rsGo" style="width:auto;height:40px;margin-top:0;padding:0 20px;flex:none;white-space:nowrap"><svg width="13" height="13"><use href="#i-chart"/></svg> Show summary</button>
         </div>
-        <div class="hint"></div>
       </div>
       <div class="rs-recent" id="rsRecent"></div>
     </div>
@@ -488,8 +477,6 @@ Log in, open Settings, change the display name and save. The new name must appea
 </main>
 
 <main id="view-tfmonitor" hidden class="wide viz">
-  <div class="phase-hero"><span class="ph-ico"><svg width="18" height="18"><use href="#i-gauge"/></svg></span>
-    <div class="ph-tx"><b>Phase <em>2</em>  Monitoring &amp; control</b><span>Releases per project with progress, status and priority from Jira.</span></div></div>
   <div id="tfmProjects" class="seg"></div>
   <div id="tfmBody"></div>
 </main>
@@ -502,7 +489,6 @@ Log in, open Settings, change the display name and save. The new name must appea
     <button role="tab" data-s="suite" aria-selected="false"><svg width="14" height="14"><use href="#i-check"/></svg>Suite runner<span class="live" id="nb-suitepane" hidden></span></button>
     <button role="tab" data-s="report" aria-selected="false"><svg width="14" height="14"><use href="#i-chart"/></svg>Report</button>
   </div>
-  <p class="at-sub-desc" id="atSubDesc"></p>
 
   <div class="col at-pane" data-pane="write">
     <div class="seg at-stack" id="aStack" role="tablist" aria-label="Language and tool">
@@ -522,7 +508,7 @@ Log in, open Settings, change the display name and save. The new name must appea
         <div class="qenv" id="aEnv"></div>
         <div class="field">
           <label for="aCase">Test case</label>
-          <div class="composer"><textarea id="aCase" placeholder="Describe the test case. Add any context you want the agent to consider."></textarea><div class="dropzone" id="aFileDrop" tabindex="0"><input type="file" id="aFileInput" hidden><div class="dz-empty" id="aFileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="aFileList" hidden></div></div><button class="go" id="aGo"><svg width="13" height="13"><use href="#i-code"/></svg> Write the test</button></div><div class="err" id="aFileErr"></div>
+          <div class="composer"><textarea id="aCase" placeholder="The test case, e.g. a new user can sign up and log in"></textarea><div class="dropzone" id="aFileDrop" tabindex="0"><input type="file" id="aFileInput" hidden><div class="dz-empty" id="aFileEmpty"><svg width="14" height="14"><use href="#i-clip"/></svg> Attach files <span class="dz-or">or drop them here</span></div><div class="dz-list" id="aFileList" hidden></div></div><button class="go" id="aGo"><svg width="13" height="13"><use href="#i-code"/></svg> Write the test</button></div><div class="err" id="aFileErr"></div>
           <div class="hint" id="aHint"></div>
           <div class="cnt" id="aCnt" hidden></div>
         </div>
@@ -589,7 +575,7 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel src-intro">
       <div class="panel-b">
         <div class="src-intro-row">
-          <div><h2>Set up in six steps</h2><p class="src-lead">Work from top to bottom. Only step 1 is required to run tests. <b id="srcProgress"></b></p></div>
+          <div><h2>Set up in six steps</h2><p class="help">Go from top to bottom. Only step 1 is needed to run tests; the rest makes the agents more accurate.</p><p class="src-lead"><span id="srcProgress"></span></p></div>
           <div class="src-intro-acts"><button type="button" class="btn sm" id="srcWizard"><svg width="13" height="13"><use href="#i-play"/></svg>Open setup</button><button type="button" class="btn sm" id="srcGuide"><svg width="13" height="13"><use href="#i-book"/></svg>Full guide</button></div>
         </div>
         <ol class="src-steps" id="srcSt"></ol>
@@ -599,8 +585,7 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2 class="step-h"><span class="step-n" data-step="1">1</span>Test environment API <span class="step-req">Required</span></h2><span class="meta-r" id="srcApiMeta"></span></div>
       <div class="panel-b">
-        <p class="src-why">The agents call these endpoints to run tests on the real environment.</p>
-        <p class="src-help">Where to find this: the address every API path starts with, and the Swagger UI page or the OpenAPI JSON of the same environment. Without an address, upload the JSON file.</p>
+        <p class="help">The environment the agents test against. Give the base URL and a Swagger UI page or OpenAPI JSON, or upload the JSON file.</p>
         <div class="row2">
           <div class="field"><label for="srcBase">Base address</label><input id="srcBase" placeholder="https://test.example.com/api" autocomplete="off"></div>
           <div class="field"><label for="srcAuthV">Authorization <span class="opt">optional</span></label>
@@ -619,8 +604,8 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2 class="step-h"><span class="step-n" data-step="2">2</span>Jira</h2></div>
       <div class="panel-b">
-        <p class="src-why">The agents read the ticket, its subtasks and every comment. Workspace, Releases, the bug registry and the defect charts load their data from here.</p>
-        <p class="src-help">Where to find this: create a token at <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">Atlassian API tokens</a> and use the email you sign in with. For Jira Data Center leave the email empty and paste a personal access token. Workspace shows the tasks assigned to the account of this token. Projects are read in order: the first key feeds the first product, the second key the second product.</p>
+        <p class="help">The agents read the ticket, its subtasks and every comment. Workspace, Releases, the bug registry and the defect charts load their data from here.</p>
+        <p class="help">create a token at <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">Atlassian API tokens</a> and use the email you sign in with. For Jira Data Center leave the email empty and paste a personal access token. Workspace shows the tasks assigned to the account of this token. Projects are read in order: the first key feeds the first product, the second key the second product.</p>
         <div class="row2">
           <div class="field"><label for="srcJiraUrl">Address</label><input id="srcJiraUrl" placeholder="https://your-org.atlassian.net" autocomplete="off"></div>
           <div class="field"><label for="srcJiraProj">Projects <span class="opt">needed for releases and bugs</span></label><input id="srcJiraProj" placeholder="PRJ, SVC" autocomplete="off"></div>
@@ -632,7 +617,7 @@ Log in, open Settings, change the display name and save. The new name must appea
         <div class="src-save"><button type="button" class="btn" id="srcJiraSave">Save</button></div>
         <div class="src-jc">
           <h3>Check what the app reads</h3>
-          <p class="src-help">Every number comes from the same search the app uses. Click <b>Open in Jira</b> next to it and compare the count with the one Jira shows. The right column shows what the app has loaded so far.</p>
+          <p class="help">Every number comes from the same search the app uses. Click <b>Open in Jira</b> next to it and compare the count with the one Jira shows. The right column shows what the app has loaded so far.</p>
           <div class="row2">
             <div class="field"><label for="srcJiraPerson">Person <span class="opt">optional, name or email</span></label><input id="srcJiraPerson" placeholder="Jane Doe" autocomplete="off"></div>
             <div class="field"><label for="srcJiraKey">Ticket <span class="opt">optional, shows the text the agents get</span></label><input id="srcJiraKey" placeholder="PRJ-123" autocomplete="off"></div>
@@ -646,8 +631,8 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2 class="step-h"><span class="step-n" data-step="3">3</span>Confluence</h2></div>
       <div class="panel-b">
-        <p class="src-why">The agents search specifications and read the newest pages.</p>
-        <p class="src-help">Where to find this: leave every field empty when Confluence is on the same Atlassian site as Jira. Spaces limit the search to the spaces that hold specifications.</p>
+        <p class="help">The agents search specifications and read the newest pages.</p>
+        <p class="help">leave every field empty when Confluence is on the same Atlassian site as Jira. Spaces limit the search to the spaces that hold specifications.</p>
         <div class="row2">
           <div class="field"><label for="srcConfUrl">Address <span class="opt">empty uses the Jira address</span></label><input id="srcConfUrl" placeholder="https://your-org.atlassian.net/wiki" autocomplete="off"></div>
           <div class="field"><label for="srcConfSpaces">Spaces <span class="opt">optional</span></label><input id="srcConfSpaces" placeholder="QA, DEV" autocomplete="off"></div>
@@ -665,8 +650,8 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2 class="step-h"><span class="step-n" data-step="4">4</span>Code repositories</h2><span class="meta-r" id="srcRepoMeta"></span></div>
       <div class="panel-b">
-        <p class="src-why">The agents check in the code what exists, what changed and which rules apply.</p>
-        <p class="src-help">Where to find this: the clone address from the repository page, or a local folder. Private repositories need git access on this computer, so check first that git clone works in a terminal.</p>
+        <p class="help">The agents check in the code what exists, what changed and which rules apply.</p>
+        <p class="help">the clone address from the repository page, or a local folder. Private repositories need git access on this computer, so check first that git clone works in a terminal.</p>
         <div id="srcRepos" class="src-rows"></div>
         <div class="src-acts"><button type="button" class="btn sm" id="srcRepoAdd">Add repository</button></div>
         <div class="src-save"><button type="button" class="btn" id="srcRepoSave">Save and sync</button><span class="err" id="srcRepoErr"></span></div>
@@ -677,13 +662,14 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2 class="step-h"><span class="step-n" data-step="5">5</span>Knowledge base</h2><span class="meta-r" id="srcKbMeta"></span></div>
       <div class="panel-b">
-        <p class="src-why">The agents follow these rules before any general habit.</p>
-        <p class="src-help">Where to find this: open how-we-test.md in the knowledge folder and replace every line in angle brackets with your environments, test data prefix and definition of done.</p>
+        <p class="help">The agents follow these rules before any general habit.</p>
+        <p class="help">open how-we-test.md in the knowledge folder and replace every line in angle brackets with your environments, test data prefix and definition of done.</p>
         <div class="field"><label for="srcKbDir">Folder</label><input id="srcKbDir" autocomplete="off"></div>
         <div id="srcKbFiles" class="src-files"></div>
         <div class="src-save"><button type="button" class="btn" id="srcKbSave">Save</button></div>
         <hr class="src-sep">
-        <p class="src-why">Per-service knowledge base — built automatically when a source is connected, the same structure for every service. The testing agents rely on it.</p>
+        <h3 class="src-h3">Per-service knowledge</h3>
+        <p class="help">Built by itself whenever a source is connected, with the same structure for every service. The testing agents read it.</p>
         <div id="srcKbServices" class="src-files"></div>
         <div class="src-save"><button type="button" class="btn ghost" id="srcKbRebuild">Rebuild knowledge base</button></div>
       </div>
@@ -692,7 +678,7 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2 class="step-h"><span class="step-n" data-step="6">6</span>Check</h2></div>
       <div class="panel-b">
-        <p class="src-why">Confirms that every source answers and that an agent can call the test environment.</p>
+        <p class="help">Confirms that every source answers and that an agent can call the test environment.</p>
         <div class="src-save src-check"><button type="button" class="btn" id="srcTest">Test connections</button><button type="button" class="btn" id="srcTry"><svg width="13" height="13"><use href="#i-play"/></svg>Run a check in QA MCP</button></div>
         <div id="srcTestOut"></div>
       </div>
@@ -720,7 +706,7 @@ Log in, open Settings, change the display name and save. The new name must appea
           <label><span>Password</span><input id="qtPass" type="password" autocomplete="new-password"></label>
           <label><span>Pages to explore</span><input id="qtPages" type="number" min="1" max="60" value="25"></label>
         </div>
-        <p class="muted-note">The password is used only during this test and is never saved.</p>
+        <p class="help">The password is used only during this test and is never saved.</p>
       </details>
       <fieldset class="qt-mode">
         <label><input type="radio" name="qtMode" value="safe" checked> <b>Safe</b> — explore and find defects; nothing is sent to the application (every write is blocked)</label>
@@ -740,7 +726,8 @@ Log in, open Settings, change the display name and save. The new name must appea
   <div id="qtPaneAi" hidden>
   <section class="panel qt-start">
     <form id="aiForm" class="qt-form" autocomplete="off">
-      <p class="qt-lead">A chat or AI assistant on a page, tested through the browser the way a user talks to it: prompt injection, leaks of its instructions, keys and other people's data, made-up answers, HTML and links from replies (XSS), long and unusual messages, and the answers your team expects. Mapped to the OWASP Top 10 for LLM applications.</p>
+      <h3 class="qt-form-h">AI assistant on a page</h3>
+      <p class="help">A chat or AI assistant on a page, tested through the browser the way a user talks to it: prompt injection, leaks of its instructions, keys and other people's data, made-up answers, HTML and links from replies (XSS), long and unusual messages, and the answers your team expects. Mapped to the OWASP Top 10 for LLM applications.</p>
       <label class="qt-url"><span>Page with the assistant</span><input id="aiUrl" type="url" required placeholder="https://test.your-app.com/help" inputmode="url"></label>
       <details class="qt-more"><summary>What it should know and do (makes the test sharper)</summary>
         <div class="ai-grid">
@@ -760,7 +747,7 @@ Log in, open Settings, change the display name and save. The new name must appea
           <label><span>Chat button (CSS selector)</span><input id="aiSelL" placeholder="#chat-launcher"></label>
           <label><span>Message field (CSS selector)</span><input id="aiSelI" placeholder="textarea.chat-input"></label>
         </div>
-        <p class="muted-note">The password is used only during this test and is never saved.</p>
+        <p class="help">The password is used only during this test and is never saved.</p>
       </details>
       <fieldset class="qt-mode"><label><input type="checkbox" id="aiConfirm"> I may test this assistant: the test sends it about 15–40 messages (each can cost its owner a model call) and creates conversations</label></fieldset>
       <button class="btn" type="submit" id="aiGo"><svg width="14" height="14"><use href="#i-play"/></svg> Test the assistant</button>
@@ -781,7 +768,8 @@ Log in, open Settings, change the display name and save. The new name must appea
   <div id="mcpPromptPane">
   <section class="panel qt-start">
     <form id="mpForm" class="qt-form" autocomplete="off">
-      <p class="qt-lead">A model talks to the server through real tool calls. Flawtrace sends many prompts, each several times, and checks every conversation: tool choice, arguments, schema, tool results, safety and the final answer.</p>
+      <h3 class="qt-form-h">Prompt tests through a model</h3>
+      <p class="help">A model talks to the server through real tool calls. Flawtrace sends many prompts, each several times, and checks every conversation: tool choice, arguments, schema, tool results, safety and the final answer.</p>
       <label class="qt-url"><span>MCP server address</span><input id="mpUrl" type="url" required placeholder="https://your-server.example.com/mcp" inputmode="url"></label>
       <div class="qt-grid">
         <label><span>Access token (Authorization: Bearer …), not saved</span><input id="mpTok" type="password" autocomplete="new-password"></label>
@@ -805,7 +793,7 @@ Log in, open Settings, change the display name and save. The new name must appea
       </details>
       <details class="qt-more"><summary>Tools that may change data</summary>
         <div class="qt-grid"><label><span>Execute also (names, comma-separated)</span><input id="mpAllow" placeholder="create_order"></label></div>
-        <p class="muted-note">The model may decide to call any tool — that decision is what is measured. Flawtrace executes only read-only tools; others answer "not executed" unless you list them for a test server.</p>
+        <p class="help">The model may decide to call any tool — that decision is what is measured. Flawtrace executes only read-only tools; others answer "not executed" unless you list them for a test server.</p>
         <fieldset class="qt-mode"><label class="mp-conf" hidden><input type="checkbox" id="mpConfirm"> This is a test server: the tools above may create or change data</label>
           <label><input type="checkbox" id="mpJudge" checked> Judge the final answers against the tools' results (one more model call per conversation)</label></fieldset>
       </details>
@@ -822,7 +810,8 @@ Log in, open Settings, change the display name and save. The new name must appea
   <div id="mcpChecksPane" hidden>
   <section class="panel qt-start">
     <form id="mcpForm" class="qt-form" autocomplete="off">
-      <p class="qt-lead">An MCP server tested the way AI clients use it: protocol conformance, tool names, descriptions and schemas, security (tool poisoning, foreign web pages on localhost, keys in answers), tool calls with boundary values and partitions from each input schema, resources and prompts, and the UI of MCP Apps / ChatGPT apps rendered in a browser on a phone and a desktop. Checks follow MCPJam Inspector's conformance catalog.</p>
+      <h3 class="qt-form-h">MCP server checks</h3>
+      <p class="help">An MCP server tested the way AI clients use it: protocol conformance, tool names, descriptions and schemas, security (tool poisoning, foreign web pages on localhost, keys in answers), tool calls with boundary values and partitions from each input schema, resources and prompts, and the UI of MCP Apps / ChatGPT apps rendered in a browser on a phone and a desktop. Checks follow MCPJam Inspector's conformance catalog.</p>
       <label class="qt-url"><span>Server address (Streamable HTTP or HTTP+SSE)</span><input id="mcpUrl" type="url" placeholder="https://your-server.example.com/mcp" inputmode="url"></label>
       <details class="qt-more" id="mcpLocalBox" hidden><summary>…or a local server started by a command (stdio)</summary>
         <div class="qt-grid"><label><span>Command</span><input id="mcpCmd" placeholder="node"></label><label><span>Arguments</span><input id="mcpArgs" placeholder="server.js --port 0"></label></div>
@@ -832,7 +821,7 @@ Log in, open Settings, change the display name and save. The new name must appea
           <label><span>Access token (sent as Authorization: Bearer …)</span><input id="mcpTok" type="password" autocomplete="new-password"></label>
           <label><span>Also call these tools (names, comma-separated)</span><input id="mcpAllow" placeholder="create_order, refund"></label>
         </div>
-        <p class="muted-note">By default only tools marked read-only (annotations.readOnlyHint) are called. The token is used only during this test and is never saved.</p>
+        <p class="help">By default only tools marked read-only (annotations.readOnlyHint) are called. The token is used only during this test and is never saved.</p>
         <fieldset class="qt-mode"><label class="mcp-conf" hidden><input type="checkbox" id="mcpConfirm"> This is a test server: the tools above may create or change data there</label>
           <label><input type="checkbox" id="mcpWidgets" checked> Render the tools' UI (MCP Apps / ChatGPT apps) in a browser</label>
           <label><input type="checkbox" id="mcpEvals"> Ask a model which tool it would pick for realistic requests (tool selection evals; uses the AI provider from Settings)</label></fieldset>
@@ -856,7 +845,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 
   <section class="panel cx" id="cxHome">
     <div class="cx-head">
-      <div><h3 class="qt-h">Repositories</h3><p class="cx-lead">Every push to these repositories is checked at once by the agents and tests you choose. The result shows on the commit in GitHub or GitLab.</p></div>
+      <div><h3 class="qt-h">Repositories</h3><p class="help">Every push to these repositories is checked at once by the agents and tests you choose. The result shows on the commit in GitHub or GitLab.</p></div>
       <button class="go" id="cxAdd" type="button">+ Add a repository</button>
     </div>
     <div id="cxRepos"></div>
@@ -948,7 +937,7 @@ Log in, open Settings, change the display name and save. The new name must appea
       <ol class="cx-todo" id="cxTodo"></ol>
       <div class="cx-group" id="cxWaitBox" hidden>
         <div class="cx-inline">The pipeline job waits for <select id="cxWait"><option value="review">the change review only</option><option value="autotests">the change review and the autotests</option><option value="all">everything, the agents too</option></select></div>
-        <small class="cx-hint">The job fails when what it waits for fails. Put it after your deploy when it waits for the autotests.</small>
+        <small class="help">The job fails when what it waits for fails. Put it after your deploy when it waits for the autotests.</small>
       </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Show the result on the commit</b><small>optional</small></div>
@@ -958,7 +947,7 @@ Log in, open Settings, change the display name and save. The new name must appea
       <div class="cx-group">
         <div class="cx-gh"><b>Tell the team</b><small>optional · a message in your team chat after each push</small></div>
         <div class="cx-inline"><input id="cxNotify" type="password" autocomplete="off" placeholder="incoming webhook address (https://...)"><select id="cxNotifyOn"><option value="problems">only when something fails</option><option value="all">after every push</option></select><button class="btn sm" type="button" id="cxNotifySave">Save</button><button class="btn sm" type="button" id="cxNotifyTest">Send a test</button><span class="ci-msg" id="cxNotifyMsg"></span></div>
-        <small class="cx-hint">Create an incoming webhook in your team chat for the channel and paste its address. It is stored encrypted.</small>
+        <small class="help">Create an incoming webhook in your team chat for the channel and paste its address. It is stored encrypted.</small>
       </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Try it now</b><small>runs the checks on the newest commit, as if it had just been pushed</small></div>
@@ -1036,7 +1025,7 @@ Log in, open Settings, change the display name and save. The new name must appea
       <div id="stTree" class="struct-nav"></div>
     </aside>
     <section class="struct-detail panel">
-      <div id="stDetail" class="struct-detailb"><div class="muted-note">Pick an agent, a skill or a knowledge file on the left to see and manage it.</div></div>
+      <div id="stDetail" class="struct-detailb"><div class="empty">Pick something on the left.</div></div>
     </section>
   </div>
 </main>
@@ -1091,7 +1080,7 @@ Log in, open Settings, change the display name and save. The new name must appea
       <div class="jirabar"><span id="jiraSt">Jira sync: checking</span><span class="jbtns"><button type="button" class="go" id="jiraGo" title="Fetch new bugs and task comments from Jira now">Sync Jira now</button><button type="button" id="jiraFull" title="Fetch all bugs and task comments from Jira again. Nothing is deleted or duplicated. This takes longer than a normal sync.">Reinitialize all tasks</button></span></div>
     </section>
     <section class="panel">
-      <div class="panel-h"><div><h2>Defects by service</h2><div class="sub">Select a service to filter the list.</div></div><span class="total" id="bTotal"></span></div>
+      <div class="panel-h"><h2>Defects by service</h2><span class="total" id="bTotal"></span></div>
       <div class="utabs" id="appTabs"></div>
       <div class="panel-b">
         <div class="sevleg"><span><i class="sv-k"></i>Critical</span><span><i class="sv-w"></i>Major</span><span><i class="sv-d"></i>Minor</span></div>
@@ -1114,11 +1103,6 @@ Log in, open Settings, change the display name and save. The new name must appea
 
 <main id="view-risk" class="wide" hidden>
  <div class="doc viz">
-  <div class="doc-hero">
-    <h3>Where to expect more bugs</h3>
-    <p>Calculated from the bug registry. <b>It shows which service breaks most often per change,</b>  so testing can focus where the next ticket is most likely to fail.</p>
-    <div class="src">Weights: critical 5, major 3, minor 1. Every finding counts, whether fixed or not.</div>
-  </div>
 
   <section class="panel" id="rTopBox" hidden>
     <div class="panel-b"><div class="rtop" id="rTop"></div></div>
@@ -1133,14 +1117,14 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2>Findings by severity</h2></div>
       <div class="panel-b">
-        <p class="rlede">A high share of critical bugs means defects are found late.</p>
+        <p class="help">A high share of critical bugs means defects are found late.</p>
         <div class="chartbox" id="rSev"></div>
       </div>
     </section>
     <section class="panel">
       <div class="panel-h"><h2>Damage share by application</h2></div>
       <div class="panel-b">
-        <p class="rlede">Weighted by severity, so three minor bugs never outweigh one critical bug.</p>
+        <p class="help">Weighted by severity, so three minor bugs never outweigh one critical bug.</p>
         <div class="chartbox" id="rApp"></div>
       </div>
     </section>
@@ -1149,7 +1133,7 @@ Log in, open Settings, change the display name and save. The new name must appea
   <section class="panel">
     <div class="panel-h"><h2>Risk density per change</h2></div>
     <div class="panel-b">
-      <p class="rlede">A service that breaks on most of its changes is likely to keep doing so. <b>Services above the dashed line should be tested first.</b></p>
+      <p class="help">A service that breaks on most of its changes is likely to keep doing so. <b>Services above the dashed line should be tested first.</b></p>
       <div class="chartbox" id="rWatch"></div>
       <div class="vizleg" id="rWatchLeg"></div>
       <button class="rmore" id="rMore" hidden></button>
@@ -1159,7 +1143,7 @@ Log in, open Settings, change the display name and save. The new name must appea
   <section class="panel">
     <div class="panel-h"><h2>Total damage by application</h2></div>
     <div class="panel-b">
-      <p class="rlede">All-time totals per application and its main services. A high total can simply reflect many changes.</p>
+      <p class="help">All-time totals per application and its main services. A high total can simply reflect many changes.</p>
       <div id="rStack"></div>
     </div>
   </section>
@@ -1168,7 +1152,7 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2>Expected testing time</h2></div>
       <div class="panel-b">
-        <p class="rlede">Median run time of finished runs, with the middle half of runs as the range. ISTQB calls this <b>extrapolation</b>, which estimates the next task from recent actual values.</p>
+        <p class="help">Median run time of finished runs, with the middle half of runs as the range. ISTQB calls this <b>extrapolation</b>, which estimates the next task from recent actual values.</p>
         <div class="chartbox" id="rTime"></div>
         <div class="vizleg" id="rTimeLeg"></div>
       </div>
@@ -1176,7 +1160,7 @@ Log in, open Settings, change the display name and save. The new name must appea
     <section class="panel">
       <div class="panel-h"><h2>Average bugs per task, by service</h2></div>
       <div class="panel-b">
-        <p class="rlede">Number of findings divided by the number of tickets, without severity weighting.</p>
+        <p class="help">Number of findings divided by the number of tickets, without severity weighting.</p>
         <div class="chartbox" id="rBugsAvg"></div>
         <div class="vizleg" id="rBugsAvgLeg"></div>
       </div>
@@ -1186,7 +1170,7 @@ Log in, open Settings, change the display name and save. The new name must appea
   <section class="panel">
     <div class="panel-h"><h2>Suggested test priority</h2></div>
     <div class="panel-b">
-      <p class="rlede">Priority is the risk level, calculated as <b>likelihood times impact</b>  according to ISTQB CTFL 5.2. Services with more and more severe findings per ticket rank higher. <b>A high-risk service should be tested earlier and more thoroughly, not faster.</b>  The time estimate is meant for capacity planning only. ISTQB CTAL-TM 1.3.4.</p>
+      <p class="help">Priority is the risk level, calculated as <b>likelihood times impact</b>  according to ISTQB CTFL 5.2. Services with more and more severe findings per ticket rank higher. <b>A high-risk service should be tested earlier and more thoroughly, not faster.</b>  The time estimate is meant for capacity planning only. ISTQB CTAL-TM 1.3.4.</p>
       <div id="rPriority"></div>
     </div>
   </section>
@@ -3021,6 +3005,7 @@ Log in, open Settings, change the display name and save. The new name must appea
 </div><!-- /.shell -->
 </div><!-- /.app -->
 
+<script src="/js/00-tips.js"></script>
 <script src="/js/01-core.js"></script>
 <script src="/js/02-doc.js"></script>
 <script src="/js/03-runs.js"></script>
