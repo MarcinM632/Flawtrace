@@ -243,7 +243,7 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   // agent's browser, below) and on the generated ts-playwright run (lib/ui-run), so the test runs on the same
   // device the agent verified on. The accept flow copies it from the UI run to the test-writer run.
   meta.device = extra.device || '';
-  const r = { meta, events: [], listeners: new Set(), proc: null, repoDir: stagingDir, flow: extra.flow || null, secrets: cred && cred.password ? [cred.password] : [] }; // only the password is secret; the user name is not (reports quote it, e.g. "Logged in as anna")
+  const r = { meta, events: [], listeners: new Set(), proc: null, repoDir: stagingDir, flow: extra.flow || null, sourceStatus: extra.sourceStatus || '', knownPaths: Array.isArray(extra.knownPaths) ? extra.knownPaths.slice(0, 200) : [], layer, secrets: cred && cred.password ? [cred.password] : [] }; // only the password is secret; the user name is not (reports quote it, e.g. "Logged in as anna")
   if (stagingDir) meta.staging = { dir: stagingDir, state: 'pending', base: hashTree(stagingDir) };
   runs.set(id, r);
   const snapBefore = stagingDir ? snapTests(stagingDir) : null;
@@ -957,6 +957,8 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       if (stack) {
         // Inny stos niż Python: projekt w osobnym folderze, aplikacja go sama nie uruchamia (każdy stos ma własny runner).
         meta.files = projectFiles(stagingDir, stack);
+        // The code gate for the specs (no model): what would make the project slow, flaky or silently partial in CI.
+        try { const q = require('./autotest-lint').lint(stagingDir, meta.files); if (q.errors.length || q.warnings.length) meta.quality = { errors: q.errors.slice(0, 30), warnings: q.warnings.slice(0, 30) }; } catch (_) { /* a note, never a condition */ }
         meta.collect = { ok: meta.files.length ? null : false, summary: meta.files.length
           ? `${meta.files.length} files written to ${stackOf(stack).folder}/. The app does not run ${stackOf(stack).tool} tests itself. Run: cd ${stackOf(stack).folder} && ${stackOf(stack).run}`
           : 'The agent wrote no files.' };

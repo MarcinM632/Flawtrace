@@ -82,6 +82,7 @@ from utils.http import get, MANAGER
 
 
 @pytest.mark.MANAGER
+@pytest.mark.SMOKE
 def test_ping_is_served(request):
     scenario = """GIVEN a gateway
         WHEN ping is read
@@ -238,7 +239,7 @@ test('verify: failed tests are read from the pytest summary', () => {
   assert.equal(repo.failedTests('5 passed'), null);
 });
 
-test('verify: an unreachable environment is "unverified", not a test failure', async () => {
+test('verify: an unreachable environment is "unverified", not a test failure', { skip: NO_PRIVATE_TESTS }, async () => {
   const keep = process.env.PLAT_MANAGER_BASE_URL;
   process.env.PLAT_MANAGER_BASE_URL = 'http://127.0.0.1:1'; // nothing listens there
   try {

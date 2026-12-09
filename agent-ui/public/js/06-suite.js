@@ -110,7 +110,7 @@ function suCheck(ids){const n=ids.filter(i=>SU.sel.has(i)).length;return n===0?'
 const suBox=(key,ids,label)=>{const c=suCheck(ids);return `<input type="checkbox" class="su-cb" data-ids="${esc(key)}" ${c==='checked'?'checked':''} data-part="${c==='part'?1:0}" aria-label="${esc(label)}">`};
 function suDot(id){
   const x=suOutcome(id);
-  const cls=x.o==='passed'?'ok':x.o==='failed'||x.o==='error'?'bad':x.o?'mut':'none';
+  const cls=x.o==='passed'?'ok':x.o==='failed'||x.o==='error'?'bad':x.o==='flaky'?'warn':x.o?'mut':'none';
   const txt=x.live?(x.o==='passed'?'passed':x.o):x.o?(x.o==='passed'?'passed':x.o)+' · '+suAgo(x.at):'not run';
   return `<span class="su-st ${cls}"><i></i>${esc(txt)}</span>`;
 }
@@ -189,23 +189,24 @@ async function suPoll(once){
 function suRunBlock(r,title,past){
   if(!r)return '<div class="muted-note">Nothing has been run yet. Tick some tests on the left and press Run selected.</div>';
   const res=r.results||{};const ids=Object.keys(res);
-  const passed=ids.filter(i=>res[i]==='passed').length,failed=ids.filter(i=>res[i]==='failed'||res[i]==='error').length;
+  const passed=ids.filter(i=>res[i]==='passed').length,failed=ids.filter(i=>res[i]==='failed'||res[i]==='error').length,flaky=ids.filter(i=>res[i]==='flaky').length;
   const running=!past&&(r.status==='running'||r.status==='cancelling');
   const total=r.total||null;
   const pct=total?Math.min(100,Math.round(ids.length/total*100)):null;
-  const state=running?(r.status==='cancelling'?'Cancelling…':'Running'):r.status==='cancelled'?'Cancelled':r.status==='failed'?'Failed':failed?'Finished with failures':'All passed';
+  const state=running?(r.status==='cancelling'?'Cancelling…':'Running'):r.status==='cancelled'?'Cancelled':r.status==='failed'?'Failed':failed?'Finished with failures':flaky?'Passed, with unstable tests':'All passed';
   const cls=running?'':failed||r.status==='failed'?'bad':r.status==='cancelled'?'':'ok';
   let h=`<div class="sec-head"><h4>${esc(title)}</h4><span class="tag-s">${esc(state)}</span><span class="grow"></span>`
     +(running?'<button class="btn sm danger" id="suCancel">Cancel</button>':'')+`</div>`
-    +`<div class="chk ${cls}"><b>${passed} passed, ${failed} failed</b>${total?` · ${ids.length} of ${total} done`:` · ${ids.length} done`}`
+    +`<div class="chk ${cls}${!failed&&flaky&&!running?' warn':''}"><b>${passed} passed, ${failed} failed${flaky?`, ${flaky} flaky`:''}</b>${total?` · ${ids.length} of ${total} done`:` · ${ids.length} done`}`
     +(r.finishedAt?` · ${Math.max(1,Math.round((r.finishedAt-r.startedAt)/1000))} s`:running?' · running…':'')
+    +(flaky&&!running?`<div style="margin-top:6px">Flaky: failed, then passed when run again alone. Not counted as passed: it depends on timing, order or data left by another test.</div>`:'')
     +(r.error?`<div style="margin-top:6px">${esc(r.error)}</div>`:'')
     +(pct!==null&&running?`<div class="su-bar"><i style="width:${pct}%"></i></div>`:'')+'</div>';
   if(ids.length){
     h+='<ul class="su-res">'+ids.sort((a,b)=>(res[a]==='passed')-(res[b]==='passed')).map(i=>{
       const o=res[i];const bad=o==='failed'||o==='error';const msg=(r.messages||{})[i];
-      return `<li><div class="su-rh"><span class="tg ${o==='passed'?'ok':bad?'bad':''}">${esc(o.toUpperCase())}</span><span class="mono">${esc(suShort(i))}</span></div>`
-        +(bad&&msg?`<details open><summary>why it failed</summary><pre>${esc(msg)}</pre></details>`:'')+'</li>';
+      return `<li><div class="su-rh"><span class="tg ${o==='passed'?'ok':bad?'bad':o==='flaky'?'warn':''}">${esc(o.toUpperCase())}</span><span class="mono">${esc(suShort(i))}</span></div>`
+        +((bad||o==='flaky')&&msg?`<details ${bad?'open':''}><summary>why it failed</summary><pre>${esc(msg)}</pre></details>`:'')+'</li>';
     }).join('')+'</ul>';
   }
   if(r.output)h+=`<details class="su-out" ${SU.outOpen?'open':''}><summary>pytest output</summary><pre>${esc(r.output.slice(-12000))}</pre></details>`;

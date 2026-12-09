@@ -5,7 +5,7 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { AUTOTEST_REPO, DATA_DIR } = require('./config');
-const { loadTestSecrets, redact, runGuard, snapTests } = require('./autotest-repo');
+const { loadTestSecrets, platStack, redact, runGuard, snapTests } = require('./autotest-repo');
 const envLock = require('./env-lock');
 const environment = require('./environment');
 
@@ -89,8 +89,10 @@ function listSuiteUncached() {
 
 const targetOk = (t) => typeof t === 'string' && t.length < 400 && /^tests\//.test(t) && !t.includes('..') && !/[\x00-\x1f]/.test(t)
   && fs.existsSync(path.join(AUTOTEST_REPO, t.split('::')[0]));
+const SUITE_RERUN_MAX = 20; // more failures than this are not flakiness: the environment or a shared helper is broken
 const suiteSummary = (r) => r && ({ id: r.id, status: r.status, startedAt: r.startedAt, finishedAt: r.finishedAt, total: r.total, environment: r.environment,
   passed: Object.values(r.results).filter((o) => o === 'passed').length, failed: Object.values(r.results).filter((o) => o === 'failed' || o === 'error').length,
+  flaky: Object.values(r.results).filter((o) => o === 'flaky').length,
   done: Object.keys(r.results).length, targets: r.targets.length });
 
 async function startSuiteRun(targets) {
@@ -106,19 +108,24 @@ async function startSuiteRun(targets) {
   if (!release) throw Object.assign(new Error(`The environment is busy: ${envLock.current().label} is running tests on it. Try again when it finishes.`), { code: 409 });
   // Strażnik reguły Hedge AUTOTEST jak w weryfikacji Autotests: migawka przed, porównanie i przywrócenie po.
   const guardFile = path.join(DATA_DIR, 'hedge-rule-autotest.suite.snapshot.json');
-  const guarded = process.env.QA_HEDGE_GUARD !== '0' && !(await runGuard('snapshot', guardFile)).error;
+  const guarded = process.env.QA_HEDGE_GUARD !== '0' && platStack() && !(await runGuard('snapshot', guardFile)).error;
   const matches = (id, t) => id === t || id.startsWith(t + '::') || id.startsWith(t.replace(/\/?$/, '/'));
   const total = suiteListCache.length ? suiteListCache.filter((x) => targets.some((t) => matches(x.id, t))).length : null;
   const id = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '-' + crypto.randomBytes(2).toString('hex');
   const run = { id, status: 'running', startedAt: Date.now(), finishedAt: null, targets, total, environment: env.key, results: {}, messages: {}, output: '', proc: null };
   suiteRun = run;
-  const proc = spawn('python', ['-m', 'pytest', '-v', '--tb=short', '--color=no', '-p', 'no:cacheprovider', ...targets],
-    { cwd: AUTOTEST_REPO, env: { ...process.env, ...sec.values, PLAT_ENV_FILE: env.envFile, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const childEnv = { ...process.env, ...sec.values, PLAT_ENV_FILE: env.envFile, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' };
+  const pytestArgs = (t) => ['-m', 'pytest', '-v', '--tb=short', '--color=no', '-p', 'no:cacheprovider', ...t];
+  const proc = spawn('python', pytestArgs(targets), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   run.proc = proc;
   let buf = '';
+  let rerunning = false; // the second pass over the failed tests: its outcomes tell a flaky test from a failing one
   const onLine = (line) => {
     const m = line.match(/^(tests\/\S+?::.+?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b/);
-    if (m) run.results[m[1]] = m[2].toLowerCase();
+    if (!m) return;
+    const o = m[2].toLowerCase();
+    if (!rerunning) run.results[m[1]] = o;
+    else if (o === 'passed' && (run.results[m[1]] === 'failed' || run.results[m[1]] === 'error')) run.results[m[1]] = 'flaky';
   };
   const onData = (chunk) => {
     const text = redact(chunk.toString('utf8'), sec.values);
@@ -129,7 +136,7 @@ async function startSuiteRun(targets) {
   };
   proc.stdout.on('data', onData);
   proc.stderr.on('data', onData);
-  const timer = setTimeout(() => { run.timedOut = true; require('./kill-tree').killTree(proc); }, 20 * 60 * 1000);
+  const timer = setTimeout(() => { run.timedOut = true; require('./kill-tree').killTree(run.proc); }, 20 * 60 * 1000);
   const end = async (status, error) => {
     if (run.finishedAt || run.ending) return;
     run.ending = true;
@@ -143,7 +150,7 @@ async function startSuiteRun(targets) {
     clearTimeout(timer);
     if (buf.trim()) onLine(buf.replace(/\r$/, ''));
     // Komunikaty błędów: bloki "____ nazwa testu ____" z sekcji FAILURES / ERRORS.
-    const parts = run.output.split(/^_{3,} (.+?) _{3,}\s*$/m);
+    const parts = (run.messagesFirst || run.output).split(/^_{3,} (.+?) _{3,}\s*$/m);
     for (let k = 1; k < parts.length; k += 2) {
       const name = parts[k].trim();
       const id2 = Object.keys(run.results).find((x) => x.endsWith('::' + name));
@@ -162,8 +169,26 @@ async function startSuiteRun(targets) {
     suite.runs = suite.runs.slice(0, 30);
     saveSuite();
   };
+  // Failed tests run once more, alone: one that passes then is FLAKY (shown apart, never counted as passed), so an
+  // unstable test is named instead of turning a push red now and then. A real failure fails twice.
+  const rerunFailed = () => {
+    if (buf.trim()) { onLine(buf.replace(/\r$/, '')); buf = ''; }
+    const failed = Object.entries(run.results).filter(([, o]) => o === 'failed' || o === 'error').map(([k]) => k);
+    if (process.env.QA_SUITE_RERUN === '0' || run.status !== 'running' || run.timedOut || !failed.length || failed.length > SUITE_RERUN_MAX) return false;
+    run.messagesFirst = run.output;
+    rerunning = true;
+    run.rerun = { tests: failed.length };
+    run.output += `\n\n[app] Running the ${failed.length} failed test${failed.length > 1 ? 's' : ''} once more, to tell a flaky test from a real failure…\n`;
+    const p2 = spawn('python', pytestArgs(failed), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    run.proc = p2;
+    p2.stdout.on('data', onData);
+    p2.stderr.on('data', onData);
+    p2.on('error', () => end('done', null));
+    p2.on('close', () => { if (buf.trim()) onLine(buf.replace(/\r$/, '')); buf = ''; run.rerun.flaky = Object.values(run.results).filter((o) => o === 'flaky').length; end(run.status === 'cancelling' ? 'cancelled' : 'done', null); });
+    return true;
+  };
   proc.on('error', () => end('failed', 'Python is not available'));
-  proc.on('close', (code) => end(run.status === 'cancelling' ? 'cancelled' : 'done', null));
+  proc.on('close', () => { if (!rerunFailed()) end(run.status === 'cancelling' ? 'cancelled' : 'done', null); });
   return run;
 }
 

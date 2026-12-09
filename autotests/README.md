@@ -39,7 +39,7 @@ conftest.py          session setup; prints the scenario on failure
 pytest.ini           registered markers
 utils/
   imports.py         the wildcard import every test starts with
-  retry.py           retry_on_failure, for checks that race with the system
+  retry.py           wait_until and retry_on_failure, for state that lands asynchronously
   scenario.py        add_scenario_to_report
   pages/             page objects for UI tests (selectors live here, never in a test)
 tests/               the tests, in a folder per area (removed in this copy)
@@ -92,6 +92,20 @@ Rules the agent follows, and reviewers should hold it to:
 - No magic values in the body: they come from `@pytest.mark.parametrize`, where a reader sees them.
 - A shared helper goes in `utils/methods/`; one only this file needs stays in the file.
 - `GIVEN` names the environment and the exact values; `WHEN` every step; `THEN` the expected result.
+
+Checked by the app before a new test runs (a failure goes back to the agent, not to the environment):
+
+- **No fixed waits.** No `time.sleep` or `page.wait_for_timeout`: wait for the state with
+  `wait_until(lambda: ..., timeout=..., message="...")` from `utils.retry` (it returns as soon as the state is there) or
+  `expect(...)` in a UI test.
+- **A test can fail.** No `skip`/`xfail`, no `except` that swallows an assertion; clean-up goes into a fixture with `yield`
+  or `try/finally`. Every test has at least one check (`assert`, `verify_*` or `expect`).
+- **Scenario and level.** Every test calls `add_scenario_to_report` and carries exactly one level marker.
+- **Thin tests.** No HTTP call in the body of a test.
+
+Notes, shown to the tester but not blocking: an endpoint the QA MCP run behind the test never called, a selector in a UI
+test, a name with *flow/case/step* or a number, a test longer than about 30 lines, more than six new tests, and the tests
+slower than 20 s in the last run.
 
 ## UI tests
 

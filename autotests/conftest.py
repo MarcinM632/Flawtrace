@@ -1,10 +1,27 @@
-"""Session-wide setup: make the repo importable, and print the scenario when a test fails."""
+"""Session-wide setup: make the repo importable, keep evidence of UI failures, and print the scenario when a test fails."""
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+
+def pytest_configure(config):
+    """With pytest-playwright installed, a failing UI test keeps a trace and a screenshot in test-results/.
+
+    Set here instead of in pytest.ini: an option of a plugin that is not installed stops pytest before it collects
+    anything, and the API tests need no browser. Options given on the command line win.
+    """
+    option = config.option
+    if not hasattr(option, "tracing"):
+        return
+    if option.tracing in (None, "off"):
+        option.tracing = "retain-on-failure"
+    if getattr(option, "screenshot", None) in (None, "off"):
+        option.screenshot = "only-on-failure"
+    if getattr(option, "output", None) in (None, "test-results"):
+        option.output = "test-results"
 
 
 @pytest.hookimpl(tryfirst=True, hookwrapper=True)

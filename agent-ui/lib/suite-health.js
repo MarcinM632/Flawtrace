@@ -24,20 +24,22 @@ function buildHealth(suite, tests = []) {
   // Historia wyników per test, od najnowszego.
   const hist = new Map();
   for (const r of runs) for (const [id, o] of Object.entries(r.results)) {
-    if (o !== 'passed' && !bad(o)) continue;
+    if (o !== 'passed' && o !== 'flaky' && !bad(o)) continue;
     if (!hist.has(id)) hist.set(id, []);
     hist.get(id).push({ o, runId: r.id, at: r.startedAt });
   }
   const flaky = [];
   const alwaysFailing = [];
   for (const [id, h] of hist) {
-    if (h.length < 2) continue;
+    // A run that re-ran a failed test and saw it pass marked it flaky itself: that alone makes it unstable.
+    const marked = h.filter((x) => x.o === 'flaky').length;
+    if (h.length < 2 && !marked) continue;
     const fails = h.filter((x) => bad(x.o)).length;
     if (fails === h.length) { alwaysFailing.push({ id, runs: h.length }); continue; }
-    if (fails === 0) continue;
-    let flips = 0;
+    if (fails === 0 && !marked) continue;
+    let flips = marked;
     for (let i = 1; i < h.length; i++) if (bad(h[i].o) !== bad(h[i - 1].o)) flips++;
-    flaky.push({ id, runs: h.length, fails, flips, latest: h[0].o });
+    flaky.push({ id, runs: h.length, fails: fails + marked, flips, latest: h[0].o });
   }
   flaky.sort((a, b) => b.flips - a.flips || b.fails - a.fails);
 

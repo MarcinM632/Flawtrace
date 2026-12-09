@@ -9,7 +9,7 @@ const STACKS = {
     key: 'ts-playwright', label: 'TypeScript', tool: 'Playwright', layer: 'ui', folder: 'ts-playwright',
     run: 'npm install && npx playwright install && npx playwright test',
     files: 'package.json, tsconfig.json, playwright.config.ts, tests/*.spec.ts, pages/*.ts (page objecty), fixtures/*.ts, utils/*.ts, README.md',
-    rules: 'Używaj @playwright/test. Selektory wyłącznie w page objectach (pages/), preferuj getByRole/getByLabel/getByTestId. Zero sleepów: tylko auto-wait i web-first assertions (expect(locator)). Adres aplikacji z process.env.BASE_URL w playwright.config.ts.',
+    rules: 'Używaj @playwright/test. Selektory wyłącznie w page objectach (pages/), preferuj getByRole/getByLabel/getByTestId. Zero sleepów (waitForTimeout, setTimeout): tylko auto-wait i web-first assertions (expect(locator)). Każdy test ma co najmniej jedno expect; nigdy test.only, test.skip, test.fixme ani pusty catch (aplikacja sprawdza to w plikach). Adres aplikacji z process.env.BASE_URL w playwright.config.ts.',
   },
   'java-restassured': {
     key: 'java-restassured', label: 'Java', tool: 'REST Assured', layer: 'api', folder: 'java-restassured',

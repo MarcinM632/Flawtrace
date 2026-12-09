@@ -837,6 +837,19 @@ KSZTAŁT TESTU
 - Nie twórz \`__init__.py\` w katalogach testowych.
 - Bez \`__author__\` — w tym repo się go nie używa.
 
+BRAMKA KODU — aplikacja czyta Twoje pliki, ZANIM je uruchomi, i odsyła je do poprawki, gdy test:
+- czeka stałym czasem (\`time.sleep\`, \`page.wait_for_timeout\`): czekasz na WARUNEK, \`wait_until(lambda: ..., timeout=<limit ze źródła>, message="...")\`
+  z \`utils.retry\` (pętla z limitem, kończy się od razu, gdy warunek jest spełniony), a w teście UI \`expect(...)\`;
+- może się sam pominąć (\`skip\`, \`skipif\`, \`xfail\`, \`importorskip\`) albo połyka własną porażkę (\`except AssertionError\`,
+  \`except ...: pass\`): sprzątanie idzie do fixture z \`yield\` albo do \`try/finally\`, nigdy do \`except\`;
+- niczego nie sprawdza (brak \`assert\`, \`verify_*\` i \`expect\`), nie ma scenariusza z \`add_scenario_to_report\`
+  albo nie ma DOKŁADNIE JEDNEGO poziomu ISTQB (\`SMOKE\` / \`INTEGRATION\` / \`SYSTEM\`);
+- woła HTTP w ciele testu (\`requests.*\`): wywołanie należy do helpera \`get_*\` / \`create_*\`.
+Do tego notatki dla testera (nie blokują): ścieżka endpointu, której przebieg QA MCP nie wołał, selektor w ciele testu UI,
+nazwa z "flow/case/step" albo numerem, test dłuższy niż ok. 30 linii, więcej niż 6 nowych testów.
+SZYBKOŚĆ: aplikacja podaje testerowi testy wolniejsze niż 20 s. Szybkość bierze się z mniejszej liczby wywołań (odczyt raz,
+fixture \`scope="module"\` dla stałych faktów tylko do odczytu) i z czekania na warunek, nigdy z mniejszej liczby sprawdzeń.
+
 GDY DOSTAJESZ PRZEBIEG Z QA MCP
 Wejście to zapis tego, co agent już sprawdził na środowisku: kolejne wywołania endpointów (nazwa +
 parametry JSON, identyczne następujące po sobie zwinięte jako ×N), krótkie notatki i wynik końcowy.

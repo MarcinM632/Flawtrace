@@ -18,11 +18,14 @@ function savedBlock(m){
   if(v&&!m.stack){
     const lab={passed:'VERIFIED',flaky:'FLAKY',defect:'POSSIBLE DEFECT',failing:'FAILING',unverified:'NOT RUN'}[v.state]||v.state;
     const cls=v.state==='passed'?'ok':(v.state==='unverified'?'warn':'bad');
-    const att=(v.attempts||[]).map(a=>'<div class="at"><b>'+(a.repeat?'Repeat run, all tests':a.only?'Run '+(a.round+1)+', only the '+a.only.length+' that failed':'Run '+(a.round+1))+':</b> '+a.passed+' passed, '+a.failed+' failed'
+    const att=(v.attempts||[]).map(a=>a.blocked==='lint'?'<div class="at"><b>Code check before running:</b> '+a.failed+' problem'+(a.failed>1?'s':'')+', sent back to the agent'+(a.lint&&a.lint.length?'<ul class="lint">'+a.lint.map(x=>'<li class="mono">'+esc(x)+'</li>').join('')+'</ul>':'')+(a.note?'<div class="at-note">'+esc(a.note)+'</div>':'')+'</div>'
+      :'<div class="at"><b>'+(a.repeat?'Repeat run, all tests':a.only?'Run '+(a.round+1)+', only the '+a.only.length+' that failed':'Run '+(a.round+1))+':</b> '+a.passed+' passed, '+a.failed+' failed'
       +(a.cases&&a.cases.length?'</div>'+a.cases.map(caseCard).join(''):(a.note?'<div class="at-note">'+esc(a.note)+'</div>':'')+'</div>')).join('');
     h+='<div class="sec-head" style="margin-top:20px"><h4>Run on the environment</h4><span class="sec-meta">the app ran these tests itself'+((v.attempts||[]).some(a=>a.note)?' and sent failures back to the agent':'')+'</span></div>'
-      +'<div class="chk '+cls+' vf"><b>'+lab+'</b> · '+esc(v.summary||'')+att+(v.output?'<details><summary>pytest output</summary><pre>'+esc(v.output)+'</pre></details>':'')+'</div>';
+      +'<div class="chk '+cls+' vf"><b>'+lab+'</b> · '+esc(v.summary||'')+att+(v.output?'<details><summary>pytest output</summary><pre>'+esc(v.output)+'</pre></details>':'')+'</div>'
+      +qualityBlock(v);
   }
+  if(m.stack&&m.quality)h+=qualityBlock({lint:m.quality});
   if(st==='saved'&&f.length)h+='<div class="stg"><div class="stg-act"><button class="btn sm" data-ci-send="run" data-id="'+esc(m.id)+'" title="A new branch and a pull/merge request in your repository (set up in CI/CD)">Send to repository as PR</button></div></div>';
   if(!m.stack&&st==='pending')h+=mutationBlock(m);
   h+=tsRunBlock(m);
@@ -37,6 +40,16 @@ function savedBlock(m){
         :'Only tests that pass on the environment can be saved, so there is no Save button for this result. Nothing was added to autotests/.')+'</div></div>';
   }
   return h;
+}
+/* What the app noticed in the code of the tests (no model) and how long the slowest ones took on the environment. */
+function qualityBlock(v){
+  const l=v.lint,slow=v.slow||[];
+  const notes=l?[...(l.errors||[]),...(l.warnings||[])]:[];
+  if(!notes.length&&!slow.length)return l?'<div class="chk ok"><b>Code check</b> · no sleeps, skips or swallowed assertions; every test has a scenario, one level and a check</div>':'';
+  let h='<div class="chk '+(l&&l.errors&&l.errors.length?'bad':'warn')+'"><b>Code check</b> · '+(l&&l.errors&&l.errors.length?l.errors.length+' problem'+(l.errors.length>1?'s':''):'no blocking problems')+(l&&l.warnings&&l.warnings.length?', '+l.warnings.length+' note'+(l.warnings.length>1?'s':''):'');
+  if(notes.length)h+='<ul class="lint">'+notes.map(x=>'<li><span class="tg'+(x.level==='error'?' bad':'')+'">'+(x.level==='error'?'PROBLEM':'NOTE')+'</span> <span class="mono">'+esc(x.file+(x.line?':'+x.line:''))+'</span> '+esc(x.message)+'</li>').join('')+'</ul>';
+  if(slow.length)h+='<div class="at"><b>Slowest tests:</b> '+slow.map(x=>'<span class="mono">'+esc(String(x.test).split('::').pop())+'</span> '+x.seconds+' s').join(', ')+'. Fewer calls and waiting for a condition make a test faster, never fewer checks.</div>';
+  return h+'</div>';
 }
 /* ---------- TypeScript Playwright project: run it on the page and see the evidence ---------- */
 const TR_BUSY=['preparing','installing','running','stability'];

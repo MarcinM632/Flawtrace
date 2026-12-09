@@ -48,11 +48,12 @@ function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s }) {
     const res = Object.entries(run.results);
     const bad = res.filter(([, o]) => o === 'failed' || o === 'error');
     const passed = res.filter(([, o]) => o === 'passed').length;
+    const flaky = res.filter(([, o]) => o === 'flaky').map(([id]) => id);
     const failures = bad.slice(0, 10).map(([id]) => ({ test: id, why: String((run.messages[id] || '').split('\n')[0]).slice(0, 300) }));
     if (run.status === 'cancelled') return { state: 'error', passed, failed: bad.length, total: res.length, text: 'the API test run was cancelled', failures };
     if (run.error && !res.length) return { state: 'error', passed, failed: bad.length, total: res.length, text: run.error, failures };
     if (!res.length) return { state: 'error', passed: 0, failed: 0, total: 0, text: 'no API test ran (see Test suite > History)', failures };
-    return { state: bad.length ? 'failed' : 'passed', passed, failed: bad.length, total: res.length, text: `API autotests: ${passed} passed, ${bad.length} failed` + (run.error ? ` (${run.error})` : ''), failures, suiteRunId: run.id };
+    return { state: bad.length ? 'failed' : 'passed', passed, failed: bad.length, total: res.length, text: `API autotests: ${passed} passed, ${bad.length} failed` + (flaky.length ? `, ${flaky.length} flaky (failed, then passed alone: ${flaky.slice(0, 3).join(', ')}${flaky.length > 3 ? ', …' : ''})` : '') + (run.error ? ` (${run.error})` : ''), failures, flaky: flaky.length, suiteRunId: run.id };
   }
 
   /** The Playwright UI project on the rule's page. One at a time. */
