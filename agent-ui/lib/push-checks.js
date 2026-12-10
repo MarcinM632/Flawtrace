@@ -195,6 +195,32 @@ function taskFor(ev, repoName) {
   return { ticket, details: lines.filter((l) => l !== null).join('\n').trim(), keys };
 }
 
+/**
+ * The message in the shape the chat at that address reads: Slack (blocks), Microsoft Teams (Adaptive Card, for
+ * Workflows and the older connectors), Discord, Google Chat. Any other address gets the plain JSON with `text`.
+ */
+function chatBody(url, m) {
+  let host = ''; try { host = new URL(url).hostname.toLowerCase(); } catch (_) { /* plain */ }
+  const plain = { text: m.text, verdict: m.verdict, repo: m.repo, branch: m.branch, commit: m.commit, summary: m.summary, rule: m.rule, link: m.link };
+  if (host === 'hooks.slack.com') {
+    const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: `*${m.title}*` } }];
+    const rest = m.lines.filter((l) => l !== m.link);
+    if (rest.length) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: rest.join('\n').slice(0, 2900) } });
+    if (m.link) blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: 'Open in Flawtrace' }, url: m.link }] });
+    return { text: m.text, blocks };
+  }
+  if (/(^|\.)webhook\.office\.com$|(^|\.)logic\.azure\.com$|(^|\.)powerplatform\.com$|(^|\.)environment\.api\.powerplatform\.com$/.test(host)) {
+    const color = m.verdict === 'pass' ? 'Good' : m.verdict === 'fail' ? 'Attention' : 'Warning';
+    const card = { type: 'AdaptiveCard', $schema: 'http://adaptivecards.io/schemas/adaptive-card.json', version: '1.4',
+      body: [{ type: 'TextBlock', text: m.title, weight: 'Bolder', wrap: true, color }, ...m.lines.filter((l) => l !== m.link).map((l) => ({ type: 'TextBlock', text: l, wrap: true, spacing: 'Small' }))],
+      actions: m.link ? [{ type: 'Action.OpenUrl', title: 'Open in Flawtrace', url: m.link }] : [] };
+    return { type: 'message', text: m.text, attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }] };
+  }
+  if (/(^|\.)discord(app)?\.com$/.test(host)) return { content: m.text.slice(0, 1990) };
+  if (host === 'chat.googleapis.com') return { text: m.text };
+  return plain;
+}
+
 /* ------------------------------------------------------- module ------------------------------------------------------- */
 
 function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, serviceMap = () => null, publicUrl = () => '', caseSummary = () => null, onPushed = null, fetchImpl = (...a) => fetch(...a), gitImpl, retryMs = 15000 } = {}) {
@@ -375,7 +401,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     const lines = [`Flawtrace: ${head} - ${e.repo || 'repository'} @ ${e.branch} (${String(e.after || '').slice(0, 8)})`, msg ? `"${clip(msg, 140)}"${e.pusher ? ' by ' + clip(e.pusher, 60) : ''}` : '', e.summary];
     for (const k of ['api', 'ui']) { const p = e.autotests && e.autotests[k]; if (p && p.failures && p.failures.length) lines.push(...p.failures.slice(0, 5).map((f) => `  failed: ${clip(f.test, 120)}${f.why ? ' - ' + clip(f.why, 160) : ''}`)); }
     if (link) lines.push(link);
-    const body = { text: lines.filter(Boolean).join('\n'), verdict: e.verdict, repo: e.repo, branch: e.branch, commit: e.after, summary: e.summary, rule: e.ruleName, link };
+    const body = chatBody(url, { text: lines.filter(Boolean).join('\n'), head, title: lines[0], lines: lines.slice(1).filter(Boolean), verdict: e.verdict, repo: e.repo, branch: e.branch, commit: e.after, summary: e.summary, rule: e.ruleName, link });
     try {
       const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
       e.notifyNote = r.ok ? '' : `Team notification refused (HTTP ${r.status}).`;
@@ -781,4 +807,4 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
   return { aiTestsFor, view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, testNotify, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
 }
 
-module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor, changedFiles, areasOfTestFile, impactedApiFiles, serviceWords };
+module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor, changedFiles, areasOfTestFile, impactedApiFiles, serviceWords, chatBody };

@@ -26,7 +26,7 @@ const HOSTED_AREAS = new Set([
 ]);
 // Obszary, których w chmurze świadomie nie ma: restart procesu, uruchamianie kodu klienta (pytest) na serwerze,
 // zewnętrzne API integracji (bramka ma własne).
-const HOSTED_DENIED_AREAS = new Set(['admin', 'autotests', 'integration', 'suite', 'v1']);
+const HOSTED_DENIED_AREAS = new Set(['admin', 'autotests', 'integration', 'integrations', 'suite', 'v1']);
 // Pojedyncze trasy wyłączone w dozwolonym obszarze: logowanie narzędzia CLI, przeszukiwanie hosta.
 const DENIED = [/^\/api\/llm\/(login|detect)$/, /^\/api\/tools\/rescan$/];
 

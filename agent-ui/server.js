@@ -90,7 +90,7 @@ function callsOf(runId) {
   return out;
 }
 // Defects confirmed in Full tests: filed in Jira with the evidence, retested without a model after the fix (lib/defects.js).
-const defects = require('./lib/defects').create({
+const defects = require('./lib/defects').create({ azure: () => tmStore.get('azure'),
   dataDir: DATA_DIR, sources, callsOf,
   runMeta: (id) => { const r = runs.get(id); return r ? r.meta : null; },
   uiSteps: (runId) => require('./lib/ui-baseline').readSteps(path.join(DATA_DIR, 'ui-baselines'), runId),
@@ -136,6 +136,8 @@ async function fullTestEnvCheck({ url, tracks, expect, login }) {
 }
 // Checks on push: a push to GitHub/GitLab (webhook or the pipeline file) starts the agents a rule in CI/CD selects.
 const quarantine = require('./lib/test-quarantine').create({ dataDir: DATA_DIR });
+const tm = require('./lib/test-management');
+const tmStore = tm.store(DATA_DIR);
 const pushChecks = require('./lib/push-checks').create({
   dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
   autotests: require('./lib/push-autotests').create({ autotestRepo: AUTOTEST_REPO, dataDir: DATA_DIR, suiteLib, uiRun: require('./lib/ui-run'), scrub: require('./lib/uitest').scrub, quarantine }),
@@ -437,8 +439,9 @@ const server = http.createServer(async (req, res) => {
     // Confirmed defects: the list, filing in Jira, the retest without a model (lib/defects.js).
     if (p === '/api/defects' || p.startsWith('/api/defects/')) {
       try {
-        if (req.method === 'GET' && p === '/api/defects') return json(res, 200, { defects: defects.list({ caseId: url.searchParams.get('case') || '' }), jira: !!sources.jiraRest() });
+        if (req.method === 'GET' && p === '/api/defects') return json(res, 200, { defects: defects.list({ caseId: url.searchParams.get('case') || '' }), jira: !!sources.jiraRest(), azure: tm.ready('azure', tmStore.get('azure')) });
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/file$/)) && req.method === 'POST') return json(res, 200, await defects.file(m[1]));
+        if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/azure$/)) && req.method === 'POST') return json(res, 200, await defects.fileAzure(m[1]));
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/retest$/)) && req.method === 'POST') {
           const b = await body(req).catch(() => ({}));
           const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : null;
@@ -759,6 +762,15 @@ const server = http.createServer(async (req, res) => {
     if (p.match(/^\/api\/bugs\/[\w-]+$/) && req.method === 'DELETE') {
       return json(res, 405, { error: 'The registry is an archive - entries are never deleted.' });
     }
+    // Test management and trackers: Xray, TestRail, Azure Boards. Secrets are sealed and never sent back.
+    if (p === '/api/integrations' && req.method === 'GET') return json(res, 200, tmStore.view());
+    if ((m = p.match(/^\/api\/integrations\/(xray|testrail|azure)(\/check)?$/)) && req.method === 'POST') {
+      try {
+        const b = await body(req);
+        if (m[2]) return json(res, 200, await tm.check(m[1], tmStore.get(m[1])));
+        return json(res, 200, tmStore.save(m[1], b));
+      } catch (e) { return json(res, e.code && e.code < 600 ? e.code : 500, { error: e.message }); }
+    }
     // What a change reaches, from the service map (no model): POST {diff} or {files:[...]}, optional repo.
     if (req.method === 'POST' && p === '/api/impact') {
       const b = await body(req, 8 * 1024 * 1024);
@@ -918,6 +930,26 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     }
     if (req.method === 'GET' && p === '/api/suite/history') return json(res, 200, suite.runs.map(({ results, messages, output, ...s }) => s));
+    // A run of the API suite as JUnit XML (Xray, TestRail, Zephyr, Azure Test Plans and CI servers import it), or sent
+    // straight to Xray or TestRail.
+    if ((m = p.match(/^\/api\/suite\/history\/([\w-]+)\/(junit|export)$/))) {
+      const h = suite.runs.find((x) => x.id === m[1]);
+      if (!h) return json(res, 404, { error: 'Not found' });
+      const cases = tm.casesFromSuiteRun(h);
+      const name = `Flawtrace API suite ${new Date(h.startedAt || Date.now()).toISOString().slice(0, 16).replace('T', ' ')}${h.environment ? ' (' + h.environment + ')' : ''}`;
+      if (m[2] === 'junit' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/xml; charset=utf-8', 'content-disposition': `attachment; filename="flawtrace-${h.id}.xml"` });
+        return res.end(tm.junit({ name, timestamp: h.startedAt, cases }));
+      }
+      if (m[2] === 'export' && req.method === 'POST') {
+        try {
+          const b = await body(req);
+          if (b.to === 'xray') return json(res, 200, { to: 'xray', ...(await tm.xrayImport(tmStore.get('xray'), tm.junit({ name, timestamp: h.startedAt, cases }))) });
+          if (b.to === 'testrail') return json(res, 200, { to: 'testrail', ...(await tm.testrailPush(tmStore.get('testrail'), cases, { name })) });
+          return json(res, 400, { error: 'Send it to xray or testrail.' });
+        } catch (e) { return json(res, e.code && e.code < 600 ? e.code : 502, { error: e.message, unmapped: e.unmapped }); }
+      }
+    }
     if ((m = p.match(/^\/api\/suite\/history\/([\w-]+)$/)) && req.method === 'GET') {
       const h = suite.runs.find((x) => x.id === m[1]);
       return h ? json(res, 200, h) : json(res, 404, { error: 'Not found' });

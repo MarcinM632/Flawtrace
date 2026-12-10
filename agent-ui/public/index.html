@@ -692,6 +692,52 @@
       </div>
     </section>
   </div>
+    <section class="panel" id="tmPanel">
+      <div class="panel-h"><h2>Test management and trackers <span class="opt">optional</span></h2><p class="help">Send results where the team keeps them. Every run of the API suite can be downloaded as JUnit XML (Test suite &gt; History), which Xray, TestRail, Zephyr, Azure Test Plans and CI servers import. With the settings below it goes there in one click, and a defect from a Full test becomes a Bug in Azure Boards. Secrets are stored sealed and never shown again.</p></div>
+      <div class="panel-b">
+        <details class="tm-box" id="tmXray"><summary><b>Xray</b> <span class="tm-st" id="tmXraySt"></span></summary>
+          <p class="help">Xray Cloud: create an API key in Jira (Apps &gt; Xray &gt; API Keys) and paste its client id and secret. Xray Server or Data Center: the Jira address and a personal access token. A run arrives as a new Test Execution in the project, and in the test plan if you give one.</p>
+          <div class="row2">
+            <div class="field"><label for="tmXrayMode">Edition</label><select id="tmXrayMode"><option value="cloud">Cloud</option><option value="server">Server / Data Center</option></select></div>
+            <div class="field"><label for="tmXrayProject">Jira project</label><input id="tmXrayProject" placeholder="SHOP" autocomplete="off"></div>
+          </div>
+          <div class="row2">
+            <div class="field tm-cloud"><label for="tmXrayId">Client id</label><input id="tmXrayId" autocomplete="off"></div>
+            <div class="field tm-cloud"><label for="tmXraySecret">Client secret</label><input id="tmXraySecret" type="password" autocomplete="new-password"></div>
+            <div class="field tm-server"><label for="tmXrayToken">Personal access token</label><input id="tmXrayToken" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label for="tmXrayBase">Jira address <span class="opt">for links; needed for Server</span></label><input id="tmXrayBase" placeholder="https://your-org.atlassian.net" autocomplete="off"></div>
+            <div class="field"><label for="tmXrayPlan">Test plan <span class="opt">optional</span></label><input id="tmXrayPlan" placeholder="SHOP-100" autocomplete="off"></div>
+          </div>
+          <div class="src-save"><button type="button" class="btn" data-tm-save="xray">Save</button><button type="button" class="btn" data-tm-check="xray">Check</button><button type="button" class="btn danger-t" data-tm-clear="xray">Remove</button><span class="tm-out" id="tmXrayOut"></span></div>
+        </details>
+        <details class="tm-box" id="tmTestrail"><summary><b>TestRail</b> <span class="tm-st" id="tmTestrailSt"></span></summary>
+          <p class="help">A run becomes a TestRail run with the results of the tests that name their case, like <span class="mono">test_C123_login</span> or <span class="mono">[C123]</span> in the name. Tests without a case id are listed, not sent. Create the API key under My Settings &gt; API Keys and turn the API on in Administration.</p>
+          <div class="row2">
+            <div class="field"><label for="tmTrUrl">Address</label><input id="tmTrUrl" placeholder="https://your-org.testrail.io" autocomplete="off"></div>
+            <div class="field"><label for="tmTrUser">User (email)</label><input id="tmTrUser" autocomplete="off"></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label for="tmTrKey">API key</label><input id="tmTrKey" type="password" autocomplete="new-password"></div>
+            <div class="field"><label for="tmTrProject">Project id <span class="opt">and suite id, if the project has suites</span></label><div class="tm-pair"><input id="tmTrProject" placeholder="12" autocomplete="off"><input id="tmTrSuite" placeholder="suite" autocomplete="off"></div></div>
+          </div>
+          <div class="src-save"><button type="button" class="btn" data-tm-save="testrail">Save</button><button type="button" class="btn" data-tm-check="testrail">Check</button><button type="button" class="btn danger-t" data-tm-clear="testrail">Remove</button><span class="tm-out" id="tmTestrailOut"></span></div>
+        </details>
+        <details class="tm-box" id="tmAzure"><summary><b>Azure DevOps Boards</b> <span class="tm-st" id="tmAzureSt"></span></summary>
+          <p class="help">A defect from a Full test becomes a Bug work item, with its steps and evidence. Create a personal access token with Work Items (Read and write). For pipelines on Azure, see CI/CD.</p>
+          <div class="row2">
+            <div class="field"><label for="tmAzOrg">Organization</label><input id="tmAzOrg" placeholder="your-org (from dev.azure.com/your-org)" autocomplete="off"></div>
+            <div class="field"><label for="tmAzProject">Project</label><input id="tmAzProject" autocomplete="off"></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label for="tmAzPat">Personal access token</label><input id="tmAzPat" type="password" autocomplete="new-password"></div>
+            <div class="field"><label for="tmAzArea">Area path <span class="opt">optional</span></label><input id="tmAzArea" autocomplete="off"></div>
+          </div>
+          <div class="src-save"><button type="button" class="btn" data-tm-save="azure">Save</button><button type="button" class="btn" data-tm-check="azure">Check</button><button type="button" class="btn danger-t" data-tm-clear="azure">Remove</button><span class="tm-out" id="tmAzureOut"></span></div>
+        </details>
+      </div>
+    </section>
 </main>
 
 <main id="view-start" class="wide" hidden>
@@ -3046,6 +3092,7 @@
 <script src="/js/36-mcptest.js"></script>
 <script src="/js/37-mcpprompt.js"></script>
 <script src="/js/38-getstarted.js"></script>
+<script src="/js/39-integrations.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>
