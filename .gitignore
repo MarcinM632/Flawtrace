@@ -5,6 +5,7 @@ __pycache__/
 test-results/
 agent-ui/*.json
 !agent-ui/package.json
+!agent-ui/tsconfig.json
 agent-ui/jira-sync.last.txt
 agent-ui/specs/
 agent-ui/repos/
