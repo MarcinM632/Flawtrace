@@ -105,3 +105,5 @@ When this works, run a real task through Test Flow: open **1. Planning**, paste 
 | Agents do not start at all | Claude Code is not installed or not signed in. Run `claude` in a terminal. |
 
 Tokens are stored only on this computer in `agent-ui/sources.json`, which git ignores.
+
+What leaves this computer, and when, is described in [docs/DATA.md](docs/DATA.md).
