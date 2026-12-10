@@ -70,6 +70,7 @@ jobs:
       - name: Playwright and Chromium
         run: |
           npm install --no-save --no-package-lock playwright
+          sudo apt-get update -q
           npx playwright install --with-deps chromium
       - name: The browser is found
         run: |
