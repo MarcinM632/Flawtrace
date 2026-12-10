@@ -535,6 +535,9 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && p === '/api/onboarding') return json(res, 200, onboarding.view());
         if (req.method === 'POST' && p === '/api/onboarding/start') { const b = (await body(req, 1e4).catch(() => ({}))) || {}; return json(res, 202, onboarding.start({ depth: b.depth, language: b.language, scanOnly: !!b.scanOnly, verify: b.verify !== false, full: !!b.full })); }
         if (req.method === 'POST' && p === '/api/onboarding/stop') return json(res, 200, onboarding.stop());
+        // The team's mapping of Jira components and labels, Confluence pages and knowledge folders to services.
+        if (req.method === 'GET' && p === '/api/onboarding/mapping') return json(res, 200, onboarding.mappingView());
+        if (req.method === 'PUT' && p === '/api/onboarding/mapping') { const b = (await body(req, 1e5).catch(() => ({}))) || {}; return json(res, 200, onboarding.saveMapping(b.mapping)); }
         if (req.method === 'GET' && p === '/api/onboarding/file') return json(res, 200, { path: url.searchParams.get('path'), text: onboarding.readFile(url.searchParams.get('path')) });
       } catch (e) { return json(res, e.status || 500, { error: e.message }); }
     }

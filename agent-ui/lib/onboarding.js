@@ -233,7 +233,7 @@ Use ONLY the text below. At most 1800 characters. Cover: what the product is for
  */
 // Incremental refresh: what an earlier run learned is kept per document (by a hash of its text), so a second run sends
 // only new or changed documents to the model, re-checks only new facts and rewrites only files whose input changed.
-const CACHE_V = 1;
+const CACHE_V = 2; // 2: a document's hash includes the service it is filed under (explicit mapping)
 const sha = (t) => require('crypto').createHash('sha1').update(String(t)).digest('hex').slice(0, 16);
 const docKey = (d) => `${d.kind}|${d.ref || d.title}`;
 
@@ -286,14 +286,18 @@ function create(deps) {
       if (add('architecture', 'Service map read from the code', 'services/map.md', md)) count('map');
     }
     const tag = (svc) => { const d = docs[docs.length - 1]; if (d && svc) d.service = svc; };
-    const guess = (text) => sm.serviceOf(text, map);
+    // The team's own mapping (Onboarding → Services) wins over a guess from the text: Jira components and labels,
+    // Confluence page titles and knowledge folders, each to one service of the map.
+    const mapping = readMapping(map);
+    const mapped = (names) => { for (const n of names) { const svc = mapping[String(n || '').trim().toLowerCase()]; if (svc) return svc; } return ''; };
+    const guess = (text, names = []) => mapped(names) || sm.serviceOf(text, map);
 
     // Documents the team wrote: first, because they are the most reliable.
     for (const f of src.knowledgeFiles().files) {
       const base = path.basename(f.path);
       if (f.path.startsWith('product/') || f.path.startsWith('lessons/') || (SHIPPED.has(base) && !f.path.includes('/'))) continue;
       if (!/\.(md|txt|feature|ya?ml|csv|json)$/i.test(f.path) || f.size > 400000) continue;
-      try { const t = fs.readFileSync(path.join(kdir(), f.path), 'utf8'); if (add('knowledge', f.path, f.path, t)) { count('knowledge'); tag(guess(f.path + ' ' + t.slice(0, 600))); } } catch (_) { /* unreadable */ }
+      try { const t = fs.readFileSync(path.join(kdir(), f.path), 'utf8'); if (add('knowledge', f.path, f.path, t)) { count('knowledge'); tag(guess(f.path + ' ' + t.slice(0, 600), [f.path.split('/')[0], f.path.split('/').slice(0, -1).join('/')])); } } catch (_) { /* unreadable */ }
     }
     stopIfCancelled();
 
@@ -303,7 +307,7 @@ function create(deps) {
         log(`Confluence: ${pages.length} page(s) found`);
         await pool(pages, 4, async (p) => {
           stopIfCancelled();
-          try { const full = await src.confluencePage(p.id); if (add('confluence', full.title, full.url, full.text)) { count('confluence'); tag(guess(full.title) || guess(String(full.text).slice(0, 800))); } } catch (e) { log(`Confluence page ${p.id} skipped: ${clip(e.message, 80)}`); }
+          try { const full = await src.confluencePage(p.id); if (add('confluence', full.title, full.url, full.text)) { count('confluence'); tag(guess(full.title, [full.title, full.space, p.space]) || guess(String(full.text).slice(0, 800))); } } catch (e) { log(`Confluence page ${p.id} skipped: ${clip(e.message, 80)}`); }
         });
       } catch (e) { log('Confluence skipped: ' + clip(e.message, 140)); }
     }
@@ -326,7 +330,7 @@ function create(deps) {
             const text = [`${i.key} [${type}] status: ${(f.status && f.status.name) || ''}${f.resolution ? ' (' + f.resolution.name + ')' : ''}`,
               (f.components || []).length ? 'Components: ' + f.components.map((c) => c.name).join(', ') : '', (f.labels || []).length ? 'Labels: ' + f.labels.join(', ') : '',
               clip(src.adfText(f.description).trim(), 2500), comments ? 'Comments:\n' + comments : ''].filter(Boolean).join('\n');
-            if (add('jira-' + type.toLowerCase(), `${i.key} ${f.summary || ''}`, i.key, text)) { count('jira'); tag(guess((f.components || []).map((c) => c.name).join(' ')) || guess(`${f.summary || ''} ${(f.labels || []).join(' ')}`)); }
+            if (add('jira-' + type.toLowerCase(), `${i.key} ${f.summary || ''}`, i.key, text)) { count('jira'); tag(mapped([...(f.components || []).map((c) => c.name), ...(f.labels || [])]) || guess((f.components || []).map((c) => c.name).join(' ')) || guess(`${f.summary || ''} ${(f.labels || []).join(' ')}`)); }
           }
         }
       } catch (e) { log('Jira skipped: ' + clip(e.message, 140)); }
@@ -355,6 +359,36 @@ function create(deps) {
       if (src.status().api && src.catalogue) { const c = src.catalogue(); api = { title: (c.specs || []).map((x) => x.title || x.source).filter(Boolean).join(', '), endpoints: c.endpoints || [] }; }
       return sm.build({ repos, api, specsDir: src.SPECS_DIR || '' });
     } catch (e) { log('Service map skipped: ' + clip(e.message, 120)); return { services: [], edges: [], shared: [], vocabulary: [] }; }
+  }
+  /** The team's mapping of names to services: { "Payments": "billing-api" }, kept beside the map in the knowledge folder. */
+  const mappingFile = () => path.join(kdir(), 'services', 'mapping.json');
+  function readMapping(map) {
+    let raw = {}; try { raw = JSON.parse(fs.readFileSync(mappingFile(), 'utf8')) || {}; } catch (_) { return {}; }
+    const known = new Set(((map && map.services) || []).map((x) => x.name));
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) if (typeof v === 'string' && (!map || known.has(v))) out[String(k).trim().toLowerCase()] = v;
+    return out;
+  }
+  function mappingView() {
+    let raw = {}; try { raw = JSON.parse(fs.readFileSync(mappingFile(), 'utf8')) || {}; } catch (_) { /* none yet */ }
+    let services = []; try { services = (JSON.parse(fs.readFileSync(path.join(kdir(), 'services', 'map.json'), 'utf8')).services || []).filter((x) => !x.sameAs).map((x) => x.name); } catch (_) { /* no map yet */ }
+    return { mapping: raw, services };
+  }
+  /** Replaces the mapping. Every target must be a service of the map; names are kept as typed, matched without case. */
+  function saveMapping(obj) {
+    const { services } = mappingView();
+    if (!services.length) throw Object.assign(new Error('Build product knowledge first: the services come from the code.'), { status: 409 });
+    const out = {};
+    for (const [k, v] of Object.entries(obj && typeof obj === 'object' ? obj : {})) {
+      const name = String(k).trim().slice(0, 120), svc = String(v || '').trim();
+      if (!name || !svc) continue;
+      if (!services.includes(svc)) throw Object.assign(new Error(`"${svc}" is not a service of the map.`), { status: 400 });
+      out[name] = svc;
+    }
+    if (Object.keys(out).length > 500) throw Object.assign(new Error('At most 500 names.'), { status: 400 });
+    fs.mkdirSync(path.dirname(mappingFile()), { recursive: true });
+    fs.writeFileSync(mappingFile(), JSON.stringify(out, null, 2));
+    return mappingView();
   }
   function saveMap(map) {
     try {
@@ -561,7 +595,7 @@ function create(deps) {
       if (prev) { sc.docs = stableIds(sc.docs, Object.fromEntries(Object.entries(prev.docs || {}).map(([k, v]) => [k, v.id]))); try { fs.writeFileSync(path.join(workDir, 'corpus.json'), JSON.stringify(sc.docs)); } catch (_) { /* optional */ } }
       const keyOf = new Map(sc.docs.map((d) => [d.id, docKey(d)]));
       const idOf = new Map(sc.docs.map((d) => [docKey(d), d.id]));
-      const hashOf = new Map(sc.docs.map((d) => [docKey(d), sha(d.text)]));
+      const hashOf = new Map(sc.docs.map((d) => [docKey(d), sha((d.service || '') + '\n' + d.text)])); // a document filed under another service is read again
       let reused = [], fresh = sc.docs;
       if (prev) {
         const same = (k) => prev.docs[k] && prev.docs[k].hash === hashOf.get(k);
@@ -662,7 +696,7 @@ function create(deps) {
     return { ...st, running: !!running, files: files(), sources: { jira: s.jira, confluence: s.confluence, repos: s.repos, api: s.api, knowledge: own }, llm: deps.llm.current ? deps.llm.current().id : '' };
   }
 
-  return { start, stop, view, readFile, files, scan, buildMap, _state: () => st, whenDone: () => running };
+  return { start, stop, view, readFile, files, scan, buildMap, mappingView, saveMapping, _state: () => st, whenDone: () => running };
 }
 
 const MAX_SERVICE_FILES = 10;

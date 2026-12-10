@@ -264,3 +264,30 @@ test('a second run reads only what changed: unchanged documents keep their facts
   t.P.start({ full: true }); await t.P.whenDone();
   assert.ok(!t.P.view().incremental); assert.ok(t.calls.slice(b2).filter((c) => /Extract ONLY/.test(c.system)).length >= 1);
 });
+
+test('mapping: a Jira component the team mapped files the issue under that service, and only real services are accepted', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ob-map-'));
+  const w = (rel, text) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  w('orders/package.json', JSON.stringify({ name: 'orders', dependencies: { express: '4' } }));
+  w('orders/src/routes/orders.js', "router.post('/orders', create);\n");
+  w('web/package.json', JSON.stringify({ name: 'web', dependencies: { react: '18' } }));
+  w('web/src/router.tsx', "<Route path=\"/approvals\" element={<A/>} />\n");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ob-mapd-'));
+  const kn = path.join(dir, 'knowledge'); fs.mkdirSync(kn, { recursive: true });
+  const issue = { key: 'SHOP-1', fields: { summary: 'Refund is booked twice', description: 'When a customer asks for a refund, the money is returned twice to the card. Seen on two refunds last week.', components: [{ name: 'Payments' }], labels: [], status: { name: 'Open' } } };
+  const P = ob.create({
+    sources: { status: () => ({ jira: true, confluence: false, repos: 1, api: false }), knowledgeFiles: () => ({ dir: kn, files: [] }), repoList: () => [{ name: 'shop', path: root, ready: true }],
+      jiraProjectKeys: () => ['SHOP'], jql: (...p) => p.filter(Boolean).join(' '), jiraSearchAll: async (q) => (/Bug/.test(q) ? [issue] : []), adfText: (x) => String(x || '') },
+    llm: { current: () => ({ id: 'anthropic' }), complete: async () => ({ text: '' }) },
+    knowledgeDir: () => kn, dataDir: path.join(dir, 'data'), runs: () => [], now: () => 1700000000000,
+  });
+  const lim = { docs: 50, jira: 10, batch: 20000, chars: 200000 };
+  assert.throws(() => P.saveMapping({ Payments: 'shop/orders' }), /Build product knowledge first/);
+  const before = await P.scan({}, lim);
+  assert.notEqual(before.docs.find((d) => d.ref === 'SHOP-1').service, 'shop/orders', 'nothing in the issue names the orders service');
+  assert.throws(() => P.saveMapping({ Payments: 'billing' }), /not a service of the map/);
+  assert.deepEqual(P.saveMapping({ Payments: 'shop/orders', ' ': 'shop/web' }).mapping, { Payments: 'shop/orders' });
+  const after = await P.scan({}, lim);
+  assert.equal(after.docs.find((d) => d.ref === 'SHOP-1').service, 'shop/orders');
+  assert.deepEqual(P.mappingView().services.sort(), ['shop/orders', 'shop/web']);
+});

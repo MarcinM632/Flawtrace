@@ -50,7 +50,20 @@ function obServicesHtml(d){
   const f=d.facts||{};
   const q=[f.ungrounded?`${f.ungrounded} rejected as not in the sources`:'',f.refuted?`${f.refuted} removed as not what the source says`:'',f.reassigned?`${f.reassigned} moved to their own service`:'',d.quality&&d.quality.ungroundedLines?`${d.quality.ungroundedLines} unsupported line(s) removed`:''].filter(Boolean).join(' · ');
   return `<div class="ob-svc"><div class="ob-svc-h"><b class="tip-anchor">Services</b><span class="help">Read from the code: each repository or package is a service. Every fact is filed under exactly one of them, and a fact naming something its sources do not contain is thrown away.</span><span class="grow"></span><span class="muted-note">${m.edges} dependenc${m.edges===1?'y':'ies'}${q?' · '+esc(q):''}</span></div>
-    <table class="ob-svc-t"><thead><tr><th>Service</th><th>Kind</th><th class="num">Screens</th><th class="num">Endpoints</th><th class="num">Facts</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    <table class="ob-svc-t"><thead><tr><th>Service</th><th>Kind</th><th class="num">Screens</th><th class="num">Endpoints</th><th class="num">Facts</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <details class="ob-map" id="obMap"><summary>Map Jira components, labels and Confluence pages to services</summary><p class="help">Documents are filed under a service by the names they mention. Where a Jira component, a label, a Confluence space or page title, or a knowledge folder means one service, say so here once: it wins over the guess. Changed documents are read again on the next run.</p>
+      <textarea id="obMapText" rows="5" class="mono" placeholder="Payments = billing-api&#10;checkout-ui = web-shop&#10;SHOP = web-shop"></textarea>
+      <div class="hint" id="obMapHint"></div><div class="ob-acts"><button class="btn sm" type="button" id="obMapSave">Save mapping</button></div></details></div>`;
+}
+/* The team's mapping: one "name = service" per line (lib/onboarding.js saveMapping). */
+async function obMapLoad(){
+  try{const r=await api('/api/onboarding/mapping');$('#obMapText').value=Object.entries(r.mapping).map(([k,v])=>k+' = '+v).join('\n');$('#obMapHint').textContent='Services: '+r.services.join(', ')}catch(e){$('#obMapHint').textContent=e.message}
+}
+async function obMapSave(){
+  const mapping={},bad=[];
+  $('#obMapText').value.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{const i=l.lastIndexOf('=');if(i<1)bad.push(l);else mapping[l.slice(0,i).trim()]=l.slice(i+1).trim()});
+  if(bad.length){toast('Write each line as: name = service ('+bad[0]+')','err');return}
+  try{await api('/api/onboarding/mapping',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mapping})});toast('Mapping saved. It applies on the next run.');obMapLoad()}catch(e){toast(e.message,'err')}
 }
 function obRenderFiles(){
   const d=OB.d,box=$('#obFiles');if(!d)return;
@@ -82,5 +95,6 @@ async function obStart(scanOnly){
 $('#obGo').onclick=()=>obStart(false);
 $('#obScan').onclick=()=>obStart(true);
 $('#obDepth').addEventListener('input',obRenderForm);
-$('#obProgress').onclick=async e=>{if(e.target.closest('#obStop')){try{await post('/api/onboarding/stop',{})}catch(err){toast(err.message,'err')}await obRefresh(true)}};
+$('#obProgress').addEventListener('toggle',e=>{if(e.target.id==='obMap'&&e.target.open)obMapLoad()},true);
+$('#obProgress').onclick=async e=>{if(e.target.closest('#obMapSave')){obMapSave();return}if(e.target.closest('#obStop')){try{await post('/api/onboarding/stop',{})}catch(err){toast(err.message,'err')}await obRefresh(true)}};
 $('#obFiles').onclick=e=>{const it=e.target.closest('[data-obf]');if(it)obOpen(it.dataset.obf)};
