@@ -107,7 +107,7 @@ function ftRelated(i){
 function ftRenderList(){
   $('#ftListCount').textContent=FT.cases.length?String(FT.cases.length):'';
   $('#ftList').innerHTML=FT.cases.length?FT.cases.map(c=>`<div class="item ${c.id===FT.sel?'on':''}" data-ft="${c.id}" title="${esc(c.ticket)}">
-    <div class="top"><span class="tk">${esc(String(c.ticket).slice(0,70))}</span>${ftPill(c.status)}</div>
+    <div class="top"><span class="tk">${esc(String(c.ticket).slice(0,70))}</span>${c.sample?'<span class="ft-tag">Sample</span>':''}${ftPill(c.status)}</div>
     <small>${esc(FT_STAGE_OF[c.stage]||'')}${c.stage?' · ':''}${new Date(c.createdAt).toLocaleString()} · ${ftMoney(c.costUsd)}</small></div>`).join('')
     :'<div class="list-empty">No full tests yet. Run the first one above.</div>';
 }
@@ -168,7 +168,7 @@ function ftAutotestsHtml(v){
     const a=v.autotests[k];const s=v.stages[k];
     const st=a?(a.state==='failed'?`<span class="ft-warn">${esc(a.error)}</span>`:`${a.state==='writing'?'Writing…':'Started'} ${a.runId?`<button class="btn sm" data-ft-open="${a.runId}" data-ft-agent="autotest">Open run</button>`:''}`):'';
     return `<div class="ft-row"><div class="ft-main"><b>${label}</b><div class="ft-sub">${a?st:s.status==='done'?'From the confirmed run. Saving to the repository stays in the Autotests tab, after the tests are verified.':'No finished run on this track.'}</div></div>
-      <div class="ft-side"><button class="btn sm" data-ft-at="${k}" ${ok&&s.status==='done'&&!a?'':'disabled'}>Create</button></div></div>`;
+      <div class="ft-side"><button class="btn sm" data-ft-at="${k}" ${ok&&s.status==='done'&&!a&&!v.sample?'':'disabled'} ${v.sample?'title="Sample data has no run to write autotests from."':''}>Create</button></div></div>`;
   };
   return (ok?'':'<div class="ft-sub">Available after you confirm the results.</div>')+one('api','API autotests (pytest)')+one('ui','UI autotests (Playwright)');
 }
@@ -186,12 +186,12 @@ function ftDocsHtml(v){
 function ftRenderDetail(){
   const v=FT.view,box=$('#ftDetail');
   if(!v){box.innerHTML=emptyBox('inbox','No full test selected','Run one above, or pick one from the history.');return}
-  const busy=['running','paused','waiting'].includes(v.status);
+  const busy=!v.sample&&['running','paused','waiting'].includes(v.status);
   const pause=v.pause?`<div class="ft-pause"><b>${esc(FT_STAGE_OF[v.pause.stage]||'Flow')}</b>: ${esc(v.pause.reason)}
     <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':'Retry this phase'}</button>`:''}</div></div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(v.static.verdict)}</span>`:'';
   box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
-  <div class="panel-b ft-body">${pause}
+  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b>Sample data.</b> Written by hand from the demo shop\'s known defects, not recorded from a live run, and no AI was called. Decide on the results to see how confirmation works: a sample never feeds the lessons, the defects or the accuracy figures. <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}
     <h5 class="ft-h">1 · Run ${gate}</h5>${FT_STAGES.slice(0,3).map(s=>ftStageRow(v,s)).join('')}${ftEnvRow(v)}${FT_STAGES.slice(3).map(s=>ftStageRow(v,s)).join('')}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}
     <h5 class="ft-h">3 · Autotests</h5>${ftAutotestsHtml(v)}
@@ -260,6 +260,7 @@ $('#ftPicks').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b||b.disab
 $('#ftPresets').onclick=e=>{const b=e.target.closest('[data-preset]');if(!b)return;const pr=FT_PRESETS.find(x=>x[0]===b.dataset.preset);if(pr)ftSetSel(pr[2].filter(k=>!ftBlocked(k)))};
 $('#ftList').onclick=e=>{const it=e.target.closest('[data-ft]');if(it){FT.sel=it.dataset.ft;FT.decisions={};FT.docs=null;FT.sig='';ftRefresh(true)}};
 $('#ftDetail').onclick=async e=>{
+  if(e.target.closest('[data-ft-sample-del]')){try{await api('/api/demo/sample',{method:'DELETE'});FT.sel=null;FT.view=null;FT.sig='';await ftRefresh(true);if(typeof DEMO!=='undefined'&&DEMO){DEMO={...DEMO,sample:false};demoRender()}toast('Sample removed.')}catch(err){toast(err.message,'bad')}return}
   const o=e.target.closest('[data-ft-open]');
   if(o){const a=o.dataset.ftAgent;showTab(a==='static'||a==='core'||a==='svc'||a==='mcp'?'runs':TAB_OF(a));try{await open(o.dataset.ftOpen)}catch(_){}return}
   const az=e.target.closest('[data-df-azure]');

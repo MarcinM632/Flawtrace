@@ -245,7 +245,8 @@ function ciPublicUrl(req) {
 }
 // Tabela tras: kolejne obszary przenoszone z łańcucha `if` poniżej do routes/*.js (lib/router.js).
 const router = require('./lib/router').createRouter();
-require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLimit, ciPublicUrl, demo, mcpPrompt, mcpTest, pushChecks, quickTest, runs });
+const sample = require('./lib/sample-case').create({ fullTests, dir: path.join(DATA_DIR, 'fulltests') });
+require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLimit, ciPublicUrl, demo, mcpPrompt, mcpTest, pushChecks, quickTest, runs, sample });
 // Test mail inbox: the built-in SMTP receiver starts when it is chosen in Settings (never in the hosted version).
 const mailReceiver = require('./lib/mail-inbox').receiver(DATA_DIR, { hosted: require('./lib/hosted').HOSTED });
 mailReceiver.apply().then(() => { const st = mailReceiver.state(); if (st.listening) console.log(`Test mail inbox: SMTP on ${st.address}`); else if (st.error) console.log('Test mail inbox: ' + st.error); });
@@ -785,7 +786,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/accuracy') {
       // How often the agents are right: the tester's decisions on Full test results, and the benchmark history.
       const acc = require('./lib/accuracy');
-      return json(res, 200, { decisions: acc.fromDecisions([...fullTests.cases.values()]), benchmark: acc.benchmark(path.join(__dirname, 'eval')) });
+      return json(res, 200, { decisions: acc.fromDecisions([...fullTests.cases.values()].filter((c) => !c.sample)), benchmark: acc.benchmark(path.join(__dirname, 'eval')) });
     }
     if (req.method === 'GET' && p === '/api/estimate') {
       // Time and cost before a run starts, from this install's own finished runs.

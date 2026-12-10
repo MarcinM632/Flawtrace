@@ -111,10 +111,13 @@ function register(router, d) {
 
   // Demo shop: the first result before anything is connected (local install only).
   router.area('/api/demo', { hosted: true, status: (e) => e.code || 500 })
-  .get('/api/demo', async (req, res) => { return json(res, 200, demo.state()); })
+  .get('/api/demo', async (req, res) => { return json(res, 200, { ...demo.state(), sample: d.sample.has() }); })
   .post('/api/demo/start', async (req, res) => { return json(res, 200, await demo.start()); })
   .post('/api/demo/stop', async (req, res) => { return json(res, 200, demo.stop()); })
   .post('/api/demo/review', async (req, res) => { return json(res, 202, demo.review()); })
+  // Sample results (lib/sample-case.js): a finished Full test of the demo shop, with no model call.
+  .post('/api/demo/sample', async (req, res) => { return json(res, 200, { ...demo.state(), ...d.sample.add() }); })
+  .delete('/api/demo/sample', async (req, res) => { return json(res, 200, { ...demo.state(), ...d.sample.remove() }); })
   ;
 
   // CI/CD settings in the app: tokens (shown once), pipeline files, recent reviews.

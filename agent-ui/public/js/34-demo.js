@@ -14,17 +14,32 @@ function demoRender() {
   if (on) { $d('demoOpen').href = DEMO.url; $d('demoOpen').textContent = 'Open ' + DEMO.url.replace(/\/$/, ''); }
   $d('demoQuick').disabled = !on;
   if (DEMO.reviewId && !$d('demoResult').dataset.id) demoShow(DEMO.reviewId);
+  $d('demoSample').textContent = DEMO.sample ? 'Open sample results' : 'Show sample results';
+  $d('demoSampleDel').style.display = DEMO.sample ? '' : 'none';
 }
+/** Sample results: a finished Full test of the shop with no model call (lib/sample-case.js). */
+$d('demoSample').onclick = async () => {
+  const b = $d('demoSample'); b.disabled = true;
+  try {
+    const r = await api('/api/demo/sample', { method: 'POST' });
+    DEMO = { ...DEMO, sample: true }; demoRender();
+    FT.sel = r.id; FT.decisions = {}; FT.docs = null; FT.sig = ''; showTab('fulltest'); await ftRefresh(true);
+  } catch (e) { toast(e.message, 'bad'); }
+  b.disabled = false;
+};
+$d('demoSampleDel').onclick = async () => {
+  try { await api('/api/demo/sample', { method: 'DELETE' }); DEMO = { ...DEMO, sample: false }; demoRender(); toast('Sample removed.'); } catch (e) { toast(e.message, 'bad'); }
+};
 $d('demoStart').onclick = async () => {
   const b = $d('demoStart'); b.disabled = true;
   if (!(DEMO && DEMO.running)) b.textContent = 'Starting…';
-  try { DEMO = await api(DEMO && DEMO.running ? '/api/demo/stop' : '/api/demo/start', { method: 'POST' }); demoRender(); } catch (e) { toast(e.message, 'bad'); demoRender(); }
+  try { DEMO = { ...(await api(DEMO && DEMO.running ? '/api/demo/stop' : '/api/demo/start', { method: 'POST' })), sample: !!(DEMO && DEMO.sample) }; demoRender(); } catch (e) { toast(e.message, 'bad'); demoRender(); }
   b.disabled = false;
 };
 $d('demoReview').onclick = async () => {
   const b = $d('demoReview'); b.disabled = true;
   $d('demoResult').innerHTML = '<div class="chk">Reviewing the added lines…</div>';
-  try { DEMO = await api('/api/demo/review', { method: 'POST' }); demoShow(DEMO.reviewId); } catch (e) { toast(e.message, 'bad'); }
+  try { DEMO = { ...(await api('/api/demo/review', { method: 'POST' })), sample: !!(DEMO && DEMO.sample) }; demoShow(DEMO.reviewId); } catch (e) { toast(e.message, 'bad'); }
   b.disabled = false;
 };
 $d('demoQuick').onclick = () => {

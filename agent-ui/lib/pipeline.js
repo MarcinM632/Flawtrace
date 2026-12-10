@@ -406,6 +406,8 @@ function create(deps) {
       const dec = (b.decisions && typeof b.decisions === 'object') ? b.decisions : {};
       c.confirm.items.forEach((i) => { i.decision = dec[i.id] === 'not-defect' ? 'not-defect' : 'defect'; });
       c.confirm.note = clip(b.note, 1000); c.confirm.status = 'done'; c.confirm.at = now(); c.status = 'done'; save(c);
+      // A sample (lib/sample-case.js) stops here: it is no evidence about the user's product.
+      if (c.sample) return view(c);
       // What the tester decided is kept for the next runs (confirmed defects, false alarms).
       if (deps.lessons) { try { deps.lessons.record({ ticket: c.ticket, items: c.confirm.items, note: c.confirm.note }); } catch (_) { /* a lesson is never worth failing the confirmation */ } }
       // Confirmed defects become retestable records (lib/defects.js); the UI login goes along, in memory only.
@@ -427,6 +429,7 @@ function create(deps) {
   async function autotests(id, layer, comment = '') {
     const c = get(id);
     if (!['api', 'ui'].includes(layer)) throw Object.assign(new Error('Unknown layer'), { status: 400 });
+    if (c.sample) throw Object.assign(new Error('This is sample data: there is no run to write autotests from. Run a Full test of your own product.'), { status: 409 });
     if (c.confirm.status !== 'done') throw Object.assign(new Error('Confirm the results first: autotests are written only from confirmed runs.'), { status: 409 });
     if (c.autotests[layer] && ['writing', 'started'].includes(c.autotests[layer].state)) throw Object.assign(new Error('Autotests for this layer are already being written.'), { status: 409 });
     const s = c.stages[layer];
@@ -489,11 +492,11 @@ function create(deps) {
     refresh(c);
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
-      costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, autotests: c.autotests, docs: c.docs,
+      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, autotests: c.autotests, docs: c.docs,
       hasLogin: creds.has(c.id),
     };
   }
-  const list = () => [...cases.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => { const v = view(c); return { id: v.id, ticket: v.ticket, status: v.status, createdAt: v.createdAt, costUsd: v.costUsd, stage: currentStage(c) }; });
+  const list = () => [...cases.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => { const v = view(c); return { id: v.id, ...(c.sample ? { sample: true } : {}), ticket: v.ticket, status: v.status, createdAt: v.createdAt, costUsd: v.costUsd, stage: currentStage(c) }; });
   function currentStage(c) {
     if (c.status === 'done') return 'done';
     if (c.env && ['running', 'deploy-wait'].includes(c.env.status)) return 'env';
