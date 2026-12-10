@@ -1,3 +1,4 @@
+// @ts-check
 // Deterministyczny silnik technik projektowania testów ISTQB (CTFL 4.0, rozdz. 4.2): klasy równoważności (EP),
 // analiza wartości brzegowych (BVA, 2- i 3-punktowa), tablice decyzyjne (DT), przejścia stanów (ST) i pairwise (PW).
 //

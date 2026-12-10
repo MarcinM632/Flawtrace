@@ -1,3 +1,4 @@
+// @ts-check
 // Serwer zwrotny (out-of-band) dla silnika pentestowego: cel testu dostaje adres z jednorazowym tokenem, np. jako
 // wartość parametru `url`. Jeśli serwer celu sam go odwiedzi, mamy dowód SSRF albo ślepego wstrzyknięcia, którego
 // nie widać w odpowiedzi. Token wydaje workspace przez wewnętrzny adres gatewaya, a odwiedziny przychodzą na

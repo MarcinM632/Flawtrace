@@ -1,3 +1,4 @@
+// @ts-check
 // Eksport konfiguracji CI dla wygenerowanego projektu testów. Flawtrace pisze gotowy projekt (np. TS Playwright);
 // wzorem frameworka e2e (testy żyją jako kod w repo klienta i odpalają się w JEGO CI) dajemy klientowi gotowy plik
 // pipeline'u — GitHub Actions albo GitLab CI — który instaluje zależności, przeglądarki i uruchamia testy na jego

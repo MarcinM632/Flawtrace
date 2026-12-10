@@ -1,3 +1,4 @@
+// @ts-check
 // How long a run will take and what it will cost, said before it starts. Computed from the runs this install already
 // made (every run records its cost and its start and end), so it is the team's own number, not a promise:
 //

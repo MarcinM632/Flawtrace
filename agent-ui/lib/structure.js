@@ -1,3 +1,4 @@
+// @ts-check
 // Jeden spójny obraz całej konfiguracji testowania — dla zakładki „Struktura” w UI: agenci (i ich skille jako
 // zdolności/subagenci), biblioteka skili, jednolita baza wiedzy per serwis oraz edytowalne pliki wiedzy. Wszystko
 // czytane z realnych definicji (lib/agents.js, folder agents/_shared/*-skills, folder wiedzy), żeby to, co widzi i czym
@@ -44,7 +45,8 @@ function skills(agentsRoot) {
   }
   // Poziom WSPÓLNY (nie kończy się na -skills): metodyka ISTQB i bramka sensu biznesowego — czytane/doklejane przez
   // każdego właściwego agenta, niezależnie od aplikacji. Pokazujemy je obok skili, z oznaczeniem scope 'shared'.
-  for (const [dir, files] of [['istqb-library', null], ['domain-rules', ['brief.md']]]) {
+  for (const [dir, files] of /** @type {Array<[string, string[] | null]>} */ ([['istqb-library', null], ['domain-rules', ['brief.md']]])) {
+    /** @type {any} */
     let list = files;
     if (!list) { try { list = fs.readdirSync(path.join(base, dir)).filter((f) => /\.md$/i.test(f)); } catch (_) { list = []; } }
     for (const f of list) {

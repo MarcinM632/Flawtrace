@@ -1,3 +1,4 @@
+// @ts-check
 // Tabela tras HTTP: zamiast jednego długiego łańcucha `if (req.method === … && p === …)` w server.js każdy obszar
 // (CI/CD, …) rejestruje swoje trasy w osobnym pliku w routes/. Obszar ma prefiks, opcjonalny wspólny warunek
 // wejścia (np. token CI), wspólną obsługę błędów i jawną decyzję, czy istnieje w Flawtrace Cloud (`hosted`).

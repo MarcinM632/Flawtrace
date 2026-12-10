@@ -1,3 +1,4 @@
+// @ts-check
 // Magazyn runów w pamięci i na dysku: mapa runów, zapis, odczyt przy starcie, strumień zdarzeń.
 const path = require('path');
 const fs = require('fs');

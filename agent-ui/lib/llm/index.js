@@ -1,3 +1,4 @@
+// @ts-check
 // Which AI the user connected, and one entry point to call it. Settings live in <data dir>/llm.json (git-ignored).
 // A key is accepted only from a direct local request, is never returned by the API (only a masked hint), and is
 // stripped from every error message.

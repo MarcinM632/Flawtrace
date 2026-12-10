@@ -1,3 +1,4 @@
+// @ts-check
 // Quality gate for the pytest files the Autotests agent writes, checked by the app before anything runs on the environment.
 // No model and no Python: plain reading of the source. A test that sleeps, skips itself, swallows its own assertion or
 // checks nothing would pass the verification loop and still be worthless (or slow, or flaky); finding that here costs

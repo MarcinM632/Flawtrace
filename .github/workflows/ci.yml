@@ -52,6 +52,22 @@ jobs:
             exit 1
           }
 
+  # Type check of the server code (JSDoc types; files with // @ts-check). TypeScript is installed only here.
+  types:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: agent-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-save --no-package-lock typescript@6 @types/node@22
+      - run: npm run typecheck
+
   # The tests that drive a real browser (AI assistant test, MCP widgets, explorer, DOM XSS check). They skip where no
   # Playwright is installed, so the job above never ran them; here a missing browser fails the job instead.
   browser:

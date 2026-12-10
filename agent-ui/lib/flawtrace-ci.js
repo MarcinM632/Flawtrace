@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 // Flawtrace CI client. On a pull/merge request: sends its diff for a change review, waits for the
 // result, and reports it where the team looks: annotations on the changed lines and a PR comment (GitHub), the Code
 // Quality widget and an MR comment (GitLab), and flawtrace-review.md everywhere. On a push: hands the push to Flawtrace,
@@ -109,7 +110,7 @@ function collect(c) {
 
 // The context module is inlined here when Flawtrace serves this script; running the file from a checkout requires it.
 let CC = null;
-try { CC = /*__CHANGE_CONTEXT__*/ null || require('./change-context'); } catch (_) { CC = null; }
+try { /** @type {any} */ const inlined = /*__CHANGE_CONTEXT__*/ null; CC = inlined || require('./change-context'); } catch (_) { CC = null; }
 
 /** Added lines per file: { path: Map(newLine → text) }. */
 function addedByFile(diff) {
@@ -366,6 +367,7 @@ async function pushMain(pc) {
   const reviewIds = list.map((e) => e.reviewId).filter(Boolean);
   let failed = false;
   for (const id of reviewIds) {
+    /** @type {any} */
     let j = { status: 'queued' };
     const until = Date.now() + 10 * 60000;
     while (j.status === 'queued' || j.status === 'running') { if (Date.now() > until) { log('The change review is still running; see Flawtrace.'); break; } await sleep(3000); j = await call('GET', `/api/ci/review/${id}`); }

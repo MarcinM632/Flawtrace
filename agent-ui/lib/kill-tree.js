@@ -1,3 +1,4 @@
+// @ts-check
 // Stops a child process and its children. Windows: taskkill /T. Elsewhere: the process group, when the child was
 // started with { detached: true } (see `detached` below); otherwise only the child itself.
 const { spawn, spawnSync } = require('child_process');
@@ -12,6 +13,7 @@ function killTree(proc, { sync = false } = {}) {
       return;
     }
     const args = ['/pid', String(proc.pid), '/T', '/F'];
+    /** @type {import('child_process').SpawnOptions} */
     const opts = { stdio: 'ignore', windowsHide: true };
     if (sync) spawnSync('taskkill', args, { ...opts, timeout: 5000 });
     else spawn('taskkill', args, opts).on('error', () => { try { proc.kill('SIGKILL'); } catch (_) { /* gone */ } });

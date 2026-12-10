@@ -1,3 +1,4 @@
+// @ts-check
 // Run slots: how many agent runs (each one a `claude` process or an agent loop, often with a browser) may work at once
 // on this server, across all workspaces. Without a ceiling, many customers starting runs at the same time would
 // exhaust the machine's memory and every workspace would slow down or be killed. With it, extra runs wait in a fair

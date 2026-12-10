@@ -1,3 +1,4 @@
+// @ts-check
 // Visual regression of an accepted UI scenario, without a model: no screenshot is ever shown to an AI.
 // The replay of the accepted run (lib/ui-baseline.js → lib/ui-confirm.js replay) takes a screenshot at checkpoints:
 // the state of each page just before the scenario leaves it, and the final state (at most MAX_POINTS). The first
@@ -36,7 +37,7 @@ function markVolatile() {
     const el = t.parentElement;
     if (el && t.textContent.trim() && re.some((r) => r.test(t.textContent))) { el.setAttribute('data-ft-mask', ''); n++; }
   }
-  for (const el of document.querySelectorAll('input, textarea')) if (re.some((r) => r.test(el.value || ''))) { el.setAttribute('data-ft-mask', ''); n++; }
+  for (const el of /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('input, textarea'))) if (re.some((r) => r.test(el.value || ''))) { el.setAttribute('data-ft-mask', ''); n++; }
   for (const el of document.querySelectorAll('video, canvas, iframe, marquee')) { el.setAttribute('data-ft-mask', ''); n++; }
   return n;
 }

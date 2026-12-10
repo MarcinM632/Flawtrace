@@ -1,3 +1,4 @@
+// @ts-check
 // Wyrocznia i śledzalność projektu testów (Test design), sprawdzane przez aplikację, bez modelu.
 //
 // 1. Źródło każdego oczekiwanego wyniku: każde "(src: ...)" checka jest rozwiązywane — klucz Jiry musi być w
@@ -18,6 +19,7 @@ const tech = require('./test-techniques');
 const PROOF_RE = /^[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.[A-Za-z][A-Za-z0-9]{0,5}:\d+(?:-\d+)?$/;
 const REJECT = /\b(4\d\d|reject(?:ed|s)?|refus\w*|errors?|invalid|denied|not allowed|forbidden|conflict|fails?|validation|unchanged|nothing (?:is )?(?:stored|saved|created))\b/i;
 const ACCEPT = /\b(2\d\d|accept(?:ed|s)?|created|succe\w*|saved|stored|ok)\b/i;
+/** @type {Array<[RegExp, string]>} */
 const TECH_OF = [
   [/\bbva\b|boundary/i, 'BVA'],
   [/equivalence|partition|\bep\b/i, 'EP'],

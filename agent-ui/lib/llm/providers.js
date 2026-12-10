@@ -1,3 +1,4 @@
+// @ts-check
 // AI providers. Each one turns (system, input) into text with one HTTP call, using the key the USER supplies.
 // The owner of Flawtrace never pays for anybody's tokens: a key lives in the user's own data folder.
 // `agents: true` marks a provider that can also drive the full agents (tool use). Today that is only the Claude Code

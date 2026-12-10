@@ -1,3 +1,4 @@
+// @ts-check
 // Full tests: the whole testing flow of one task, from 0 to 100%, driven on the server.
 //
 //   Static review -> (gate: BLOCKED) -> Whitebox (only when the change is in the code) -> Test design (blackbox, fed by both)

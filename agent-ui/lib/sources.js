@@ -1,3 +1,4 @@
+// @ts-check
 // Knowledge sources and the test environment the agents work with.
 // Jira and Confluence are read through their REST APIs, repositories are cloned locally, the knowledge base is a
 // folder of documents and the API specifications (OpenAPI or Swagger JSON) describe the endpoints QA MCP calls.

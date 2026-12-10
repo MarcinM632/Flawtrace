@@ -1,3 +1,4 @@
+// @ts-check
 // Econometric model builder: ordinary least squares (OLS) multiple linear regression, computed
 // in plain JS (no dependency — this app has zero). Given a dependent variable (y) and one or more
 // explanatory variables (X), it fits y = b0 + b1*x1 + ... + bk*xk by the normal equations, then
@@ -119,6 +120,7 @@ function regress(y, X, names, ordered) {
   const fStat = (k > 0 && dfResid > 0 && mse > 0) ? (ssReg / k) / mse : null;
   const fPValue = fStat != null ? fTestPValue(fStat, k, dfResid) : null;
   const coefNames = ['Intercept', ...names];
+  /** @type {any[]} */
   const coefficients = coefNames.map((name, j) => {
     const b = beta[j], s = se[j], t = s ? b / s : null;
     const p = t != null ? tTestPValue(t, dfResid) : null;

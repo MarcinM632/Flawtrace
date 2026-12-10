@@ -1,3 +1,4 @@
+// @ts-check
 // UI Tests: is a FAIL real? The app replays the run without a model and looks for the evidence again.
 // The browser answers each action of the agent with the Playwright code it ran; the proxy writes that code on the
 // action's line of the navigation log (lib/ui-nav.js). After the report, when it has FAIL lines, the same actions run
@@ -128,7 +129,7 @@ async function runStep(page, step, { origin, secrets, timeout, tags, mail = null
   if (step.kind === 'mail') {
     if (!mail) throw new Error('the run read an e-mail and no test mail inbox is set up for the replay');
     const to = retag(step.to, tags);
-    const m = await require('./mail-inbox').waitFor(mail, { to, subject: step.subject, timeoutMs: 30000, skip: mailSeen });
+    const m = await /** @type {any} */ (require('./mail-inbox')).waitFor(mail, { to, subject: step.subject, timeoutMs: 30000, skip: mailSeen });
     if (!m) throw new Error(`no e-mail to ${to} arrived in 30 s`);
     mailSeen.add(m.id);
     // The n-th link and code of the new e-mail stand for the n-th of the run's e-mail.

@@ -1,3 +1,4 @@
+// @ts-check
 // Wykrywanie nowych tasków w BIEŻĄCYM wydaniu (Jira, lib/test-monitor.js) i automatyczny start
 // testowania statycznego (static/white-box + bramka domain-rules — to jest zwykły, domyślny tryb
 // agenta CORE/SVC/AI, lib/run-agent.js startRun bez `mode`). Odświeża się same co godzinę, niezależnie

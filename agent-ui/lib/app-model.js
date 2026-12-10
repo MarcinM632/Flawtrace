@@ -1,3 +1,4 @@
+// @ts-check
 // Application model built only from the OpenAPI specifications.
 // When nothing but the API is connected, this is what the agents learn the application from: which
 // resources exist, what each one can do, which resource has to exist before another one can be made

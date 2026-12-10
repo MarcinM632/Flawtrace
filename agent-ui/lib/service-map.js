@@ -1,3 +1,4 @@
+// @ts-check
 // Service map: what each service of the product is and how the services depend on each other, read from the code and the
 // API specifications, never from a model. It is the skeleton the product knowledge is built on:
 //
@@ -107,6 +108,7 @@ const TOPIC_RES = [/@KafkaListener\([^)]*topics?\s*=\s*\{?\s*"([^"]+)"/g, /\btop
 const ENTITY_DIR = /(^|\/)(models?|entit(y|ies)|domain|schemas?|dto|types|aggregates?)(\/|$)/i;
 
 function analyzeService(root, base, name, files) {
+  /** @type {any} */
   const svc = { name, path: base || '.', kind: 'unknown', stack: [], uiRoutes: [], endpoints: [], calls: [], envRefs: [], urls: [], topics: [], entities: [], enums: [], compose: [] };
   const inBase = (f) => !base || f === base || f.startsWith(base + '/');
   const mine = files.filter(inBase);

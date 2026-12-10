@@ -1,3 +1,4 @@
+// @ts-check
 // How well a UI Tests run moved through the page: the browser proxy (mcp/ui-budget-proxy.js) writes one line per
 // browser call to <workDir>/ui-nav.jsonl, and this file turns that log into a few numbers. They answer "was the agent
 // fast and did it move sensibly", next to the eval's "did it find the defects".

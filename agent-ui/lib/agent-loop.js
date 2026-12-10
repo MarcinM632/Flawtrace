@@ -237,6 +237,7 @@ async function runLoop(opts) {
     say(`Agent loop: ${opts.provider.id} / ${opts.provider.model}, ${tools.length} tools${chain.length > 1 ? `; backup: ${chain.slice(1).map((p) => p.id + '/' + p.model).join(', ')}` : ''}`);
     if (tools.length > 120) say(`Warning: ${tools.length} tools are offered to the model; some providers allow fewer.`);
 
+    /** @type {any[]} */
     const messages = [{ role: 'user', text: opts.prompt }];
     const maxSteps = opts.maxSteps || DEFAULT_STEPS, maxTokens = opts.maxTokens || DEFAULT_TOKENS;
     let continued = 0, wrap = 0; // wrap: 1 = poproszony o zakończenie, 2 = budżet wyczerpany, ostatnia tura

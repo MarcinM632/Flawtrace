@@ -1,3 +1,4 @@
+// @ts-check
 // Saved autotests for push rules: the tests already accepted into autotests/ run on every push a rule matches.
 //  - API tests: the Python suite in autotests/tests (whole suite, or the files the rule picks), on the environment
 //    selected in the app, with the same secrets, environment lock and Hedge guard as Test suite > Run.
@@ -11,6 +12,7 @@ const path = require('path');
 const UI_FOLDER = 'ts-playwright';
 const SKIP_COPY = new Set(['node_modules', 'test-results', 'playwright-report', 'flawtrace-report', 'playwright', '.git']);
 
+/** @param {any} opts */
 function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s, quarantine = null }) {
   const uiProject = () => path.join(autotestRepo, UI_FOLDER);
 

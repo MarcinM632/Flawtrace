@@ -90,6 +90,7 @@ When this works, run a real task through Test Flow: open **1. Planning**, paste 
 - [lab/README.md](lab/README.md) — a test lab: a real web shop with an API, a UI and bugs on purpose, plus Jira and Confluence, connected by one command, to try every feature on a living system.
 - [docs/PENTEST.md](docs/PENTEST.md) — the Pentest agent and the pentest engine: engagements, approvals, evidence, report, CI, a local lab with OWASP Juice Shop.
 - [docs/AGENT-SKILLS.md](docs/AGENT-SKILLS.md) — the skills of every agent, the report validators, cost and memory settings.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — running the tests and the type check, for changes to the code.
 
 ## Problems
 

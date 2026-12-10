@@ -1,3 +1,4 @@
+// @ts-check
 // Raporty agentów: parsowanie na strukturę dla widoku (karty zamiast surowego tekstu) i audyt halucynacji
 // liczony przez apkę, niezależnie od agenta: endpointy w raporcie QA MCP kontra te naprawdę wywołane,
 // dowody "plik:linia" z Analyses / Test design kontra pobrany kod.
@@ -190,7 +191,9 @@ function parseAnalysis(text, status) {
 // ---------------------------------------------------------- Test design ----
 function parseDesign(text, status) {
   const out = { kind: 'design', verdict: status || '', title: '', head: [], sections: [], summary: [], confirm: [] };
-  let sec = null, mode = 'head';
+  /** @type {any} */
+  let sec = null;
+  let mode = 'head';
   for (const raw of String(text).split('\n')) {
     const t = raw.trim();
     if (!t) continue;

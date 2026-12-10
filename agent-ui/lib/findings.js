@@ -1,3 +1,4 @@
+// @ts-check
 // What the tester has to decide about after a Full test: one item per problem, the surest ones first.
 //
 // Pure, no model. Nothing is ever dropped: a failed line is either an item of its own or listed inside the item of its
@@ -66,6 +67,7 @@ function uiItems(report, clip = CUT) {
     if (checks.length && checks.every((c) => of(c).length)) for (const g of groups) if (checks.some((c) => g.members.includes(c))) g.members.push(ref);
   }
   const ids = new Set();
+  /** @type {any[]} */
   const out = groups.map((g) => {
     let id = 'ui:' + (g.members.find((m) => !ids.has('ui:' + m)) || g.members[0]);
     for (let n = 2; ids.has(id); n++) id = 'ui:' + g.members[0] + '-' + n;

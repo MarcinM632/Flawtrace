@@ -1,3 +1,4 @@
+// @ts-check
 // Run slots seen from the workspace: before an agent run starts its `claude` process (or agent loop and browser), it
 // takes a slot. Hosted (QA_SLOT_URL set by the gateway): the gateway decides for the whole server, so many customers
 // at once queue fairly instead of exhausting memory. Local: QA_MAX_PARALLEL_RUNS (0 or unset = no limit, as before).
@@ -37,6 +38,7 @@ const unlimited = () => !SLOT_URL && !LOCAL_MAX;
  * when the run was cancelled while waiting. A slot service that does not answer never blocks a run: after a few
  * failed tries the run starts anyway.
  */
+/** @param {string} runId @param {{ onWait?: Function, isCancelled?: Function }} [opts] */
 async function acquire(runId, { onWait, isCancelled } = {}) {
   if (SLOT_URL) {
     let last = null, failures = 0;

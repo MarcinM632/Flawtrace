@@ -1,3 +1,4 @@
+// @ts-check
 // "Quick test": testowanie aplikacji webowej z samego adresu (bez Jiry, Confluence, repozytorium i specyfikacji).
 // Jedno zadanie = eksploracja w przeglądarce (zawsze w trybie bezpiecznym, bez zapisów) → defekty z mapy →
 // specyfikacja z obserwacji i baza wiedzy serwisu (dla reszty aplikacji) → w trybie środowiska testowego testy
@@ -13,6 +14,7 @@ const formRunner = require('./form-runner');
 const kb = require('./knowledge-base');
 const guard = require('./net-guard');
 
+/** @param {any} [opts] */
 function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore = explorer.explore, runForms = formRunner.run } = {}) {
   const root = path.join(dataDir, 'quicktests');
   const jobs = new Map();
@@ -69,6 +71,7 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
     save(j);
   }
 
+  /** @param {any} [opts] */
   async function start({ url, username = '', password = '', mode = 'safe', maxPages = 25, confirmTestEnvironment = false } = {}) {
     let u;
     try { u = new URL(String(url || '').trim()); } catch (_) { throw Object.assign(new Error('Give the full address of the application, e.g. https://test.example.com'), { status: 400 }); }

@@ -1,3 +1,4 @@
+// @ts-check
 // Deterministyczny skan bezpieczeństwa repozytorium: SEKRETY, SAST (wzorce niebezpiecznego kodu) i SCA
 // (zależności). Liczy to APLIKACJA, nie agent. Agent Pentest ma wyłącznie narzędzia MCP `qa` (warstwa API)
 // i jest ślepy na kod źródłowy, zależności i sekrety w repo — to klasy podatności, na które pentest API jest

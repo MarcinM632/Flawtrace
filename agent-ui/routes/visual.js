@@ -1,3 +1,4 @@
+// @ts-check
 // Visual check of accepted UI scenarios (lib/ui-visual.js): the images of a run and accepting its new look.
 const fs = require('fs');
 const { body, json } = require('../lib/http');

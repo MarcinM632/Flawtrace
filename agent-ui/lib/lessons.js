@@ -1,3 +1,4 @@
+// @ts-check
 // Lessons from past runs, written without a model. When the tester confirms the results of a Full test, each result is
 // either a defect or "not a defect". Both are worth remembering: the first tells the agents where this product breaks,
 // the second stops them from reporting the same false alarm again. The agents read these files at the start of a run.

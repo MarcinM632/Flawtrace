@@ -1,3 +1,4 @@
+// @ts-check
 // Wykonanie elementów pokrycia technik (lib/test-techniques.js) na żywym API — deterministycznie, bez modelu.
 //
 // EP/BVA wykonuje się sam: poprawne ciało żądania z ograniczeń specyfikacji, jedno pole zmienione na wartość
@@ -31,6 +32,7 @@ function client({ baseUrl, headers = {}, fetchImpl = fetch, timeoutMs = 10000, o
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     const started = Date.now();
+    /** @type {any} */
     let out;
     try {
       const res = await fetchImpl(base + p, { method, headers: { 'content-type': 'application/json', accept: 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal });
@@ -50,6 +52,7 @@ const deepMerge = (a, b) => {
   return out;
 };
 const fillPath = (tpl, params) => {
+  /** @type {string|null} */
   let missing = null;
   const p = tpl.replace(/\{([^}]+)\}/g, (_, k) => { if (params[k] === undefined) { missing = missing || k; return ''; } return encodeURIComponent(String(params[k])); });
   return missing ? { missing } : { path: p };

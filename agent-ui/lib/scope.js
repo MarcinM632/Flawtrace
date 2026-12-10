@@ -1,3 +1,4 @@
+// @ts-check
 // Zakres narzędzi MCP per run, wbudowane narzędzia Claude Code, limity czasu i zliczanie tokenów.
 const fs = require('fs');
 const path = require('path');
@@ -29,6 +30,7 @@ const SCOPE_BASE = ['manager-accounts', 'manager-trading', 'manager-history', 'm
 const HEDGER = ['core-hedger-exposure', 'core-hedger-engine', 'core-hedger-tiers', 'plat-manager-risk', 'core-notify-risk', 'plat-admin-risk', 'core-admin-symbols'];
 // Wzorce są celowo wąskie: długie opisy procesów wspominają wiele serwisów mimochodem, a luźne słowa ("group", "token", "feed")
 // ściągałyby prawie cały katalog. Czego wzorce nie złapią, agent zgłosi jako NOT VERIFIABLE, a tester powtórzy z "All tools".
+/** @type {Array<[RegExp, string[]]>} */
 const SCOPE_RULES = [
   [/hedg|exposure|tranche|threshold|reaction step|volume rule|lp level|ekspozycj/i, HEDGER],
   [/routing|b-?book|a-?book|b2b/i, ['core-admin-routing', 'plat-admin-risk', 'plat-manager-risk']],

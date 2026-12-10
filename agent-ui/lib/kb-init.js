@@ -1,3 +1,4 @@
+// @ts-check
 // Inicjalizacja bazy wiedzy: po podłączeniu źródła w Sources (albo zmianie jego konfiguracji) uruchamia się budowa
 // jednolitej bazy wiedzy dla tego serwisu — odpytuje go przez konektor, strukturyzuje dane i zapisuje dokument o stałym
 // kształcie (knowledge-base.js). Budowa idzie w tle (sieć), jest wznawialna i ma status per serwis. Każdy serwis to

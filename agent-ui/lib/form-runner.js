@@ -1,3 +1,4 @@
+// @ts-check
 // Testy formularzy w prawdziwej przeglądarce z elementów EP/BVA silnika technik (lib/test-techniques.js) —
 // bez żadnych źródeł: ograniczenia pól są w kodzie formularza, który znalazł eksplorator.
 //

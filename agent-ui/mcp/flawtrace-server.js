@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 // MCP server "flawtrace": lets Claude (Desktop, Code) or any MCP client start UI and backend tests in the
 // running app and read the results. It is a thin client of the app's /api/v1 (same tools as the OpenAPI spec).
 //   FLAWTRACE_URL  address of the running app (default http://127.0.0.1:4317)

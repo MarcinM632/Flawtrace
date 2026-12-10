@@ -1,3 +1,4 @@
+// @ts-check
 // What changes when Flawtrace runs as one customer's process behind the Flawtrace Cloud gateway (QA_HOSTED=1).
 // The process is never reachable from outside: it listens on loopback and answers only requests that carry the
 // gateway's secret (QA_GATEWAY_TOKEN). Anything that could run code or touch the host is switched off.

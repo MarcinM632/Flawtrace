@@ -1,3 +1,4 @@
+// @ts-check
 // Rejestr błędów (archiwum w bugs.json) i automatyczny import z Jiry.
 const path = require('path');
 const fs = require('fs');

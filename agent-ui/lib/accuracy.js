@@ -1,3 +1,4 @@
+// @ts-check
 // How often the agents are right, measured, not claimed. Two sources, no model:
 //
 //   1. The tester's decisions. Every result of a Full test is confirmed as a defect or marked "not a defect" (a false

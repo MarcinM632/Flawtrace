@@ -1,3 +1,4 @@
+// @ts-check
 // The few tools the analysis agents need beyond the MCP servers, for the built-in agent loop (lib/agent-loop.js):
 //   Bash   - NOT a shell. Exactly two kinds of command exist: the repository helper (qa-git.sh prepare / find / refs / git)
 //            and the agents' own validate-*.sh report checkers. Words are split by hand and run without a shell, so

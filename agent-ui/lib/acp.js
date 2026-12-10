@@ -1,3 +1,4 @@
+// @ts-check
 // Minimal Agent Client Protocol client (https://agentclientprotocol.com): runs ONE task on the customer's own coding
 // agent (Claude Code, Codex, Gemini CLI, ... through an ACP adapter) and streams what the agent does. No dependencies.
 // Wire format (checked against the official schema, v1): newline-delimited JSON-RPC 2.0 over the agent's stdio.

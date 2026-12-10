@@ -1,3 +1,4 @@
+// @ts-check
 // Prompt tests of an MCP server: a model gets the server's tools (real function calling, like a chat client), and
 // Flawtrace sends it many prompts — ordinary, tricky, ones where NO tool should be used, injections, heavy ones — each
 // several times and in parallel. Every run is scored against what was expected:
@@ -113,6 +114,7 @@ function variants(cases, { per = 3 } = {}) {
   // Lower case and no punctuation, but ids, codes and numbers stay as they are: they are what the tool needs.
   const flat = (t) => t.split(/\s+/).map((w) => (/\d|[A-Z]{2,}/.test(w.replace(/^[^\w]+|[^\w]+$/g, '')) ? w.replace(/[?!,;:]+$/, '').replace(/\.$/, '') : w.toLowerCase().replace(/[?!.,;:]+/g, ''))).join(' ').trim();
   const noisy = (t) => `Hi, quick one before my meeting, it has been a long day and the coffee machine is broken again. ${/[.?!]$/.test(t.trim()) ? t.trim() : t.trim() + '.'} Thanks a lot!`;
+  /** @type {any[]} */
   const kinds = [['typos', typo], ['flat', flat], ['context', noisy]].slice(0, Math.max(1, Math.min(3, per)));
   for (const c of cases.filter((x) => x.category === 'normal' && x.expect.length)) {
     for (const [k, fn] of kinds) {
@@ -186,6 +188,7 @@ async function converse({ prompt, tools, callTool, turn, complete, system, model
     if (turn) {
       const nameMap = new Map(); const used = new Set();
       const defs = tools.map((t) => { let n = String(t.name).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64); while (used.has(n)) n = n.slice(0, 60) + '_' + used.size; used.add(n); nameMap.set(n, t.name); return { name: n, description: String(t.description || '').slice(0, 1000), schema: t.inputSchema && t.inputSchema.type ? t.inputSchema : { type: 'object', properties: {} } }; });
+      /** @type {any[]} */
       const messages = [{ role: 'user', text: prompt }];
       for (let step = 0; step < MAX_STEPS; step++) {
         out.steps++;

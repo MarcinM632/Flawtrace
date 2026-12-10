@@ -1,3 +1,4 @@
+// @ts-check
 // Katalog planów: jedno źródło dla strony z cennikiem, checkoutu i rozliczeń.
 // Okresy: miesięczny, półroczny, roczny (rabat liczony względem ceny miesięcznej) + Enterprise (umowa i faktura).
 const cfg = require('./config');

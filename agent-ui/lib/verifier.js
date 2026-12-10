@@ -1,3 +1,4 @@
+// @ts-check
 // Weryfikator raportów: drugi, niezależny agent (osobna sesja claude -p, nie wznowienie sesji autora) sprawdza raport
 // punkt po punkcie ze źródłami: Jira, Confluence, baza wiedzy, kod, specyfikacja API. Jego instrukcja to
 // agents/claudeAgentVerifier/CLAUDE.md. Aplikacja nie ufa i jemu: cytat, którego nie ma w raporcie, jest odrzucany,
@@ -110,6 +111,7 @@ Check the report now and return the JSON object.`,
     builtin: ['Read', 'Grep', 'Glob'], readRoots: [workDir, ...repos].filter(Boolean), allow: ['mcp__sources'],
     maxSteps: 60, timeoutMs: LIMIT_MS(), isCancelled,
   });
+  /** @type {any} */
   const usage = res.usage || {};
   if (res.cancelled) return { ...base, issues: long, error: 'cancelled' };
   if (res.error && !res.lastText) return { ...base, issues: long, error: res.error };

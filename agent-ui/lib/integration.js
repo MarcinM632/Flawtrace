@@ -1,3 +1,4 @@
+// @ts-check
 // Integration API for outside LLMs and tools (Claude, ChatGPT, any agent that can call HTTP or MCP).
 // One stable, documented surface under /api/v1 that starts UI and backend tests and reads their results.
 // It does not duplicate any logic: every call is forwarded to the app's own endpoints on loopback, so the
@@ -135,6 +136,7 @@ async function local(method, p, payload) {
   return { status: res.status, data };
 }
 
+/** @type {Array<[string, RegExp, Function]>} */
 const ROUTES = [
   ['POST', /^\/tests\/ui$/, async (b) => local('POST', '/api/runs', { agent: 'uitest', ticket: b.goal, url: b.url, username: b.username, password: b.password }).then(started)],
   ['POST', /^\/tests\/backend$/, async (b) => local('POST', '/api/runs', { agent: 'qamcp', ticket: b.description, scope: b.scope }).then(started)],

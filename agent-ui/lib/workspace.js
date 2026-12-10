@@ -1,3 +1,4 @@
+// @ts-check
 // Workspace: "co teraz testować" — zadania przypisane do mnie w Jirze (PRJ/SVC/OPS), ustawione w
 // kolejności testowania: najpierw priorytet nadany w Jirze, przy remisie serwis o najwyższym
 // ryzyku (ta sama ważona gęstość defektów co w zakładce Risk, liczona z rejestru błędów). Ten sam

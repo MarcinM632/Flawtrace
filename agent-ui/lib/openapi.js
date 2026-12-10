@@ -1,3 +1,4 @@
+// @ts-check
 // Reads OpenAPI 3 and Swagger 2 documents into one flat endpoint list.
 // Used by the Tools tab (catalogue and change tracking) and by the API MCP server (calls on the test environment).
 const fs = require('fs');

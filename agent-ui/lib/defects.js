@@ -1,3 +1,4 @@
+// @ts-check
 // Defects confirmed by the tester: filed in Jira with the evidence, and retested after the fix without a model.
 //
 // A defect is born when the tester confirms a result of a Full test as a defect. It keeps what is needed to show the

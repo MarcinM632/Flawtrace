@@ -1,3 +1,4 @@
+// @ts-check
 // "MCP server" test jobs: connect, run the checks (lib/mcp-check), render the UI tools, optionally ask a model which
 // tool it would pick for realistic requests (tool selection evals), compare with the previous test of the same
 // server, export JUnit for CI. One job at a time; state and widget screenshots in <data>/mcptests/<id>/.
@@ -8,6 +9,7 @@ const crypto = require('crypto');
 const check = require('./mcp-check');
 const guard = require('./net-guard');
 
+/** @param {any} [opts] */
 function create({ dataDir, complete = null, runCheck = check.run } = {}) {
   const root = path.join(dataDir, 'mcptests');
   const jobs = new Map();

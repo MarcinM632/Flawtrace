@@ -1,3 +1,4 @@
+// @ts-check
 'use strict';
 // A model for a key that came without one (the five-minute setup asks only for the key). Model names change every few
 // months, so none is written into the app: the provider's own list is read with the key and the newest general model

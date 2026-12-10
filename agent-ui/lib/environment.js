@@ -1,3 +1,4 @@
+// @ts-check
 // Which backend environment the running tests target. Stripped-down stub for this public copy:
 // the original switched between the (removed) private test-env/.env files of the backend MCP
 // server; only the generic single-profile shape is kept so the rest of the app still loads.

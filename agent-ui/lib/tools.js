@@ -1,3 +1,4 @@
+// @ts-check
 // Tools tab: the endpoints of the test environment API, read from the imported OpenAPI or Swagger specifications
 // (Sources tab). A rescan downloads the specifications again and compares every endpoint with the previous state:
 // new, removed and changed parameters. The same catalogue is what the qa MCP server lets QA MCP call.

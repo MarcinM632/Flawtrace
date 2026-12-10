@@ -1,3 +1,4 @@
+// @ts-check
 // Secrets at rest. With QA_MASTER_KEY set, tokens and AI keys are written to disk encrypted (AES-256-GCM, a random
 // nonce each time) and read back decrypted. Without it nothing changes: a local install keeps plain files, as before.
 // A hosted deployment gives every customer's process its own master key, so one leaked key opens one customer only.

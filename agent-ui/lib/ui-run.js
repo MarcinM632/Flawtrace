@@ -101,6 +101,7 @@ function parseResults(json) {
 }
 
 /** One child process with a time limit; stdout and stderr go to onData. Resolves { code, timedOut }. */
+/** @param {string} cmd @param {string[]} args @param {{ cwd?: string, env?: object, ms?: number, onData?: Function, onProc?: Function }} opts */
 function exec(cmd, args, { cwd, env, ms, onData, onProc }) {
   return new Promise((resolve) => {
     const win = process.platform === 'win32';

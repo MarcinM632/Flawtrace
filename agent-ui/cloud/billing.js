@@ -1,3 +1,4 @@
+// @ts-check
 // Stripe, through its REST API and a hand-checked webhook signature: no SDK, no dependency.
 // Flow: the owner presses Subscribe -> Stripe Checkout (hosted by Stripe, we never see a card) -> the webhook tells us
 // the subscription is live -> the workspace becomes 'active'. Changes later (cancel, failed payment) arrive the same way.
@@ -81,6 +82,7 @@ function firstChargeAt(org) {
   return d ? Date.now() + d * 86400000 : null;
 }
 
+/** @param {any} org @param {any} user @param {{ customer?: string, plan?: any }} [opts] */
 async function checkoutUrl(org, user, { customer, plan = plans.defaultPlan() } = {}) {
   if (!enabled()) throw Object.assign(new Error('Billing is not switched on.'), { code: 400 });
   if (!plan || !plan.sellable) throw Object.assign(new Error('This plan is not available.'), { code: 400 });

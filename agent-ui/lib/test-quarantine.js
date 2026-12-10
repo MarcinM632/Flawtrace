@@ -1,3 +1,4 @@
+// @ts-check
 // Autotest stability: why a saved API test failed, and a quarantine for tests that fail for no reason of the change.
 //  - classify(message): the kind of a pytest failure from its message, without a model. "environment" (the service did
 //    not answer), "auth" (login or token refused), "contract" (the response no longer has the shape the test reads),
@@ -28,6 +29,7 @@ function classify(message) {
 }
 
 /** Stored quarantine: { id: { reason, at } } in <data>/suite-quarantine.json. */
+/** @param {{ dataDir?: string, now?: () => number }} [opts] */
 function create({ dataDir, now = () => Date.now() } = {}) {
   const file = path.join(dataDir, 'suite-quarantine.json');
   const read = () => { try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (_) { return {}; } };
@@ -54,6 +56,7 @@ function suggest(health, quarantined = []) {
  * Splits failures into those that count and those of quarantined tests, and says what kind each is.
  * failures: [{test, why}] -> { counted:[{test, why, kind}], quarantined:[...], kinds:{kind:n}, allEnvironment }
  */
+/** @param {any[]} failures @param {(test: string) => boolean} [isQuarantined] */
 function judge(failures, isQuarantined = () => false) {
   const counted = [], quarantined = [], kinds = {};
   for (const f of failures || []) {

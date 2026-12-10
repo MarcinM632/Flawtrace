@@ -1,3 +1,4 @@
+// @ts-check
 // Jednolita baza wiedzy o aplikacji, budowana osobno dla KAŻDEGO podłączonego źródła (Jira, Confluence, repozytorium,
 // specyfikacja API) i zawsze w TEJ SAMEJ strukturze. Dzięki temu struktura agentów testujących opiera się na jednym,
 // przewidywalnym kształcie, niezależnie od tego, z jakiego serwisu pochodzą dane — nie ma jednego agenta „od trzech

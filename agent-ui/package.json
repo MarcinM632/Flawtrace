@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.js --open",
     "test": "node --test --import ./test/hermetic.js \"test/*.test.js\"",
+    "typecheck": "tsc -p .",
     "eval": "node scripts/eval.js",
     "ui-smoke": "node scripts/ui-smoke.js",
     "ui-interact": "node scripts/ui-interact.js",

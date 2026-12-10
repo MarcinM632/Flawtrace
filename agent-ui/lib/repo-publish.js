@@ -1,3 +1,4 @@
+// @ts-check
 // Autotests into the team's git repository, the way a colleague would add them: a new branch with one commit that
 // puts the files in the agreed folder, and a pull request (GitHub) or merge request (GitLab) for review.
 // Only the REST APIs are used (no git binary, no clone), so it works the same locally and in Flawtrace Cloud.
@@ -37,6 +38,16 @@ function view() {
   const tok = c.token ? secrets.open(c.token) : '';
   return { configured: !!(c.provider && c.repo && tok), provider: c.provider || 'github', repo: c.repo || '', apiUrl: c.apiUrl || '', baseBranch: c.baseBranch || '',
     folder: c.folder || 'tests/flawtrace', pipeline: c.pipeline !== false, tokenSet: !!tok, tokenHint: tok ? '…' + tok.slice(-4) : '', last: c.last || null };
+}
+
+/** The configured repository as a comparison key (owner/name, lower case, no .git), or '' when none is set. */
+function configuredRepo() {
+  return String(read().repo || '').toLowerCase().replace(/\.git$/, '');
+}
+
+/** The configured provider: 'github' or 'gitlab'. */
+function configuredProvider() {
+  return read().provider || 'github';
 }
 
 async function update(b) {
@@ -205,4 +216,4 @@ function withPythonScaffold(root, files) {
   return out;
 }
 
-module.exports = { withPythonScaffold, view, update, test, publish, filesUnder, repoPath, safeRel, rawToken, FILE };
+module.exports = { withPythonScaffold, view, configuredRepo, configuredProvider, update, test, publish, filesUnder, repoPath, safeRel, rawToken, FILE };

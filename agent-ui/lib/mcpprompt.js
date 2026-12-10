@@ -1,3 +1,4 @@
+// @ts-check
 // "Prompt tests" of an MCP server as jobs: the prompts (the team's own and/or written by a model from the tools),
 // configurations (models × system prompts), repeats and parallelism → lib/mcp-evals → a report with the confusion
 // matrix, kept in <data>/mcpprompts/<id>/ and compared with the previous test of the same server.
@@ -8,6 +9,7 @@ const crypto = require('crypto');
 const ev = require('./mcp-evals');
 const guard = require('./net-guard');
 
+/** @param {any} [opts] */
 function create({ dataDir, complete = null, turnFor = () => null, runEvals = ev.run, budget = () => null, provider = () => null } = {}) {
   const root = path.join(dataDir, 'mcpprompts');
   const jobs = new Map();

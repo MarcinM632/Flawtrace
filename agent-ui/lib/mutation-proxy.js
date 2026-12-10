@@ -156,8 +156,8 @@ function runCommand(cmd, { cwd, env, timeoutMs }) {
 }
 
 /**
- * @param {object} o { target, cmd, cwd, envVar='BASE_URL', max=40, only='', timeoutMs=600000, log }
- * @returns {{ baseline, score, killed, survived, notReached, mutants, survivors }}
+ * @param {any} o { target, cmd, cwd, envVar='BASE_URL', max=40, only='', timeoutMs=600000, log }
+ * @returns {Promise<any>} { baseline, score, killed, survived, notReached, mutants, survivors }, or { error }
  */
 async function run({ target, cmd, cwd = process.cwd(), envVar = 'BASE_URL', env = process.env, envFor: makeEnv = null, max = 40, only = '', timeoutMs = 600000, log = () => {} } = {}) {
   const proxy = await startProxy(target);

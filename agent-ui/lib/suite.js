@@ -1,3 +1,4 @@
+// @ts-check
 // Test suite: lista testów z repo (z cache), uruchamianie wybranych, historia wyników, edycja pliku.
 const path = require('path');
 const { capAppend } = require('./buffers');

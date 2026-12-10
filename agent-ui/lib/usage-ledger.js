@@ -1,3 +1,4 @@
+// @ts-check
 // Tokens used by single-step model calls (change reviews, prompt helpers), per day and purpose. Agent runs keep their
 // own usage in the run; this ledger is the rest, so the workspace's daily budget covers both.
 const fs = require('fs');
