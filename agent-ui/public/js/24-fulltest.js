@@ -130,17 +130,26 @@ function ftEnvRow(v){
   const ver=e.version?` · reports ${esc(e.version.value)}`:'';
   return `<div class="ft-row"><div class="ft-main"><b>Environment check</b> <span class="pill ${c}"><span class="d"></span>${l}</span><div class="ft-sub">${exp?'Expected '+esc(exp)+ver+'. ':ver?'Version'+ver+'. ':''}${esc(e.status==='deploy-wait'?String(e.reason||'').replace(/\.?$/,'.'):'')}${wait}</div>${lines?`<ul class="ft-list">${lines}</ul>`:''}</div></div>`;
 }
+/* ---- the same ticket tested before (lib/pipeline.js compare) ---- */
+const FT_SEEN={new:['New',''],again:['Still there','bad'],rejected:['Rejected last time','warn']};
+function ftSeenTag(v,i){const m=v.compare&&v.compare.marks[i.id],t=m&&FT_SEEN[m];return t?`<span class="ft-tag ${t[1]}" title="Compared with the run of ${esc(new Date(v.compare.prevAt).toLocaleString())}">${t[0]}</span>`:''}
+function ftCompareHtml(v){
+  const c=v.compare;if(!c)return '';
+  const n=c.counts,parts=[`${n.new} new`,`${n.again} still there`];if(n.rejected)parts.push(`${n.rejected} rejected last time`);parts.push(`${n.gone} not seen again`);
+  return `<div class="ft-cmp"><span class="tip-anchor">Compared with the run of ${esc(new Date(c.prevAt).toLocaleString())}: ${parts.join(', ')}.</span><span class="help">The same ticket was tested before. Results are matched by their wording, layer by layer, only where both runs executed that layer. A defect of the last run that this run did not see again may be fixed, or this run did not reach it.</span>`
+    +(c.gone.length?`<details class="ft-ev"><summary>Not seen again (fixed?)</summary><ul class="ft-list">${c.gone.map(g=>`<li>${g.layer.toUpperCase()} · ${esc(g.title)}</li>`).join('')}</ul></details>`:'')+'</div>';
+}
 function ftConfirmHtml(v){
   const c=v.confirm;
   if(c.status==='pending')return '<div class="ft-sub">Appears when the execution tracks have finished.</div>';
   if(c.status==='done'){
     if(c.auto)return '<div class="ft-sub">Nothing failed, so nothing needed confirmation.</div>';
-    return '<ul class="ft-list">'+c.items.filter(i=>i.decision!=='defect').map(i=>`<li>Not a defect · ${i.layer.toUpperCase()} · ${esc(i.title)}</li>`).join('')+'</ul>'+(c.note?`<div class="ft-sub">Your note: ${esc(c.note)}</div>`:'')+ftDefectsHtml();
+    return ftCompareHtml(v)+'<ul class="ft-list">'+c.items.filter(i=>i.decision!=='defect').map(i=>`<li>Not a defect · ${i.layer.toUpperCase()} · ${esc(i.title)}</li>`).join('')+'</ul>'+(c.note?`<div class="ft-sub">Your note: ${esc(c.note)}</div>`:'')+ftDefectsHtml();
   }
   const broken=['api','ui'].filter(k=>['failed','cancelled'].includes(v.stages[k].status));
   return `<div class="ft-sub">Decide for each result: one row is one problem, the surest first. Confirmed defects go to the documentation, and autotests will assert the correct behaviour for them. Nothing is run again.</div>`
-    +(broken.length?`<div class="ft-warn">${broken.map(k=>k.toUpperCase()).join(' and ')} track did not finish, so its results are missing.</div>`:'')
-    +c.items.map(i=>{const d=FT.decisions[i.id]||'defect';return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${i.layer.toUpperCase()}</span>${ftTags(i)}</div><b>${esc(i.title)}</b>${i.detail?`<div class="ft-sub">${esc(i.detail)}</div>`:''}${ftRelated(i)}${ftEvidence(i)}</div>
+    +ftCompareHtml(v)+(broken.length?`<div class="ft-warn">${broken.map(k=>k.toUpperCase()).join(' and ')} track did not finish, so its results are missing.</div>`:'')
+    +c.items.map(i=>{const d=FT.decisions[i.id]||'defect';return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${i.layer.toUpperCase()}</span>${ftTags(i)}${ftSeenTag(v,i)}</div><b>${esc(i.title)}</b>${i.detail?`<div class="ft-sub">${esc(i.detail)}</div>`:''}${ftRelated(i)}${ftEvidence(i)}</div>
       <div class="seg" data-ft-dec="${esc(i.id)}"><button data-v="defect" class="${d==='defect'?'on':''}">Defect</button><button data-v="not-defect" class="${d==='not-defect'?'on':''}">Not a defect</button></div></div>`}).join('')
     +`<div class="field"><label for="ftNote">Note <span class="opt">optional</span></label><textarea id="ftNote" rows="2" placeholder="Anything the autotests and the documentation should know."></textarea></div>
       <button class="go" data-ft-act="confirm">Confirm results</button>`;

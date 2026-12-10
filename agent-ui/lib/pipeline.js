@@ -12,6 +12,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const F = require('./findings');
+/** One ticket across runs: its key (PRJ-123) when it has one, else its text. */
+const ticketKey = (t) => { const m = String(t || '').match(/^\s*([A-Z][A-Z0-9_]+-\d+)\b/); return m ? m[1] : String(t || '').trim().toLowerCase().replace(/\s+/g, ' '); };
 
 const TERMINAL = new Set(['done', 'failed', 'cancelled']);
 const clip = (s, n) => { const t = String(s || ''); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -488,11 +490,38 @@ function create(deps) {
   }
 
   /* ---- views ---- */
+  /**
+   * The same ticket tested before: each result here is new, still there (a defect last time) or rejected last time,
+   * and a defect of the last run that this run did not see again may be fixed. Only layers both runs executed count.
+   */
+  function compare(c) {
+    if (c.sample || !c.confirm || !c.confirm.items.length) return null;
+    const key = ticketKey(c.ticket);
+    const prev = [...cases.values()].filter((p) => p.id !== c.id && !p.sample && p.createdAt < c.createdAt && p.confirm && p.confirm.status === 'done' && !p.confirm.auto && ticketKey(p.ticket) === key)
+      .sort((a, b) => b.createdAt - a.createdAt)[0];
+    if (!prev) return null;
+    const text = (i) => i.title + ' ' + (i.detail || '');
+    const marks = {}, gone = [];
+    for (const layer of ['api', 'ui']) {
+      if (c.stages[layer].status !== 'done' || prev.stages[layer].status !== 'done') continue;
+      const now = c.confirm.items.filter((i) => i.layer === layer), before = prev.confirm.items.filter((i) => i.layer === layer);
+      const seen = new Set();
+      for (const [i, j] of F.pairs(now.map(text), before.map(text), { min: 0.3 })) {
+        marks[now[i].id] = before[j].decision === 'not-defect' ? 'rejected' : 'again'; seen.add(j);
+      }
+      for (const i of now) if (!marks[i.id]) marks[i.id] = 'new';
+      before.forEach((b, j) => { if (!seen.has(j) && b.decision === 'defect') gone.push({ layer, title: b.title }); });
+    }
+    if (!Object.keys(marks).length) return null;
+    const n = (k) => Object.values(marks).filter((m) => m === k).length;
+    return { prevId: prev.id, prevAt: prev.createdAt, marks, gone, counts: { new: n('new'), again: n('again'), rejected: n('rejected'), gone: gone.length } };
+  }
+
   function view(c) {
     refresh(c);
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
-      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, autotests: c.autotests, docs: c.docs,
+      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
       hasLogin: creds.has(c.id),
     };
   }
@@ -511,4 +540,4 @@ function create(deps) {
   return { createCase, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
 }
 
-module.exports = { create, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };
+module.exports = { create, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };
