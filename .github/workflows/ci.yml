@@ -68,6 +68,35 @@ jobs:
       - run: npm install --no-save --no-package-lock typescript@6 @types/node@22
       - run: npm run typecheck
 
+  # The gateway on PostgreSQL: the database layer, the copy from SQLite, backup and restore, and the whole gateway
+  # suite once more against a real PostgreSQL server (the job above runs it on SQLite and skips this file).
+  postgres:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: agent-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-save --no-package-lock pg@8
+      - name: Gateway tests on PostgreSQL
+        env:
+          QA_TEST_DATABASE_URL: postgres://postgres:ci-password@127.0.0.1:5432/postgres
+        run: node --test --import ./test/hermetic.js test/cloud-postgres.test.js
+
   # The tests that drive a real browser (AI assistant test, MCP widgets, explorer, DOM XSS check). They skip where no
   # Playwright is installed, so the job above never ran them; here a missing browser fails the job instead.
   browser:
@@ -103,7 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the Flawtrace Cloud image
-        run: docker build -t flawtrace-cloud:ci .
+        run: docker build -t flawtrace-cloud:ci -t flawtrace-cloud:latest .
       - name: The image starts and answers its health check
         run: |
           docker run -d --name ft -e CLOUD_MASTER_SECRET=ci-secret-0123456789abcdef0123456789 -e SITE_HOST=localhost:8080 -e APP_HOST=app.localhost:8080 -p 8080:8080 flawtrace-cloud:ci
@@ -116,3 +145,30 @@ jobs:
           docker run --rm --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add KILL --cap-add SETUID --cap-add SETGID \
             --security-opt no-new-privileges:true -e CLOUD_DATA=/data flawtrace-cloud:ci \
             node --test agent-ui/test/tenant-isolation.test.js
+      - name: docker compose (gateway + PostgreSQL) starts, uses the database and publishes no database port
+        run: |
+          cat > .env <<'ENV'
+          SITE_HOST=ci.flawtrace.test
+          APP_HOST=app.ci.flawtrace.test
+          ACME_EMAIL=ci@flawtrace.test
+          POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
+          CLOUD_MASTER_SECRET=ci-secret-0123456789abcdef0123456789
+          COMPANY_NAME=CI Test Co
+          COMPANY_ADDRESS=1 Test Street
+          COMPANY_ID=CI-1
+          CONTACT_EMAIL=ci@flawtrace.test
+          GOVERNING_LAW=Polish law
+          HOSTING_PROVIDER=CI
+          HOSTING_REGION=EU
+          ENV
+          docker compose up -d --no-build db gateway
+          ok=; for i in $(seq 1 60); do if docker compose exec -T gateway curl -fsS http://127.0.0.1:8080/healthz; then ok=1; break; fi; sleep 2; done
+          docker compose logs gateway
+          [ -n "$ok" ]
+          docker compose exec -T gateway node agent-ui/cloud/admin.js stats | tee stats.txt
+          grep -q 'database postgres' stats.txt
+          docker compose logs gateway | grep -q 'Database: PostgreSQL'
+          published=$(docker port "$(docker compose ps -q db)"); if [ -n "$published" ]; then echo "the database port is published: $published"; exit 1; fi
+          docker compose exec -T gateway node agent-ui/cloud/backup.js
+          docker compose down -v
+          rm .env

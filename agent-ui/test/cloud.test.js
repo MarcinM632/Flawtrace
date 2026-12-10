@@ -8,7 +8,7 @@ const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const { sql } = require('./gateway-db');
 const billing = require('../cloud/billing');
 
 const APP = path.resolve(__dirname, '..');
@@ -176,8 +176,7 @@ test('two workspaces cannot see each other', async () => {
 
 test('a webhook without a signature does not wake the workspace', async () => {
   await signedIn('hook@x.test');
-  const db = new DatabaseSync(path.join(data, 'gateway.db'));
-  const orgId = db.prepare('select org_id from users where email = ?').get('hook@x.test').org_id; db.close();
+  const orgId = (await sql(data, 'select org_id from users where email = ?', 'hook@x.test')).org_id;
   const logOf = () => { try { return fs.readFileSync(path.join(data, 'orgs', orgId, 'server.log'), 'utf8'); } catch (_) { return ''; } };
   const before_ = logOf();
   const r = await req(APPH, 'POST', `/api/ci/hook/${orgId}/github`, { raw: '{}', headers: { 'x-github-event': 'push' } });
@@ -289,8 +288,7 @@ test('billing: trial, checkout, webhook signature, activation, failed payment, c
   assert.equal((await req(APPH, 'GET', '/api/agents', { cookie })).status, 402, 'no access without a subscription');
   const page = await req(APPH, 'GET', '/', { cookie, headers: { accept: 'text/html' } }); assert.equal(page.status, 302); assert.match(page.headers.location, /_gw\/checkout/, 'the owner goes to the checkout');
   // a trial that ran out
-  const db = new DatabaseSync(path.join(data, 'gateway.db'));
-  db.prepare("update orgs set status = 'trial', trial_ends = ? where id = ?").run(Date.now() - 1000, orgId); db.close();
+  await sql(data, "update orgs set status = 'trial', trial_ends = ? where id = ?", Date.now() - 1000, orgId);
   me = (await req(APPH, 'GET', '/_gw/api/me', { cookie })).json; assert.equal(me.access.state, 'trial_ended'); assert.equal((await req(APPH, 'GET', '/api/agents', { cookie })).status, 402);
 });
 
@@ -326,7 +324,8 @@ test('the gateway secret and payment keys do not reach the customer process', as
   const dirs = fs.readdirSync(path.join(data, 'orgs'));
   const log = dirs.map((d) => { try { return fs.readFileSync(path.join(data, 'orgs', d, 'server.log'), 'utf8'); } catch (_) { return ''; } }).join('\n');
   assert.ok(!log.includes('sk_test_x') && !log.includes('test-master-secret'), 'no secret in a workspace log');
-  assert.ok(fs.existsSync(path.join(data, 'gateway.db')));
+  if (!process.env.DATABASE_URL) assert.ok(fs.existsSync(path.join(data, 'gateway.db')));
+  else assert.ok(!fs.existsSync(path.join(data, 'gateway.db')), 'with PostgreSQL no SQLite file is made');
 });
 
 test('checkout flow: pages, plan from Stripe, consent required, customer + session, return confirmation, members and paywall', async () => {
@@ -404,7 +403,7 @@ test('checkout: a delayed payment (bank transfer) gives access only when it clea
   stripeCalls.length = 0;
   await req(APPH, 'POST', '/_gw/api/checkout', { ...o, body: { acceptTerms: true } });
   const orgId = new URLSearchParams(stripeCalls.find((c) => c.url === '/v1/checkout/sessions').body).get('client_reference_id');
-  const db = new DatabaseSync(path.join(data, 'gateway.db')); db.prepare("update orgs set trial_ends = ? where id = ?").run(Date.now() - 1000, orgId); db.close();
+  await sql(data, 'update orgs set trial_ends = ? where id = ?', Date.now() - 1000, orgId);
   const ev = (id, type, object) => JSON.stringify({ id, type, data: { object } });
   const pending = ev('evt_slow_1', 'checkout.session.completed', { client_reference_id: orgId, customer: 'cus_s', subscription: 'sub_s', payment_status: 'unpaid', metadata: { org: orgId } });
   assert.equal((await req(APPH, 'POST', '/_gw/stripe/webhook', { raw: pending, headers: sign(pending) })).json.pending, true);
@@ -436,9 +435,8 @@ test('pricing: a Stripe price that differs from the price list is not sold; Ente
   let me = (await req(APPH, 'GET', '/_gw/api/me', { cookie })).json;
   assert.equal(me.seats, 8); assert.equal(me.access.state, 'active'); assert.match(me.access.label, /Enterprise agreement until/);
   for (let i = 0; i < 3; i++) assert.equal((await req(APPH, 'POST', '/_gw/api/invite', { ...o, body: { email: `e${i}@x.test` } })).status, 200, 'more than MAX_SEATS (3) is allowed');
-  const db = new DatabaseSync(path.join(data, 'gateway.db'));
-  const orgId = db.prepare('select org_id from users where email = ?').get(email).org_id;
-  db.prepare('update orgs set paid_until = ? where id = ?').run(Date.now() - 1000, orgId); db.close();
+  const orgId = (await sql(data, 'select org_id from users where email = ?', email)).org_id;
+  await sql(data, 'update orgs set paid_until = ? where id = ?', Date.now() - 1000, orgId);
   me = (await req(APPH, 'GET', '/_gw/api/me', { cookie })).json;
   assert.equal(me.access.ok, false); assert.match(me.access.label, /Enterprise term has ended/);
 });
@@ -501,8 +499,13 @@ test('single sign-on (OIDC): set by the owner, a colleague joins through the pro
     assert.equal(set.status, 200, set.text); assert.equal(set.json.configured, true); assert.equal(set.json.enforce, true);
     assert.ok(!set.text.includes('idp-secret-value'), 'the client secret is not sent back');
     const dbFiles = fs.readdirSync(data).filter((f) => /\.(db|sqlite)(-wal|-journal)?$/.test(f));
-    assert.ok(dbFiles.length, 'the gateway database is there');
-    for (const f of dbFiles) assert.ok(!fs.readFileSync(path.join(data, f)).includes('idp-secret-value'), 'the client secret is stored sealed: ' + f);
+    if (process.env.DATABASE_URL) {
+      const stored = await sql(data, 'select client_secret from sso');
+      assert.ok(stored.client_secret && !stored.client_secret.includes('idp-secret-value'), 'the client secret is stored sealed in PostgreSQL');
+    } else {
+      assert.ok(dbFiles.length, 'the gateway database is there');
+      for (const f of dbFiles) assert.ok(!fs.readFileSync(path.join(data, f)).includes('idp-secret-value'), 'the client secret is stored sealed: ' + f);
+    }
 
     const login = async (email, next = '/') => {
       const st = await req(APPH, 'GET', `/_gw/sso/start?email=${encodeURIComponent(email)}&next=${encodeURIComponent(next)}`);

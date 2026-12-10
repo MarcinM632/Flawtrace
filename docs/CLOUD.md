@@ -20,11 +20,11 @@ browser ──https──> Caddy ──> gateway (agent-ui/cloud/server.js)
 | --- | --- |
 | `cloud/server.js` | HTTP router, account API, authenticated proxy, static pages |
 | `cloud/auth.js` | Sign-up, sign-in, sessions, e-mail confirmation, reset, invitations, plan rules (`access`) |
-| `cloud/db.js` | SQLite (`node:sqlite`): users, workspaces, sessions, tokens, invites, Stripe events, audit |
+| `cloud/db.js` | The gateway database: PostgreSQL when `DATABASE_URL` is set (production), else SQLite (`node:sqlite`, local runs and tests). Users, workspaces, sessions, tokens, invites, Stripe events, SSO, audit |
 | `cloud/tenants.js` | Starts, stops and sweeps the per-customer processes, keys, limits |
 | `cloud/billing.js` | Stripe checkout, portal, webhook signature and event handling (REST, no SDK) |
 | `cloud/mailer.js` | E-mail through Resend, or printed to the log when no key is set |
-| `cloud/admin.js`, `cloud/backup.js` | Operator commands and the database snapshot |
+| `cloud/admin.js`, `cloud/backup.js` | Operator commands (also `import-sqlite`), the database snapshot and its restore |
 | `lib/hosted.js`, `lib/net-guard.js`, `lib/secrets.js` | Inside the workspace process: gateway-only access, blocked routes, outbound guard, sealed secrets |
 | `lib/agent-loop.js`, `lib/agent-tools.js`, `lib/mcp-client.js`, `lib/llm/chat.js` | Agent loop, restricted tools, MCP client, provider adapters |
 
@@ -53,7 +53,46 @@ Browsers send `*.localhost` to your machine, so no hosts-file edit is needed. E-
 - Workspaces share one container, one kernel and one disk (each as its own OS user, see point 2). A kernel exploit from a workspace process would cross that line, and CPU is shared (memory is capped per process, disk by `TENANT_DISK_MB`). Next step for stronger customers: one container or micro-VM per workspace (`spawn` in `tenants.js` becomes `docker run`/gVisor).
 - The browser runs with `--no-sandbox` inside the container (`QA_PLAYWRIGHT_NO_SANDBOX=1`), so a browser exploit from a hostile page is contained only by the container. Consider the Playwright seccomp profile if you can use it.
 - The outbound guard checks the address before the call and again at connect time (`guardLookup` in `lib/net-guard.js`); a tool that resolves names on its own (git, the browser) is checked only before the call. The gateway token on every workspace process and the metadata-address firewall rule (checklist step 3) make this harmless in practice.
-- SQLite on one server: a single point of failure. Backups are what protects against loss (checklist step 9).
+- One server (gateway and database on one host): a single point of failure. Backups are what protects against loss (checklist step 9). A managed PostgreSQL elsewhere (`DATABASE_URL` with `sslmode=verify-full`) takes the database off that host.
+
+## The database
+
+What lives where, on purpose:
+
+- **Accounts, workspaces, sessions, one-time tokens, invitations, Stripe state, SSO settings and the activity log** are in
+  the gateway database. In production that is PostgreSQL: the `db` service of `docker-compose.yml` (`postgres:16`,
+  password from `POSTGRES_PASSWORD`, scram-sha-256, an internal Docker network that only the gateway joins, no
+  published port, its own volume `flawtrace-db`). Locally and in the tests it is one SQLite file, `gateway.db`.
+- **Customer data** (runs, reports, knowledge, sources, saved keys) stays in each workspace's own folder, owned by
+  that workspace's OS user with mode 0700, and sealed with its own key. That is the isolation boundary of point 2
+  above: a workspace process never gets a database connection (`DATABASE_URL` is not passed to it), so a bug or a
+  prompt-injected agent in one workspace cannot read another's rows.
+
+All SQL is in `cloud/*.js` with `?` placeholders; `cloud/db.js` numbers them for PostgreSQL (`$1`, `$2`, …), stores
+millisecond times as `bigint`, and runs `db.tx(async () => …)` on one connection (an `AsyncLocalStorage` carries it
+into every call made inside). The schema is created on start (`create table if not exists`, under an advisory lock,
+so several processes can start at once). A Stripe event is recorded and applied in one transaction, with
+`on conflict do nothing`, so a duplicate delivery, even at the same moment, is applied once, and a failure leaves no
+"seen" mark behind (Stripe retries).
+
+| Task | Command |
+| --- | --- |
+| Which database, how many accounts | `docker compose exec gateway node agent-ui/cloud/admin.js stats` |
+| Move an existing SQLite `gateway.db` into PostgreSQL | `docker compose exec gateway node agent-ui/cloud/admin.js import-sqlite /data/gateway.db` |
+| Snapshot of all tables (gzipped JSON, 0600, last 3 kept in `/data/db-snapshots`) | `docker compose exec -T gateway node agent-ui/cloud/backup.js` |
+| Restore a snapshot into an empty database | `docker compose exec -T gateway node agent-ui/cloud/backup.js restore /data/db-snapshots/<file>.json.gz` |
+| Full dump with PostgreSQL's own tool | `docker compose exec -T db pg_dump -U flawtrace -Fc flawtrace > flawtrace-$(date +%F).dump` |
+
+The tests run every gateway test on both databases: `test/cloud-postgres.test.js` starts a temporary PostgreSQL
+(or uses `QA_TEST_DATABASE_URL`, as CI does) and runs `cloud.test.js` and `checkout-card.test.js` against it.
+
+## Production start checks
+
+With `PUBLIC_SCHEME=https` the gateway refuses to start when: the legal fields are placeholders, `CLOUD_MASTER_SECRET`
+is shorter than 32 characters, or workspaces would share one OS user (each can be overridden only on purpose, for a
+private test, by the variable its message names). It warns when: no master secret is set, the Stripe webhook secret
+is missing, the Stripe key is a test key, or `DATABASE_URL` points at another host without `sslmode=require` /
+`verify-full`. `/healthz` answers 503 when the database cannot be reached.
 
 ## Single sign-on and the activity log
 

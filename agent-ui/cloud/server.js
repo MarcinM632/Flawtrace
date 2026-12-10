@@ -145,10 +145,10 @@ Policy: ${cfg.siteUrl}/security
 }
 
 // ---------- the account API (under /_gw/api) ----------
-const publicUser = (s) => {
+const publicUser = async (s) => {
   const { user, org } = s;
-  const members = db.all('select email, name, role from users where org_id = ? order by created', org.id);
-  const invites = user.role === 'owner' ? db.all('select email, expires from invites where org_id = ? and used = 0 and expires > ? order by created', org.id, db.now()) : [];
+  const members = await db.all('select email, name, role from users where org_id = ? order by created', org.id);
+  const invites = user.role === 'owner' ? await db.all('select email, expires from invites where org_id = ? and used = 0 and expires > ? order by created', org.id, db.now()) : [];
   return {
     email: user.email, name: user.name, role: user.role, emailVerified: !!user.email_verified, needsVerification: cfg.REQUIRE_VERIFIED_EMAIL && !user.email_verified,
     org: { name: org.name, status: org.status, created: org.created, trialEnds: org.trial_ends, plan: org.plan, paidUntil: org.paid_until || null },
@@ -163,11 +163,11 @@ async function api(req, res, p) {
     const raw = (await readBody(req, 1024 * 1024)).toString('utf8');
     if (!billing.verifySignature(raw, req.headers['stripe-signature'])) return json(res, 400, { error: 'bad signature' });
     let ev; try { ev = JSON.parse(raw); } catch (_) { return json(res, 400, { error: 'bad json' }); }
-    return json(res, 200, billing.applyEvent(ev));
+    return json(res, 200, await billing.applyEvent(ev));
   }
   if (req.method === 'GET' && p === '/_gw/api/config') return json(res, 200, { betaCode: !!cfg.BETA_CODE, billing: billing.enabled(), trialDays: cfg.TRIAL_DAYS, trialRequiresCard: cfg.TRIAL_REQUIRES_CARD, siteUrl: cfg.siteUrl, termsVersion: auth.TERMS_VERSION });
   if (req.method === 'GET' && p === '/_gw/api/plan') {
-    const s = sessionOf(req);
+    const s = await sessionOf(req);
     const trialDays = s ? billing.stripeTrialDays(s.org) : (cfg.TRIAL_REQUIRES_CARD ? cfg.TRIAL_DAYS : 0);
     const list = [];
     for (const pl of plans.catalog()) {
@@ -181,39 +181,39 @@ async function api(req, res, p) {
       seats: s ? auth.seatsOf(s.org) : cfg.MAX_SEATS, taxAtCheckout: cfg.STRIPE_TAX, trialDays: cfg.TRIAL_DAYS, trialRequiresCard: cfg.TRIAL_REQUIRES_CARD, stripeTrialDays: trialDays, firstCharge: s ? billing.firstChargeAt(s.org) : null,
       termsVersion: auth.TERMS_VERSION, siteUrl: cfg.siteUrl, contact: cfg.CONTACT_EMAIL });
   }
-  if (req.method === 'GET' && p === '/_gw/api/invite-info') { const i = auth.inviteInfo(new URL(req.url, 'http://x').searchParams.get('token')); return i ? json(res, 200, i) : json(res, 404, { error: 'This invitation is no longer valid.' }); }
-  if (req.method === 'GET' && p === '/_gw/api/me') { const s = sessionOf(req); return s ? json(res, 200, publicUser(s)) : json(res, 401, { error: 'signin' }); }
+  if (req.method === 'GET' && p === '/_gw/api/invite-info') { const i = await auth.inviteInfo(new URL(req.url, 'http://x').searchParams.get('token')); return i ? json(res, 200, i) : json(res, 404, { error: 'This invitation is no longer valid.' }); }
+  if (req.method === 'GET' && p === '/_gw/api/me') { const s = await sessionOf(req); return s ? json(res, 200, await publicUser(s)) : json(res, 401, { error: 'signin' }); }
   if (req.method !== 'POST' && req.method !== 'GET') return json(res, 405, { error: 'Method not allowed' });
   if (req.method === 'POST' && !sameOrigin(req)) return json(res, 403, { error: 'Cross-site request refused.' });
 
   if (req.method === 'POST') {
     if (p === '/_gw/api/signup') {
       const b = await readJson(req);
-      if (sso.enforced(b.email)) throw auth.err('Your company uses single sign-on: use "Sign in with SSO" on the sign-in page to join its workspace.', 403);
+      if (await sso.enforced(b.email)) throw auth.err('Your company uses single sign-on: use "Sign in with SSO" on the sign-in page to join its workspace.', 403);
       const r = await auth.signUp({ ...b, ip });
-      if (r.verifyToken) { const u = db.one('select email from users where id = ?', r.userId); mailer.verifyMail(u.email, r.verifyToken); }
-      const token = auth.makeSession(r.userId, ip, req.headers['user-agent']);
-      const org = db.one('select o.* from orgs o join users u on u.org_id = o.id where u.id = ?', r.userId);
+      if (r.verifyToken) { const u = await db.one('select email from users where id = ?', r.userId); mailer.verifyMail(u.email, r.verifyToken); }
+      const token = await auth.makeSession(r.userId, ip, req.headers['user-agent']);
+      const org = await db.one('select o.* from orgs o join users u on u.org_id = o.id where u.id = ?', r.userId);
       const pay = billing.enabled() && !auth.access(org).ok && auth.access(org).state === 'payment_required';
       return json(res, 201, { ok: true, next: r.verifyToken ? '/_gw/verify-needed' : pay ? '/_gw/checkout' : '/' }, { 'set-cookie': sessionCookie(token, cfg.SESSION_DAYS * 86400) });
     }
     if (p === '/_gw/api/login') {
       const b = await readJson(req);
-      if (sso.enforced(b.email)) throw auth.err('Your company signs in with single sign-on. Use "Sign in with SSO".', 403);
+      if (await sso.enforced(b.email)) throw auth.err('Your company signs in with single sign-on. Use "Sign in with SSO".', 403);
       const { token } = await auth.signIn({ ...b, ip, agent: req.headers['user-agent'] });
       return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie(token, cfg.SESSION_DAYS * 86400) });
     }
-    if (p === '/_gw/api/logout') { auth.signOut(cookies(req)[COOKIE]); return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) }); }
+    if (p === '/_gw/api/logout') { await auth.signOut(cookies(req)[COOKIE]); return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) }); }
     if (p === '/_gw/api/forgot') {
       const b = await readJson(req);
-      const r = auth.requestReset(b.email, ip);
+      const r = await auth.requestReset(b.email, ip);
       if (r) mailer.resetMail(auth.normEmail(b.email), r.token);
       return json(res, 200, { ok: true });
     }
     if (p === '/_gw/api/reset') { const b = await readJson(req); await auth.resetPassword(b.token, b.password); return json(res, 200, { ok: true }); }
   }
 
-  const s = sessionOf(req);
+  const s = await sessionOf(req);
   if (!s) return json(res, 401, { error: 'signin' });
   const owner = s.user.role === 'owner';
   const needOwner = () => { if (!owner) throw auth.err('Only the owner of the workspace can do this.', 403); };
@@ -221,14 +221,14 @@ async function api(req, res, p) {
   // Single sign-on settings (owner) and the activity log of the workspace (owner; ?format=csv to download).
   if (p === '/_gw/api/sso') {
     needOwner();
-    if (req.method === 'GET') return json(res, 200, sso.view(s.org.id));
+    if (req.method === 'GET') return json(res, 200, await sso.view(s.org.id));
     return json(res, 200, await sso.configure(s.org.id, await readJson(req), { userId: s.user.id, ip }));
   }
   if (req.method === 'GET' && p === '/_gw/api/audit') {
     needOwner();
     const q = new URL(req.url, 'http://x').searchParams;
     const limit = Math.min(5000, Math.max(1, Number(q.get('limit')) || 200));
-    const rows = db.all('select a.ts, a.type, a.detail, a.ip, u.email from audit a left join users u on u.id = a.user_id where a.org_id = ? order by a.ts desc, a.id desc limit ?', s.org.id, limit);
+    const rows = await db.all('select a.ts, a.type, a.detail, a.ip, u.email from audit a left join users u on u.id = a.user_id where a.org_id = ? order by a.ts desc, a.id desc limit ?', s.org.id, limit);
     if (q.get('format') === 'csv') {
       const cell = (v) => { const t = String(v == null ? '' : v); return /[",\n\r]|^[=+\-@\t]/.test(t) ? '"' + t.replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""') + '"' : t; };
       const csv = 'time,user,event,detail,ip\n' + rows.map((r) => [new Date(r.ts).toISOString(), r.email, r.type, r.detail, r.ip].map(cell).join(',')).join('\n') + '\n';
@@ -239,7 +239,7 @@ async function api(req, res, p) {
   }
 
   if (req.method === 'GET' && p === '/_gw/api/export') {
-    const data = { exportedAt: new Date().toISOString(), user: { email: s.user.email, name: s.user.name, created: s.user.created, termsAcceptedAt: s.user.terms_at, termsVersion: s.user.terms_version }, workspace: { name: s.org.name, status: s.org.status, created: s.org.created }, members: db.all('select email, role from users where org_id = ?', s.org.id), activity: db.all('select ts, type, detail from audit where org_id = ? order by ts desc limit 500', s.org.id) };
+    const data = { exportedAt: new Date().toISOString(), user: { email: s.user.email, name: s.user.name, created: s.user.created, termsAcceptedAt: s.user.terms_at, termsVersion: s.user.terms_version }, workspace: { name: s.org.name, status: s.org.status, created: s.org.created }, members: await db.all('select email, role from users where org_id = ?', s.org.id), activity: await db.all('select ts, type, detail from audit where org_id = ? order by ts desc limit 500', s.org.id) };
     return send(res, 200, JSON.stringify(data, null, 2), 'application/json; charset=utf-8', { 'content-disposition': 'attachment; filename="flawtrace-account.json"' });
   }
   if (req.method === 'GET' && p === '/_gw/api/export-data') {
@@ -247,30 +247,30 @@ async function api(req, res, p) {
     const skip = (rel, isDir) => /^(repos|home|specs-backup)(\/|$)/.test(rel) || /(^|\/)work(\/|$)/.test(rel) || /^(llm|sources)\.json$/.test(rel) || /\.(log|lock)$/.test(rel) || (isDir && rel === 'ui-shots-cache');
     const files = tar.listFiles(dir, skip);
     res.writeHead(200, baseHeaders({ 'content-type': 'application/gzip', 'content-disposition': 'attachment; filename="flawtrace-workspace-data.tar.gz"', 'cache-control': 'no-store' }));
-    db.audit('export_data', { user: s.user.id, org: s.org.id, ip });
+    await db.audit('export_data', { user: s.user.id, org: s.org.id, ip });
     return tar.pack(files, res, 'flawtrace-workspace/');
   }
   if (req.method !== 'POST') return json(res, 404, { error: 'Not found' });
 
   if (p === '/_gw/api/resend-verification') {
     if (!auth.allow('resend:' + s.user.id, 3, 3600000)) throw auth.err('Wait a while before asking again.', 429);
-    const t = auth.resendVerification(s.user.id);
+    const t = await auth.resendVerification(s.user.id);
     if (t) mailer.verifyMail(s.user.email, t);
     return json(res, 200, { ok: true, already: !t });
   }
   if (p === '/_gw/api/change-password') { const b = await readJson(req); await auth.changePassword(s.user.id, b.current, b.next, s.hash); return json(res, 200, { ok: true }); }
   if (p === '/_gw/api/invite') {
     needOwner(); const b = await readJson(req);
-    const token = auth.invite(s.org.id, s.user.id, b.email);
+    const token = await auth.invite(s.org.id, s.user.id, b.email);
     mailer.inviteMail(auth.normEmail(b.email), token, s.user.name || s.user.email, s.org.name);
     return json(res, 200, { ok: true });
   }
-  if (p === '/_gw/api/revoke-invite') { needOwner(); const b = await readJson(req); db.run('update invites set used = 1 where org_id = ? and email = ?', s.org.id, auth.normEmail(b.email)); return json(res, 200, { ok: true }); }
+  if (p === '/_gw/api/revoke-invite') { needOwner(); const b = await readJson(req); await db.run('update invites set used = 1 where org_id = ? and email = ?', s.org.id, auth.normEmail(b.email)); return json(res, 200, { ok: true }); }
   if (p === '/_gw/api/remove-member') {
     needOwner(); const b = await readJson(req);
-    const u = db.one('select * from users where email = ? and org_id = ?', auth.normEmail(b.email), s.org.id);
+    const u = await db.one('select * from users where email = ? and org_id = ?', auth.normEmail(b.email), s.org.id);
     if (!u || u.id === s.user.id) throw auth.err('That member cannot be removed.');
-    db.run('delete from users where id = ?', u.id); db.audit('member_removed', { user: s.user.id, org: s.org.id, detail: u.email });
+    await db.run('delete from users where id = ?', u.id); await db.audit('member_removed', { user: s.user.id, org: s.org.id, detail: u.email });
     return json(res, 200, { ok: true });
   }
   if (p === '/_gw/api/checkout') {
@@ -282,19 +282,19 @@ async function api(req, res, p) {
     const email = String(b.billingEmail || s.user.email).trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) return json(res, 400, { error: 'Enter a valid billing e-mail address.' });
     const company = String(b.company || '').trim().slice(0, 120);
-    if (company) db.run('update orgs set name = ? where id = ?', company, s.org.id);
+    if (company) await db.run('update orgs set name = ? where id = ?', company, s.org.id);
     const plan = plans.find(String(b.plan || '') || (plans.defaultPlan() || {}).id);
     if (!plan || !plan.sellable) return json(res, 400, { error: 'Choose an available billing period.' });
     if (billing.matchesCatalog(plan, await billing.priceInfo(plan.id)) === false) return json(res, 503, { error: 'This price is being updated. Try again in a few minutes or choose another period.' });
     const customer = await billing.ensureCustomer(s.org, { email, name: company || s.org.name });
-    db.audit('checkout_started', { user: s.user.id, org: s.org.id, ip, detail: `plan ${plan.id} ${plan.priceText} ${plan.every}; terms ${auth.TERMS_VERSION}; auto-renewal accepted` });
+    await db.audit('checkout_started', { user: s.user.id, org: s.org.id, ip, detail: `plan ${plan.id} ${plan.priceText} ${plan.every}; terms ${auth.TERMS_VERSION}; auto-renewal accepted` });
     return json(res, 200, { url: await billing.checkoutUrl({ ...s.org, stripe_customer: customer }, s.user, { customer, plan }) });
   }
   if (p === '/_gw/api/checkout/confirm') {
     needOwner();
     const b = await readJson(req);
     const r = await billing.confirmSession(s.org, b.sessionId);
-    const org = db.one('select * from orgs where id = ?', s.org.id);
+    const org = await db.one('select * from orgs where id = ?', s.org.id);
     // W trialu (Stripe nic jeszcze nie pobrał) strona sukcesu podaje datę pierwszej płatności.
     const firstCharge = r.trial ? (!cfg.TRIAL_REQUIRES_CARD && org.trial_ends > Date.now() ? org.trial_ends : Date.now() + cfg.TRIAL_DAYS * 86400000) : null;
     return json(res, 200, { ...r, firstCharge, access: auth.access(org) });
@@ -307,8 +307,8 @@ async function api(req, res, p) {
     if (!(await auth.confirmPassword(s.user.id, b.password))) throw auth.err('The password is wrong.', 403);
     await billing.cancelSubscription(s.org);
     await tenants.remove(s.org.id);
-    db.tx(() => { db.run('delete from users where org_id = ?', s.org.id); db.run('delete from invites where org_id = ?', s.org.id); db.run('delete from orgs where id = ?', s.org.id); });
-    db.audit('workspace_deleted', { org: s.org.id, ip, detail: s.org.name });
+    await db.tx(async () => { await db.run('delete from users where org_id = ?', s.org.id); await db.run('delete from invites where org_id = ?', s.org.id); await db.run('delete from orgs where id = ?', s.org.id); });
+    await db.audit('workspace_deleted', { org: s.org.id, ip, detail: s.org.name });
     return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie('', 0) });
   }
   return json(res, 404, { error: 'Not found' });
@@ -377,7 +377,7 @@ function forward(req, res, t, { inject = false, retry = true, orgId }) {
 }
 
 async function product(req, res, p) {
-  const s = sessionOf(req);
+  const s = await sessionOf(req);
   if (!s) {
     if (wantsHtml(req)) return redirect(res, '/_gw/login' + (p === '/' ? '' : '?next=' + encodeURIComponent(req.url)));
     return json(res, 401, { error: 'signin' });
@@ -404,7 +404,7 @@ async function ciPass(req, res, p) {
   const m = hook || /^Bearer\s+ftci_([a-f0-9]{24})_[A-Za-z0-9_-]{20,}\s*$/.exec(String(req.headers.authorization || ''));
   if (!m) return json(res, 401, { error: 'A valid CI token is required (Authorization: Bearer ftci_…).' });
   if (!auth.allow('ci-ip:' + clientIp(req), 600, 3600000)) return json(res, 429, { error: 'Too many requests.' });
-  const org = db.one('select * from orgs where id = ?', m[1]);
+  const org = await db.one('select * from orgs where id = ?', m[1]);
   if (!org) return json(res, 401, { error: 'A valid CI token is required (Authorization: Bearer ftci_…).' });
   const acc = auth.access(org);
   if (!acc.ok) return json(res, 402, { error: acc.label, state: acc.state });
@@ -424,11 +424,11 @@ async function ciPass(req, res, p) {
 }
 
 // ---------- the app host ----------
-function serveApp(req, res, p) {
+async function serveApp(req, res, p) {
   if (p.startsWith('/_gw/static/')) { const f = fileFor('app/' + p.slice('/_gw/static/'.length)); return f ? serveFile(res, f, { immutable: true, req }) : send(res, 404, 'Not found'); }
   const PAGES = { '/_gw/login': 'login', '/_gw/signup': 'signup', '/_gw/forgot': 'forgot', '/_gw/reset': 'reset', '/_gw/account': 'account', '/_gw/verify-needed': 'verify-needed', '/_gw/checkout': 'checkout', '/_gw/checkout/success': 'checkout-success' };
   if (req.method === 'GET' && PAGES[p]) {
-    const s = sessionOf(req);
+    const s = await sessionOf(req);
     if ((p === '/_gw/login' || p === '/_gw/signup') && s && !new URL(req.url, 'http://x').searchParams.get('invite')) return redirect(res, '/');
     if ((p === '/_gw/account' || p === '/_gw/verify-needed') && !s) return redirect(res, '/_gw/login');
     if (p.startsWith('/_gw/checkout') && !s) return redirect(res, '/_gw/login?next=' + encodeURIComponent(req.url));
@@ -436,7 +436,7 @@ function serveApp(req, res, p) {
     return page ? serveFile(res, page, { template: true, req }) : send(res, 404, 'Not found');
   }
   if (req.method === 'GET' && p === '/_gw/verify') {
-    try { auth.verifyEmail(new URL(req.url, 'http://x').searchParams.get('token')); return redirect(res, '/_gw/login?verified=1'); }
+    try { await auth.verifyEmail(new URL(req.url, 'http://x').searchParams.get('token')); return redirect(res, '/_gw/login?verified=1'); }
     catch (e) { return redirect(res, '/_gw/login?error=' + encodeURIComponent(e.message)); }
   }
   return null;
@@ -445,7 +445,11 @@ function serveApp(req, res, p) {
 const server = http.createServer(async (req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   try {
-    if (p === '/healthz') return json(res, 200, { ok: true, tenants: tenants.running(), runs: slots.stats() });
+    if (p === '/healthz') {
+      // The database is part of health: a gateway that cannot reach it cannot sign anybody in.
+      try { await db.one('select 1 as ok'); } catch (e) { return json(res, 503, { ok: false, error: 'database unreachable' }); }
+      return json(res, 200, { ok: true, tenants: tenants.running(), runs: slots.stats() });
+    }
     // Serwer zwrotny pentestu: cel testu odwiedza ten adres (SSRF, ślepe wstrzyknięcia). Zawsze ta sama odpowiedź.
     if (p.startsWith('/_gw/oob/')) {
       oob.hit(p.slice('/_gw/oob/'.length).split('/')[0], { ip: clientIp(req), method: req.method, path: req.url, ua: req.headers['user-agent'] });
@@ -463,7 +467,7 @@ const server = http.createServer(async (req, res) => {
       } catch (e) { return redirect(res, '/_gw/login?sso_error=' + encodeURIComponent(String(e.message).slice(0, 300))); }
     }
     if (p.startsWith('/_gw/api/') || p === '/_gw/stripe/webhook') return await api(req, res, p);
-    if (p.startsWith('/_gw/')) { if (serveApp(req, res, p) !== null) return; return send(res, 404, 'Not found'); }
+    if (p.startsWith('/_gw/')) { if ((await serveApp(req, res, p)) !== null) return; return send(res, 404, 'Not found'); }
     if (p.startsWith('/api/ci/')) return await ciPass(req, res, p);
     return await product(req, res, p);
   } catch (e) {
@@ -476,20 +480,46 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0; server.headersTimeout = 30000; server.keepAliveTimeout = 65000;
 
 // ---------- start ----------
+/** What makes a public (https) start unsafe: { fatal: [...], warn: [...] }. Each fatal one can only be overridden
+ * on purpose, for a private test, by the variable its message names. */
+function productionProblems(env = process.env) {
+  const fatal = [], warn = [];
+  if (!cfg.SECURE) return { fatal, warn };
+  if (!legalComplete() && env.ALLOW_PLACEHOLDER_LEGAL !== '1') fatal.push('Set COMPANY_NAME, COMPANY_ADDRESS, COMPANY_ID and CONTACT_EMAIL (they appear on the legal pages). For a private test only, set ALLOW_PLACEHOLDER_LEGAL=1.');
+  if (cfg.MASTER_SECRET && cfg.MASTER_SECRET.length < 32) fatal.push('CLOUD_MASTER_SECRET is too short: use at least 32 characters (openssl rand -hex 32).');
+  if (!cfg.MASTER_SECRET) warn.push('CLOUD_MASTER_SECRET is not set: a random one is kept in the data folder, so a backup of the data carries the key with it. Set it in .env and keep a copy apart from the backups.');
+  if (!tenants.isolated() && env.ALLOW_SHARED_TENANT_USER !== '1') fatal.push('Workspaces would run as one OS user and could read each other\'s files: run the gateway as root in its container (TENANT_ISOLATION=uid, as in docker-compose.yml). For a private test only, set ALLOW_SHARED_TENANT_USER=1.');
+  if (cfg.STRIPE_SECRET_KEY && !cfg.STRIPE_WEBHOOK_SECRET) warn.push('STRIPE_WEBHOOK_SECRET is not set: every Stripe webhook is refused, so renewals, failed payments and cancellations are not seen.');
+  if (cfg.STRIPE_SECRET_KEY && /^sk_test_/.test(cfg.STRIPE_SECRET_KEY)) warn.push('STRIPE_SECRET_KEY is a test key: nobody is really charged.');
+  const url = env.DATABASE_URL;
+  if (url) {
+    let u = null; try { u = new URL(url); } catch (_) { fatal.push('DATABASE_URL is not a valid URL (postgres://user:password@host:5432/name).'); }
+    if (u) {
+      const local = ['localhost', '127.0.0.1', '::1', '[::1]', 'db', ''].includes(u.hostname);
+      if (!local && !/^(require|verify-ca|verify-full)$/.test(u.searchParams.get('sslmode') || '')) warn.push(`The database at ${u.hostname} is reached without TLS: add ?sslmode=require (or verify-full) to DATABASE_URL.`);
+      if (!u.password && !local) warn.push('DATABASE_URL has no password.');
+    }
+  }
+  return { fatal, warn };
+}
+
 function legalComplete() { return ![cfg.COMPANY_NAME, cfg.COMPANY_ADDRESS, cfg.COMPANY_ID, cfg.HOSTING_REGION, cfg.HOSTING_PROVIDER, cfg.GOVERNING_LAW].some((v) => /^\[/.test(v)) && !/example\.com$/.test(cfg.CONTACT_EMAIL); }
 
-function start() {
+async function start() {
   tenants.init();
-  db.open(path.join(cfg.DATA, 'gateway.db'));
-  if (cfg.SECURE && !legalComplete() && process.env.ALLOW_PLACEHOLDER_LEGAL !== '1') {
-    console.error('Refusing to start publicly: set COMPANY_NAME, COMPANY_ADDRESS, COMPANY_ID and CONTACT_EMAIL (they appear on the legal pages). For a private test only, set ALLOW_PLACEHOLDER_LEGAL=1.');
+  const kind = await db.open(path.join(cfg.DATA, 'gateway.db'));
+  console.log(`Database: ${kind === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : 'SQLite ' + path.join(cfg.DATA, 'gateway.db')}`);
+  const problems = productionProblems();
+  for (const w of problems.warn) console.warn('Warning: ' + w);
+  if (problems.fatal.length) {
+    for (const f of problems.fatal) console.error('Refusing to start publicly: ' + f);
     process.exit(1);
   }
   if (cfg.SECURE && !cfg.RESEND_API_KEY) console.warn('RESEND_API_KEY is not set: e-mails (confirmation, password reset) are only printed in the log, nobody receives them.');
   if (!cfg.STRIPE_SECRET_KEY) console.warn('STRIPE_SECRET_KEY is not set: billing is off, every workspace is free (closed beta).');
   tenants.startSweeper();
   if (demoShop) demoShop.run();
-  setInterval(() => { try { auth.cleanup(); } catch (_) { /* next time */ } }, 3600000).unref();
+  setInterval(() => { auth.cleanup().catch(() => { /* next time */ }); }, 3600000).unref();
   return new Promise((ready) => internal.listen(0, '127.0.0.1', () => { tenants.setSlotUrl(`http://127.0.0.1:${/** @type {import('net').AddressInfo} */ (internal.address()).port}`); ready(); }))
     .then(() => new Promise((resolve) => server.listen(cfg.PORT, cfg.HOST, () => {
     console.log(`Flawtrace Cloud gateway: site ${cfg.siteUrl}  app ${cfg.appUrl}  (listening on ${cfg.HOST}:${cfg.PORT})`);
@@ -516,5 +546,5 @@ const internal = http.createServer(async (req, res) => {
 function stop() { if (demoShop) demoShop.stop(); tenants.stopAll(); server.close(); internal.close(); db.close(); }
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop(); process.exit(0); });
 
-if (require.main === module) start();
-module.exports = { clientIp, start, stop, server, legalComplete };
+if (require.main === module) start().catch((e) => { console.error('Cannot start: ' + (e && e.message || e)); process.exit(1); });
+module.exports = { clientIp, start, stop, server, legalComplete, productionProblems };

@@ -8,7 +8,7 @@ const net = require('node:net');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const { sql } = require('./gateway-db');
 const billing = require('../cloud/billing');
 
 const APP = path.resolve(__dirname, '..');
@@ -93,7 +93,7 @@ test('card first: sign-up leads to the checkout, no access before it, the trial 
   const ok = (await req(APPH, 'POST', '/_gw/api/checkout/confirm', { ...o, body: { sessionId: 'cs_t' } })).json;
   assert.equal(ok.confirmed, true); assert.equal(ok.access.ok, true);
   // a workspace that already had a subscription gets no second free trial
-  const db = new DatabaseSync(path.join(data, 'gateway.db')); db.prepare("update orgs set status = 'canceled' where id = ?").run(orgId); db.close();
+  await sql(data, "update orgs set status = 'canceled' where id = ?", orgId);
   stripeCalls.length = 0;
   await req(APPH, 'POST', '/_gw/api/checkout', { ...o, body: { acceptTerms: true } });
   assert.equal(new URLSearchParams(stripeCalls.find((c) => c.url === '/v1/checkout/sessions').body).get('subscription_data[trial_period_days]'), null);

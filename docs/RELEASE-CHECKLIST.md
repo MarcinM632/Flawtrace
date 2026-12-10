@@ -6,12 +6,13 @@ Kolejność ma znaczenie. Przy każdym kroku jest orientacyjny czas i koszt (cen
 
 ## Co jest sprawdzone, a co nie (czytaj najpierw)
 
-| Sprawdzone testami (167 przechodzi) | NIE sprawdzone, zrób w kroku 8 |
+| Sprawdzone testami (ponad 700 przechodzi) | NIE sprawdzone, zrób w kroku 8 |
 | --- | --- |
 | Pętla agenta na kluczu API z atrapą dostawcy (Anthropic, OpenAI, Gemini), narzędzia, limity | Prawdziwy klucz API z prawdziwym modelem: jakość raportów na modelu innym niż Claude |
 | Konta, sesje, reset hasła, zaproszenia, limity prób, izolacja dwóch workspace'ów | Budowa obrazu Dockera (na komputerze, na którym pracowałem, Docker nie działał; sprawdzi to CI na GitHubie) |
 | Stripe z atrapą Stripe: checkout, webhook z podpisem, aktywacja, nieudana płatność, anulowanie | Prawdziwy Stripe i prawdziwe maile (Resend) |
 | Blokada adresów wewnętrznych (SSRF), szyfrowanie kluczy, eksport i usunięcie danych | Zachowanie pod obciążeniem wielu klientów naraz, Chromium w kontenerze |
+| Cała bramka na PostgreSQL i na SQLite, przeniesienie z SQLite, kopia i odtworzenie bazy | Twój serwer: DNS, certyfikaty, zapora, prawdziwe kopie zapasowe (kroki 3, 7, 9) |
 
 Strony prawne (`/privacy`, `/terms`, `/dpa`, `/security`) to **szkice** napisane tak, żeby zgadzały się z tym, co kod faktycznie robi. Nie zastępują prawnika (krok 6).
 
@@ -106,18 +107,27 @@ cp .env.example .env
 nano .env          # wypełnij: SITE_HOST, APP_HOST, ACME_EMAIL, dane firmy, RESEND_*, BETA_CODE
 ```
 
-Sekrety wygeneruj poleceniem `openssl rand -hex 32` i wklej do:
+Sekrety wygeneruj poleceniem `openssl rand -hex 32` (każdy osobno) i wklej do:
 - `CLOUD_MASTER_SECRET`: **skopiuj go od razu do menedżera haseł**. Bez niego zapisane tokeny i klucze AI klientów są nie do odczytania. Nie trzymaj go w tym samym miejscu co kopie zapasowe danych.
+- `POSTGRES_PASSWORD`: hasło bazy PostgreSQL (usługa `db`), w której są konta, workspace'y, sesje, płatności i dziennik zdarzeń. Baza nie ma portu wystawionego na zewnątrz; łączy się z nią tylko bramka przez wewnętrzną sieć Dockera. Też zapisz w menedżerze haseł.
+
+Masz już działającą instalację na SQLite (plik `/data/gateway.db`)? Po pierwszym starcie z PostgreSQL przenieś konta jednym poleceniem (stary plik zostaje nietknięty):
+
+```bash
+docker compose exec gateway node agent-ui/cloud/admin.js import-sqlite /data/gateway.db
+```
 
 Uruchom:
 
 ```bash
 docker compose up -d --build     # pierwsza budowa trwa kilka minut (przeglądarka Chromium ma ok. 1 GB)
-docker compose ps                # oba kontenery mają działać
+docker compose ps                # trzy kontenery (gateway, db, caddy) mają działać, db ze stanem healthy
 docker compose logs -f gateway   # ostrzeżenia na starcie mówią, czego brakuje
 ```
 
 Po minucie otwórz `https://TWOJADOMENA` (strona) i `https://app.TWOJADOMENA` (logowanie). Certyfikaty HTTPS Caddy pobiera sam, gdy DNS już wskazuje na serwer (porty 80 i 443 muszą być otwarte).
+
+Sklep demo (`DEMO_HOST`, opcjonalnie): ustaw rekord DNS dla tej nazwy, potem `cp caddy/demo.caddy.example caddy/demo.caddy && docker compose up -d`, żeby Caddy wystawił dla niego HTTPS.
 
 Zostaw `STRIPE_SECRET_KEY` puste. Wtedy nikt nie jest proszony o kartę, a plan pokazuje "Free during the beta".
 
@@ -150,13 +160,16 @@ Jeśli UI test nie startuje przeglądarki w kontenerze: `docker compose logs gat
 1. Zainstaluj restic na hoście, utwórz repozytorium (`restic init`), zapisz hasło repozytorium w menedżerze haseł.
 2. Skrypt wykonywany co noc z crona:
    ```bash
-   docker compose exec -T gateway node agent-ui/cloud/backup.js     # spójna migawka bazy kont
+   docker compose exec -T gateway node agent-ui/cloud/backup.js     # migawka bazy kont (JSON.gz w /data/db-snapshots)
+   mkdir -p /root/db-dumps && docker compose exec -T db pg_dump -U flawtrace -Fc flawtrace > /root/db-dumps/flawtrace-$(date +%F).dump   # pełny zrzut PostgreSQL
+   restic backup /root/db-dumps
    restic backup /var/lib/docker/volumes/flawtrace_flawtrace-data/_data --exclude '*/repos' --exclude '*/home' --exclude '*.log'
    restic forget --keep-daily 35 --prune
    ```
    Liczba dni (35) musi zgadzać się z `BACKUP_DAYS` w `.env`, bo ta liczba jest na stronach prawnych.
 3. **Przetestuj odtworzenie** na drugim, pustym serwerze lub folderze. Kopia, której nie próbowano odtworzyć, nie jest kopią.
 4. Pamiętaj: do odczytu tokenów po odtworzeniu potrzebny jest `CLOUD_MASTER_SECRET`.
+5. Odtworzenie bazy: do pustej bazy `pg_restore -U flawtrace -d flawtrace plik.dump` (w kontenerze `db`) albo `node agent-ui/cloud/backup.js restore /data/db-snapshots/<plik>.json.gz` (w kontenerze `gateway`).
 
 **Monitoring.**
 1. Darmowy UptimeRobot (lub Better Stack): sprawdzaj `https://app.TWOJADOMENA/healthz` i `https://TWOJADOMENA/` co 5 minut, alert mailem/SMS.
@@ -175,7 +188,7 @@ Jeśli UI test nie startuje przeglądarki w kontenerze: `docker compose logs gat
    docker compose exec gateway node agent-ui/cloud/admin.js extend-trial jan@firma.pl 30
    docker compose exec gateway node agent-ui/cloud/admin.js suspend jan@firma.pl      # nadużycie
    ```
-5. Co tydzień aktualizuj: `git pull && docker compose up -d --build`.
+5. Co tydzień aktualizuj: `git pull && docker compose up -d --build`. Albo z GitHuba: Actions → **Deploy** → Run workflow (`.github/workflows/deploy.yml`). Robi migawkę bazy, pobiera wersję, przebudowuje i czeka na `/healthz`. Wymaga sekretów repozytorium opisanych na górze tego pliku: osobny klucz SSH tylko do wdrożeń, przypięty klucz hosta (`ssh-keyscan -t ed25519 ADRES`) i zwykły użytkownik w grupie `docker`, nie root.
 
 ## Krok 11. Włączenie płatności i start publiczny
 
@@ -198,5 +211,4 @@ Potem w `.env`: klucze Stripe żywe i trzy żywe ceny (`STRIPE_PRICE_MONTHLY/SEM
 | Środowiska testowe za VPN | Chmura nie dosięgnie takiego środowiska | Wersja samodzielnie hostowana (ta sama aplikacja, `npm start`) |
 | Prywatne repozytoria | Tylko publiczne `https://` | Konektory GitHub/GitLab z tokenem (następny duży krok) |
 | Autotesty pytest w chmurze | Wyłączone, bo oznaczałoby wykonywanie cudzego kodu na Twoim serwerze | Dopiero z piaskownicą (kontener na uruchomienie) |
-| PostgreSQL | SQLite wystarcza na jeden serwer i pierwsze setki klientów | Przepisać tylko `cloud/db.js` |
 | Strona statusu, formularz wsparcia | Wsparcie przez e-mail | Gdy będzie ruch |

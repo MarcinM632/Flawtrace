@@ -69,57 +69,57 @@ function cleanDomains(v) {
 }
 
 const row = (orgId) => db.one('select * from sso where org_id = ?', orgId);
-function view(orgId) {
-  const r = row(orgId);
+async function view(orgId) {
+  const r = await row(orgId);
   return { redirectUri: redirectUri(), configured: !!r, issuer: r ? r.issuer : '', clientId: r ? r.client_id : '', domains: r ? r.domains.split(',') : [], enforce: !!(r && r.enforce), secretSet: !!(r && r.client_secret) };
 }
 
 /** Saves the settings after reading the provider's configuration (so a typo is caught now, not at the first sign-in). */
 /** @param {any} orgId @param {any} b @param {{ userId?: any, ip?: string, fetchImpl?: Function }} [o] */
 async function configure(orgId, b, { userId, ip, fetchImpl = fetch } = {}) {
-  if (b.remove) { db.run('delete from sso where org_id = ?', orgId); db.audit('sso_removed', { user: userId, org: orgId, ip }); return view(orgId); }
+  if (b.remove) { await db.run('delete from sso where org_id = ?', orgId); await db.audit('sso_removed', { user: userId, org: orgId, ip }); return view(orgId); }
   const issuer = cleanIssuer(b.issuer);
   const clientId = String(b.clientId || '').trim();
   if (!clientId || clientId.length > 300) throw err('Give the client id (application id) from the provider.');
   const domains = cleanDomains(b.domains);
-  const cur = row(orgId);
+  const cur = await row(orgId);
   const secret = String(b.clientSecret || '').trim();
   if (!secret && !cur) throw err('Give the client secret from the provider.');
   for (const d of domains) {
-    const other = db.all('select org_id, domains from sso where org_id != ?', orgId).find((x) => x.domains.split(',').includes(d));
+    const other = (await db.all('select org_id, domains from sso where org_id != ?', orgId)).find((x) => x.domains.split(',').includes(d));
     if (other) throw err(`The domain ${d} already signs in to another workspace.`, 409);
   }
   const disc = await discovery(issuer, fetchImpl);
   if (disc.issuer.replace(/\/+$/, '') !== issuer) throw err(`The provider calls itself ${disc.issuer}: use that as the issuer.`);
   const sealed = secret ? seal(orgId, secret.slice(0, 2000)) : cur.client_secret;
-  db.run(`insert into sso(org_id,issuer,client_id,client_secret,domains,enforce,updated) values(?,?,?,?,?,?,?)
+  await db.run(`insert into sso(org_id,issuer,client_id,client_secret,domains,enforce,updated) values(?,?,?,?,?,?,?)
     on conflict(org_id) do update set issuer=excluded.issuer, client_id=excluded.client_id, client_secret=excluded.client_secret, domains=excluded.domains, enforce=excluded.enforce, updated=excluded.updated`,
   orgId, issuer, clientId, sealed, domains.join(','), b.enforce ? 1 : 0, db.now());
-  db.audit('sso_configured', { user: userId, org: orgId, ip, detail: `${new URL(issuer).host} for ${domains.join(', ')}${b.enforce ? ', passwords off' : ''}` });
+  await db.audit('sso_configured', { user: userId, org: orgId, ip, detail: `${new URL(issuer).host} for ${domains.join(', ')}${b.enforce ? ', passwords off' : ''}` });
   return view(orgId);
 }
 
 const domainOf = (email) => auth.normEmail(email).split('@')[1] || '';
 /** The SSO settings that cover this e-mail, or null. */
-function forEmail(email) {
+async function forEmail(email) {
   const d = domainOf(email);
   if (!d) return null;
-  return db.all('select * from sso').find((r) => r.domains.split(',').includes(d)) || null;
+  return (await db.all('select * from sso')).find((r) => r.domains.split(',').includes(d)) || null;
 }
 /** True when this e-mail must sign in with SSO (password sign-in and sign-up are refused). */
-const enforced = (email) => { const r = forEmail(email); return !!(r && r.enforce); };
+const enforced = async (email) => { const r = await forEmail(email); return !!(r && r.enforce); };
 
 // ---------- the flow ----------
 /** The address to send the browser to. The state, nonce and PKCE verifier are kept for 10 minutes, for one use. */
 async function start(email, { next = '/', fetchImpl = fetch } = {}) {
   email = auth.normEmail(email);
   if (!auth.validEmail(email)) throw err('Enter your work e-mail address.');
-  const r = forEmail(email);
+  const r = await forEmail(email);
   if (!r) throw err('Single sign-on is not set up for this e-mail domain. Sign in with your password, or ask the owner of your workspace.', 404);
   const disc = await discovery(r.issuer, fetchImpl);
   const verifier = b64u(crypto.randomBytes(32));
   const nonce = b64u(crypto.randomBytes(16));
-  const state = auth.makeToken('sso', null, { orgId: r.org_id, nonce, verifier, next: safeNext(next) }, 10 * 60000);
+  const state = await auth.makeToken('sso', null, { orgId: r.org_id, nonce, verifier, next: safeNext(next) }, 10 * 60000);
   const q = new URLSearchParams({ response_type: 'code', client_id: r.client_id, redirect_uri: redirectUri(), scope: 'openid email profile', state, nonce, code_challenge: b64u(crypto.createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256', login_hint: email });
   return disc.authorization_endpoint + (disc.authorization_endpoint.includes('?') ? '&' : '?') + q.toString();
 }
@@ -152,42 +152,42 @@ async function verifyIdToken(idToken, { disc, clientId, nonce, fetchImpl, now = 
 /** The provider sent the browser back: code -> tokens -> a checked id_token -> the user (new ones join) -> a session. */
 /** @param {any} q @param {{ ip?: string, agent?: string, fetchImpl?: Function }} [o] */
 async function callback({ code, state, error, errorDescription }, { ip, agent, fetchImpl = fetch } = {}) {
-  const t = auth.useToken('sso', state);
+  const t = await auth.useToken('sso', state);
   if (!t) throw err('This sign-in has expired or was already used. Start again.', 400);
   const { orgId, nonce, verifier, next } = t.data || {};
-  if (error) { db.audit('sso_failed', { org: orgId, ip, detail: `${error}: ${String(errorDescription || '').slice(0, 200)}` }); throw err(`The provider refused the sign-in: ${String(errorDescription || error).slice(0, 200)}`, 401); }
-  const r = row(orgId);
+  if (error) { await db.audit('sso_failed', { org: orgId, ip, detail: `${error}: ${String(errorDescription || '').slice(0, 200)}` }); throw err(`The provider refused the sign-in: ${String(errorDescription || error).slice(0, 200)}`, 401); }
+  const r = await row(orgId);
   if (!r) throw err('Single sign-on was turned off for this workspace.', 400);
   const disc = await discovery(r.issuer, fetchImpl);
   const tr = await fetchImpl(disc.token_endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000), headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
     body: new URLSearchParams({ grant_type: 'authorization_code', code: String(code || ''), redirect_uri: redirectUri(), client_id: r.client_id, client_secret: open(orgId, r.client_secret), code_verifier: verifier }).toString() });
   const tj = await tr.json().catch(() => ({}));
-  if (!tr.ok || !tj.id_token) { db.audit('sso_failed', { org: orgId, ip, detail: `token endpoint HTTP ${tr.status} ${tj.error || ''}` }); throw err(`The provider did not finish the sign-in${tj.error_description ? ': ' + String(tj.error_description).slice(0, 200) : ''}.`, 401); }
+  if (!tr.ok || !tj.id_token) { await db.audit('sso_failed', { org: orgId, ip, detail: `token endpoint HTTP ${tr.status} ${tj.error || ''}` }); throw err(`The provider did not finish the sign-in${tj.error_description ? ': ' + String(tj.error_description).slice(0, 200) : ''}.`, 401); }
   let claims;
-  try { claims = await verifyIdToken(tj.id_token, { disc, clientId: r.client_id, nonce, fetchImpl }); } catch (e) { db.audit('sso_failed', { org: orgId, ip, detail: e.message }); throw e; }
+  try { claims = await verifyIdToken(tj.id_token, { disc, clientId: r.client_id, nonce, fetchImpl }); } catch (e) { await db.audit('sso_failed', { org: orgId, ip, detail: e.message }); throw e; }
   const email = auth.normEmail(claims.email || claims.preferred_username || claims.upn || '');
   if (!auth.validEmail(email)) throw err('The provider did not say which e-mail address signed in. Add the email claim to the application.', 401);
   if (claims.email_verified === false) throw err('The provider says this e-mail address is not verified.', 401);
-  if (!r.domains.split(',').includes(domainOf(email))) { db.audit('sso_failed', { org: orgId, ip, detail: 'domain not allowed: ' + email }); throw err(`${email} is not in the domains of this workspace.`, 403); }
+  if (!r.domains.split(',').includes(domainOf(email))) { await db.audit('sso_failed', { org: orgId, ip, detail: 'domain not allowed: ' + email }); throw err(`${email} is not in the domains of this workspace.`, 403); }
 
-  let u = db.one('select * from users where email = ?', email);
+  let u = await db.one('select * from users where email = ?', email);
   if (u && u.org_id !== orgId) throw err('This e-mail address belongs to another workspace. Contact support.', 409);
   if (u && u.disabled) throw err('This account is disabled. Contact the owner of your workspace.', 403);
   if (!u) {
-    const org = db.one('select * from orgs where id = ?', orgId);
-    db.tx(() => {
-      if (db.one('select count(*) n from users where org_id = ?', orgId).n >= auth.seatsOf(org)) throw err('This workspace has no free seats. Ask its owner.', 402);
+    const org = await db.one('select * from orgs where id = ?', orgId);
+    await db.tx(async () => {
+      if ((await db.one('select count(*) n from users where org_id = ?', orgId)).n >= auth.seatsOf(org)) throw err('This workspace has no free seats. Ask its owner.', 402);
       // No password: this person signs in through the provider. The random hash cannot be matched by any password.
       const id = db.id();
-      db.run('insert into users(id,email,name,pass_salt,pass_hash,created,org_id,role,email_verified,terms_at,terms_version) values(?,?,?,?,?,?,?,?,?,?,?)',
+      await db.run('insert into users(id,email,name,pass_salt,pass_hash,created,org_id,role,email_verified,terms_at,terms_version) values(?,?,?,?,?,?,?,?,?,?,?)',
         id, email, String(claims.name || '').slice(0, 80), crypto.randomBytes(16).toString('hex'), crypto.randomBytes(64).toString('hex'), db.now(), orgId, 'member', 1, db.now(), auth.TERMS_VERSION);
-      u = db.one('select * from users where id = ?', id);
+      u = await db.one('select * from users where id = ?', id);
     });
-    db.audit('sso_joined', { user: u.id, org: orgId, ip, detail: email });
+    await db.audit('sso_joined', { user: u.id, org: orgId, ip, detail: email });
   }
-  db.run('update users set last_login = ?, email_verified = 1 where id = ?', db.now(), u.id);
-  db.audit('sso_login', { user: u.id, org: orgId, ip, detail: new URL(r.issuer).host });
-  return { user: u, token: auth.makeSession(u.id, ip, agent), next: next || '/' };
+  await db.run('update users set last_login = ?, email_verified = 1 where id = ?', db.now(), u.id);
+  await db.audit('sso_login', { user: u.id, org: orgId, ip, detail: new URL(r.issuer).host });
+  return { user: u, token: await auth.makeSession(u.id, ip, agent), next: next || '/' };
 }
 
 module.exports = { callback, configure, enforced, forEmail, open, seal, setKeySource, start, verifyIdToken, view, redirectUri, _cache: cache };

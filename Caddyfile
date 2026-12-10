@@ -9,6 +9,12 @@
 	encode zstd gzip
 	header {
 		-Server
+		# Browsers only ever come back over HTTPS (the gateway sends the same; this covers Caddy's own answers too).
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	# Request bodies above the largest upload the app accepts (40 MB) are cut off before they reach the gateway.
+	request_body {
+		max_size 50MB
 	}
 }
 
@@ -28,6 +34,9 @@
 		}
 	}
 }
+
+# Optional sites, e.g. the demo shop on DEMO_HOST: cp caddy/demo.caddy.example caddy/demo.caddy (see that file).
+import /etc/caddy/sites/*.caddy
 
 # www goes to the bare domain.
 www.{$SITE_HOST} {

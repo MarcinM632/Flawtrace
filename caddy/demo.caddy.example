@@ -1,0 +1,7 @@
+# The shared demo shop (DEMO_HOST in .env). To switch it on:
+#   cp caddy/demo.caddy.example caddy/demo.caddy   then   docker compose up -d
+# Use a host on another domain than the app (it is a deliberately vulnerable shop that customers test against).
+{$DEMO_HOST} {
+	import common
+	reverse_proxy gateway:8080
+}

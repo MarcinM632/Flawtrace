@@ -1,6 +1,8 @@
-# Flawtrace Cloud on one server: the app (gateway + customer processes) and Caddy, which gets and renews the HTTPS
-# certificates by itself. Setup, step by step: docs/RELEASE-CHECKLIST.md.
+# Flawtrace Cloud on one server: the app (gateway + customer processes), PostgreSQL for accounts and billing, and
+# Caddy, which gets and renews the HTTPS certificates by itself. Setup, step by step: docs/RELEASE-CHECKLIST.md.
 #   cp .env.example .env   (fill it in)   then   docker compose up -d --build
+# Only Caddy is reachable from the internet (80/443). The gateway and the database have no published ports; the
+# database sits on an internal network that only the gateway joins.
 services:
   gateway:
     build: .
@@ -9,6 +11,12 @@ services:
     env_file: .env
     environment:
       PUBLIC_SCHEME: https
+      # The db service below. For a managed database elsewhere, replace this line in docker-compose.override.yml
+      # with its URL and ?sslmode=verify-full (and drop the db service).
+      DATABASE_URL: postgres://flawtrace:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (openssl rand -hex 32)}@db:5432/flawtrace
+    depends_on:
+      db:
+        condition: service_healthy
     volumes:
       - flawtrace-data:/data
     tmpfs:
@@ -31,7 +39,29 @@ services:
       - SETUID
       - SETGID
     pids_limit: 2048
-    networks: [web]
+    networks: [web, db]
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: flawtrace
+      POSTGRES_USER: flawtrace
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (openssl rand -hex 32)}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - flawtrace-db:/var/lib/postgresql/data
+    # No ports: reachable only from the gateway, over the internal network.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flawtrace -d flawtrace"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 256m
+    networks: [db]
 
   caddy:
     image: caddy:2
@@ -45,17 +75,22 @@ services:
     environment:
       SITE_HOST: ${SITE_HOST}
       APP_HOST: ${APP_HOST}
+      DEMO_HOST: ${DEMO_HOST:-}
       ACME_EMAIL: ${ACME_EMAIL}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy:/etc/caddy/sites:ro
       - caddy-data:/data
       - caddy-config:/config
     networks: [web]
 
 volumes:
   flawtrace-data:
+  flawtrace-db:
   caddy-data:
   caddy-config:
 
 networks:
   web:
+  db:
+    internal: true

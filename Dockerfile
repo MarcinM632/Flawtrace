@@ -11,7 +11,8 @@ ENV NODE_ENV=production \
     CLOUD_DATA=/data \
     CLOUD_HOST=0.0.0.0 \
     CLOUD_PORT=8080 \
-    TRUST_PROXY=1
+    TRUST_PROXY=1 \
+    QA_PG_MODULE=/opt/pg/node_modules/pg
 
 # git: the repository helper clones the customer's repositories. bash and tar: the helper scripts. tini: clean shutdown.
 RUN apt-get update \
@@ -26,6 +27,11 @@ RUN mkdir -p /opt/pw /ms-playwright \
  && npx playwright install --with-deps chromium \
  && chmod -R a+rX /ms-playwright /opt/pw \
  && rm -rf /var/lib/apt/lists/*
+
+# PostgreSQL driver for the gateway database (DATABASE_URL). Kept apart from the app, which has no dependencies of its own.
+RUN mkdir -p /opt/pg && cd /opt/pg && npm init -y >/dev/null \
+ && npm install --no-audit --no-fund pg@8.23.1 \
+ && chmod -R a+rX /opt/pg
 
 # The app keeps its layout: ROOT holds agents/ and knowledge/, agent-ui/ holds the code.
 WORKDIR /app
