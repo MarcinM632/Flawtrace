@@ -55,6 +55,18 @@ Browsers send `*.localhost` to your machine, so no hosts-file edit is needed. E-
 - The outbound guard checks the address before the call and again at connect time (`guardLookup` in `lib/net-guard.js`); a tool that resolves names on its own (git, the browser) is checked only before the call. The gateway token on every workspace process and the metadata-address firewall rule (checklist step 3) make this harmless in practice.
 - SQLite on one server: a single point of failure. Backups are what protects against loss (checklist step 9).
 
+## Single sign-on and the activity log
+
+**Single sign-on (OpenID Connect).** The owner of a workspace opens Account > Single sign-on and registers a web application at the company's provider (Microsoft Entra ID, Google Workspace, Okta, Auth0, Keycloak, any OIDC provider) with the redirect address shown there (`https://<site>/_gw/sso/callback`). The owner then enters the issuer, the client id and secret, and the company's e-mail domains. On save, the gateway reads the provider's configuration, so a wrong issuer is caught then.
+
+- Sign-in uses the authorization code flow with PKCE, state and nonce. The gateway checks the id_token itself: the signature against the provider's keys (RS256, PS256 or ES256), the issuer, the audience, the expiry and the nonce.
+- Someone from those domains who signs in for the first time joins the workspace as a member, within its seats. An address that already belongs to another workspace is refused.
+- "Only single sign-on" refuses password sign-in and sign-up for those domains.
+- A domain can sign in to only one workspace, and public mail domains (gmail.com and the like) are refused.
+- The client secret is stored sealed with a key derived from `CLOUD_MASTER_SECRET`. A workspace process cannot derive it.
+
+**Activity log.** The gateway records sign-ins (successful and failed), SSO events, invitations, settings and every request that changes something in a workspace: who, what, when and from which address. The workspace process plays no part, so the record does not depend on the product code. The owner sees the latest entries under Account > Activity and downloads them as CSV (`/_gw/api/audit?format=csv`). The operator reads them with `node cloud/admin.js audit <email>`.
+
 ## Operate
 
 ```bash

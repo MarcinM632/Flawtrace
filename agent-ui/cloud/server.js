@@ -18,6 +18,9 @@ const oob = require('./oob');
 const plans = require('./plans');
 const tenants = require('./tenants');
 const tar = require('./tar');
+const sso = require('./sso');
+// The SSO client secrets are sealed with a key only the gateway can derive (not a workspace process).
+sso.setKeySource((orgId) => tenants.keyFor('sso:' + orgId));
 
 const SITE_DIR = path.join(__dirname, 'site');
 const COOKIE = cfg.SECURE ? '__Host-ft_session' : 'ft_session';
@@ -184,6 +187,7 @@ async function api(req, res, p) {
   if (req.method === 'POST') {
     if (p === '/_gw/api/signup') {
       const b = await readJson(req);
+      if (sso.enforced(b.email)) throw auth.err('Your company uses single sign-on: use "Sign in with SSO" on the sign-in page to join its workspace.', 403);
       const r = await auth.signUp({ ...b, ip });
       if (r.verifyToken) { const u = db.one('select email from users where id = ?', r.userId); mailer.verifyMail(u.email, r.verifyToken); }
       const token = auth.makeSession(r.userId, ip, req.headers['user-agent']);
@@ -193,6 +197,7 @@ async function api(req, res, p) {
     }
     if (p === '/_gw/api/login') {
       const b = await readJson(req);
+      if (sso.enforced(b.email)) throw auth.err('Your company signs in with single sign-on. Use "Sign in with SSO".', 403);
       const { token } = await auth.signIn({ ...b, ip, agent: req.headers['user-agent'] });
       return json(res, 200, { ok: true }, { 'set-cookie': sessionCookie(token, cfg.SESSION_DAYS * 86400) });
     }
@@ -210,6 +215,26 @@ async function api(req, res, p) {
   if (!s) return json(res, 401, { error: 'signin' });
   const owner = s.user.role === 'owner';
   const needOwner = () => { if (!owner) throw auth.err('Only the owner of the workspace can do this.', 403); };
+
+  // Single sign-on settings (owner) and the activity log of the workspace (owner; ?format=csv to download).
+  if (p === '/_gw/api/sso') {
+    needOwner();
+    if (req.method === 'GET') return json(res, 200, sso.view(s.org.id));
+    return json(res, 200, await sso.configure(s.org.id, await readJson(req), { userId: s.user.id, ip }));
+  }
+  if (req.method === 'GET' && p === '/_gw/api/audit') {
+    needOwner();
+    const q = new URL(req.url, 'http://x').searchParams;
+    const limit = Math.min(5000, Math.max(1, Number(q.get('limit')) || 200));
+    const rows = db.all('select a.ts, a.type, a.detail, a.ip, u.email from audit a left join users u on u.id = a.user_id where a.org_id = ? order by a.ts desc, a.id desc limit ?', s.org.id, limit);
+    if (q.get('format') === 'csv') {
+      const cell = (v) => { const t = String(v == null ? '' : v); return /[",\n\r]|^[=+\-@\t]/.test(t) ? '"' + t.replace(/^([=+\-@\t])/, "'$1").replace(/"/g, '""') + '"' : t; };
+      const csv = 'time,user,event,detail,ip\n' + rows.map((r) => [new Date(r.ts).toISOString(), r.email, r.type, r.detail, r.ip].map(cell).join(',')).join('\n') + '\n';
+      res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="flawtrace-activity.csv"', 'cache-control': 'no-store' });
+      return res.end(csv);
+    }
+    return json(res, 200, { rows });
+  }
 
   if (req.method === 'GET' && p === '/_gw/api/export') {
     const data = { exportedAt: new Date().toISOString(), user: { email: s.user.email, name: s.user.name, created: s.user.created, termsAcceptedAt: s.user.terms_at, termsVersion: s.user.terms_version }, workspace: { name: s.org.name, status: s.org.status, created: s.org.created }, members: db.all('select email, role from users where org_id = ?', s.org.id), activity: db.all('select ts, type, detail from audit where org_id = ? order by ts desc limit 500', s.org.id) };
@@ -361,6 +386,9 @@ async function product(req, res, p) {
   let t;
   try { t = await tenants.ensure(s.org.id); } catch (e) { return wantsHtml(req) ? send(res, e.code || 503, `<!doctype html><meta charset=utf-8><title>Flawtrace</title><p style="font:16px system-ui;max-width:520px;margin:15vh auto">${String(e.message).replace(/[<&]/g, '')}</p>`, 'text/html; charset=utf-8') : json(res, e.code || 503, { error: e.message }); }
   tenants.touch(s.org.id);
+  // Who changed what in the workspace: every request that changes something, recorded here and not by the workspace
+  // process, so the log does not depend on the product code. Reads are not logged.
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && p.startsWith('/api/')) db.audit('action', { user: s.user.id, org: s.org.id, ip: clientIp(req), detail: `${req.method} ${p}`.slice(0, 300) });
   forward(req, res, t, { inject: req.method === 'GET' && (p === '/' || p === '/index.html'), orgId: s.org.id });
 }
 
@@ -422,6 +450,14 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('ok');
     }
     if (hostOf(req) !== cfg.APP_HOST) return serveSite(req, res, p);
+    if (req.method === 'GET' && (p === '/_gw/sso/start' || p === '/_gw/sso/callback')) {
+      const q = new URL(req.url, 'http://x').searchParams;
+      try {
+        if (p === '/_gw/sso/start') return redirect(res, await sso.start(q.get('email'), { next: q.get('next') || '/' }));
+        const r = await sso.callback({ code: q.get('code'), state: q.get('state'), error: q.get('error'), errorDescription: q.get('error_description') }, { ip: clientIp(req), agent: req.headers['user-agent'] });
+        return redirect(res, r.next, { 'set-cookie': sessionCookie(r.token, cfg.SESSION_DAYS * 86400) });
+      } catch (e) { return redirect(res, '/_gw/login?sso_error=' + encodeURIComponent(String(e.message).slice(0, 300))); }
+    }
     if (p.startsWith('/_gw/api/') || p === '/_gw/stripe/webhook') return await api(req, res, p);
     if (p.startsWith('/_gw/')) { if (serveApp(req, res, p) !== null) return; return send(res, 404, 'Not found'); }
     if (p.startsWith('/api/ci/')) return await ciPass(req, res, p);

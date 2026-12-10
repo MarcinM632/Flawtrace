@@ -123,3 +123,10 @@ td.r { text-align: right; }
 .period .p-main small { flex-basis: 100%; color: var(--muted); font-size: 13.5px; }
 .period .p-save { font: 700 11.5px/1 var(--mono); font-style: normal; text-transform: uppercase; color: var(--accent); background: var(--accent-soft); padding: 4px 7px; border-radius: 999px; }
 .period .p-price { font-weight: 650; white-space: nowrap; }
+.or { display: flex; align-items: center; gap: 12px; margin: 18px 0 0; color: var(--muted); font-size: 13px; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.or + .btn.block { margin-top: 14px; }
+.audit-tbl { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+.audit-tbl td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.audit-tbl td:first-child { white-space: nowrap; color: var(--muted); }
+.audit-wrap { max-height: 360px; overflow: auto; }

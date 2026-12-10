@@ -38,6 +38,7 @@ create table if not exists invites (
 create table if not exists stripe_events ( id text primary key, received integer not null );
 create table if not exists audit ( id integer primary key autoincrement, ts integer not null, user_id text, org_id text, type text not null, detail text, ip text );
 create index if not exists audit_org on audit(org_id, ts);
+create table if not exists sso ( org_id text primary key references orgs(id) on delete cascade, issuer text not null, client_id text not null, client_secret text not null, domains text not null, enforce integer not null default 0, updated integer not null );
 `;
 
 let db = null;

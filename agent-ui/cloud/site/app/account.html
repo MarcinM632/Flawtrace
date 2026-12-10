@@ -35,6 +35,27 @@
     </form>
   </section>
 
+  <section class="panel" id="ssoBox" hidden>
+    <div class="row between"><h2>Single sign-on</h2><span class="pill" id="ssoPill">Off</span></div>
+    <p class="sub">Your team signs in with the company account (Microsoft Entra ID, Google Workspace, Okta, any OpenID Connect provider). Register a web application there with this redirect address, then fill in what it gives you. A colleague from your domains who signs in for the first time joins this workspace as a member, within its seats.</p>
+    <label for="ssoRedirect">Redirect address <small>(paste it into the provider)</small></label><input id="ssoRedirect" readonly>
+    <form id="ssoForm" class="stack">
+      <div id="ssoMsg" class="msg" hidden></div>
+      <div><label for="ssoIssuer">Issuer <small>(Entra: https://login.microsoftonline.com/&lt;tenant id&gt;/v2.0 · Google: https://accounts.google.com · Okta: https://&lt;org&gt;.okta.com)</small></label><input id="ssoIssuer" autocomplete="off" placeholder="https://login.microsoftonline.com/…/v2.0"></div>
+      <div><label for="ssoClient">Client id <small>(application id)</small></label><input id="ssoClient" autocomplete="off"></div>
+      <div><label for="ssoSecret">Client secret</label><input id="ssoSecret" type="password" autocomplete="new-password"></div>
+      <div><label for="ssoDomains">E-mail domains of your company <small>(comma separated)</small></label><input id="ssoDomains" autocomplete="off" placeholder="acme.com, acme.pl"></div>
+      <label class="check"><input type="checkbox" id="ssoEnforce"> Only single sign-on for these domains <small>(password sign-in and sign-up are refused; your own password keeps working until you sign in with SSO once)</small></label>
+      <div class="row"><button class="btn small" type="submit">Save and check the provider</button><button class="btn ghost small" type="button" id="ssoOff" hidden>Turn off</button></div>
+    </form>
+  </section>
+
+  <section class="panel" id="auditBox" hidden>
+    <div class="row between"><h2>Activity</h2><a class="btn ghost small" href="/_gw/api/audit?format=csv&amp;limit=5000">Download CSV</a></div>
+    <p class="sub">Sign-ins, invitations, settings and every change made in the workspace (who started a run, changed a setting, filed a defect), recorded by the gateway.</p>
+    <div class="audit-wrap"><table class="audit-tbl" id="auditTbl"></table></div>
+  </section>
+
   <section class="panel">
     <h2>Your data</h2>
     <p class="sub">Download what we hold. Secrets such as tokens and AI keys are not included.</p>

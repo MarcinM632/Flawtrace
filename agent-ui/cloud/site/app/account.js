@@ -47,7 +47,35 @@
     catch (_) { location.href = '/_gw/login'; return; }
     $('#who').textContent = 'Signed in as ' + me.email + '.';
     renderPlan(); renderTeam();
+    if (me.role === 'owner') { loadSso(); loadAudit(); }
   }
+
+  async function loadSso() {
+    let v; try { v = await call('/_gw/api/sso', null, 'GET'); } catch (_) { return; }
+    $('#ssoBox').hidden = false;
+    $('#ssoRedirect').value = v.redirectUri;
+    $('#ssoIssuer').value = v.issuer; $('#ssoClient').value = v.clientId; $('#ssoDomains').value = v.domains.join(', '); $('#ssoEnforce').checked = v.enforce;
+    $('#ssoSecret').value = ''; $('#ssoSecret').placeholder = v.secretSet ? 'Saved (leave empty to keep)' : '';
+    $('#ssoPill').textContent = v.configured ? (v.enforce ? 'Required' : 'On') : 'Off'; $('#ssoPill').className = 'pill' + (v.configured ? '' : ' warn');
+    $('#ssoOff').hidden = !v.configured;
+  }
+  const EVENT = { action: 'Change', login: 'Signed in', login_failed: 'Sign-in failed', sso_login: 'Signed in with SSO', sso_failed: 'SSO sign-in failed', sso_joined: 'Joined with SSO', sso_configured: 'SSO set', sso_removed: 'SSO turned off', signup: 'Signed up', invite: 'Invited', password_reset: 'Password reset', password_changed: 'Password changed', email_verified: 'E-mail confirmed' };
+  async function loadAudit() {
+    let r; try { r = await call('/_gw/api/audit?limit=200', null, 'GET'); } catch (_) { return; }
+    $('#auditBox').hidden = false;
+    const t = $('#auditTbl'); t.replaceChildren();
+    if (!r.rows.length) { const tr = el('tr'); tr.append(el('td', 'Nothing recorded yet.')); t.append(tr); return; }
+    for (const a of r.rows) { const tr = el('tr'); tr.append(el('td', new Date(a.ts).toLocaleString()), el('td', a.email || ''), el('td', EVENT[a.type] || a.type), el('td', a.detail || '')); t.append(tr); }
+  }
+  $('#ssoForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try { await call('/_gw/api/sso', { issuer: $('#ssoIssuer').value, clientId: $('#ssoClient').value, clientSecret: $('#ssoSecret').value, domains: $('#ssoDomains').value, enforce: $('#ssoEnforce').checked }); show($('#ssoMsg'), 'ok', 'Saved. The provider answered. Try it: sign out and use Sign in with SSO.'); await loadSso(); loadAudit(); }
+    catch (ex) { show($('#ssoMsg'), 'err', ex.message); }
+  });
+  $('#ssoOff').addEventListener('click', async () => {
+    if (!confirm('Turn off single sign-on? People who joined with it need a password reset to sign in.')) return;
+    try { await call('/_gw/api/sso', { remove: true }); show($('#ssoMsg'), 'ok', 'Turned off.'); await loadSso(); loadAudit(); } catch (ex) { show($('#ssoMsg'), 'err', ex.message); }
+  });
 
   $('#inviteBtn').addEventListener('click', async () => {
     const i = $('#inviteEmail');

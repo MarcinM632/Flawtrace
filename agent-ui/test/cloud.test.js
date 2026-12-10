@@ -470,3 +470,77 @@ test('CI/CD: a pipeline reaches its own workspace with a CI token only, and noth
   assert.match(list.url, /^http:\/\/app\.localhost/);
   assert.equal(list.reviews[0].id, sub.json.id);
 });
+
+test('single sign-on (OIDC): set by the owner, a colleague joins through the provider, passwords refused, every change in the log', async () => {
+  // A fake OpenID provider: discovery, keys, and a token endpoint that checks PKCE and signs the id_token.
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'k1', use: 'sig', alg: 'RS256' };
+  const pending = {}; const seen = [];
+  const idp = http.createServer((q, s) => {
+    let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => {
+      const send = (o, st = 200) => { s.writeHead(st, { 'content-type': 'application/json' }); s.end(JSON.stringify(o)); };
+      if (q.url === '/.well-known/openid-configuration') return send({ issuer: ISS, authorization_endpoint: ISS + '/authorize', token_endpoint: ISS + '/token', jwks_uri: ISS + '/keys' });
+      if (q.url === '/keys') return send({ keys: [jwk] });
+      if (q.url === '/token') {
+        const f = new URLSearchParams(b); seen.push(f);
+        if (crypto.createHash('sha256').update(f.get('code_verifier')).digest('base64url') !== pending.challenge) return send({ error: 'invalid_grant', error_description: 'PKCE' }, 400);
+        const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+        const head = enc({ alg: 'RS256', kid: 'k1' }), body = enc({ iss: ISS, aud: 'client-1', sub: 'u1', email: pending.email, name: 'Dev', exp: Math.floor(Date.now() / 1000) + 300, nonce: pending.nonce });
+        return send({ id_token: `${head}.${body}.${crypto.sign('RSA-SHA256', Buffer.from(head + '.' + body), privateKey).toString('base64url')}`, token_type: 'Bearer' });
+      }
+      send({ error: 'not found' }, 404);
+    });
+  });
+  await new Promise((r) => idp.listen(0, '127.0.0.1', r));
+  const ISS = 'http://127.0.0.1:' + idp.address().port;
+  const O = { headers: { origin: `http://${APPH()}` } };
+  try {
+    const owner = await signedIn('boss@acme-sso.test');
+    assert.equal((await req(APPH, 'POST', '/_gw/api/sso', { cookie: owner, body: { issuer: ISS, clientId: 'client-1', clientSecret: 'idp-secret-value', domains: 'gmail.com' }, ...O })).status, 400, 'a public mail domain is refused');
+    const set = await req(APPH, 'POST', '/_gw/api/sso', { cookie: owner, body: { issuer: ISS, clientId: 'client-1', clientSecret: 'idp-secret-value', domains: 'acme-sso.test', enforce: true }, ...O });
+    assert.equal(set.status, 200, set.text); assert.equal(set.json.configured, true); assert.equal(set.json.enforce, true);
+    assert.ok(!set.text.includes('idp-secret-value'), 'the client secret is not sent back');
+    const dbFiles = fs.readdirSync(data).filter((f) => /\.(db|sqlite)(-wal|-journal)?$/.test(f));
+    assert.ok(dbFiles.length, 'the gateway database is there');
+    for (const f of dbFiles) assert.ok(!fs.readFileSync(path.join(data, f)).includes('idp-secret-value'), 'the client secret is stored sealed: ' + f);
+
+    const login = async (email, next = '/') => {
+      const st = await req(APPH, 'GET', `/_gw/sso/start?email=${encodeURIComponent(email)}&next=${encodeURIComponent(next)}`);
+      assert.equal(st.status, 302, st.text);
+      const u = new URL(st.headers.location); assert.equal(u.origin + u.pathname, ISS + '/authorize');
+      assert.equal(u.searchParams.get('code_challenge_method'), 'S256'); assert.equal(u.searchParams.get('login_hint'), email);
+      Object.assign(pending, { email, nonce: u.searchParams.get('nonce'), challenge: u.searchParams.get('code_challenge') });
+      return u.searchParams.get('state');
+    };
+    let state = await login('dev@acme-sso.test', '/#runs');
+    const cb = await req(APPH, 'GET', `/_gw/sso/callback?code=c1&state=${encodeURIComponent(state)}`);
+    assert.equal(cb.status, 302, cb.text); assert.equal(cb.headers.location, '/#runs');
+    assert.equal(seen[0].get('client_secret'), 'idp-secret-value');
+    const dev = cookieOf(cb); assert.ok(dev);
+    const me = (await req(APPH, 'GET', '/_gw/api/me', { cookie: dev })).json;
+    assert.equal(me.email, 'dev@acme-sso.test'); assert.equal(me.role, 'member');
+    assert.equal(me.org.name, (await req(APPH, 'GET', '/_gw/api/me', { cookie: owner })).json.org.name, 'joined the workspace of the domain');
+    const again = await req(APPH, 'GET', `/_gw/sso/callback?code=c1&state=${encodeURIComponent(state)}`);
+    assert.match(decodeURIComponent(again.headers.location), /sso_error=This sign-in has expired or was already used/);
+
+    // A wrong nonce (an answer that belongs to another sign-in) is refused.
+    state = await login('dev@acme-sso.test'); pending.nonce = 'other';
+    assert.match(decodeURIComponent((await req(APPH, 'GET', `/_gw/sso/callback?code=c2&state=${encodeURIComponent(state)}`)).headers.location), /sso_error=.*nonce/);
+    assert.match(decodeURIComponent((await req(APPH, 'GET', '/_gw/sso/start?email=x@other-co.test')).headers.location), /sso_error=Single sign-on is not set up/);
+
+    // Passwords are off for the domain.
+    assert.equal((await req(APPH, 'POST', '/_gw/api/login', { body: { email: 'dev@acme-sso.test', password: 'whatever whatever' } })).status, 403);
+    assert.equal((await signup('new@acme-sso.test')).status, 403);
+    assert.equal((await req(APPH, 'GET', '/_gw/api/sso', { cookie: dev })).status, 403, 'a member cannot see or change SSO');
+
+    // The activity log: a change in the workspace is recorded by the gateway, with who made it.
+    await req(APPH, 'POST', '/api/impact', { cookie: dev, body: { files: ['a.js'] }, ...O });
+    const log = (await req(APPH, 'GET', '/_gw/api/audit', { cookie: owner })).json.rows;
+    assert.ok(log.some((r) => r.type === 'action' && r.detail === 'POST /api/impact' && r.email === 'dev@acme-sso.test'));
+    assert.ok(log.some((r) => r.type === 'sso_login') && log.some((r) => r.type === 'sso_joined') && log.some((r) => r.type === 'sso_configured') && log.some((r) => r.type === 'sso_failed'));
+    const csv = await req(APPH, 'GET', '/_gw/api/audit?format=csv', { cookie: owner });
+    assert.match(csv.headers['content-type'], /text\/csv/); assert.match(csv.text, /^time,user,event,detail,ip\n/); assert.match(csv.text, /dev@acme-sso\.test,action,POST \/api\/impact/);
+    assert.equal((await req(APPH, 'GET', '/_gw/api/audit', { cookie: dev })).status, 403);
+    assert.equal((await req(APPH, 'POST', '/_gw/api/sso', { cookie: owner, body: { remove: true }, ...O })).json.configured, false);
+  } finally { idp.close(); }
+});
