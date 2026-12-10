@@ -1,4 +1,3 @@
-// @ts-check
 // Definicje agentów (zakładek) i odkrywanie ich katalogów.
 const path = require('path');
 const fs = require('fs');

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-check
 // Makes a consistent copy of the gateway database next to the data, ready for the backup tool to pick up:
 //   docker compose exec -T gateway node agent-ui/cloud/backup.js
 // A plain file copy of a running SQLite database can be torn; VACUUM INTO writes a clean snapshot instead.

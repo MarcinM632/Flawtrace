@@ -1,4 +1,3 @@
-// @ts-check
 // Pomocnicze funkcje HTTP: odpowiedzi JSON z ETag, odczyt ciała żądania i pliki statyczne z public/.
 const path = require('path');
 const fs = require('fs');

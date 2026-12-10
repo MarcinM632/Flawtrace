@@ -1,4 +1,3 @@
-// @ts-check
 // Test mail inbox (lib/mail-inbox.js): its settings, a test, and the e-mails received, for the Settings page.
 const { body, json } = require('../lib/http');
 

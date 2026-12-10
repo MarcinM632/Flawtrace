@@ -80,6 +80,7 @@ window.__ftDeliver = () => { window.__ft.sentResult = true; send({ jsonrpc: '2.0
  * render({ html, kind: 'mcp-apps'|'openai', meta, toolInput, toolResult, callTool(name,args) → {result}|{error}, shots(size) → file })
  * → { sizes: [{ id, errors, csp, overflow: px, empty, handshake, height, shot }], kind }
  */
+/** @param {any} o */
 async function render({ html, kind, meta = {}, toolInput = {}, toolResult = null, callTool = async () => ({ error: 'not allowed in this test' }), shot = null, launch = null, theme = 'light' }) {
   const pw = launch ? null : loadPlaywright();
   if (!launch && !pw) throw new Error('The browser library (Playwright) is not installed on this server.');
@@ -104,9 +105,9 @@ async function render({ html, kind, meta = {}, toolInput = {}, toolResult = null
       await page.exposeFunction('__ftTool', async (name, args) => { try { return await callTool(name, args); } catch (e) { return { error: String(e.message || e) }; } });
       const frameHtml = injectHead(String(html), preamble({ kind, csp, toolInput, toolOutput: toolResult && (toolResult.structuredContent !== undefined ? toolResult.structuredContent : toolResult), size, theme }));
       await page.setContent(HOST(frameHtml, { kind, theme, size, input: toolInput, result: toolResult }), { waitUntil: 'load' });
-      if (kind === 'openai') await page.evaluate(() => { window.__ft.sentResult = true; });
+      if (kind === 'openai') await page.evaluate(() => { /** @type {any} */ (window).__ft.sentResult = true; });
       await page.waitForTimeout(1500);
-      const st = await page.evaluate(() => window.__ft);
+      const st = await page.evaluate(() => /** @type {any} */ (window).__ft);
       const frame = page.frames().find((f) => f !== page.mainFrame());
       const dom = frame ? await frame.evaluate(() => ({
         overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),

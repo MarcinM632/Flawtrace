@@ -1,4 +1,3 @@
-// @ts-check
 // Integration API for outside LLMs and tools (Claude, ChatGPT, any agent that can call HTTP or MCP).
 // One stable, documented surface under /api/v1 that starts UI and backend tests and reads their results.
 // It does not duplicate any logic: every call is forwarded to the app's own endpoints on loopback, so the

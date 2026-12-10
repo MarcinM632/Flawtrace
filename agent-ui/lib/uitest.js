@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests: the agent walks a web page in its own headless browser (Playwright MCP), also behind a login form,
 // and returns a report of numbered steps. Only a report that is VERIFIED (every step and check passed) can be
 // accepted by the user, and only an accepted one is turned into a TypeScript Playwright test.

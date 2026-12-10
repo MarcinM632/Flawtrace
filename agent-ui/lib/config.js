@@ -1,4 +1,3 @@
-// @ts-check
 // Konfiguracja i ścieżki: jedno miejsce, które mówi, gdzie leży repo, agenci, dane i jaki jest model.
 const path = require('path');
 const fs = require('fs');

@@ -1,4 +1,3 @@
-// @ts-check
 // Coverage watch: nowy komentarz na tasku z Workspace (lib/workspace.js) -> sprawdź, czy zmiana w
 // repo serwisu (GitLab) ma odzwierciedlenie w faktycznie WYKONANYCH testach (historia runów tej
 // appki) — i policz procent pokrytej logiki biznesowej względem benchmarku 100%. Nie czeka na

@@ -92,6 +92,7 @@ async function check(opts = {}) {
   const checks = [];
   const add = (name, ok, detail, warn = false) => { checks.push({ name, ok: !!ok, ...(warn ? { warn: true } : {}), detail: clip(detail, 300) }); return ok; };
   const P = (url, headers) => probe(url, { headers, timeoutMs, fetchImpl });
+  /** @type {any} */
   let version = null;
   const note = (res, where) => { if (!version) { const v = versionOf(res); if (v) version = { value: v, where }; } };
 

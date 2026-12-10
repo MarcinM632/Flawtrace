@@ -1,4 +1,3 @@
-// @ts-check
 // A tiny tar.gz writer (ustar) so a customer can download all of their workspace data without any dependency.
 const fs = require('fs');
 const path = require('path');

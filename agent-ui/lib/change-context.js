@@ -52,6 +52,7 @@ const SKIP_PATH = /(^|\/)(node_modules|vendor|dist|build|target|\.git|coverage)\
  * Definitions of the called names. grep(name) → [{ file, line, text }] (lines containing the word);
  * read(file) → the file's text or null. Definitions inside the changed hunks are left out (the diff shows them).
  */
+/** @param {{ names: string[], grep: Function, read: Function, inChange?: (file: string, line: number) => boolean }} o */
 function findDefs({ names, grep, read, inChange = () => false }) {
   const defs = [];
   let size = 0;
@@ -63,7 +64,7 @@ function findDefs({ names, grep, read, inChange = () => false }) {
     try { hits = grep(name) || []; } catch (_) { hits = []; }
     const found = hits.filter((h) => !SKIP_PATH.test(h.file) && definesName(h.text, name) && !inChange(h.file, h.line));
     if (!found.length || found.length > 4) continue; // not found, or too ambiguous to help
-    found.sort((a, b) => isTestPath(a.file) - isTestPath(b.file));
+    found.sort((a, b) => Number(isTestPath(a.file)) - Number(isTestPath(b.file)));
     for (const h of found.slice(0, 2)) {
       if (isTestPath(h.file)) continue;
       const all = lines(h.file);

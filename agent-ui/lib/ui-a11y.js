@@ -45,11 +45,11 @@ function axeSource() {
 function builtinCheck() {
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const cssPath = (el) => {
-    if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return '#' + CSS.escape(el.id);
+    if (el.id && /** @type {NodeListOf<any>} */ (document.querySelectorAll('#' + CSS.escape(el.id))).length === 1) return '#' + CSS.escape(el.id);
     const parts = [];
     for (let e = el; e && e.nodeType === 1 && parts.length < 4; e = e.parentElement) {
       let s = e.tagName.toLowerCase();
-      if (e.id && document.querySelectorAll('#' + CSS.escape(e.id)).length === 1) { parts.unshift('#' + CSS.escape(e.id)); break; }
+      if (e.id && /** @type {NodeListOf<any>} */ (document.querySelectorAll('#' + CSS.escape(e.id))).length === 1) { parts.unshift('#' + CSS.escape(e.id)); break; }
       const sib = e.parentElement ? [...e.parentElement.children].filter((x) => x.tagName === e.tagName) : [];
       if (sib.length > 1) s += `:nth-of-type(${sib.indexOf(e) + 1})`;
       parts.unshift(s);
@@ -62,23 +62,23 @@ function builtinCheck() {
 
   if (!document.documentElement.getAttribute('lang')) add('html-lang', '3.1.1', 'serious', null, 'the page has no lang attribute');
   if (!document.title.trim()) add('document-title', '2.4.2', 'serious', null, 'the page has no title');
-  for (const img of document.querySelectorAll('img')) if (vis(img) && !img.hasAttribute('alt') && img.getAttribute('role') !== 'presentation') add('image-alt', '1.1.1', 'critical', img, `image ${(img.getAttribute('src') || '').slice(0, 80)} has no alt text`);
-  for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), select, textarea')) {
+  for (const img of /** @type {NodeListOf<any>} */ (document.querySelectorAll('img'))) if (vis(img) && !img.hasAttribute('alt') && img.getAttribute('role') !== 'presentation') add('image-alt', '1.1.1', 'critical', img, `image ${(img.getAttribute('src') || '').slice(0, 80)} has no alt text`);
+  for (const el of /** @type {NodeListOf<any>} */ (document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), select, textarea'))) {
     if (!vis(el)) continue;
     if (!(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby') && !el.title) add('label', '1.3.1 / 4.1.2', 'critical', el, `field "${el.name || el.id || el.placeholder || el.type}" has no label (a placeholder is not a label)`);
   }
-  for (const b of document.querySelectorAll('button, [role=button], input[type=submit], input[type=button]')) {
+  for (const b of /** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button], input[type=submit], input[type=button]'))) {
     if (!vis(b)) continue;
     if (!(b.tagName === 'INPUT' ? b.value || b.getAttribute('aria-label') : name(b))) add('button-name', '4.1.2', 'critical', b, 'a button has no accessible name');
   }
-  for (const a of document.querySelectorAll('a[href]')) if (vis(a) && !name(a)) add('link-name', '2.4.4 / 4.1.2', 'serious', a, `a link to ${a.getAttribute('href').slice(0, 80)} has no text`);
+  for (const a of /** @type {NodeListOf<any>} */ (document.querySelectorAll('a[href]'))) if (vis(a) && !name(a)) add('link-name', '2.4.4 / 4.1.2', 'serious', a, `a link to ${a.getAttribute('href').slice(0, 80)} has no text`);
   // An id that a label or an ARIA reference points at must be unique, or the reference reaches the wrong element.
   const refs = new Set();
-  for (const el of document.querySelectorAll('label[for], [aria-labelledby], [aria-describedby], [aria-controls]')) for (const v of [el.getAttribute('for'), el.getAttribute('aria-labelledby'), el.getAttribute('aria-describedby'), el.getAttribute('aria-controls')]) for (const id of String(v || '').split(/\s+/)) if (id) refs.add(id);
-  for (const id of refs) { const n = document.querySelectorAll('#' + CSS.escape(id)).length; if (n > 1) add('duplicate-id-aria', '4.1.2', 'serious', document.getElementById(id), `id "${id}" is used ${n} times and a label or ARIA reference points at it`); }
+  for (const el of /** @type {NodeListOf<any>} */ (document.querySelectorAll('label[for], [aria-labelledby], [aria-describedby], [aria-controls]'))) for (const v of [el.getAttribute('for'), el.getAttribute('aria-labelledby'), el.getAttribute('aria-describedby'), el.getAttribute('aria-controls')]) for (const id of String(v || '').split(/\s+/)) if (id) refs.add(id);
+  for (const id of refs) { const n = /** @type {NodeListOf<any>} */ (document.querySelectorAll('#' + CSS.escape(id))).length; if (n > 1) add('duplicate-id-aria', '4.1.2', 'serious', document.getElementById(id), `id "${id}" is used ${n} times and a label or ARIA reference points at it`); }
   // Headings: a skipped level (h1 then h3) breaks the outline screen-reader users move by.
   let last = 0;
-  for (const h of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+  for (const h of /** @type {NodeListOf<any>} */ (document.querySelectorAll('h1, h2, h3, h4, h5, h6'))) {
     if (!vis(h)) continue;
     const lv = +h.tagName[1];
     if (last && lv > last + 1) add('heading-order', '1.3.1', 'moderate', h, `heading level ${lv} after level ${last} ("${(h.textContent || '').trim().slice(0, 40)}")`);
@@ -100,7 +100,7 @@ function builtinCheck() {
     return { r: 255, g: 255, b: 255, a: 1 };
   };
   let contrast = 0;
-  for (const el of document.querySelectorAll('body *')) {
+  for (const el of /** @type {NodeListOf<any>} */ (document.querySelectorAll('body *'))) {
     if (contrast >= 20) break;
     if (!['P', 'SPAN', 'A', 'LI', 'TD', 'TH', 'LABEL', 'BUTTON', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'DIV', 'SMALL', 'STRONG', 'EM', 'B', 'I', 'DT', 'DD', 'LEGEND', 'CAPTION'].includes(el.tagName)) continue;
     if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 1) || !vis(el)) continue;
@@ -169,7 +169,7 @@ async function check({ url, navLines, storageFile = '', device = '', launch = nu
         let issues;
         if (axe) {
           await page.addScriptTag({ content: axe });
-          const res = await page.evaluate(async () => window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }, resultTypes: ['violations'] }));
+          const res = await page.evaluate(async () => /** @type {any} */ (window).axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }, resultTypes: ['violations'] }));
           issues = res.violations.flatMap((v) => v.nodes.slice(0, 5).map((n) => ({ rule: v.id, wcag: v.tags.filter((t) => /^wcag\d{3,}$/.test(t)).map((t) => { const d = t.slice(4); return `${d[0]}.${d[1]}.${d.slice(2)}`; }).join(' / ') || v.tags.join(' '), impact: v.impact || 'moderate', target: String(n.target && n.target[0] || '').slice(0, 200), detail: v.help.slice(0, 200) })));
         } else issues = await page.evaluate(builtinCheck);
         out.pages.push({ path: p, issues });

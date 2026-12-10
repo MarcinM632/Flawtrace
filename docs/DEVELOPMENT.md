@@ -17,7 +17,7 @@ node --test --import ./test/hermetic.js test/onboarding.test.js
 
 ## Type checking
 
-The server code is JavaScript with types written as JSDoc comments, checked by TypeScript without a build step. It is checked file by file: a file is checked when its first line (or the line after `#!`) is `// @ts-check`. Most of the server is checked. A file without that line has known type errors left to fix.
+The server code is JavaScript with types written as JSDoc comments, checked by TypeScript without a build step. Every file of the server is checked (`server.js`, `lib`, `routes`, `cloud`, `mcp`); the settings are in `agent-ui/tsconfig.json`. The browser UI in `public/` is not checked.
 
 TypeScript is not a dependency of the application. Install it next to the code once, without saving it in `package.json`:
 
@@ -27,10 +27,10 @@ npm install --no-save --no-package-lock typescript@6 @types/node@22
 npm run typecheck
 ```
 
-CI runs the same check, and a type error in a checked file fails the build.
+CI runs the same check, and a type error fails the build.
 
 How to fix a type error:
 - Write the type in JSDoc, for example `/** @param {{ url?: string }} [opts] */` above a function, or `/** @type {any[]} */` above a variable. Use `any` where a precise type would take more than a line; the point is to catch wrong names, wrong arguments and missing exports, not to type everything.
 - Do not change what the code does to satisfy the checker. A type error that is a real bug is fixed with a test that shows it.
 
-To check another file, add `// @ts-check` at its top, run `npm run typecheck` and fix what it reports.
+Code that runs inside the page through Playwright (`page.evaluate`) is type checked too. State it keeps on `window` is allowed by `agent-ui/types/browser-globals.d.ts`.

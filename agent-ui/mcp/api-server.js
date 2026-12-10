@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-check
 // MCP server "qa": calls the test environment through the endpoints of the imported OpenAPI specifications.
 // Every call is numbered (c1, c2, ...) and written in full to the call log, so a report can prove each value it states.
 require('../lib/net-guard').install(); // hosted only: calls reach public addresses only

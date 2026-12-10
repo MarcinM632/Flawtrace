@@ -51,10 +51,10 @@ function affects(changed, test) {
 }
 
 /**
- * @param changedPaths string[] — zmienione pliki (np. z `git diff --name-only`).
- * @param tests        Array<{id, file?, touches?:string[], areas?:string[], markers?:string[], always?:boolean}>
- * @param opts         { onEmptyChange?: 'all'|'none' } — co zrobić, gdy nie znamy zmian (domyślnie 'all').
- * @returns { run:[{id,reason}], skip:[{id}], total, selected, ratio, broad:boolean, reasonAll?:string }
+ * @param {string[]} changedPaths zmienione pliki (np. z `git diff --name-only`).
+ * @param {Array<{ id: any, file?: string, touches?: string[], areas?: string[], markers?: string[], always?: boolean }>} tests
+ * @param {{ onEmptyChange?: 'all'|'none' }} [opts] co zrobić, gdy nie znamy zmian (domyślnie 'all').
+ * @returns {{ run: Array<{ id: any, reason: string }>, skip: Array<{ id: any }>, total: number, selected: number, ratio: number, broad: boolean, reasonAll?: string }}
  */
 function select(changedPaths, tests, opts = {}) {
   const list = Array.isArray(tests) ? tests.filter((t) => t && t.id != null) : [];

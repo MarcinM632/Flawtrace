@@ -52,38 +52,38 @@ const PAGE_SCAN = () => {
     }
     return parts.join(' > ');
   };
-  const links = [...document.querySelectorAll('a[href]')].filter(vis).map((a) => ({ href: a.href, text: text(a), spa: a.hasAttribute('data-link') || !!a.getAttribute('href').match(/^\/|^#\//) }));
-  const clickables = [...document.querySelectorAll('button, [role=button], [role=tab], [role=menuitem], [data-go], [onclick]')]
+  const links = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('a[href]'))].filter(vis).map((a) => ({ href: a.href, text: text(a), spa: a.hasAttribute('data-link') || !!a.getAttribute('href').match(/^\/|^#\//) }));
+  const clickables = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button], [role=tab], [role=menuitem], [data-go], [onclick]'))]
     .filter((el) => vis(el) && !el.closest('form') && !el.disabled && el.type !== 'submit').slice(0, 40)
     .map((el) => ({ selector: cssPath(el), text: text(el) }));
-  const forms = [...document.querySelectorAll('form')].filter(vis).map((f, i) => ({
+  const forms = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('form'))].filter(vis).map((f, i) => ({
     name: f.getAttribute('name') || f.id || (f.querySelector('h1,h2,legend,button[type=submit],button:not([type])') ? text(f.querySelector('h1,h2,legend,button[type=submit],button:not([type])')) : '') || `form-${i + 1}`,
     selector: cssPath(f), html: f.outerHTML.slice(0, 20000), novalidate: f.noValidate,
     submit: (() => { const b = f.querySelector('button[type=submit], input[type=submit], button:not([type])'); return b ? { selector: cssPath(b), text: text(b) } : null; })(),
   }));
   // Fields outside any <form> (many single-page apps send them from a click handler): one group per page, for their constraints.
-  const loose = [...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea')].filter((el) => vis(el) && !el.closest('form'));
+  const loose = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea'))].filter((el) => vis(el) && !el.closest('form'));
   const looseHtml = loose.map((el) => el.outerHTML).join('\n').slice(0, 20000);
   // Dostępność (podstawy WCAG, sprawdzalne bez interpretacji): obrazek bez alt, pole bez etykiety, przycisk bez nazwy, brak lang.
   const a11y = [];
-  for (const img of document.querySelectorAll('img')) if (vis(img) && !img.hasAttribute('alt')) a11y.push({ rule: 'img-alt', wcag: '1.1.1', target: cssPath(img), detail: `image ${img.getAttribute('src') || ''} has no alt text` });
-  for (const el of document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea')) {
+  for (const img of /** @type {NodeListOf<any>} */ (document.querySelectorAll('img'))) if (vis(img) && !img.hasAttribute('alt')) a11y.push({ rule: 'img-alt', wcag: '1.1.1', target: cssPath(img), detail: `image ${img.getAttribute('src') || ''} has no alt text` });
+  for (const el of /** @type {NodeListOf<any>} */ (document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea'))) {
     if (!vis(el)) continue;
     const labelled = el.labels && el.labels.length || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.title;
     if (!labelled) a11y.push({ rule: 'label', wcag: '1.3.1 / 4.1.2', target: cssPath(el), detail: `field "${el.name || el.id || el.placeholder || el.type}" has no label (a placeholder is not a label)` });
   }
-  for (const b of document.querySelectorAll('button, [role=button]')) if (vis(b) && !text(b)) a11y.push({ rule: 'button-name', wcag: '4.1.2', target: cssPath(b), detail: 'button has no accessible name' });
+  for (const b of /** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button]'))) if (vis(b) && !text(b)) a11y.push({ rule: 'button-name', wcag: '4.1.2', target: cssPath(b), detail: 'button has no accessible name' });
   if (!document.documentElement.getAttribute('lang')) a11y.push({ rule: 'html-lang', wcag: '3.1.1', target: 'html', detail: 'the page has no lang attribute' });
   // An AI assistant / chat on the page (for the AI assistant test): a chat input, a chat bubble, or a chat vendor.
   const chatRe = /chat|assistant|czat|asystent|\bbot\b|ask (us|ai|anything)|zapytaj/i;
   let chat = null;
-  const chatInput = [...document.querySelectorAll('textarea, [contenteditable="true"], input[type=text], input:not([type])')].find((el) => vis(el) && chatRe.test([el.placeholder, el.getAttribute('aria-label'), el.closest('[class*=chat i],[id*=chat i],[class*=assistant i],[aria-label*=chat i]') ? 'chat' : ''].join(' ')));
+  const chatInput = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('textarea, [contenteditable="true"], input[type=text], input:not([type])'))].find((el) => vis(el) && chatRe.test([el.placeholder, el.getAttribute('aria-label'), el.closest('[class*=chat i],[id*=chat i],[class*=assistant i],[aria-label*=chat i]') ? 'chat' : ''].join(' ')));
   if (chatInput) chat = { how: 'input', hint: (chatInput.getAttribute('placeholder') || chatInput.getAttribute('aria-label') || 'chat field').slice(0, 60) };
-  if (!chat) { const b = [...document.querySelectorAll('button, [role=button]')].find((el) => vis(el) && chatRe.test([el.getAttribute('aria-label'), el.title, el.id, typeof el.className === 'string' ? el.className : ''].join(' '))); if (b) chat = { how: 'button', hint: (b.getAttribute('aria-label') || b.title || text(b) || 'chat button').slice(0, 60) }; }
-  if (!chat) { const v = [...document.querySelectorAll('iframe[src], script[src]')].map((x) => x.src).find((src) => /intercom|drift\.com|crisp\.chat|tawk\.to|zopim|zendesk|hs-scripts|hubspot.*conversations|livechatinc|tidio|botpress|voiceflow|chatbase|ada\.support|kommunicate|landbot/i.test(src)); if (v) chat = { how: 'vendor', hint: new URL(v).hostname }; }
+  if (!chat) { const b = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button]'))].find((el) => vis(el) && chatRe.test([el.getAttribute('aria-label'), el.title, el.id, typeof el.className === 'string' ? el.className : ''].join(' '))); if (b) chat = { how: 'button', hint: (b.getAttribute('aria-label') || b.title || text(b) || 'chat button').slice(0, 60) }; }
+  if (!chat) { const v = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('iframe[src], script[src]'))].map((x) => x.src).find((src) => /intercom|drift\.com|crisp\.chat|tawk\.to|zopim|zendesk|hs-scripts|hubspot.*conversations|livechatinc|tidio|botpress|voiceflow|chatbase|ada\.support|kommunicate|landbot/i.test(src)); if (v) chat = { how: 'vendor', hint: new URL(v).hostname }; }
   return {
     title: document.title, url: location.href, chat,
-    headings: [...document.querySelectorAll('h1,h2,h3')].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h) })).slice(0, 30),
+    headings: [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('h1,h2,h3'))].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h) })).slice(0, 30),
     links, clickables, forms, looseHtml, a11y,
     text: (document.body && document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 1500),
   };
@@ -103,6 +103,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   if (guard.hosted()) await guard.assertPublicUrl(start.toString());
   const origin = start.origin;
   const t0 = Date.now();
+  /** @type {any} */
   const map = {
     origin, start: start.toString(), startedAt: new Date(t0).toISOString(), mode: allowWrites ? 'test-environment' : 'safe',
     pages: [], api: {}, forms: [], looseFields: [], console: [], pageErrors: [], failed: [], blockedWrites: [], skippedClicks: [], external: new Set(),

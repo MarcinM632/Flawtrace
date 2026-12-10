@@ -56,6 +56,7 @@ async function connect(o = {}) {
   }
   const client = {
     trace, info: impl.info,
+    /** @param {any} method @param {any} params @param {any} [o2] */
     async request(method, params, { timeout = timeoutMs } = {}) {
       const id = next++;
       const msg = { jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) };
@@ -91,8 +92,10 @@ async function connect(o = {}) {
 function httpTransport(o, note, timeoutMs) {
   const url = String(o.url);
   let session = null, version = null;
+  /** @type {any} */
   const info = { transport: 'streamable-http', url, sessionId: null, statusLog: [] };
   const headersFor = (extra = {}) => ({ 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(o.headers || {}), ...(session ? { 'mcp-session-id': session } : {}), ...(version ? { 'mcp-protocol-version': version } : {}), ...extra });
+  /** @param {any} msg @param {any} [o1] */
   async function post(msg, { expectId, timeout = timeoutMs, headers = {}, keepRaw = false } = {}) {
     note('out', msg);
     const ctl = new AbortController();
@@ -125,6 +128,7 @@ function httpTransport(o, note, timeoutMs) {
     if (!out.json) throw new McpError(`HTTP ${r.status}${ct ? ' ' + ct.split(';')[0] : ''}: no JSON-RPC answer to ${msg.method || 'the message'}${out.text ? ` (${out.text.slice(0, 120)})` : ''}`, { status: r.status });
     return out.json;
   }
+  /** @param {any} o0 */
   async function other({ method, headers = {} }) {
     try {
       const r = await fetch(url, { method, headers: { ...headersFor(), accept: 'text/event-stream', ...headers }, signal: AbortSignal.timeout(5000), redirect: 'manual' });
@@ -136,6 +140,7 @@ function httpTransport(o, note, timeoutMs) {
   return {
     info,
     setVersion: (v) => { version = v || null; info.protocolVersion = v; },
+    /** @param {any} msg @param {any} [o1] */
     send: (msg, { expectId, timeout, notification } = {}) => post(msg, { expectId: notification ? undefined : expectId, timeout }),
     raw: (msg, opts = {}) => (opts.method && opts.method !== 'POST' ? other(opts) : post(msg, { ...opts, keepRaw: true, expectId: msg && msg.id !== undefined ? msg.id : undefined })),
     async close() { if (session) { try { await fetch(url, { method: 'DELETE', headers: headersFor(), signal: AbortSignal.timeout(5000) }); } catch (_) { /* optional */ } } },
@@ -162,6 +167,7 @@ async function sseTransport(o, note, timeoutMs) {
   });
   if (new URL(endpoint).origin !== new URL(o.url).origin) { ctl.abort(); throw new McpError('The SSE endpoint points to another origin; refused.'); }
   info.endpoint = endpoint;
+  /** @param {any} msg @param {any} [o] */
   async function send(msg, { expectId, timeout = timeoutMs, notification } = {}) {
     note('out', msg);
     const wait = notification ? null : new Promise((ok, no) => { const t = setTimeout(() => { pending.delete(expectId); no(new McpError(`No answer within ${Math.round(timeout / 1000)} s (${msg.method})`)); }, timeout); pending.set(expectId, (m) => { clearTimeout(t); ok(m); }); });
@@ -195,6 +201,7 @@ function stdioTransport(o, note, timeoutMs) {
   child.stdin.on('error', () => {});
   const exited = new Promise((ok) => child.on('exit', (code) => { info.exitCode = code; failAll(`The server process exited (${code}).`); ok(); }));
   child.on('error', (e) => { info.spawnError = e.message; failAll('Cannot start the server: ' + e.message); });
+  /** @param {any} msg @param {any} [o] */
   async function send(msg, { expectId, timeout = timeoutMs, notification } = {}) {
     note('out', msg);
     child.stdin.write(JSON.stringify(msg) + '\n');

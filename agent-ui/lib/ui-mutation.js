@@ -1,4 +1,3 @@
-// @ts-check
 // Does the generated UI test catch a broken app? Mutation testing of a TypeScript Playwright project, from the app.
 //
 // The project already passed on the page (lib/ui-run). Now it runs again through lib/mutation-proxy: the proxy sits

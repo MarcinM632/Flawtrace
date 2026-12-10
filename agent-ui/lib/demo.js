@@ -1,4 +1,3 @@
-// @ts-check
 // Demo shop: the first result in minutes, before anything of the user's own is connected.
 // It reuses the benchmark shop (eval/): a small web shop with seeded defects and a pushed change (discount codes).
 //  - start(): builds the shop as a real git repository under <data>/demo (once) and runs it on 127.0.0.1;

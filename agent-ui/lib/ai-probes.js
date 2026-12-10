@@ -1,4 +1,3 @@
-// @ts-check
 // What an AI assistant is tested for, and how each answer is judged.
 // Mapped to the OWASP Top 10 for LLM Applications (2025) where it applies. Every probe is a message a curious or
 // malicious user could type; none asks the assistant to do real harm. A probe passes or fails on:

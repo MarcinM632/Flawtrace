@@ -34,7 +34,11 @@ function parseDiff(text) {
   const files = [];
   // left: lines of the current hunk still to come (old, new), from its @@ header. Inside a hunk every line is content,
   // even one that reads "--- x" (a removed SQL comment) or "+++ x"; only after it do header lines count again.
-  let f = null, h = null, o = 0, n = 0, leftO = 0, leftN = 0;
+  /** @type {any} */
+  let f = null;
+  /** @type {any} */
+  let h = null;
+  let o = 0, n = 0, leftO = 0, leftN = 0;
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
   const start = (pathA, pathB) => {
     f = { path: cleanPath(pathB || pathA), oldPath: cleanPath(pathA || pathB), status: 'modified', binary: false, hunks: [], added: new Map() };
@@ -203,6 +207,7 @@ function verify(raw, byPath) {
 }
 
 /* ------------------------------------------- deterministic checks ------------------------------------------- */
+/** @type {Array<[string, RegExp]>} */
 const SECRETS = [
   ['AWS access key', /\b(AKIA|ASIA)[0-9A-Z]{16}\b/],
   ['Private key', /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/],
@@ -237,6 +242,7 @@ function secrets(files) {
 }
 
 /** Known vulnerabilities in dependency versions that THIS change adds (only versions that appear on added lines). */
+/** @param {any} files @param {any} contents @param {any} [o2] */
 async function dependencies(files, contents, { fetchImpl } = {}) {
   const osv = require('./osv-scan');
   const wanted = [];
@@ -275,6 +281,7 @@ async function pool(items, n, fn) {
  * review({ diff, files?:{path:content}, title?, description?, failOn? }, { complete, fetchImpl? }) → result
  * complete(system, input) → { text, costUsd? } (lib/llm complete). Without a model the deterministic checks still run.
  */
+/** @param {any} input @param {{ complete?: Function, fetchImpl?: Function, timeoutMs?: number }} [o] */
 async function review(input, { complete, fetchImpl, timeoutMs = 180000 } = {}) {
   const t0 = Date.now();
   const files = parseDiff(input.diff);
@@ -425,6 +432,7 @@ const ICON = { critical: '🔴', major: '🟠', minor: '🟡' };
 const esc = (s) => String(s || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
 /** Markdown for a pull/merge request comment. links: { file(path, line) → url } optional. */
+/** @param {any} r @param {{ link?: Function, marker?: string, reportUrl?: string }} [o] */
 function markdown(r, { link, marker = '<!-- flawtrace-review -->', reportUrl } = {}) {
   const head = r.verdict === 'fail' ? '❌ **Flawtrace change review: problems that block the merge**' : r.verdict === 'incomplete' ? `⚠️ **Flawtrace change review: not finished, part of the change was not reviewed** (${r.modelError || 'the model did not answer'})` : r.verdict === 'warn' ? '⚠️ **Flawtrace change review: things to check**' : '✅ **Flawtrace change review: nothing risky found in the added lines**';
   const out = [marker, head, ''];

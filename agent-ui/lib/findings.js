@@ -1,4 +1,3 @@
-// @ts-check
 // What the tester has to decide about after a Full test: one item per problem, the surest ones first.
 //
 // Pure, no model. Nothing is ever dropped: a failed line is either an item of its own or listed inside the item of its

@@ -1,4 +1,3 @@
-// @ts-check
 // Metrics generation: pick a statistic, a period, apps/services and (for release stats) a Jira
 // release, and get a chart built from the bug registry / run history / cached Jira releases that
 // already exist in this app (bugs.json, run records, lib/test-monitor.js) — no new data source,

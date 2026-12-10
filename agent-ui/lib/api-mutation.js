@@ -1,4 +1,3 @@
-// @ts-check
 // Do the API autotests (pytest) catch a broken backend? The same mutation check as for UI tests (lib/ui-mutation.js),
 // for the Python suite written by the Autotests agent.
 //

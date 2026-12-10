@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests memory of controls: the stable locators of actions that worked in earlier runs, per site and page.
 // The Playwright MCP server answers every action with the code it ran ("await page.getByRole('button', { name: 'Apply' })
 // .click();"), and its tools take such a locator as a target instead of a snapshot ref. So a later run on the same site

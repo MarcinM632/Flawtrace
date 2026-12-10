@@ -1,4 +1,3 @@
-// @ts-check
 // Adaptery źródeł → kanoniczny dokument bazy wiedzy (knowledge-base.js). Każdy odpytuje swój konektor i wypełnia te
 // same sekcje. Konektory są wstrzykiwane (obiekt `conn`), więc adaptery testuje się na atrapach bez sieci. Sekcję bez
 // danych zostawiamy pustą z notką w `notes[sekcja]`, zamiast ją pomijać albo zmyślać — kształt dokumentu jest stały.

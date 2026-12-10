@@ -6,6 +6,7 @@ const { spawn } = require('child_process');
 const REQUEST_MS = Number(process.env.MCP_TOOL_TIMEOUT) || 30 * 60000;
 
 /** Starts one server: { command, args, env } -> { tools, call(name, args), close() }. */
+/** @param {string} name @param {any} spec @param {{ cwd?: string, env?: object, onStderr?: Function }} [opts] */
 function connect(name, spec, { cwd, env, onStderr } = {}) {
   return new Promise((resolve, reject) => {
     const win = process.platform === 'win32';

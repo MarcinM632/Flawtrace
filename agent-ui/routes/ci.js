@@ -1,4 +1,3 @@
-// @ts-check
 // Obszar CI/CD: wywołania z potoków (token CI), webhooki push z GitHub/GitLab, ustawienia CI/CD w aplikacji i sklep
 // demo. Trasy przeniesione z server.js do tabeli tras (lib/router.js); zachowanie bez zmian.
 const fs = require('fs');

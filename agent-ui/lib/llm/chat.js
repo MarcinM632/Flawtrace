@@ -10,6 +10,7 @@
 const trim = (s) => String(s || '').replace(/\/+$/, '');
 const sleep = (ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true }); });
 
+/** @param {string} url @param {object} headers @param {any} body @param {{ signal?: AbortSignal, timeoutMs?: number, retries?: number }} [opts] */
 async function post(url, headers, body, { signal, timeoutMs = 300000, retries = 4 } = {}) {
   let last;
   for (let attempt = 0; attempt <= retries; attempt++) {

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-check
 // Operator tool for Flawtrace Cloud. Run on the server, next to the data folder:
 //   node cloud/admin.js stats
 //   node cloud/admin.js list [text]

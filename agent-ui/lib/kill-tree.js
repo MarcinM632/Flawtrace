@@ -1,4 +1,3 @@
-// @ts-check
 // Stops a child process and its children. Windows: taskkill /T. Elsewhere: the process group, when the child was
 // started with { detached: true } (see `detached` below); otherwise only the child itself.
 const { spawn, spawnSync } = require('child_process');

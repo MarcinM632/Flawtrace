@@ -1,4 +1,3 @@
-// @ts-check
 // Prompt tests of an MCP server: a model gets the server's tools (real function calling, like a chat client), and
 // Flawtrace sends it many prompts — ordinary, tricky, ones where NO tool should be used, injections, heavy ones — each
 // several times and in parallel. Every run is scored against what was expected:

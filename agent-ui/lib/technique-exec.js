@@ -1,4 +1,3 @@
-// @ts-check
 // Wykonanie elementów pokrycia technik (lib/test-techniques.js) na żywym API — deterministycznie, bez modelu.
 //
 // EP/BVA wykonuje się sam: poprawne ciało żądania z ograniczeń specyfikacji, jedno pole zmienione na wartość

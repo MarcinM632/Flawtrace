@@ -71,6 +71,6 @@ const all = (sql, ...a) => st(sql).all(...a).map((r) => ({ ...r }));
 const run = (sql, ...a) => st(sql).run(...a);
 const tx = (fn) => { q().exec('begin immediate'); try { const r = fn(); q().exec('commit'); return r; } catch (e) { try { q().exec('rollback'); } catch (_) { /* already */ } throw e; } };
 
-const audit = (type, { user, org, detail, ip } = {}) => { try { run('insert into audit(ts,user_id,org_id,type,detail,ip) values(?,?,?,?,?,?)', now(), user || null, org || null, type, detail ? String(detail).slice(0, 500) : null, ip || null); } catch (_) { /* never block on the log */ } };
+const audit = (/** @type {string} */ type, /** @type {{ user?: any, org?: any, detail?: any, ip?: string }} */ { user, org, detail, ip } = {}) => { try { run('insert into audit(ts,user_id,org_id,type,detail,ip) values(?,?,?,?,?,?)', now(), user || null, org || null, type, detail ? String(detail).slice(0, 500) : null, ip || null); } catch (_) { /* never block on the log */ } };
 
 module.exports = { all, audit, close: () => { if (db) { db.close(); db = null; } }, id, now, one, open, run, sha, tx };

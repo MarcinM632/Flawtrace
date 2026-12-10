@@ -1,4 +1,3 @@
-// @ts-check
 // Stripe, through its REST API and a hand-checked webhook signature: no SDK, no dependency.
 // Flow: the owner presses Subscribe -> Stripe Checkout (hosted by Stripe, we never see a card) -> the webhook tells us
 // the subscription is live -> the workspace becomes 'active'. Changes later (cancel, failed payment) arrive the same way.

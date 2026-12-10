@@ -1,4 +1,3 @@
-// @ts-check
 // Settings of the Flawtrace Cloud gateway. Everything comes from environment variables (see cloud/.env.example).
 const path = require('path');
 const crypto = require('crypto');

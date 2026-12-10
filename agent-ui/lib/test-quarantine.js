@@ -1,4 +1,3 @@
-// @ts-check
 // Autotest stability: why a saved API test failed, and a quarantine for tests that fail for no reason of the change.
 //  - classify(message): the kind of a pytest failure from its message, without a model. "environment" (the service did
 //    not answer), "auth" (login or token refused), "contract" (the response no longer has the shape the test reads),

@@ -1,4 +1,3 @@
-// @ts-check
 // Raport kosztów z meta runów (costUsd i usage zapisuje już każdy przebieg): per agent i per ticket,
 // z udziałem cache. Bez tego nie widać, która faza zjada budżet, więc optymalizacje byłyby zgadywaniem.
 function summarize(metas) {

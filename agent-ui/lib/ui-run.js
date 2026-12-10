@@ -70,6 +70,7 @@ const CONFIG_SOURCE = configSource(['chromium']);
 
 /** Environment of the test process: the page and the login the generated tests read. Never the app's own secrets. */
 function testEnv(meta, creds, base = process.env) {
+  /** @type {any} */
   const env = { ...base, BASE_URL: new URL(meta.url).origin, FORCE_COLOR: '0' };
   delete env.CI;
   if (creds && creds.username) env.E2E_USERNAME = creds.username;
@@ -131,6 +132,7 @@ function startTestRun(r, creds) {
   if (m.mutation && m.mutation.state === 'running') throw httpErr(409, 'The mutation check is running on this project. Wait until it ends.');
   m.testFix = null; // a new run starts a new question; an older patch no longer belongs to it
   m.mutation = null; // so does an older mutation check: the project may have changed
+  /** @type {any} */
   const tr = m.testRun = { state: 'preparing', startedAt: Date.now(), finishedAt: null, stats: null, tests: [], tail: '', error: null, hasReport: false, withLogin: !!(creds && (creds.username || creds.password)) };
   const entry = { proc: null, cancelled: false };
   active.set(m.id, entry);

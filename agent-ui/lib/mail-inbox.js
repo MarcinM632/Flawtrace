@@ -232,7 +232,7 @@ function smtpSend({ host = '127.0.0.1', port = 2525, from = 'flawtrace@localhost
       `From: ${from}\r\nTo: ${[].concat(to).join(', ')}\r\nSubject: ${subject}\r\nDate: ${new Date().toUTCString()}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${String(text).replace(/^\./gm, '..')}\r\n.`, 'QUIT'];
     let buf = '', last = '';
     sock.setTimeout(10000, () => { sock.destroy(); reject(new Error('the SMTP server did not answer')); });
-    sock.on('error', (e) => reject(new Error(`cannot reach the SMTP server at ${host}:${port} (${e.code || e.message})`)));
+    sock.on('error', (e) => reject(new Error(`cannot reach the SMTP server at ${host}:${port} (${/** @type {any} */ (e).code || e.message})`)));
     sock.on('data', (d) => {
       buf += d.toString('utf8');
       let i;
@@ -265,7 +265,7 @@ function receiver(dataDir, { hosted = false } = {}) {
       if (!want) return resolve();
       srv = smtpServer({ dir: storeDir(dataDir), host: s.smtpHost, port: s.smtpPort });
       srv.once('listening', () => resolve());
-      srv.once('error', (e) => { error = e.code === 'EADDRINUSE' ? `port ${s.smtpPort} is already in use` : String(e.message || e); srv = null; resolve(); });
+      srv.once('error', (e) => { error = /** @type {any} */ (e).code === 'EADDRINUSE' ? `port ${s.smtpPort} is already in use` : String(e.message || e); srv = null; resolve(); });
     };
     if (srv) { const old = srv; srv = null; old.close(() => start()); } else start();
   });
@@ -320,6 +320,7 @@ function client(cfg, { fetchImpl = fetch } = {}) {
  * The oldest message to an address received since cfg.since that is not in skip (and has the subject part, when
  * given), waiting up to timeoutMs. Resolves the full parsed message, or null.
  */
+/** @param {any} cfg @param {any} [o1] */
 async function waitFor(cfg, { to, subject = '', timeoutMs = 30000, skip = new Set(), fetchImpl, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = {}) {
   const c = client(cfg, { fetchImpl });
   const addr = String(to || '').trim().toLowerCase();
@@ -350,6 +351,7 @@ const show = (m) => [`id: ${m.id}`, `from: ${m.from}`, `to: ${m.to.join(', ')}`,
  * The tool handlers of one run. log(line) gets one line per call for the navigation log (lib/ui-nav.js), so a replay
  * can receive the same e-mail again. sleep is replaceable in tests.
  */
+/** @param {any} cfg @param {any} [o1] */
 function tools(cfg, { fetchImpl, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now } = {}) {
   const c = client(cfg, { fetchImpl });
   const read = new Set();
@@ -357,12 +359,14 @@ function tools(cfg, { fetchImpl, log = () => {}, sleep = (ms) => new Promise((r)
   const mine = (m, to) => (m.received || 0) >= cfg.since - 1000 && (to ? m.to.includes(to) : !!cfg.tag && m.to.some((a) => a.includes(cfg.tag.toLowerCase())));
   const full = async (m) => (m.lazy ? c.get(m.id) : m);
   return {
+    /** @param {any} [o0] */
     async mail_address({ label } = {}) {
       const l = String(label || 'user').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) || 'user';
       const a = `${l}.${cfg.tag || 'ft'}${++n > 1 ? '.' + n : ''}@${cfg.domain}`;
       log({ kind: 'mail', tool: 'mail_address', address: a });
       return `${a}\n(Every e-mail the application sends to this address arrives in the test inbox; read it with mail_wait.)`;
     },
+    /** @param {any} [o0] */
     async mail_wait({ to, subject, timeout_s } = {}) {
       const addr = String(to || '').trim().toLowerCase();
       if (!/@/.test(addr)) throw new Error('give the address the e-mail goes to (to)');
@@ -376,11 +380,13 @@ function tools(cfg, { fetchImpl, log = () => {}, sleep = (ms) => new Promise((r)
       log({ kind: 'mail', tool: 'mail_wait', to: addr, subject: subject || undefined, links: m.links, codes: m.codes });
       return show(m);
     },
+    /** @param {any} [o0] */
     async mail_list({ to } = {}) {
       const addr = to ? String(to).trim().toLowerCase() : '';
       const ms = (await c.list()).filter((m) => mine(m, addr)).slice(0, 30);
       return ms.length ? ms.map((m) => `${m.id}  ${new Date(m.received).toISOString().slice(11, 19)}  to ${m.to.join(', ')}  "${m.subject}"`).join('\n') : 'No e-mails yet in this run.';
     },
+    /** @param {any} [o0] */
     async mail_read({ id } = {}) {
       const hit = (await c.list()).find((m) => m.id === String(id));
       if (!hit || (hit.received || 0) < cfg.since - 1000) throw new Error('no such e-mail in this run');

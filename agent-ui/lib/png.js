@@ -1,4 +1,3 @@
-// @ts-check
 // PNG decode/encode and a pixel comparison, without dependencies (zlib from Node). Enough for browser screenshots:
 // 8-bit truecolour (RGB or RGBA), greyscale or palette, not interlaced.
 const zlib = require('zlib');

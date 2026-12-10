@@ -79,7 +79,7 @@ const orgDir = (orgId) => path.join(cfg.DATA, 'orgs', String(orgId).replace(/[^\
 /** The per-workspace master key: HMAC of the workspace id under the gateway secret. */
 const keyFor = (orgId) => crypto.createHmac('sha256', secret).update('tenant:' + orgId).digest('hex');
 
-const freePort = () => new Promise((resolve, reject) => { const s = net.createServer(); s.on('error', reject); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
+const freePort = () => new Promise((resolve, reject) => { const s = net.createServer(); s.on('error', reject); s.listen(0, '127.0.0.1', () => { const p = /** @type {import('net').AddressInfo} */ (s.address()).port; s.close(() => resolve(p)); }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function dirSize(dir, limitBytes) {
@@ -173,7 +173,7 @@ async function launch(orgId) {
   // żeby nic nie zostało przy życiu i nie pisało do folderu klienta po zatrzymaniu albo usunięciu workspace.
   const proc = spawn(process.execPath, [path.join(cfg.APP_DIR, 'server.js')], { cwd: cfg.APP_DIR, env: tenantEnv(orgId, port, token), stdio: ['ignore', logFd, logFd], windowsHide: true, detached: process.platform !== 'win32', ...(uid !== null ? { uid, gid: uid } : {}) });
   fs.closeSync(logFd);
-  t = { proc, port, token, lastUsed: Date.now(), startedAt: Date.now(), exited: false };
+  t = /** @type {any} */ ({ proc, port, token, lastUsed: Date.now(), startedAt: Date.now(), exited: false });
   tenants.set(orgId, t);
   proc.on('exit', () => { t.exited = true; if (tenants.get(orgId) === t) { tenants.delete(orgId); slots.releaseOrg(orgId); } });
   proc.on('error', () => { t.exited = true; if (tenants.get(orgId) === t) tenants.delete(orgId); });

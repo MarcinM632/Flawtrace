@@ -176,7 +176,7 @@ const pentestEngine = require('./lib/pentest-engine').setShared(require('./lib/p
     return files.map((f) => { try { return { source: f.replace(/\.json$/, ''), doc: JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) }; } catch (_) { return null; } }).filter((x) => x && x.doc && x.doc.paths);
   },
   apiBase: () => (sources.read().api || {}).baseUrl || null,
-  apiAuth: () => { const a = sources.read().api || {}; return a.authValue ? { header: a.authHeader || 'Authorization', value: a.authValue } : null; },
+  apiAuth: () => { const a = /** @type {any} */ (sources.read().api || {}); return a.authValue ? { header: a.authHeader || 'Authorization', value: a.authValue } : null; },
 }));
 
 /** What the app has loaded from Jira so far, per page, for the Jira data check in Sources. */
@@ -1064,7 +1064,7 @@ const server = http.createServer(async (req, res) => {
       const action = String(b.action || (tr.selfHeal && tr.selfHeal.action) || 'investigate');
       const orig = src.meta.source && runs.get(src.meta.source);
       const url = (orig && orig.meta.url) || src.meta.url || '';
-      const pl = selfHeal.plan(action, { url, hasSource: !!orig });
+      const pl = selfHeal.plan(/** @type {any} */ (action), { url, hasSource: !!orig });
       const username = String(b.username || '').slice(0, 200), password = String(b.password || '').slice(0, 200);
       if (pl.kind === 'patch') return json(res, 202, uiFix.startFix(src, { username, password }));
       if (pl.kind === 'redrive') {
@@ -1277,6 +1277,7 @@ listenWithRetry(server, PORT, HOST, () => {
   // `npm start` passes --open: show the app (and its first-run setup) in the default browser, once, on this machine only.
   if (process.argv.includes('--open') && (HOST === '127.0.0.1' || HOST === 'localhost' || HOST === '::1')) {
     const url = `http://127.0.0.1:${PORT}`;
+    /** @type {[string, string[]]} */
     const cmd = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [url]];
     try { require('child_process').spawn(cmd[0], cmd[1], { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch (_) { /* no browser: the address is printed above */ }
   }
@@ -1309,6 +1310,7 @@ function restartServer(res) {
   setTimeout(() => {
     // Same convention as a manual `node server.js > server.log 2> server.err.log` launch, so the new
     // process's startup banner lands in the same files instead of vanishing into 'ignore'.
+    /** @type {any} */
     let stdio = 'ignore';
     try {
       stdio = ['ignore',

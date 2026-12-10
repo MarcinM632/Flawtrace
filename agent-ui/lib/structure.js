@@ -1,4 +1,3 @@
-// @ts-check
 // Jeden spójny obraz całej konfiguracji testowania — dla zakładki „Struktura” w UI: agenci (i ich skille jako
 // zdolności/subagenci), biblioteka skili, jednolita baza wiedzy per serwis oraz edytowalne pliki wiedzy. Wszystko
 // czytane z realnych definicji (lib/agents.js, folder agents/_shared/*-skills, folder wiedzy), żeby to, co widzi i czym

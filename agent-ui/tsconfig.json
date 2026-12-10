@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "allowJs": true,
-    "checkJs": false,
+    "checkJs": true,
     "noEmit": true,
     "target": "es2022",
     "module": "nodenext",
@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "strict": false
   },
-  "include": ["server.js", "lib/**/*.js", "routes/*.js", "cloud/*.js", "mcp/*.js"]
+  "include": ["types/*.d.ts", "server.js", "lib/**/*.js", "routes/*.js", "cloud/*.js", "mcp/*.js"]
 }

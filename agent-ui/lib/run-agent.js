@@ -680,6 +680,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
 
   // The same pass on the customer's own coding agent (ACP). Same events, same result shape; no session to resume,
   // so the one correction turn that Claude Code allows is skipped (res.sessionId stays null).
+  /** @type {any} */
   const runner = llmLib.runnerFor(agent.mode || 'qa');
   if (runner.note) emit(r, { type: 'status', text: runner.note });
   const launchAcp = (promptText) => {
@@ -843,7 +844,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       if (agent.mode === 'pentest') {
         try {
           const ts = require('./transport-scan');
-          const api = sources.read().api || {};
+          const api = /** @type {any} */ (sources.read().api || {});
           meta.transport = await ts.scan({ baseUrl: api.baseUrl, authHeader: api.authHeader, authValue: api.authValue }, { hosted: require('./hosted').HOSTED });
           first.issues.push(...ts.transportIssues(meta.transport, meta.report));
         } catch (e) { meta.transport = { available: false, reason: String(e && e.message || e) }; }
@@ -1064,6 +1065,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
  * UI Tests, long scenario: plans parts and runs one UI agent per part (lib/ui-split.js); this run only coordinates and
  * ends with the joined report. Resolves false when the scenario stays in one part (the caller starts the agent).
  */
+/** @param {any} r @param {any} o1 */
 async function splitUi(r, { cred, extra }) {
   const meta = r.meta;
   const pre = r.uiPre || null;
@@ -1238,19 +1240,20 @@ const FLOW_NEXT = { planning: 'analysis', analysis: 'design', design: 'implement
  * endpoint, same idempotency guard (meta.pushedTo), so a push can only ever happen once per run
  * regardless of which path triggered it.
  */
+/** @param {any} id @param {any} [o1] */
 function pushToNext(id, { auto } = {}) {
   const src = runs.get(id);
-  if (!src) { const e = new Error('Not found'); e.status = 404; throw e; }
+  if (!src) { const e = /** @type {any} */ (new Error('Not found')); e.status = 404; throw e; }
   const nextKey = FLOW_NEXT[src.meta.agent];
-  if (!nextKey) { const e = new Error('This phase has no next phase to push to'); e.status = 400; throw e; }
-  if (src.meta.status !== 'done') { const e = new Error('Wait until the run has finished'); e.status = 409; throw e; }
-  if (src.meta.pushedTo) { const e = new Error('Already pushed to the next phase'); e.status = 409; e.pushedTo = src.meta.pushedTo; throw e; }
+  if (!nextKey) { const e = /** @type {any} */ (new Error('This phase has no next phase to push to')); e.status = 400; throw e; }
+  if (src.meta.status !== 'done') { const e = /** @type {any} */ (new Error('Wait until the run has finished')); e.status = 409; throw e; }
+  if (src.meta.pushedTo) { const e = /** @type {any} */ (new Error('Already pushed to the next phase')); e.status = 409; e.pushedTo = src.meta.pushedTo; throw e; }
   const report = String(src.meta.report || '').trim();
-  if (report.length < 20 || /PRZERWANO/i.test(src.meta.reportStatus || '')) { const e = new Error('This run produced no usable report to push forward'); e.status = 400; throw e; }
+  if (report.length < 20 || /PRZERWANO/i.test(src.meta.reportStatus || '')) { const e = /** @type {any} */ (new Error('This run produced no usable report to push forward')); e.status = 400; throw e; }
   const nextAgent = AGENTS[nextKey];
-  if (!agentAvailable(nextAgent)) { const e = new Error(`${nextAgent.label} cannot run: no CLAUDE.md in ${agentDir(nextAgent)}.`); e.status = 409; throw e; }
+  if (!agentAvailable(nextAgent)) { const e = /** @type {any} */ (new Error(`${nextAgent.label} cannot run: no CLAUDE.md in ${agentDir(nextAgent)}.`)); e.status = 409; throw e; }
   if ([...runs.values()].some((r) => r.meta.status === 'running' && r.meta.agent === nextKey && r.meta.ticket === src.meta.ticket)) {
-    const e = new Error(`${nextAgent.label} is already running for this ticket`); e.status = 409; throw e;
+    const e = /** @type {any} */ (new Error(`${nextAgent.label} is already running for this ticket`)); e.status = 409; throw e;
   }
   const notes = `=== Phase report: ${src.meta.label} ===\n${report}`.slice(0, 8000);
   const next = startRun(nextKey, src.meta.ticket, notes, { source: auto ? 'flow-auto' : 'flow-manual' });

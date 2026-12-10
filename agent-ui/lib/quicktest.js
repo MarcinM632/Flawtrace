@@ -1,4 +1,3 @@
-// @ts-check
 // "Quick test": testowanie aplikacji webowej z samego adresu (bez Jiry, Confluence, repozytorium i specyfikacji).
 // Jedno zadanie = eksploracja w przeglądarce (zawsze w trybie bezpiecznym, bez zapisów) → defekty z mapy →
 // specyfikacja z obserwacji i baza wiedzy serwisu (dla reszty aplikacji) → w trybie środowiska testowego testy

@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests: an independent check of the findings, by a second model that did not drive the browser. It reads the
 // scenario and the report and says, per numbered finding, whether the scenario really asks for what the finding
 // expected. It catches what the browsing agent cannot see about itself: an expected result it made up, a result of data

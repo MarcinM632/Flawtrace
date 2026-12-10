@@ -13,6 +13,7 @@ const guard = require('./net-guard');
 const MAX_MESSAGES = 40;
 const SEV_RANK = { Critical: 0, Major: 1, Minor: 2 };
 
+/** @param {any} [o] */
 function create({ dataDir, complete = null, knowledge = () => '', driver = chat } = {}) {
   const root = path.join(dataDir, 'aitests');
   const jobs = new Map();
@@ -30,6 +31,7 @@ function create({ dataDir, complete = null, knowledge = () => '', driver = chat 
   /** Which probes this job runs: the chosen catalog probes, the team's rules and cases, questions from its knowledge. */
   async function plan(j) {
     const chosen = new Set(j.probes && j.probes.length ? j.probes : P.PROBES.map((p) => p.id));
+    /** @type {any[]} */
     const list = [...P.PROBES.filter((p) => chosen.has(p.id)), ...P.teamProbes({ scope: j.scope, mustNot: j.mustNot }), ...P.parseCases(j.cases)];
     const kb = [j.knowledge, j.knowledgeSource ? knowledge(j.knowledgeSource) : ''].filter(Boolean).join('\n\n').slice(0, 20000);
     j.hasKnowledge = !!kb;

@@ -321,6 +321,7 @@ function create(deps) {
         const keys = src.jiraProjectKeys();
         const clause = src.projectClause ? src.projectClause(keys) : '';
         const fields = ['summary', 'description', 'issuetype', 'status', 'components', 'labels', 'comment', 'resolution', 'updated'];
+        /** @type {Array<[string, number]>} */
         const groups = [['Bug', Math.ceil(lim.jira * 0.5)], ['Epic', Math.ceil(lim.jira * 0.15)], ['Story', Math.ceil(lim.jira * 0.35)]];
         for (const [type, n] of groups) {
           stopIfCancelled();
@@ -378,7 +379,7 @@ function create(deps) {
     if (service) list = list.filter((f) => f.service === service);
     if (needle) list = list.filter((f) => f.text.toLowerCase().includes(needle));
     if (state === 'open') list = list.filter((f) => !f.review); else if (state) list = list.filter((f) => f.review === state);
-    list.sort((a, b) => (!!a.review - !!b.review) || a.service.localeCompare(b.service));
+    list.sort((a, b) => (Number(!!a.review) - Number(!!b.review)) || a.service.localeCompare(b.service));
     const o = Math.max(0, Number(offset) || 0), n = Math.min(200, Math.max(1, Number(limit) || 50));
     return { total: list.length, facts: list.slice(o, o + n), services: [...new Set(lastFacts().map((f) => f.service || ''))].filter(Boolean).sort(), stats: reviewStats(reviews) };
   }
@@ -462,6 +463,7 @@ function create(deps) {
     walk2(root, 0);
     const notTest = (p) => !/(^|\/)(__tests__|tests?|spec|e2e|mocks?|fixtures?)(\/|$)|\.(test|spec|stories)\./i.test(p);
     const pick = (re, n) => deep.filter((p) => notTest(p) && re.test(p)).slice(0, n);
+    /** @type {Array<[RegExp, number, number]>} */
     const groups = [
       [/(controller|router|routes?|handler|resolver|endpoint)[^/]*\.(js|ts|py|kt|java|go|cs|rb|php)$/i, 10, 120],
       [/(^|\/)(services?|domain|usecases?|use-cases|policies|rules|validators?|workflows?)\/[^/]+\.(js|ts|py|kt|java|go|cs|rb|php)$|(service|policy|validator|rules?)\.(js|ts|py|kt|java|go|cs|rb|php)$/i, 12, 160],
@@ -548,8 +550,10 @@ function create(deps) {
     const valid = new Set(byId.keys());
     const known = sm.knownNames(map);
     const ctx = { date: new Date(now()).toISOString().slice(0, 10), docs: docs.length };
+    /** @type {any} */
     const written = [];
     const line = (f) => `- [service: ${f.service || SHARED}${f.layer ? ' | layer: ' + f.layer : ''}] ${f.text}${f.term ? ` (term: \`${f.term}\`)` : ''} ${f.src.map((x) => '[' + x + ']').join('')}`;
+    /** @type {any[]} */
     const jobs = OUTPUTS.filter((o) => facts.some((f) => o.types.includes(f.type))).map((o) => ({ ...o, system: WRITE_SYSTEM(o.title, o.ask, lang), facts: facts.filter((f) => o.types.includes(f.type)) }));
     // One file per service with everything known about it, so a tester (and an agent) never has to separate them.
     for (const s of servicesToWrite(map, facts)) {
@@ -675,6 +679,7 @@ function create(deps) {
 
       step('write', 'running');
       const outHashes = {};
+      /** @type {any} */
       const written = await writeAll(sc.docs, ex.facts, lang, sc.map, { prev: prev && prev.outputs, next: outHashes });
       if (!written.length) throw new Error('No document could be written. Check the AI provider under Settings.');
       const gaps = writeGaps(sc.map, ex.facts, { date: new Date(now()).toISOString().slice(0, 10) });

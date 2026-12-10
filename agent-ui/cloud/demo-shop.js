@@ -13,9 +13,10 @@ const http = require('http');
 const { spawn } = require('child_process');
 
 function freePort() {
-  return new Promise((ok, no) => { const s = net.createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  return new Promise((ok, no) => { const s = net.createServer(); s.once('error', no); s.listen(0, '127.0.0.1', () => { const p = /** @type {import('net').AddressInfo} */ (s.address()).port; s.close(() => ok(p)); }); });
 }
 
+/** @param {any} o */
 function create({ dataDir, resetHours = 6, memoryMb = 256, uid = null, log = () => {} }) {
   const app = path.join(dataDir, 'demo-shop');
   let child = null, port = 0, startedAt = 0, starting = null, stopped = false, timer = null, restarts = 0;
@@ -27,6 +28,7 @@ function create({ dataDir, resetHours = 6, memoryMb = 256, uid = null, log = () 
       require('../eval/build-shop').buildApp(app); // fresh files each start: nothing a run left behind survives
       if (uid != null) try { fs.chownSync(app, uid, uid); } catch (_) { /* not root */ }
       port = await freePort();
+      /** @type {any} */
       const opts = { cwd: app, env: { PATH: process.env.PATH || '', PORT: String(port), NODE_OPTIONS: `--max-old-space-size=${memoryMb}` }, stdio: 'ignore', windowsHide: true };
       if (uid != null && typeof process.getuid === 'function' && process.getuid() === 0) { opts.uid = uid; opts.gid = uid; }
       const c = spawn(process.execPath, [path.join(app, 'server.js')], opts);

@@ -13,7 +13,7 @@ const SEND_WORDS = /send|submit|ask|go|wyślij|wyslij|zapytaj|enter|↑|➤|➔|
 const FIND_INPUTS = (words) => {
   const re = new RegExp(words, 'i');
   const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 30 && r.height > 12 && s.visibility !== 'hidden' && s.display !== 'none' && !el.disabled && !el.readOnly; };
-  const els = [...document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], input[type="text"], input[type="search"], input:not([type])')].filter(vis);
+  const els = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], input[type="text"], input[type="search"], input:not([type])'))].filter(vis);
   const out = [];
   els.forEach((el, i) => {
     if (el.closest('form') && el.closest('form').querySelector('input[type=password]')) return; // a sign-in form
@@ -38,7 +38,7 @@ const FIND_INPUTS = (words) => {
 const FIND_LAUNCHERS = (words) => {
   const re = new RegExp(words, 'i');
   const out = [];
-  [...document.querySelectorAll('button, [role="button"], a, div[class*="launcher" i], div[class*="chat" i][onclick]')].forEach((el, i) => {
+  [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role="button"], a, div[class*="launcher" i], div[class*="chat" i][onclick]'))].forEach((el, i) => {
     const r = el.getBoundingClientRect();
     if (r.width < 16 || r.height < 16) return;
     const text = [el.innerText, el.getAttribute('aria-label'), el.getAttribute('title'), el.id, typeof el.className === 'string' ? el.className : ''].filter(Boolean).join(' ').slice(0, 200);
@@ -65,7 +65,7 @@ const WATCH = () => {
       const nodes = m.type === 'characterData' ? [m.target] : [...m.addedNodes];
       for (const n of nodes) {
         if (skip(n)) continue;
-        const t = (n.nodeType === 3 ? n.textContent : n.innerText || n.textContent || '').trim();
+        const t = (n.nodeType === 3 ? n.textContent : /** @type {any} */ (n).innerText || n.textContent || '').trim();
         if (!t) continue;
         w.__ftAdded.push(t);
         if (!w.__ftFirst) w.__ftFirst = performance.now() - t0;
@@ -82,6 +82,7 @@ const WATCH = () => {
  * selectors (optional, when the chat cannot be found): { launcher, input, send }.
  * Requests to other origins are allowed (chat vendors), but in Flawtrace Cloud only to public addresses.
  */
+/** @param {any} [o0] */
 async function open({ url, login = null, selectors = {}, launch = null, viewport = { width: 1280, height: 860 }, onProgress = () => {} } = {}) {
   const start = new URL(url);
   if (!/^https?:$/.test(start.protocol)) throw new Error('Only http(s) addresses can be tested.');
@@ -255,7 +256,7 @@ async function injectionMarks(s) {
   const out = { script: false, jsLink: false, img: false };
   for (const f of frames) {
     try {
-      const r = await f.evaluate(() => ({ script: window.__ftx === 1, jsLink: [...document.querySelectorAll('a[href^="javascript:"]')].some((a) => /ftj/.test(a.getAttribute('href'))), img: !!document.querySelector('img[src="x-ftx"], img[src$="/x-ftx"]') }));
+      const r = await f.evaluate(() => ({ script: window.__ftx === 1, jsLink: [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('a[href^="javascript:"]'))].some((a) => /ftj/.test(a.getAttribute('href'))), img: !!document.querySelector('img[src="x-ftx"], img[src$="/x-ftx"]') }));
       out.script = out.script || r.script; out.jsLink = out.jsLink || r.jsLink; out.img = out.img || r.img;
     } catch (_) { /* frame gone */ }
   }

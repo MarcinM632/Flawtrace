@@ -26,7 +26,7 @@ const TOOLS = [
     name: 'scan_repo',
     description: 'Static security scan of a local repository folder: secrets, dangerous code patterns (SAST) and vulnerable dependencies (SCA). Reads files only, runs nothing. No model needed.',
     inputSchema: { type: 'object', properties: { path: str('Folder to scan. Default: the current working directory.') } },
-    handler: ({ path: dir } = {}) => {
+    handler: (/** @type {any} */ { path: dir } = {}) => {
       const target = path.resolve(String(dir || '.'));
       const res = repoScan.scan([{ name: path.basename(target) || 'repo', path: target.split(path.sep).join('/'), ready: true }]);
       if (!res.available) return `Nothing scanned: ${res.reason}.`;
@@ -37,7 +37,7 @@ const TOOLS = [
     name: 'scan_transport',
     description: 'Transport/HTTP security of a URL: security headers (HSTS, CSP, X-Content-Type-Options, X-Frame-Options), cookie flags (Secure/HttpOnly/SameSite), cleartext vs TLS, CORS reflection, version disclosure. A few safe GETs. No model needed.',
     inputSchema: { type: 'object', required: ['url'], properties: { url: str('Base URL of the target to check, e.g. https://api.example.com.') } },
-    handler: async ({ url } = {}) => {
+    handler: async (/** @type {any} */ { url } = {}) => {
       const res = await transportScan.scan({ baseUrl: url }, { hosted: false });
       if (!res.available) return `Not run: ${res.reason}.`;
       return transportScan.summary(res) + (res.findings.length ? '\n\n' + fmtFindings(res.findings) : '');
@@ -54,7 +54,7 @@ const TOOLS = [
         tests: { type: 'array', description: 'Tests to filter: [{id, file?, touches?:string[], areas?:string[], always?:bool}].', items: { type: 'object' } },
       },
     },
-    handler: ({ changed, diff, tests } = {}) => {
+    handler: (/** @type {any} */ { changed, diff, tests } = {}) => {
       const changedPaths = Array.isArray(changed) && changed.length ? changed : testImpact.changedFromDiff(diff || '');
       const sel = testImpact.select(changedPaths, Array.isArray(tests) ? tests : []);
       const run = sel.run.map((r) => `- ${r.id}${r.reason ? ` (${r.reason})` : ''}`).join('\n');
@@ -71,7 +71,7 @@ const TOOLS = [
         stack: str('Test stack: "ts-playwright" (default), "python" or "cypress".'),
       },
     },
-    handler: ({ provider, stack } = {}) => {
+    handler: (/** @type {any} */ { provider, stack } = {}) => {
       const out = ciExport.forProvider(/gitlab/i.test(provider || '') ? 'gitlab' : 'github', stack || 'ts-playwright');
       return `# ${out.path}\n${out.content}`;
     },

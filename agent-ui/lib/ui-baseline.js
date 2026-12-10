@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests: the accepted run first, the agent only for what changed.
 // When the user accepts a fully passed run, its recorded browser actions (the Playwright code the server ran, from the
 // navigation log) and its report become the baseline of that scenario on that site. The next run of the same scenario

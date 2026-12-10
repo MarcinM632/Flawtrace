@@ -1,4 +1,3 @@
-// @ts-check
 // Bufory wyjścia procesów z górnym limitem: gadatliwy pytest albo log nie rośnie w RAM bez końca.
 // Zostaje OGON (wynik pytest i podsumowania są na końcu). Limit jest hojny, realne wyjścia go nie dotykają.
 const MAX_CHARS = Number(process.env.QA_MAX_OUTPUT_CHARS) || 8000000;

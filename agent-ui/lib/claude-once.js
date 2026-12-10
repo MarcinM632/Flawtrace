@@ -1,4 +1,3 @@
-// @ts-check
 // Jedno wywołanie `claude -p` bez narzędzi (tekst wchodzi, tekst wychodzi) — żadnego MCP, żadnej
 // pamięci sesji. Wydzielone z lib/pe.js do osobnego modułu bez żadnych innych zależności w repo,
 // żeby lib/metrics.js (analiza ekonometryczna — AI tylko opisuje słowami już policzone liczby)

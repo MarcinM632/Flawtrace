@@ -1,4 +1,3 @@
-// @ts-check
 // Zakres testowy per serwis (skill test-scope, Agents/_shared/test-scope/references/<apka>/<serwis>.md).
 // QA MCP i Autotests nie mają narzędzia Skill, więc zamiast wstrzykiwać CAŁY skill do systemowego prompta
 // (jak DOMAIN_BRIEF — tu by napuchł z każdym nowym serwisem), dopasowujemy pliki po nazwie serwisu/apki

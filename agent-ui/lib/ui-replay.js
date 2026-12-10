@@ -1,4 +1,3 @@
-// @ts-check
 // Odtworzenie przebiegu UI Tests: kroki agenta (z dziennika nawigacji, lib/ui-nav.js) ze zrzutem ekranu po każdej
 // udanej akcji (zleca go mcp/ui-budget-proxy.js poza modelem). W trakcie przebiegu czytane z katalogu roboczego
 // (podgląd na żywo), po końcu przeniesione do <data>/replays/<id>/, bo katalog roboczy jest sprzątany.

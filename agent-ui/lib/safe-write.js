@@ -1,4 +1,3 @@
-// @ts-check
 // Writes a data file so that a crash or a full disk in the middle never leaves half a file: the content goes to a
 // temporary file next to it, which then replaces the old one in one step.
 const fs = require('fs');

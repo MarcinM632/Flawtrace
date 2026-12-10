@@ -61,8 +61,8 @@ function corsFindings(h) {
 const getSetCookie = (h) => { try { if (typeof h.getSetCookie === 'function') return h.getSetCookie(); } catch (_) { /* brak */ } const v = h.get('set-cookie'); return v ? [v] : []; };
 
 /**
- * @param target { baseUrl, authHeader, authValue }
- * @param opts   { hosted, doFetch } — doFetch wstrzykiwalny dla testów; domyślnie global fetch za strażnikiem.
+ * @param {{ baseUrl: string, authHeader?: string, authValue?: string }} target
+ * @param {{ hosted?: boolean, doFetch?: Function }} [opts] doFetch wstrzykiwalny dla testów; domyślnie global fetch za strażnikiem.
  */
 async function scan(target, opts = {}) {
   const baseUrl = target && String(target.baseUrl || '').trim().replace(/\/+$/, '');

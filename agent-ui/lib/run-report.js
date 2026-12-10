@@ -70,6 +70,7 @@ function toMarkdown(meta, opts = {}) {
  * Wyślij raport jako komentarz do merge requesta (opcjonalna, cienka warstwa). `poster` wstrzykiwalny dla testów;
  * w produkcji to wywołanie API GitLab (lib/gitlab). Zwraca { ok, skipped?, error? }.
  */
+/** @param {any} meta @param {{ projectId?: any, mrIid?: any, poster?: Function, opts?: any }} [o] */
 async function postMrComment(meta, { projectId, mrIid, poster, opts } = {}) {
   if (!projectId || !mrIid) return { ok: false, skipped: true, reason: 'no merge request target' };
   const body = toMarkdown(meta, opts);

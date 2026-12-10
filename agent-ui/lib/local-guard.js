@@ -1,4 +1,3 @@
-// @ts-check
 // The local app has no login, so the browser must not be able to lend it to another site:
 //  - a page on another origin could POST to http://localhost:4317 (start paid runs, change settings): checked by Origin,
 //  - a page that rebinds its own name to 127.0.0.1 could read everything, keys included: checked by Host.

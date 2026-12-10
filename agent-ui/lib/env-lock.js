@@ -1,4 +1,3 @@
-// @ts-check
 // Jeden przebieg pytest na środowisku naraz. Weryfikacja Autotests i zakładka Test suite używają tej samej reguły
 // Hedge AUTOTEST i tych samych kont; dwa przebiegi równolegle nadpisują sobie regułę i pozycje (2026-10-20).
 let holder = null;

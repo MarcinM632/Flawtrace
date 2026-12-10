@@ -1,4 +1,3 @@
-// @ts-check
 // Defect lifecycle: created/resolved timestamps for every Bug-type issue in PRJ/SVC/OPS, straight
 // from Jira. This is the one dataset the bug registry (lib/bugs.js) cannot provide: bugs.json is an
 // explicitly status-less archive (see its own header comment — "nie ma statusu 'naprawiony'"), so

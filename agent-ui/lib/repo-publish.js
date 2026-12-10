@@ -1,4 +1,3 @@
-// @ts-check
 // Autotests into the team's git repository, the way a colleague would add them: a new branch with one commit that
 // puts the files in the agreed folder, and a pull request (GitHub) or merge request (GitLab) for review.
 // Only the REST APIs are used (no git binary, no clone), so it works the same locally and in Flawtrace Cloud.

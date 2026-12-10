@@ -1,4 +1,3 @@
-// @ts-check
 // Saved autotests for push rules: the tests already accepted into autotests/ run on every push a rule matches.
 //  - API tests: the Python suite in autotests/tests (whole suite, or the files the rule picks), on the environment
 //    selected in the app, with the same secrets, environment lock and Hedge guard as Test suite > Run.

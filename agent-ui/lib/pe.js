@@ -1,4 +1,3 @@
-// @ts-check
 // Prompt engineer: przepisywanie tekstu testera na prompt dla wybranego celu, zadania w tle i zamiana runu QA MCP na autotesty.
 const path = require('path');
 const fs = require('fs');

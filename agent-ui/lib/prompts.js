@@ -1,4 +1,3 @@
-// @ts-check
 // Prompty systemowe trybów aplikacji (Analyses, Test design, QA MCP, Autotests).
 const fs = require('fs');
 const path = require('path');

@@ -1,4 +1,3 @@
-// @ts-check
 // Stosy autotestów: język + narzędzie, w którym agent pisze testy. Python (pytest / Playwright) to dotychczasowy, w pełni
 // zautomatyzowany przepływ (uruchomienie na środowisku, pętla poprawek, "Save to repo" po dwóch zielonych przebiegach).
 // Pozostałe stosy dostają samodzielny projekt w osobnym folderze autotests/<folder>/, zbudowany wg warstw gTAA z sylabusa

@@ -5,7 +5,8 @@ const { promisify } = require('util');
 const cfg = require('./config');
 const db = require('./db');
 
-const scrypt = promisify(crypto.scrypt);
+/** @type {(pw: string, salt: Buffer, len: number, opts: object) => Promise<Buffer>} */
+const scrypt = /** @type {any} */ (promisify(crypto.scrypt));
 const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const DAY = 86400000;
 const TERMS_VERSION = '2026-11';

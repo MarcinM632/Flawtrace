@@ -1,4 +1,3 @@
-// @ts-check
 // Scenariusze dla agenta UI Tests podpowiedziane z wyniku Quick test — bez modelu, z tego, co eksplorator naprawdę
 // zobaczył. Jeden ciąg: adres → zwiedzanie → podpowiedziane scenariusze → jeden klik i agent UI je wykonuje (z
 // odtworzeniem krok po kroku i, po zaliczeniu, testem Playwright).

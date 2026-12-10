@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests: what the browser itself reports after each action, collected by the app, not by the model.
 // The agent used to read the console and the network only when it chose to (each read cost a step), so a screen that
 // looked right over a failed call (a save answered 400, the page still says "Saved!") passed. Now the browser proxy

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-check
 // Flawtrace CI client. On a pull/merge request: sends its diff for a change review, waits for the
 // result, and reports it where the team looks: annotations on the changed lines and a PR comment (GitHub), the Code
 // Quality widget and an MR comment (GitLab), and flawtrace-review.md everywhere. On a push: hands the push to Flawtrace,

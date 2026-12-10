@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests: a long scenario is split into parts, each verified by its own agent with its own browser and budget, and
 // the reports are joined into one. Before this, one agent carried a whole test design in one context and one budget
 // (BENCH-3, 2026-12-02: 113 browser calls, partial, about 10 boundary cases not checked).

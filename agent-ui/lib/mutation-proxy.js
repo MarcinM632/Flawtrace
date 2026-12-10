@@ -111,6 +111,7 @@ function startProxy(target) {
         ur.on('end', () => {
           let buf = Buffer.concat(out);
           let status = ur.statusCode;
+          /** @type {any} */
           const h = { ...ur.headers };
           const key = `${req.method} ${template(req.url)}`;
           const isJson = /json/i.test(h['content-type'] || '');
@@ -140,7 +141,7 @@ function startProxy(target) {
       up.end(Buffer.concat(chunks));
     });
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, state, close: () => new Promise((r) => server.close(r)) })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${/** @type {import('net').AddressInfo} */ (server.address()).port}`, state, close: () => new Promise((r) => server.close(r)) })));
 }
 
 function runCommand(cmd, { cwd, env, timeoutMs }) {

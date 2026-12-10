@@ -8,6 +8,7 @@ const KEY = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 const VAGUE = /\b(fast|quick(?:ly)?|instant(?:ly)?|responsive|secure(?:ly)?|user[- ]friendly|intuitive|easy|simple|nice|modern|appropriate(?:ly)?|reasonable|robust|seamless(?:ly)?|flexible|efficient(?:ly)?|as usual|etc\.?|and so on|should work|works? (?:well|properly|correctly))\b/gi;
 const CRITERIA = /acceptance criteria|kryteria akceptacji|definition of done|\bAC\d*\b|^\s*given\b.*$|^\s*(?:[-*•]|\d+[.)])\s+\S/im;
 
+/** @param {{ task?: string, details?: string, stages?: any, url?: string, sources?: any }} [o] */
 function assess({ task = '', details = '', stages = {}, url = '', sources = {} } = {}) {
   const items = [];
   const add = (level, code, text) => items.push({ level, code, text });

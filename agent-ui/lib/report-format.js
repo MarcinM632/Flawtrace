@@ -1,4 +1,3 @@
-// @ts-check
 // Raporty agentów: parsowanie na strukturę dla widoku (karty zamiast surowego tekstu) i audyt halucynacji
 // liczony przez apkę, niezależnie od agenta: endpointy w raporcie QA MCP kontra te naprawdę wywołane,
 // dowody "plik:linia" z Analyses / Test design kontra pobrany kod.

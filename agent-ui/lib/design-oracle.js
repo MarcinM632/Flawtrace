@@ -1,4 +1,3 @@
-// @ts-check
 // Wyrocznia i śledzalność projektu testów (Test design), sprawdzane przez aplikację, bez modelu.
 //
 // 1. Źródło każdego oczekiwanego wyniku: każde "(src: ...)" checka jest rozwiązywane — klucz Jiry musi być w

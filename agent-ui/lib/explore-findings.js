@@ -1,4 +1,3 @@
-// @ts-check
 // Defekty widoczne bez żadnych źródeł, wyliczone z mapy aplikacji (lib/explorer.js) — bez modelu.
 // Każdy ma dowód z przeglądarki (komunikat i stos błędu, status odpowiedzi, strona i link, element DOM) i ważność.
 // Celowo NIE są defektami: 401/403 dla niezalogowanego (tak ma być), 4xx z API (bywa sprawdzeniem istnienia),

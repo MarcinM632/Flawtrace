@@ -323,6 +323,7 @@ const upstream = new http.Agent({ keepAlive: true, maxSockets: 64, maxFreeSocket
 const GW_TAG = '-gw1'; // dopisek do ETag strony z wstrzykniętym shell.js (inna treść niż u procesu klienta)
 
 function forward(req, res, t, { inject = false, retry = true, orgId }) {
+  /** @type {any} */
   const headers = {};
   for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && !STRIP_IN.has(k)) headers[k] = v;
   headers['x-flawtrace-gateway'] = t.token; headers.host = `127.0.0.1:${t.port}`; headers['accept-encoding'] = 'identity';
@@ -364,7 +365,7 @@ function forward(req, res, t, { inject = false, retry = true, orgId }) {
     if (res.headersSent) return res.destroy();
     // Only a refused connection means the workspace process is gone. A reset keep-alive socket or a cut-off request is
     // not a reason to stop it: stopping cancels every run of the whole team.
-    if (e && e.code === 'ECONNREFUSED') tenants.stop(orgId);
+    if (e && /** @type {any} */ (e).code === 'ECONNREFUSED') tenants.stop(orgId);
     if (retry && ['GET', 'HEAD'].includes(req.method)) { try { return forward(req, res, await tenants.ensure(orgId), { inject, retry: false, orgId }); } catch (_) { /* fall through */ } }
     send(res, 502, 'Your workspace is restarting. Reload in a few seconds.');
   });
@@ -489,7 +490,7 @@ function start() {
   tenants.startSweeper();
   if (demoShop) demoShop.run();
   setInterval(() => { try { auth.cleanup(); } catch (_) { /* next time */ } }, 3600000).unref();
-  return new Promise((ready) => internal.listen(0, '127.0.0.1', () => { tenants.setSlotUrl(`http://127.0.0.1:${internal.address().port}`); ready(); }))
+  return new Promise((ready) => internal.listen(0, '127.0.0.1', () => { tenants.setSlotUrl(`http://127.0.0.1:${/** @type {import('net').AddressInfo} */ (internal.address()).port}`); ready(); }))
     .then(() => new Promise((resolve) => server.listen(cfg.PORT, cfg.HOST, () => {
     console.log(`Flawtrace Cloud gateway: site ${cfg.siteUrl}  app ${cfg.appUrl}  (listening on ${cfg.HOST}:${cfg.PORT})`);
     resolve(server);

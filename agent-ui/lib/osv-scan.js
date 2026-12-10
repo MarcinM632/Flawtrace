@@ -1,4 +1,3 @@
-// @ts-check
 // SCA przez bazę OSV (osv.dev): dla dokładnych wersji zależności z plików blokad i przypiętych manifestów pyta
 // publiczne API OSV o znane podatności (CVE/GHSA), z numerem, wagą (CVSS) i wersją naprawioną. Uzupełnia wbudowaną
 // krótką listę w repo-scan.js: tam jest szybkie, offline'owe dopasowanie kilku głośnych podatności, tu — pełne,

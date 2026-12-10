@@ -17,6 +17,7 @@ const DOMAIN = /^(?=.{3,120}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/
 const redirectUri = () => `${cfg.siteUrl}/_gw/sso/callback`;
 
 // The client secret is stored encrypted with a key of the gateway's master secret (AES-256-GCM).
+/** @type {(orgId?: any) => string} */
 let keyFn = () => cfg.MASTER_SECRET || 'dev-only';
 const setKeySource = (fn) => { keyFn = fn; };
 const key = (orgId) => crypto.createHash('sha256').update('flawtrace-sso|' + keyFn(orgId) + '|' + orgId).digest();
@@ -74,6 +75,7 @@ function view(orgId) {
 }
 
 /** Saves the settings after reading the provider's configuration (so a typo is caught now, not at the first sign-in). */
+/** @param {any} orgId @param {any} b @param {{ userId?: any, ip?: string, fetchImpl?: Function }} [o] */
 async function configure(orgId, b, { userId, ip, fetchImpl = fetch } = {}) {
   if (b.remove) { db.run('delete from sso where org_id = ?', orgId); db.audit('sso_removed', { user: userId, org: orgId, ip }); return view(orgId); }
   const issuer = cleanIssuer(b.issuer);
@@ -128,7 +130,7 @@ async function verifyIdToken(idToken, { disc, clientId, nonce, fetchImpl, now = 
   const parts = String(idToken || '').split('.');
   if (parts.length !== 3) throw err('The provider sent no valid id_token.', 401);
   let head, claims;
-  try { head = JSON.parse(Buffer.from(parts[0], 'base64url')); claims = JSON.parse(Buffer.from(parts[1], 'base64url')); } catch (_) { throw err('The id_token could not be read.', 401); }
+  try { head = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')); claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')); } catch (_) { throw err('The id_token could not be read.', 401); }
   const ALG = { RS256: ['RSA-SHA256', {}], ES256: ['SHA256', { dsaEncoding: 'ieee-p1363' }], PS256: ['RSA-SHA256', { padding: crypto.constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 }] };
   if (!ALG[head.alg]) throw err(`The id_token is signed with ${head.alg}, which is not accepted.`, 401);
   const jwks = await getJson(disc.jwks_uri, fetchImpl, 'provider keys');
@@ -148,6 +150,7 @@ async function verifyIdToken(idToken, { disc, clientId, nonce, fetchImpl, now = 
 }
 
 /** The provider sent the browser back: code -> tokens -> a checked id_token -> the user (new ones join) -> a session. */
+/** @param {any} q @param {{ ip?: string, agent?: string, fetchImpl?: Function }} [o] */
 async function callback({ code, state, error, errorDescription }, { ip, agent, fetchImpl = fetch } = {}) {
   const t = auth.useToken('sso', state);
   if (!t) throw err('This sign-in has expired or was already used. Start again.', 400);

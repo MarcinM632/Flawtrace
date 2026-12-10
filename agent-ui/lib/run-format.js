@@ -1,4 +1,3 @@
-// @ts-check
 // Czyste funkcje pomocnicze runów: opis narzędzi i endpointów, wyciąganie raportu, przebieg QA MCP jako wejście dla Autotests.
 const { spawn } = require('child_process');
 const path = require('path');

@@ -1,4 +1,3 @@
-// @ts-check
 // "Prompt tests" of an MCP server as jobs: the prompts (the team's own and/or written by a model from the tools),
 // configurations (models × system prompts), repeats and parallelism → lib/mcp-evals → a report with the confusion
 // matrix, kept in <data>/mcpprompts/<id>/ and compared with the previous test of the same server.

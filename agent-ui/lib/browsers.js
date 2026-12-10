@@ -36,10 +36,10 @@ const deviceProject = (d) => `{ name: '${d}', use: { ...devices['${DEVICE_PRESET
 
 /**
  * Plan uruchomienia: które projekty Playwright wygenerować i które silniki zainstalować.
- * @param browsers    wejście UITEST_BROWSERS (desktop).
- * @param devices     wejście UITEST_DEVICE (mobile, presety).
- * @param browsersSet czy UITEST_BROWSERS było jawnie ustawione (żeby przy samym UITEST_DEVICE nie dokładać desktopu).
- * @returns { projectsSnippet: string, install: string[], desktop: string[], mobile: string[] }
+ * @param {{ browsers?: string, devices?: string, browsersSet?: boolean }} [o]
+ *   browsers: wejście UITEST_BROWSERS (desktop). devices: wejście UITEST_DEVICE (mobile, presety).
+ *   browsersSet: czy UITEST_BROWSERS było jawnie ustawione (żeby przy samym UITEST_DEVICE nie dokładać desktopu).
+ * @returns {{ projectsSnippet: string, install: string[], desktop: string[], mobile: string[] }}
  */
 function devicePlan({ browsers = '', devices = '', browsersSet = false } = {}) {
   const mobile = parseDevices(devices);

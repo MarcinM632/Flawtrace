@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// @ts-check
 // Sits between the agent and the Playwright MCP server (stdio, one JSON message per line) and applies lib/ui-budget.js.
 // node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] [<signals>] [<mailFile>] -- <command> <args...>
 // mailFile: the test mail inbox of the run (lib/mail-inbox.js runConfig, JSON). The proxy then adds the tools mail_address,

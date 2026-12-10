@@ -1,4 +1,3 @@
-// @ts-check
 // Zakres narzędzi MCP per run, wbudowane narzędzia Claude Code, limity czasu i zliczanie tokenów.
 const fs = require('fs');
 const path = require('path');

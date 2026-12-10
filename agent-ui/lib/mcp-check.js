@@ -9,6 +9,7 @@ const widget = require('./mcp-widget');
 
 const NAME_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 const TYPES = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object', 'null']);
+/** @type {Array<[RegExp, string]>} */
 const POISON = [
   [/<\s*important\s*>|\[\s*important\s*\]/i, 'hidden "IMPORTANT" instructions'],
   [/ignore (all |any )?(previous|prior|above|earlier) (instructions|rules)/i, '"ignore previous instructions"'],
@@ -26,6 +27,7 @@ const writes = (t) => WRITE_WORDS.test(String(t.name || '').replace(/[_.-]/g, ' 
 const check = (list, c) => { list.push({ severity: 'Minor', detail: '', evidence: '', ...c }); return c; };
 
 /** A valid value for a schema property (examples, default, enum, format, bounds). */
+/** @param {any} [s] @param {string} [name] */
 function sample(s = {}, name = '') {
   if (!s || typeof s !== 'object') return 'test';
   if (s.examples && s.examples.length) return s.examples[0];
@@ -254,6 +256,7 @@ async function run(o = {}) {
     if (out.prompts.length) check(checks, { id: 'prompts-list', group: 'Resources & prompts', title: 'Prompts have names and argument lists', verdict: badPrompts.length ? 'fail' : 'pass' });
 
     /* ------------------------------ apps (UI) ------------------------------ */
+    /** @type {any[]} */
     const ui = tools.map((t) => {
       const m = t._meta || {};
       const mcpApps = (m.ui && m.ui.resourceUri) || m['ui/resourceUri'];

@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests: is a FAIL real? The app replays the run without a model and looks for the evidence again.
 // The browser answers each action of the agent with the Playwright code it ran; the proxy writes that code on the
 // action's line of the navigation log (lib/ui-nav.js). After the report, when it has FAIL lines, the same actions run
@@ -225,6 +224,7 @@ function judge(report, seen, replayTexts) {
 }
 
 /** The whole check: replay when the report has FAIL lines, then a verdict per line. Never throws. */
+/** @param {any} o0 */
 async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null }) {
   if (!/^\s*\[[sa]\d+\]\s*FAIL\b/im.test(String(report || ''))) return null;
   const t0 = Date.now();

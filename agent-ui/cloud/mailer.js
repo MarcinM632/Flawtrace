@@ -1,4 +1,3 @@
-// @ts-check
 // Outgoing e-mail. With RESEND_API_KEY the mail goes through Resend's HTTP API (no dependency); without it the mail is
 // printed in the log, so development and tests need no account. Mails are plain and short on purpose.
 const cfg = require('./config');

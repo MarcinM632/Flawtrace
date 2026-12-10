@@ -1,4 +1,3 @@
-// @ts-check
 // Test Flow — Phase 2: Test Monitoring and Control. Jeden monitor na projekt (PRJ/CORE, SVC, OPS/mcp-server),
 // nie jeden wspólny dashboard: każdy projekt ma swoje wydania, swoje statusy i swoje ryzyko. Dane to
 // zadania przypisane do nadchodzących wersji (wydań) z Jiry, tylko-do-odczytu, tym samym mechanizmem co

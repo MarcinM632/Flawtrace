@@ -1,4 +1,3 @@
-// @ts-check
 // Sample results: a finished Full test of the demo shop, to look at before anything is connected and before any
 // token is spent. It is written by hand from the shop's known defects (eval/expected.js, ticket BENCH-2), not
 // recorded from a live run, and says so wherever it is shown. The tester can still decide on its results, but a

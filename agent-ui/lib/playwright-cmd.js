@@ -1,4 +1,3 @@
-// @ts-check
 // How to start the Playwright MCP server. On a developer machine: through npx (downloads on first use). In a container
 // image the server and its browser are installed at build time: set QA_PLAYWRIGHT_MCP_BIN to its binary and it starts at
 // once, with no download. QA_PLAYWRIGHT_NO_SANDBOX=1 adds --no-sandbox, which Chromium needs inside most containers

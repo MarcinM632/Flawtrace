@@ -1,4 +1,3 @@
-// @ts-check
 // Results to the team's test management and tracker: JUnit XML (imported by Xray, TestRail, Zephyr, Azure Test Plans
 // and most CI servers), a direct import into Xray (Cloud or Server/Data Center) and TestRail, and a Bug in Azure Boards.
 // Settings live in <data>/integrations.json; secrets in it are sealed (lib/secrets.js) and never sent back to the page.

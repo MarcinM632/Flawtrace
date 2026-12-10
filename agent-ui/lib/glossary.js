@@ -1,4 +1,3 @@
-// @ts-check
 // Słowniki zespołu dla QA MCP: slowniki/slownik_tlumaczen.md (co znaczy słowo) i slowniki/slownik_zakazow.md (czego nie
 // robić). Wpis "## słowo, słowo" trafia do system promptu, gdy któreś z jego słów jest w zleceniu; narzędzia wymienione we
 // wpisie tłumaczeń ładują swoje grupy. Pliki czytane przy każdym runie, więc tester edytuje je bez restartu serwera.

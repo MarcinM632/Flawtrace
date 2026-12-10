@@ -1,4 +1,3 @@
-// @ts-check
 // A minimal MCP server over stdio (JSON-RPC 2.0, one message per line). No dependencies.
 // serve({ name, version, tools: [{ name, description, inputSchema, handler }] })
 const readline = require('readline');

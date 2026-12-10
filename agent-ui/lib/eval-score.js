@@ -1,4 +1,3 @@
-// @ts-check
 // Scores the reports of a Full test against the seeded defects of the benchmark (eval/expected.js).
 // Pure: no model, no network. Used by scripts/eval.js after a live run and by test/eval.test.js.
 //

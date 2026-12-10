@@ -1,4 +1,3 @@
-// @ts-check
 // Z mapy aplikacji (lib/explorer.js) to, czego potrzebują istniejące silniki, gdy NIE MA źródeł:
 // - specyfikacja OpenAPI z obserwowanego ruchu (ścieżki, metody, statusy, kształty JSON) → katalog specyfikacji,
 //   więc silnik technik, wykonawca, Test design i narzędzia sources działają bez wgranej specyfikacji;

@@ -1,4 +1,3 @@
-// @ts-check
 // Run Summary: one page compiling the whole Test Flow chain (phases 1-7) for a single ticket.
 // Built fresh from the run store on every request — no cache, no file to go stale — so it always
 // shows the latest run of each phase, whichever way that phase was started (manual click or the

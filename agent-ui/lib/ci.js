@@ -12,6 +12,7 @@ const KEEP = 200;            // reviews kept on disk
 const RUNNING_MAX = 2;       // reviews running at once; the rest wait
 const MAX_TOKENS = 20;
 
+/** @param {any} o */
 function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'local', fetchImpl, ticketFor = null, dayBudget = () => null, usedToday = () => require('./usage-ledger').today('change-review') } = {}) {
   const dir = path.join(dataDir, 'ci');
   const revDir = path.join(dir, 'reviews');
@@ -146,6 +147,7 @@ function create({ dataDir, complete, workspaceId = process.env.QA_ORG_ID || 'loc
   }
   const link = (j) => (j.blobUrl ? (f, line) => `${j.blobUrl.replace(/\/?$/, '/')}${f.split('/').map(encodeURIComponent).join('/')}#L${line}` : null);
   /** What a pipeline gets back: status, and when done the verdict plus ready-made outputs. */
+  /** @param {any} j @param {{ reportUrl?: string }} [o] */
   function view(j, { reportUrl } = {}) {
     const out = { id: j.id, status: j.status, created: j.created, started: j.started || null, finished: j.finished || null, error: j.error || '', repo: j.repo, ref: j.ref, title: j.title, provider: j.provider, ticket: j.ticket || null, prUrl: j.prUrl || '' };
     if (j.status === 'queued') out.position = queue.findIndex((q) => q.j.id === j.id) + 1;

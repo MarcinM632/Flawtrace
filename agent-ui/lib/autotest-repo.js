@@ -478,6 +478,7 @@ async function verifyLoop(r, snapBefore, fixWith, env, ctx) {
   const meta = r.meta;
   const sec = meta.url ? { ok: true, values: {} } : await loadTestSecrets(env.vaultProfile);
   if (!sec.ok) return { state: 'unverified', summary: sec.reason, attempts: [] };
+  /** @type {any[]} */
   const attempts = [];
   const cancelled = () => meta.status === 'cancelled';
   // Nowe i zmienione pliki testów pierwsze (pytest idzie w kolejności argumentów): gdy zmiana w conftest.py ciągnie cały
@@ -535,6 +536,7 @@ async function verifyLoop(r, snapBefore, fixWith, env, ctx) {
   for (let round = 0; round <= MAX_FIX_ROUNDS; round++) {
     const files = testFiles();
     if (!files.length) return { state: 'unverified', summary: 'No test files to run', attempts };
+    /** @type {any} */
     let res;
     const trades = hedgerTrades(r.repoDir);
     if (carry) res = carry.res;

@@ -203,6 +203,7 @@ function chatBody(url, m) {
   let host = ''; try { host = new URL(url).hostname.toLowerCase(); } catch (_) { /* plain */ }
   const plain = { text: m.text, verdict: m.verdict, repo: m.repo, branch: m.branch, commit: m.commit, summary: m.summary, rule: m.rule, link: m.link };
   if (host === 'hooks.slack.com') {
+    /** @type {any[]} */
     const blocks = [{ type: 'section', text: { type: 'mrkdwn', text: `*${m.title}*` } }];
     const rest = m.lines.filter((l) => l !== m.link);
     if (rest.length) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: rest.join('\n').slice(0, 2900) } });
@@ -223,7 +224,8 @@ function chatBody(url, m) {
 
 /* ------------------------------------------------------- module ------------------------------------------------------- */
 
-function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, serviceMap = () => null, publicUrl = () => '', caseSummary = () => null, onPushed = null, fetchImpl = (...a) => fetch(...a), gitImpl, retryMs = 15000 } = {}) {
+/** @param {any} o */
+function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, serviceMap = () => null, publicUrl = () => '', caseSummary = () => null, onPushed = null, fetchImpl = (/** @type {any[]} */ ...a) => fetch(.../** @type {[any, any]} */ (a)), gitImpl, retryMs = 15000 } = {}) {
   const dir = path.join(dataDir, 'ci');
   fs.mkdirSync(dir, { recursive: true });
   const cfgFile = path.join(dir, 'push.json');
@@ -271,7 +273,9 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
   }
   function regenerateSecret() { const c = cfg(); c.secret = secrets.seal(crypto.randomBytes(24).toString('base64url')); writeJson(cfgFile, c); return view(); }
 
+  /** @param {any} b @param {any} [old] */
   function cleanRule(b, old = {}) {
+    /** @type {any} */
     const r = { ...old };
     r.name = clip(String(b.name ?? old.name ?? '').trim(), 60) || 'Push checks';
     r.enabled = b.enabled === undefined ? old.enabled !== false : !!b.enabled;
@@ -482,6 +486,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     const out = [];
     for (const rule of rules) {
       // waitFor from the start: a push queued behind a busy one must already tell the pipeline what to wait for.
+      /** @type {any} */
       const e = { id: crypto.randomBytes(6).toString('hex'), ...base, ruleId: rule.id, ruleName: rule.name, status: 'queued', skipped: [], waitFor: rule.waitFor || 'review' };
       if (ev.diff) e.diffInline = true;
       events.unshift(e);

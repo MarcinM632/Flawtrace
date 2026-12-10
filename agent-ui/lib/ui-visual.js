@@ -1,4 +1,3 @@
-// @ts-check
 // Visual regression of an accepted UI scenario, without a model: no screenshot is ever shown to an AI.
 // The replay of the accepted run (lib/ui-baseline.js → lib/ui-confirm.js replay) takes a screenshot at checkpoints:
 // the state of each page just before the scenario leaves it, and the final state (at most MAX_POINTS). The first

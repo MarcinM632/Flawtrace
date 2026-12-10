@@ -1,4 +1,3 @@
-// @ts-check
 // Run slots seen from the workspace: before an agent run starts its `claude` process (or agent loop and browser), it
 // takes a slot. Hosted (QA_SLOT_URL set by the gateway): the gateway decides for the whole server, so many customers
 // at once queue fairly instead of exhausting memory. Local: QA_MAX_PARALLEL_RUNS (0 or unset = no limit, as before).

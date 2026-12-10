@@ -1,4 +1,3 @@
-// @ts-check
 // Repair of a failing UI test, with the user in control.
 // A test that passed when the page was verified now fails. The agent reads what Playwright recorded at the failure
 // (error and page snapshot) and the verified report, and decides per test:

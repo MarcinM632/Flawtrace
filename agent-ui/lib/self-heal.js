@@ -24,9 +24,9 @@ const COUNT = (failures) => {
 };
 
 /**
- * @param failures string[] — komunikaty błędów padających testów.
- * @param hasIntent boolean  — czy zachowano intencję (flow NL), z której można odtworzyć test.
- * @returns { action:'redrive'|'patch'|'investigate', reason, classes, dominant }
+ * @param {{ failures?: string[], hasIntent?: boolean }} [o] failures: komunikaty błędów padających testów;
+ *   hasIntent: czy zachowano intencję (flow NL), z której można odtworzyć test.
+ * @returns {{ action: 'redrive'|'patch'|'investigate', reason: string, classes: any, dominant: any }}
  */
 function recommend({ failures, hasIntent } = {}) {
   const classes = COUNT(failures);
@@ -54,9 +54,9 @@ function intentFrom(meta) {
 
 /**
  * Plan wykonania rekomendacji: z akcji (redrive/patch/investigate) i tego, czym dysponujemy, wybiera realny krok.
- * @param action 'redrive'|'patch'|'investigate'
- * @param ctx { url?, hasSource? } — url oryginalnej strony (do odtworzenia) i czy znamy run źródłowy.
- * @returns { kind:'redrive'|'patch'|'investigate'|'error', reason }
+ * @param {'redrive'|'patch'|'investigate'} action
+ * @param {{ url?: string, hasSource?: boolean }} [ctx] url oryginalnej strony (do odtworzenia) i czy znamy run źródłowy.
+ * @returns {{ kind: 'redrive'|'patch'|'investigate'|'error', reason: string }}
  */
 function plan(action, ctx = {}) {
   if (action === 'patch') return { kind: 'patch', reason: 'patch the failing test on a copy and prove it' };

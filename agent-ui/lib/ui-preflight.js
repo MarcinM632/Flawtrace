@@ -1,4 +1,3 @@
-// @ts-check
 // UI Tests pre-flight: what the app does in a plain browser, without a model, before the agent starts.
 // 1. Sign in (when a login is given): the session goes into the agent's browser (Playwright MCP --storage-state), so the
 //    agent does not spend its actions and minutes typing the login on every run. A scenario about the login itself

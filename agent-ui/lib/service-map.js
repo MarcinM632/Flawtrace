@@ -1,4 +1,3 @@
-// @ts-check
 // Service map: what each service of the product is and how the services depend on each other, read from the code and the
 // API specifications, never from a model. It is the skeleton the product knowledge is built on:
 //

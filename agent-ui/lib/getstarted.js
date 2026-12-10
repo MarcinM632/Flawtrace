@@ -55,6 +55,7 @@ function removeDoc(knowledgeDir, rel) {
  * Where the setup stands. deps: llm (view), quick (Quick test summaries, newest first), sources (status), onboarding
  * (view), docs (list). Pure, so it is tested without a server.
  */
+/** @param {any} o0 */
 function status({ llm, quick = [], sources = {}, onboarding = {}, docs = [] }) {
   const aiOk = !!(llm && llm.chosen && (llm.keySet || !(llm.providers || []).find((p) => p.id === llm.selected && p.needsKey)));
   const last = quick[0] || null;

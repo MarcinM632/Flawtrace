@@ -211,6 +211,7 @@ async function runLoop(opts) {
       }
     }
     const ft = fileTools(opts.readRoots || [opts.cwd], opts.cwd);
+    /** @type {any} */
     const extra = { ...(opts.writeRoots && opts.writeRoots.length ? agentTools.writeTools(opts.writeRoots) : {}) };
     if (opts.shell) extra.Bash = agentTools.shellTool({ cwd: opts.cwd, ...opts.shell });
     if (opts.skillDirs && opts.skillDirs.length) extra.Skill = agentTools.skillTool(opts.skillDirs);

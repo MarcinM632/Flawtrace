@@ -1,4 +1,3 @@
-// @ts-check
 // Zdrowie zestawu autotestów (TAE, rozdz. 6 i 8): trend wyników, niestabilne testy, stale padające,
 // podział na poziomy ISTQB. Liczone na świeżo z historii uruchomień (suite.runs), nic nie jest przechowywane osobno.
 const LEVELS = ['SMOKE', 'INTEGRATION', 'SYSTEM'];

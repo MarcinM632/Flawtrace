@@ -1,4 +1,3 @@
-// @ts-check
 // Weryfikator raportów: drugi, niezależny agent (osobna sesja claude -p, nie wznowienie sesji autora) sprawdza raport
 // punkt po punkcie ze źródłami: Jira, Confluence, baza wiedzy, kod, specyfikacja API. Jego instrukcja to
 // agents/claudeAgentVerifier/CLAUDE.md. Aplikacja nie ufa i jemu: cytat, którego nie ma w raporcie, jest odrzucany,
@@ -122,6 +121,7 @@ Check the report now and return the JSON object.`,
 }
 
 /** Jedno przejście weryfikatora. Zwraca { ran, checked, issues, dropped, costUsd, error }. Nigdy nie rzuca. */
+/** @param {any} o0 */
 function verifyReport({ report, kind, task, workDir, onProc, isCancelled }) {
   const base = { ran: false, checked: 0, issues: [], dropped: 0, costUsd: 0 };
   if (!report) return Promise.resolve(base);

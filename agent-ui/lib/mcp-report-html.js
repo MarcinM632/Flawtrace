@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 // The MCP prompt test as one self-contained HTML page: what was tested, how reliable the server is with an AI client,
 // where it breaks and why, every conversation behind every number, and how each number was computed. No outside

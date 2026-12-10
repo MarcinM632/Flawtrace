@@ -1,4 +1,3 @@
-// @ts-check
 // Which AI tools are installed on this machine and whether the user is signed in to them, so the first-run wizard can
 // say "found / signed in" before the user chooses, and start the tool's own browser sign-in with one click.
 // Only fixed commands are run (`<tool> --version`, the tool's status command, the tool's login command); nothing the

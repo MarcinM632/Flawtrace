@@ -1,4 +1,3 @@
-// @ts-check
 // The browser budget of one UI Tests run. Actions (click, type, navigate) and reads (snapshot, network, console, wait)
 // are counted apart. A used-up budget refuses the call and tells the agent to write its report, so the work already
 // done is kept and the run ends normally, with its real cost. Used by mcp/ui-budget-proxy.js.

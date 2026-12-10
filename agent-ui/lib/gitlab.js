@@ -1,4 +1,3 @@
-// @ts-check
 // Cienki klient GitLaba (REST v4) dla coverage-watch (lib/coverage.js). Token osobisty w
 // ~/.claude/gitlab-config.json — ta sama konwencja co skill gitlab-browse, żeby nie trzymać
 // drugiego miejsca z sekretem. Zewnętrzny GitLab nie jest podłączony jako serwer MCP, więc runy

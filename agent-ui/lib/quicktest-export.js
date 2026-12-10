@@ -1,4 +1,3 @@
-// @ts-check
 // Eksport wyniku "Quick test" jako testy Playwright (TypeScript) do repozytorium zespołu i jego CI:
 // - każda odwiedzona strona: ładuje się bez błędu HTTP i bez nieobsłużonego wyjątku JS, nagłówek widoczny;
 // - każdy przetestowany element formularza: to samo wypełnienie i wysłanie, z asercją na tym, co zobaczył
