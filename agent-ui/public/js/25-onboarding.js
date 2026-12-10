@@ -106,7 +106,7 @@ const OBF={offset:0,t:null};
 const OBF_TYPE={purpose:'Purpose',module:'Module',screen:'Screen',actor:'Actor',term:'Term',rule:'Rule',flow:'Flow',integration:'Integration',defect:'Defect',risk:'Risk',env:'Environment'};
 function obFactsStats(st){return st&&st.reviewed?`${st.reviewed} checked by people · ${Math.round(st.share*100)}% true · ${st.wrong} wrong, left out`:'None checked yet'}
 async function obFactsLoad(){
-  const qs=new URLSearchParams({service:$('#obFactsSvc').value,state:$('#obFactsState').value,q:$('#obFactsQ').value,offset:OBF.offset,limit:30});
+  const qs=new URLSearchParams(/** @type {any} */ ({service:$('#obFactsSvc').value,state:$('#obFactsState').value,q:$('#obFactsQ').value,offset:OBF.offset,limit:30}));
   let r;try{r=await api('/api/onboarding/facts?'+qs)}catch(e){$('#obFacts').innerHTML=`<div class="chk bad">${esc(e.message)}</div>`;return}
   const panel=$('#obFactsPanel');panel.hidden=!r.services.length&&!r.total&&!r.stats.reviewed;
   const sel=$('#obFactsSvc'),cur=sel.value;sel.innerHTML='<option value="">All</option>'+r.services.map(x=>`<option ${x===cur?'selected':''}>${esc(x)}</option>`).join('');

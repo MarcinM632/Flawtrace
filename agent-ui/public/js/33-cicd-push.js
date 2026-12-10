@@ -178,6 +178,7 @@ async function cipRefresh() { try { const d = await api('/api/cicd'); CI.push = 
 
 /* =============================================== wizard =============================================== */
 const W = { id: '', step: 1, prov: 'github', how: 'webhook' };
+/** @type {(id: string) => any} */
 const $w = (id) => document.getElementById(id);
 const cxSeg = (box, v) => box.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
 

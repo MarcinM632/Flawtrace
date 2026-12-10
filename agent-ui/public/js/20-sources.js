@@ -24,6 +24,22 @@ if(!(location.hash||'').slice(1))srcFirstRun();
 srcStatus.then(updateSetupBanner);
 $('#setupBannerX').onclick=()=>{try{sessionStorage.setItem(SETUP_HIDE,'1')}catch(_){}updateSetupBanner()};
 
+/* Knowledge base status in Sources: at top level, because saving any source refreshes it too (srcSave). */
+function kbBadge(st){return st==='ready'?'ok':st==='running'||st==='queued'?'warn':st==='error'?'bad':'muted';}
+function renderKb(d){
+  const box=$('#srcKbServices'); if(!box) return;
+  const svc=(d&&d.services)||[];
+  if(!svc.length){box.innerHTML='<div class="muted-note">No sources connected yet. Connect Jira, Confluence, a repository or an API spec above and the knowledge base builds itself.</div>';return;}
+  box.innerHTML=svc.map(s=>{
+    const c=Object.entries(s.counts||{}).filter(([,v])=>v).map(([k,v])=>`${k} ${v}`).join(', ');
+    const label={ready:'ready',running:'building…',queued:'queued',error:'error','not-built':'not built yet'}[s.status]||s.status;
+    return `<div class="chk ${kbBadge(s.status)}"><b>${esc(s.source)}</b> — ${esc(label)}${s.error?': '+esc(s.error):''}${c?`<div class="muted-note">${esc(c)}</div>`:''}</div>`;
+  }).join('');
+  if(svc.some(s=>s.status==='running'||s.status==='queued')){clearTimeout(KB_T);KB_T=setTimeout(loadKb,2500);}
+}
+let KB_T=0;
+function loadKb(){api('/api/knowledge/base').then(renderKb).catch(()=>{});}
+
 async function loadSources(){
   try{SRC.data=await api('/api/sources')}catch(e){$('#srcSt').innerHTML=`<div class="chk bad">${esc(e.message)}</div>`;return}
   const d=SRC.data;
@@ -44,20 +60,6 @@ async function loadSources(){
     $('#srcKbFiles').innerHTML=k.files.length?k.files.map(f=>`<span>${esc(f.path)}</span>`).join(''):'<div class="muted-note">The folder is empty. Add Markdown or text files that describe how the team tests.</div>';
   }).catch(()=>{});
 
-function kbBadge(st){return st==='ready'?'ok':st==='running'||st==='queued'?'warn':st==='error'?'bad':'muted';}
-function renderKb(d){
-  const box=$('#srcKbServices'); if(!box) return;
-  const svc=(d&&d.services)||[];
-  if(!svc.length){box.innerHTML='<div class="muted-note">No sources connected yet. Connect Jira, Confluence, a repository or an API spec above and the knowledge base builds itself.</div>';return;}
-  box.innerHTML=svc.map(s=>{
-    const c=Object.entries(s.counts||{}).filter(([,v])=>v).map(([k,v])=>`${k} ${v}`).join(', ');
-    const label={ready:'ready',running:'building…',queued:'queued',error:'error','not-built':'not built yet'}[s.status]||s.status;
-    return `<div class="chk ${kbBadge(s.status)}"><b>${esc(s.source)}</b> — ${esc(label)}${s.error?': '+esc(s.error):''}${c?`<div class="muted-note">${esc(c)}</div>`:''}</div>`;
-  }).join('');
-  if(svc.some(s=>s.status==='running'||s.status==='queued')){clearTimeout(KB_T);KB_T=setTimeout(loadKb,2500);}
-}
-let KB_T=0;
-function loadKb(){api('/api/knowledge/base').then(renderKb).catch(()=>{});}
 loadKb();
 }
 

@@ -125,7 +125,7 @@ let aStack='python'; try{const k=localStorage.getItem('at.stack');if(STACK_UI[k]
 function setAStack(k){
   aStack=STACK_UI[k]?k:'python';
   try{localStorage.setItem('at.stack',aStack)}catch(_){}
-  document.querySelectorAll('#aStack button').forEach(b=>{const on=b.dataset.k===aStack;b.classList.toggle('on',on);b.setAttribute('aria-selected',on)});
+  document.querySelectorAll('#aStack button').forEach(b=>{const on=b.dataset.k===aStack;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on))});
   const py=aStack==='python';
   $('#aLayer').hidden=!py;
   if(!py)setALayer(STACK_UI[aStack].layer);else setALayer(aLayer);
@@ -388,7 +388,7 @@ function setALayer(l){
   aLayer=l==='ui'?'ui':'api';
   try{localStorage.setItem('at.layer',aLayer)}catch(_){}
   const L=LAYER_UI[aLayer];
-  document.querySelectorAll('#aLayer button').forEach(b=>{const on=b.dataset.l===aLayer;b.classList.toggle('on',on);b.setAttribute('aria-selected',on)});
+  document.querySelectorAll('#aLayer button').forEach(b=>{const on=b.dataset.l===aLayer;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on))});
   $('#aTitle').textContent=L.title;
   $('#aCase').placeholder=L.placeholder;
   $('#aFolder').placeholder=L.folder;

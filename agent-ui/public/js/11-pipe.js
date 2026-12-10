@@ -7,7 +7,7 @@ const CMT_LAYER_HINT={
 };
 function setCmtLayer(l){
   cmtLayer=l==='ui'?'ui':'api';
-  document.querySelectorAll('#cmtLayer button').forEach(b=>{const on=b.dataset.l===cmtLayer;b.classList.toggle('on',on);b.setAttribute('aria-checked',on)});
+  document.querySelectorAll('#cmtLayer button').forEach(b=>{const on=b.dataset.l===cmtLayer;b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on))});
   $('#cmtLayerHint').textContent=CMT_LAYER_HINT[cmtLayer];
 }
 $('#cmtLayer').onclick=e=>{const b=e.target.closest('button[data-l]');if(b)setCmtLayer(b.dataset.l)};
@@ -48,7 +48,7 @@ function pipeItems(){
     if(r.status==='running'||(r.finishedAt&&now-r.finishedAt<PIPE_RECENT))
       out.push({key:'r:'+r.id+':'+r.status,st:r.status,kind:r.label,text:String(r.ticket).replace(/\s+/g,' ').slice(0,90),t0:r.startedAt,t1:r.finishedAt||0,run:r.id});
   });
-  return out.sort((a,b)=>(b.st==='running')-(a.st==='running')||b.t0-a.t0).slice(0,5);
+  return out.sort((a,b)=>Number(b.st==='running')-Number(a.st==='running')||b.t0-a.t0).slice(0,5);
 }
 function renderPipe(){
   const el=$('#pipe');if(!el)return;

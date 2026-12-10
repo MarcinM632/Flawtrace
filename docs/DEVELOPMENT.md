@@ -17,7 +17,9 @@ node --test --import ./test/hermetic.js test/onboarding.test.js
 
 ## Type checking
 
-The server code is JavaScript with types written as JSDoc comments, checked by TypeScript without a build step. Every file of the server is checked (`server.js`, `lib`, `routes`, `cloud`, `mcp`); the settings are in `agent-ui/tsconfig.json`. The browser UI in `public/` is not checked.
+The server code is JavaScript with types written as JSDoc comments, checked by TypeScript without a build step. Every file of the server is checked (`server.js`, `lib`, `routes`, `cloud`, `mcp`); the settings are in `agent-ui/tsconfig.json`.
+
+The browser UI (`public/js`) is checked too, with looser rules (`agent-ui/tsconfig.public.json`): every script is loaded into one page, so the check finds a call to a function that no script defines, or one that is defined inside another function and so cannot be reached. Element properties are not checked there (`agent-ui/types/public-dom.d.ts`).
 
 TypeScript is not a dependency of the application. Install it next to the code once, without saving it in `package.json`:
 
@@ -27,7 +29,7 @@ npm install --no-save --no-package-lock typescript@6 @types/node@22
 npm run typecheck
 ```
 
-CI runs the same check, and a type error fails the build.
+`npm run typecheck` checks both the server and the browser UI. CI runs the same check, and a type error fails the build.
 
 How to fix a type error:
 - Write the type in JSDoc, for example `/** @param {{ url?: string }} [opts] */` above a function, or `/** @type {any[]} */` above a variable. Use `any` where a precise type would take more than a line; the point is to catch wrong names, wrong arguments and missing exports, not to type everything.

@@ -97,10 +97,10 @@ $('#srcWizard').onclick=()=>openSetup(0);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&SETUP.open&&$('#guideModal').hidden){e.stopPropagation();closeSetup()}},true);
 // Saving inside the wizard re-renders the ticks and unlocks Next.
 const _srcRender=renderSources;
-renderSources=function(){_srcRender();if(SETUP.open)setupRender()};
+window.renderSources=function(){_srcRender();if(SETUP.open)setupRender()};
 // "Run a check in QA MCP" leaves the wizard for the QA MCP page.
 $('#srcTry').addEventListener('click',()=>{if(SETUP.open&&setupApiReady())closeSetup()},true);
 
 /* First visit: the wizard replaces the old redirect to Sources. */
-srcFirstRun=function(){};
+window.srcFirstRun=function(){};
 // Pierwsza wizyta prowadzi na stronę Get started (20-sources.js); kreator i przewodnik otwiera się z Ustawień.

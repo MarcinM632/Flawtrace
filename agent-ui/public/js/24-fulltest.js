@@ -1,5 +1,6 @@
 // QA Agents UI: Full tests. Klasyczny skrypt: wszystkie pliki z js/ dzielą jeden zakres globalny i ładują się po kolei (kolejność jest istotna).
 /* ---------- Full tests: the whole flow of one task, from 0 to 100% (server side: lib/pipeline.js) ---------- */
+/** @type {any[]} */
 const FT_STAGES=[
   ['static','Static review','Is the task consistent, possible and complete?',()=> 'static'],
   ['whitebox','Whitebox','The change in the code, its integrations and what it breaks',v=>v.options.family],
@@ -16,6 +17,7 @@ const ftMoney=n=>n?'$'+Number(n).toFixed(2):'$0';
 /* ---- form ---- */
 const FT_KEYS=['ftFam','ftUrl','ftBudget'];
 /* Which phases the user wants. Static and design are the base of the others, but none is forced: any subset runs. */
+/** @type {any[]} */
 const FT_PRESETS=[['all','Everything',['static','whitebox','design','api','ui']],['review','Review only',['static','whitebox']],['design','Review + design',['static','whitebox','design']],['exec','Execute only',['api','ui']]];
 const FT_DEFAULT_SEL=['static','whitebox','design','api'];
 function ftSel(){try{const a=JSON.parse(localStorage.getItem('ft.sel')||'null');if(Array.isArray(a))return a.filter(k=>FT_STAGES.some(s=>s[0]===k))}catch(_){}return FT_DEFAULT_SEL.slice()}

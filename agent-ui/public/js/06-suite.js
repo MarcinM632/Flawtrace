@@ -204,7 +204,7 @@ function suRunBlock(r,title,past){
     +(r.error?`<div style="margin-top:6px">${esc(r.error)}</div>`:'')
     +(pct!==null&&running?`<div class="su-bar"><i style="width:${pct}%"></i></div>`:'')+'</div>';
   if(ids.length){
-    h+='<ul class="su-res">'+ids.sort((a,b)=>(res[a]==='passed')-(res[b]==='passed')).map(i=>{
+    h+='<ul class="su-res">'+ids.sort((a,b)=>Number(res[a]==='passed')-Number(res[b]==='passed')).map(i=>{
       const o=res[i];const bad=o==='failed'||o==='error';const msg=(r.messages||{})[i];
       return `<li><div class="su-rh"><span class="tg ${o==='passed'?'ok':bad?'bad':o==='flaky'?'warn':''}">${esc(o.toUpperCase())}</span><span class="mono">${esc(suShort(i))}</span></div>`
         +((bad||o==='flaky')&&msg?`<details ${bad?'open':''}><summary>why it failed</summary><pre>${esc(msg)}</pre></details>`:'')+'</li>';

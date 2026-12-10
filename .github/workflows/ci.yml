@@ -52,7 +52,7 @@ jobs:
             exit 1
           }
 
-  # Type check of the server code (JSDoc types). TypeScript is installed only here.
+  # Type check of the server code and the browser UI (JSDoc types). TypeScript is installed only here.
   types:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest

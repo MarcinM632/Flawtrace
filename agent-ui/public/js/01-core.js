@@ -1,4 +1,5 @@
 // QA Agents UI: core. Klasyczny skrypt: wszystkie pliki z js/ dzielą jeden zakres globalny i ładują się po kolei (kolejność jest istotna).
+/** @type {(s: string) => any} */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ico=(n,sz=14)=>`<svg width="${sz}" height="${sz}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
@@ -386,7 +387,7 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* Light, dark or auto (follows the system). The saved choice is applied before first paint by the script in <head>; settings (23-settings.js) change it. */
 
 /* ---------- navigation ---------- */
-const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','fix','structure','tools','doc','ai','autodoc','testproc','cicd'];
+const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','structure','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
   start:['Start','Get started',''],
   cicd:['Test Flow','CI/CD','Checks every push and pull request before it is merged.'],
@@ -404,7 +405,6 @@ const PAGE={
   runsummary:['Test Flow','Run summary','Every phase of one ticket on one page, from the latest runs.'],
   bugs:['Metrics','Bug registry','Findings in one place, and where they cluster.'],
   risk:['Metrics','Risk','Which services break most per change, from the bug registry. Weights: critical 5, major 3, minor 1. Fixed bugs count too.'],
-  fix:['FIX Sessions','FIX client','Connect as a FIX client, send messages and review the message log.'],
   onboarding:['Workspace','Onboarding','Reads your sources and writes down what the agents should know about the product, each statement with its source.'],
   sources:['Workspace','Sources','What the agents learn from, and the environment they test.'],
   tools:['Reference','Tools','Endpoints of the test environment, from its API specifications.'],
@@ -466,7 +466,6 @@ function showTab(t){
   if(t==='runsummary')loadRunSummary();
   if(t==='tools')loadTools();
   if(t==='sources')loadSources();
-  if(t==='fix')fxLoad();
   if(typeof updateSetupBanner==='function')updateSetupBanner();
   renderPipe();
   requestAnimationFrame(relayoutDoc);
