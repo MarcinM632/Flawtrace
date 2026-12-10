@@ -41,16 +41,18 @@ function obRenderProgress(){
     ${d.steps.map(s=>`<div class="ft-row"><div class="ft-main"><b>${esc(s.label)}</b> ${obPill(s.status)}<div class="ft-sub">${esc(s.note||'')}</div></div></div>`).join('')}
     <details class="rv-raw"><summary>Log</summary><pre>${esc((d.log||[]).join('\n'))}</pre></details>`;
 }
+/* How old the newest document about a service is: knowledge that rests on old pages may be out of date. */
+function obAge(ms){if(!ms)return '<span class="muted-note">–</span>';const d=Math.floor((Date.now()-ms)/864e5);const t=d<1?'today':d<2?'yesterday':d<60?d+' days ago':Math.round(d/30)+' months ago';return `<span class="${d>180?'ob-gap':''}" title="${esc(new Date(ms).toLocaleDateString())}">${t}</span>`}
 const OB_KIND={ui:'UI',api:'API','ui+api':'UI + API',worker:'Worker',unknown:'?'};
 function obServicesHtml(d){
   const m=d.map;if(!m||!m.names||!m.names.length)return'';
   const cov=new Map(((d.quality&&d.quality.coverage)||[]).map(r=>[r.service,r]));
   const rows=m.names.map(x=>{const c=cov.get(x.name);const gap=c&&c.missing.length?`<span class="ob-gap" title="No source says anything about ${esc(c.missing.join(', '))}">${c.missing.length} gap${c.missing.length>1?'s':''}</span>`:c?'<span class="ob-ok">covered</span>':'';
-    return `<tr><td class="mono">${esc(x.name)}</td><td>${OB_KIND[x.kind]||esc(x.kind)}</td><td class="num">${x.screens||'–'}</td><td class="num">${x.endpoints||'–'}</td><td class="num">${c?c.facts:'–'}</td><td>${gap}</td></tr>`}).join('');
+    return `<tr><td class="mono">${esc(x.name)}</td><td>${OB_KIND[x.kind]||esc(x.kind)}</td><td class="num">${x.screens||'–'}</td><td class="num">${x.endpoints||'–'}</td><td class="num">${c?c.facts:'–'}</td><td>${obAge(c&&c.newest)}</td><td>${gap}</td></tr>`}).join('');
   const f=d.facts||{};
   const q=[f.ungrounded?`${f.ungrounded} rejected as not in the sources`:'',f.refuted?`${f.refuted} removed as not what the source says`:'',f.reassigned?`${f.reassigned} moved to their own service`:'',d.quality&&d.quality.ungroundedLines?`${d.quality.ungroundedLines} unsupported line(s) removed`:''].filter(Boolean).join(' · ');
-  return `<div class="ob-svc"><div class="ob-svc-h"><b class="tip-anchor">Services</b><span class="help">Read from the code: each repository or package is a service. Every fact is filed under exactly one of them, and a fact naming something its sources do not contain is thrown away.</span><span class="grow"></span><span class="muted-note">${m.edges} dependenc${m.edges===1?'y':'ies'}${q?' · '+esc(q):''}</span></div>
-    <table class="ob-svc-t"><thead><tr><th>Service</th><th>Kind</th><th class="num">Screens</th><th class="num">Endpoints</th><th class="num">Facts</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+  return `<div class="ob-svc"><div class="ob-svc-h"><b class="tip-anchor">Services</b><span class="help">Read from the code: each repository or package is a service. Every fact is filed under exactly one of them, and a fact naming something its sources do not contain is thrown away. Newest source is the date of the latest Jira issue, Confluence page or knowledge file read about the service: older than half a year is marked.</span><span class="grow"></span><span class="muted-note">${m.edges} dependenc${m.edges===1?'y':'ies'}${q?' · '+esc(q):''}</span></div>
+    <table class="ob-svc-t"><thead><tr><th>Service</th><th>Kind</th><th class="num">Screens</th><th class="num">Endpoints</th><th class="num">Facts</th><th class="tip-anchor">Newest source</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     <details class="ob-map" id="obMap"><summary>Map Jira components, labels and Confluence pages to services</summary><p class="help">Documents are filed under a service by the names they mention. Where a Jira component, a label, a Confluence space or page title, or a knowledge folder means one service, say so here once: it wins over the guess. Changed documents are read again on the next run.</p>
       <textarea id="obMapText" rows="5" class="mono" placeholder="Payments = billing-api&#10;checkout-ui = web-shop&#10;SHOP = web-shop"></textarea>
       <div class="hint" id="obMapHint"></div><div class="ob-acts"><button class="btn sm" type="button" id="obMapSave">Save mapping</button></div></details></div>`;
@@ -79,9 +81,9 @@ async function obRefresh(force){
   let d;try{d=await api('/api/onboarding')}catch(_){return}
   const sig=JSON.stringify([d.status,d.steps,d.log&&d.log.length,d.calls,(d.files||[]).map(f=>f.path+f.modified),d.sources,d.llm]);
   OB.d=d;
-  if(force||sig!==OB.sig){OB.sig=sig;obRenderForm();obRenderProgress();obRenderFiles()}
+  if(force||sig!==OB.sig){const was=OB.sig;OB.sig=sig;obRenderForm();obRenderProgress();obRenderFiles();if(was&&!d.running)obFactsLoad()}
 }
-async function loadOnboarding(){await obRefresh(true);obPoll()}
+async function loadOnboarding(){await obRefresh(true);obPoll();obFactsLoad()}
 function obPoll(){
   clearTimeout(OB.timer);
   if($('#view-onboarding').hidden)return;
@@ -98,3 +100,27 @@ $('#obDepth').addEventListener('input',obRenderForm);
 $('#obProgress').addEventListener('toggle',e=>{if(e.target.id==='obMap'&&e.target.open)obMapLoad()},true);
 $('#obProgress').onclick=async e=>{if(e.target.closest('#obMapSave')){obMapSave();return}if(e.target.closest('#obStop')){try{await post('/api/onboarding/stop',{})}catch(err){toast(err.message,'err')}await obRefresh(true)}};
 $('#obFiles').onclick=e=>{const it=e.target.closest('[data-obf]');if(it)obOpen(it.dataset.obf)};
+
+/* People check the facts of the last run: true or wrong (lib/onboarding.js factsList, reviewFact). */
+const OBF={offset:0,t:null};
+const OBF_TYPE={purpose:'Purpose',module:'Module',screen:'Screen',actor:'Actor',term:'Term',rule:'Rule',flow:'Flow',integration:'Integration',defect:'Defect',risk:'Risk',env:'Environment'};
+function obFactsStats(st){return st&&st.reviewed?`${st.reviewed} checked by people · ${Math.round(st.share*100)}% true · ${st.wrong} wrong, left out`:'None checked yet'}
+async function obFactsLoad(){
+  const qs=new URLSearchParams({service:$('#obFactsSvc').value,state:$('#obFactsState').value,q:$('#obFactsQ').value,offset:OBF.offset,limit:30});
+  let r;try{r=await api('/api/onboarding/facts?'+qs)}catch(e){$('#obFacts').innerHTML=`<div class="chk bad">${esc(e.message)}</div>`;return}
+  const panel=$('#obFactsPanel');panel.hidden=!r.services.length&&!r.total&&!r.stats.reviewed;
+  const sel=$('#obFactsSvc'),cur=sel.value;sel.innerHTML='<option value="">All</option>'+r.services.map(x=>`<option ${x===cur?'selected':''}>${esc(x)}</option>`).join('');
+  $('#obFactsStats').textContent=obFactsStats(r.stats);
+  const rows=r.facts.map(f=>`<div class="ft-item" data-fact="${f.id}"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${esc(OBF_TYPE[f.type]||f.type)}</span>${f.service?`<span class="ft-tag mono">${esc(f.service)}</span>`:''}${f.src.length?`<span class="ft-tag" title="Sources of the last run">${esc(f.src.join(', '))}</span>`:''}</div><div>${esc(f.text)}</div></div>
+    <div class="seg"><button data-v="true" class="${f.review==='true'?'on':''}">True</button><button data-v="wrong" class="${f.review==='wrong'?'on':''}">Wrong</button></div></div>`).join('');
+  const more=r.total>OBF.offset+r.facts.length;
+  $('#obFacts').innerHTML=(rows||'<div class="list-empty">No fact here.</div>')+`<div class="ob-acts"><span class="muted-note">${r.total?`${OBF.offset+1}–${OBF.offset+r.facts.length} of ${r.total}`:''}</span>${OBF.offset?'<button class="btn sm" type="button" data-obf-page="-1">Previous</button>':''}${more?'<button class="btn sm" type="button" data-obf-page="1">Next</button>':''}</div>`;
+}
+$('#obFacts').onclick=async e=>{
+  const pg=e.target.closest('[data-obf-page]');if(pg){OBF.offset=Math.max(0,OBF.offset+30*Number(pg.dataset.obfPage));obFactsLoad();return}
+  const b=e.target.closest('[data-v]'),row=e.target.closest('[data-fact]');if(!b||!row)return;
+  const v=b.classList.contains('on')?'':b.dataset.v;
+  try{const r=await post('/api/onboarding/facts/'+row.dataset.fact,{verdict:v});row.querySelectorAll('[data-v]').forEach(x=>x.classList.toggle('on',x.dataset.v===r.review));$('#obFactsStats').textContent=obFactsStats(r.stats)}catch(err){toast(err.message,'err')}
+};
+['obFactsSvc','obFactsState'].forEach(id=>$('#'+id).addEventListener('change',()=>{OBF.offset=0;obFactsLoad()}));
+$('#obFactsQ').addEventListener('input',()=>{clearTimeout(OBF.t);OBF.t=setTimeout(()=>{OBF.offset=0;obFactsLoad()},250)});

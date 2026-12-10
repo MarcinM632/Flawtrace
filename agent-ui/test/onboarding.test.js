@@ -274,7 +274,7 @@ test('mapping: a Jira component the team mapped files the issue under that servi
   w('web/src/router.tsx', "<Route path=\"/approvals\" element={<A/>} />\n");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ob-mapd-'));
   const kn = path.join(dir, 'knowledge'); fs.mkdirSync(kn, { recursive: true });
-  const issue = { key: 'SHOP-1', fields: { summary: 'Refund is booked twice', description: 'When a customer asks for a refund, the money is returned twice to the card. Seen on two refunds last week.', components: [{ name: 'Payments' }], labels: [], status: { name: 'Open' } } };
+  const issue = { key: 'SHOP-1', fields: { summary: 'Refund is booked twice', description: 'When a customer asks for a refund, the money is returned twice to the card. Seen on two refunds last week.', components: [{ name: 'Payments' }], labels: [], status: { name: 'Open' }, updated: '2026-11-02T10:00:00.000+0000' } };
   const P = ob.create({
     sources: { status: () => ({ jira: true, confluence: false, repos: 1, api: false }), knowledgeFiles: () => ({ dir: kn, files: [] }), repoList: () => [{ name: 'shop', path: root, ready: true }],
       jiraProjectKeys: () => ['SHOP'], jql: (...p) => p.filter(Boolean).join(' '), jiraSearchAll: async (q) => (/Bug/.test(q) ? [issue] : []), adfText: (x) => String(x || '') },
@@ -289,5 +289,38 @@ test('mapping: a Jira component the team mapped files the issue under that servi
   assert.deepEqual(P.saveMapping({ Payments: 'shop/orders', ' ': 'shop/web' }).mapping, { Payments: 'shop/orders' });
   const after = await P.scan({}, lim);
   assert.equal(after.docs.find((d) => d.ref === 'SHOP-1').service, 'shop/orders');
+  assert.equal(after.docs.find((d) => d.ref === 'SHOP-1').updated, Date.parse('2026-11-02T10:00:00.000+0000'), 'the issue keeps its date');
   assert.deepEqual(P.mappingView().services.sort(), ['shop/orders', 'shop/web']);
+});
+
+test('people check the facts: a fact marked wrong is left out of the next run, and the share found true is counted', async () => {
+  const t = rig();
+  t.P.start({ depth: 'quick', full: true }); await t.P.whenDone();
+  const l = t.P.factsList({ state: 'open' });
+  assert.equal(l.total, 2); assert.deepEqual(l.stats, { reviewed: 0, true: 0, wrong: 0, share: null });
+  const [a, b] = l.facts;
+  t.P.reviewFact(a.id, 'true');
+  const r = t.P.reviewFact(b.id, 'wrong');
+  assert.deepEqual(r.stats, { reviewed: 2, true: 1, wrong: 1, share: 0.5 });
+  assert.equal(t.P.factsList({ state: 'open' }).total, 0);
+  assert.equal(t.P.factsList({ state: 'wrong' }).facts[0].text, b.text);
+  assert.equal(t.P.view().reviews.reviewed, 2);
+  assert.ok(fs.existsSync(path.join(t.kn, 'services', 'fact-reviews.json')), 'kept in the knowledge folder, for the team');
+  assert.throws(() => t.P.reviewFact(a.id, 'maybe'), /true, wrong or empty/);
+  assert.throws(() => t.P.reviewFact('0000000000000000', 'true'), /No such fact/);
+
+  t.P.start({ depth: 'quick', full: true }); await t.P.whenDone();
+  const v = t.P.view();
+  assert.equal(v.status, 'done', v.error);
+  assert.equal(v.facts.byPeople, 1);
+  assert.ok(!t.P.factsList({}).facts.some((f) => f.text === b.text), 'the wrong fact did not come back');
+  t.P.reviewFact(b.id, ''); // forgetting a review of a fact no longer in the run still works
+  assert.equal(t.P.factsList({}).stats.reviewed, 1);
+});
+
+test('coverage: the newest source about a service is its latest dated document', () => {
+  const map = { services: [{ name: 'a', kind: 'api' }, { name: 'b', kind: 'api' }] };
+  const rows = ob.coverage(map, [], [{ service: 'a', updated: 100 }, { service: 'a', updated: 300 }, { service: 'a' }, { service: 'b' }]);
+  assert.equal(rows.find((r) => r.service === 'a').newest, 300);
+  assert.equal(rows.find((r) => r.service === 'b').newest, null);
 });

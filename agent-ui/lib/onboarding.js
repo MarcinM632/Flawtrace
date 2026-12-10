@@ -235,6 +235,8 @@ Use ONLY the text below. At most 1800 characters. Cover: what the product is for
 // only new or changed documents to the model, re-checks only new facts and rewrites only files whose input changed.
 const CACHE_V = 2; // 2: a document's hash includes the service it is filed under (explicit mapping)
 const sha = (t) => require('crypto').createHash('sha1').update(String(t)).digest('hex').slice(0, 16);
+/** A fact's identity across runs: its service and its words. */
+const factId = (f) => sha((f.service || '') + '|' + String(f.text || '').trim());
 const docKey = (d) => `${d.kind}|${d.ref || d.title}`;
 
 /** Gives each document the [S] id it had in the earlier run, so citations in unchanged files stay true. */
@@ -286,6 +288,7 @@ function create(deps) {
       if (add('architecture', 'Service map read from the code', 'services/map.md', md)) count('map');
     }
     const tag = (svc) => { const d = docs[docs.length - 1]; if (d && svc) d.service = svc; };
+    const dated = (t) => { const d = docs[docs.length - 1], ms = typeof t === 'number' ? t : Date.parse(t || ''); if (d && ms > 0) d.updated = ms; };
     // The team's own mapping (Onboarding → Services) wins over a guess from the text: Jira components and labels,
     // Confluence page titles and knowledge folders, each to one service of the map.
     const mapping = readMapping(map);
@@ -297,7 +300,7 @@ function create(deps) {
       const base = path.basename(f.path);
       if (f.path.startsWith('product/') || f.path.startsWith('lessons/') || (SHIPPED.has(base) && !f.path.includes('/'))) continue;
       if (!/\.(md|txt|feature|ya?ml|csv|json)$/i.test(f.path) || f.size > 400000) continue;
-      try { const t = fs.readFileSync(path.join(kdir(), f.path), 'utf8'); if (add('knowledge', f.path, f.path, t)) { count('knowledge'); tag(guess(f.path + ' ' + t.slice(0, 600), [f.path.split('/')[0], f.path.split('/').slice(0, -1).join('/')])); } } catch (_) { /* unreadable */ }
+      try { const t = fs.readFileSync(path.join(kdir(), f.path), 'utf8'); if (add('knowledge', f.path, f.path, t)) { count('knowledge'); try { dated(fs.statSync(path.join(kdir(), f.path)).mtimeMs); } catch (_) { /* no date */ } tag(guess(f.path + ' ' + t.slice(0, 600), [f.path.split('/')[0], f.path.split('/').slice(0, -1).join('/')])); } } catch (_) { /* unreadable */ }
     }
     stopIfCancelled();
 
@@ -307,7 +310,7 @@ function create(deps) {
         log(`Confluence: ${pages.length} page(s) found`);
         await pool(pages, 4, async (p) => {
           stopIfCancelled();
-          try { const full = await src.confluencePage(p.id); if (add('confluence', full.title, full.url, full.text)) { count('confluence'); tag(guess(full.title, [full.title, full.space, p.space]) || guess(String(full.text).slice(0, 800))); } } catch (e) { log(`Confluence page ${p.id} skipped: ${clip(e.message, 80)}`); }
+          try { const full = await src.confluencePage(p.id); if (add('confluence', full.title, full.url, full.text)) { count('confluence'); dated(p.updated); tag(guess(full.title, [full.title, full.space, p.space]) || guess(String(full.text).slice(0, 800))); } } catch (e) { log(`Confluence page ${p.id} skipped: ${clip(e.message, 80)}`); }
         });
       } catch (e) { log('Confluence skipped: ' + clip(e.message, 140)); }
     }
@@ -317,7 +320,7 @@ function create(deps) {
       try {
         const keys = src.jiraProjectKeys();
         const clause = src.projectClause ? src.projectClause(keys) : '';
-        const fields = ['summary', 'description', 'issuetype', 'status', 'components', 'labels', 'comment', 'resolution'];
+        const fields = ['summary', 'description', 'issuetype', 'status', 'components', 'labels', 'comment', 'resolution', 'updated'];
         const groups = [['Bug', Math.ceil(lim.jira * 0.5)], ['Epic', Math.ceil(lim.jira * 0.15)], ['Story', Math.ceil(lim.jira * 0.35)]];
         for (const [type, n] of groups) {
           stopIfCancelled();
@@ -330,7 +333,7 @@ function create(deps) {
             const text = [`${i.key} [${type}] status: ${(f.status && f.status.name) || ''}${f.resolution ? ' (' + f.resolution.name + ')' : ''}`,
               (f.components || []).length ? 'Components: ' + f.components.map((c) => c.name).join(', ') : '', (f.labels || []).length ? 'Labels: ' + f.labels.join(', ') : '',
               clip(src.adfText(f.description).trim(), 2500), comments ? 'Comments:\n' + comments : ''].filter(Boolean).join('\n');
-            if (add('jira-' + type.toLowerCase(), `${i.key} ${f.summary || ''}`, i.key, text)) { count('jira'); tag(mapped([...(f.components || []).map((c) => c.name), ...(f.labels || [])]) || guess((f.components || []).map((c) => c.name).join(' ')) || guess(`${f.summary || ''} ${(f.labels || []).join(' ')}`)); }
+            if (add('jira-' + type.toLowerCase(), `${i.key} ${f.summary || ''}`, i.key, text)) { count('jira'); dated(f.updated); tag(mapped([...(f.components || []).map((c) => c.name), ...(f.labels || [])]) || guess((f.components || []).map((c) => c.name).join(' ')) || guess(`${f.summary || ''} ${(f.labels || []).join(' ')}`)); }
           }
         }
       } catch (e) { log('Jira skipped: ' + clip(e.message, 140)); }
@@ -360,6 +363,38 @@ function create(deps) {
       return sm.build({ repos, api, specsDir: src.SPECS_DIR || '' });
     } catch (e) { log('Service map skipped: ' + clip(e.message, 120)); return { services: [], edges: [], shared: [], vocabulary: [] }; }
   }
+  /* ---- people check the facts: "true" or "wrong"; wrong ones are left out of every later run ---- */
+  const reviewsFile = () => path.join(kdir(), 'services', 'fact-reviews.json');
+  function readReviews() { try { return JSON.parse(fs.readFileSync(reviewsFile(), 'utf8')) || {}; } catch (_) { return {}; } }
+  function lastFacts() { try { return JSON.parse(fs.readFileSync(path.join(workDir, 'facts.json'), 'utf8')) || []; } catch (_) { return []; } }
+  function reviewStats(reviews = readReviews()) {
+    const all = Object.values(reviews), ok = all.filter((r) => r.verdict === 'true').length;
+    return { reviewed: all.length, true: ok, wrong: all.length - ok, share: all.length ? Math.round((ok / all.length) * 100) / 100 : null };
+  }
+  /** The facts of the last run, with what people said of each. Not yet reviewed first, then by service. */
+  function factsList({ service = '', q = '', state = '', offset = 0, limit = 50 } = {}) {
+    const reviews = readReviews(), needle = String(q).trim().toLowerCase();
+    let list = lastFacts().map((f) => ({ id: factId(f), type: f.type, text: f.text, service: f.service || '', src: f.src || [], checked: f.checked || '', review: (reviews[factId(f)] || {}).verdict || '' }));
+    if (service) list = list.filter((f) => f.service === service);
+    if (needle) list = list.filter((f) => f.text.toLowerCase().includes(needle));
+    if (state === 'open') list = list.filter((f) => !f.review); else if (state) list = list.filter((f) => f.review === state);
+    list.sort((a, b) => (!!a.review - !!b.review) || a.service.localeCompare(b.service));
+    const o = Math.max(0, Number(offset) || 0), n = Math.min(200, Math.max(1, Number(limit) || 50));
+    return { total: list.length, facts: list.slice(o, o + n), services: [...new Set(lastFacts().map((f) => f.service || ''))].filter(Boolean).sort(), stats: reviewStats(reviews) };
+  }
+  /** verdict: 'true', 'wrong' or '' (forget the review). Kept in the knowledge folder, beside the map, for the whole team. */
+  function reviewFact(id, verdict) {
+    if (!['true', 'wrong', ''].includes(verdict)) throw Object.assign(new Error('The verdict is true, wrong or empty.'), { status: 400 });
+    const f = lastFacts().find((x) => factId(x) === id);
+    const reviews = readReviews();
+    if (!f && !reviews[id]) throw Object.assign(new Error('No such fact in the last run.'), { status: 404 });
+    if (verdict) reviews[id] = { verdict, text: f ? f.text : reviews[id].text, service: f ? f.service || '' : reviews[id].service, at: now() };
+    else delete reviews[id];
+    fs.mkdirSync(path.dirname(reviewsFile()), { recursive: true });
+    fs.writeFileSync(reviewsFile(), JSON.stringify(reviews, null, 2));
+    return { id, review: verdict, stats: reviewStats(reviews) };
+  }
+
   /** The team's mapping of names to services: { "Payments": "billing-api" }, kept beside the map in the knowledge folder. */
   const mappingFile = () => path.join(kdir(), 'services', 'mapping.json');
   function readMapping(map) {
@@ -629,13 +664,22 @@ function create(deps) {
         if (!ex.facts.length) throw new Error('No fact passed the check against its sources.');
       }
 
+      // What people marked wrong (Onboarding → Check facts) never comes back, however often the sources are read again.
+      const wrong = new Set(Object.entries(readReviews()).filter(([, r]) => r.verdict === 'wrong').map(([id]) => id));
+      if (wrong.size) {
+        const before = ex.facts.length;
+        ex.facts = ex.facts.filter((f) => !wrong.has(factId(f)));
+        st.facts.byPeople = before - ex.facts.length; st.facts.count = ex.facts.length;
+        if (st.facts.byPeople) { log(`${st.facts.byPeople} fact(s) marked wrong by people left out.`); try { fs.writeFileSync(path.join(workDir, 'facts.json'), JSON.stringify(ex.facts)); } catch (_) { /* optional */ } }
+      }
+
       step('write', 'running');
       const outHashes = {};
       const written = await writeAll(sc.docs, ex.facts, lang, sc.map, { prev: prev && prev.outputs, next: outHashes });
       if (!written.length) throw new Error('No document could be written. Check the AI provider under Settings.');
       const gaps = writeGaps(sc.map, ex.facts, { date: new Date(now()).toISOString().slice(0, 10) });
       if (gaps) written.push(gaps);
-      st.quality = { ungroundedLines: written.ungrounded || 0, coverage: coverage(sc.map, ex.facts) };
+      st.quality = { ungroundedLines: written.ungrounded || 0, coverage: coverage(sc.map, ex.facts, sc.docs) };
       step('write', 'done', `${written.length} document(s)${written.ungrounded ? `, ${written.ungrounded} unsupported line(s) removed` : ''}`);
 
       step('digest', 'running');
@@ -693,10 +737,10 @@ function create(deps) {
     const s = deps.sources.status();
     // Only the team's own documents count: the files shipped with the app and the generated ones are not a source.
     const own = deps.sources.knowledgeFiles().files.filter((f) => !/^(product|lessons)\//.test(f.path) && !(SHIPPED.has(path.basename(f.path)) && !f.path.includes('/'))).length;
-    return { ...st, running: !!running, files: files(), sources: { jira: s.jira, confluence: s.confluence, repos: s.repos, api: s.api, knowledge: own }, llm: deps.llm.current ? deps.llm.current().id : '' };
+    return { ...st, running: !!running, files: files(), sources: { jira: s.jira, confluence: s.confluence, repos: s.repos, api: s.api, knowledge: own }, reviews: reviewStats(), llm: deps.llm.current ? deps.llm.current().id : '' };
   }
 
-  return { start, stop, view, readFile, files, scan, buildMap, mappingView, saveMapping, _state: () => st, whenDone: () => running };
+  return { start, stop, view, readFile, files, scan, buildMap, mappingView, saveMapping, factsList, reviewFact, _state: () => st, whenDone: () => running };
 }
 
 const MAX_SERVICE_FILES = 10;
@@ -708,7 +752,9 @@ function servicesToWrite(map, facts) {
 }
 
 /** Per service: how many facts, and which of purpose, rules, flows, terms (and screens for a UI) no fact covers. */
-function coverage(map, facts) {
+/** docs (optional): the documents read, for the date of the newest one about each service. */
+function coverage(map, facts, docs = []) {
+  const newest = (names) => docs.filter((d) => names.includes(d.service) && d.updated).reduce((m, d) => Math.max(m, d.updated), 0) || null;
   const rows = [];
   const want = (kind) => ['purpose', 'rule', 'flow', 'term'].concat(/ui/.test(kind) ? ['screen'] : []);
   const label = { purpose: 'its purpose', rule: 'business rules', flow: 'flows', term: 'terms', screen: 'screens' };
@@ -716,7 +762,7 @@ function coverage(map, facts) {
     const mine = facts.filter((f) => f.service === s.name);
     const alias = ((map.services || []).find((x) => x.sameAs === s.name) || {}).name;
     const all = mine.concat(alias ? facts.filter((f) => f.service === alias) : []);
-    rows.push({ service: s.name, kind: sm.KIND_LABEL[s.kind] || s.kind, facts: all.length, missing: want(s.kind).filter((t) => !all.some((f) => f.type === t)).map((t) => label[t]) });
+    rows.push({ service: s.name, kind: sm.KIND_LABEL[s.kind] || s.kind, facts: all.length, newest: newest([s.name, alias].filter(Boolean)), missing: want(s.kind).filter((t) => !all.some((f) => f.type === t)).map((t) => label[t]) });
   }
   if (facts.some((f) => f.service === SHARED)) {
     const sh = facts.filter((f) => f.service === SHARED || !f.service);

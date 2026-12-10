@@ -412,6 +412,17 @@
       </div>
     </section>
     <section class="panel" id="obProgress" hidden><div class="panel-h"><h2>Progress</h2></div><div class="panel-b"></div></section>
+    <section class="panel" id="obFactsPanel" hidden>
+      <div class="panel-h"><h2>Check the facts</h2><p class="help">The facts the agents learned in the last run. Mark each one you know: a fact marked wrong is left out of every later run and of the files, and the share of facts people found true is the knowledge's accuracy. Reviews are kept in the knowledge folder, so the whole team shares them.</p><span class="grow"></span><span class="muted-note" id="obFactsStats"></span></div>
+      <div class="panel-b">
+        <div class="ft-grid ob-facts-f">
+          <div class="field"><label for="obFactsSvc">Service</label><select id="obFactsSvc"><option value="">All</option></select></div>
+          <div class="field"><label for="obFactsState">Show</label><select id="obFactsState"><option value="open">Not checked yet</option><option value="">All</option><option value="true">Marked true</option><option value="wrong">Marked wrong</option></select></div>
+          <div class="field"><label for="obFactsQ">Contains</label><input id="obFactsQ" type="search" placeholder="a word of the fact"></div>
+        </div>
+        <div id="obFacts"></div>
+      </div>
+    </section>
     <section class="panel">
       <div class="panel-h"><h2>What the agents know now</h2></div>
       <div class="list" id="obFiles"></div>
