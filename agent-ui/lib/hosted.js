@@ -19,7 +19,7 @@ function gatewayOk(req) {
 // każdy obszar z server.js był albo tu, albo w HOSTED_DENIED_AREAS). Obszary w tabeli tras (routes/*.js) mają własną
 // flagę `hosted` i są sprawdzane przez router.
 const HOSTED_AREAS = new Set([
-  'agents', 'aitest', 'autotest-meta', 'bugs', 'costs', 'coverage', 'defects', 'environment', 'fulltest', 'gateway', 'getstarted',
+  'accuracy', 'agents', 'aitest', 'autotest-meta', 'bugs', 'costs', 'coverage', 'defects', 'environment', 'estimate', 'fulltest', 'gateway', 'getstarted',
   'guide', 'jira', 'jobs', 'knowledge', 'llm', 'mcpprompt', 'mcptest', 'metrics', 'onboarding', 'pentest', 'plat-status',
   'prompt-engineer', 'quicktest', 'release-watch', 'run-summary', 'runs', 'sources', 'structure', 'test-flow', 'tools',
   'workspace',

@@ -184,7 +184,7 @@ function renderOverview(t,rs){
     return;
   }
   el.innerHTML=`<div class="ov">
-    <div class="ov-head"><h3>Overview</h3><p class="help">${how}</p></div>
+    <div class="ov-head"><h3>Overview</h3><div class="help">${how}</div></div>
     <div class="kpis">
       ${kpi('Runs',rs.length)}
       ${kpi('Running',n('running'),n('running')?'warn':'')}
@@ -266,7 +266,7 @@ $('#agents').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.k){s
 function showAgentWarning(a,list){
   const w=$('#agentWarn');
   const go=$('#go');
-  if(a.available!==false){w.hidden=true;go.disabled=false;return}
+  if(a.available!==false){w.hidden=true;go.disabled=false;showEstimate(go,a.key||sel);return}
   const allGone=list.length&&list.every(x=>!x.available);
   w.hidden=false;
   w.textContent=allGone

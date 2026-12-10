@@ -527,7 +527,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/onboarding' || p.startsWith('/api/onboarding/')) {
       try {
         if (req.method === 'GET' && p === '/api/onboarding') return json(res, 200, onboarding.view());
-        if (req.method === 'POST' && p === '/api/onboarding/start') { const b = (await body(req, 1e4).catch(() => ({}))) || {}; return json(res, 202, onboarding.start({ depth: b.depth, language: b.language, scanOnly: !!b.scanOnly })); }
+        if (req.method === 'POST' && p === '/api/onboarding/start') { const b = (await body(req, 1e4).catch(() => ({}))) || {}; return json(res, 202, onboarding.start({ depth: b.depth, language: b.language, scanOnly: !!b.scanOnly, verify: b.verify !== false })); }
         if (req.method === 'POST' && p === '/api/onboarding/stop') return json(res, 200, onboarding.stop());
         if (req.method === 'GET' && p === '/api/onboarding/file') return json(res, 200, { path: url.searchParams.get('path'), text: onboarding.readFile(url.searchParams.get('path')) });
       } catch (e) { return json(res, e.status || 500, { error: e.message }); }
@@ -756,6 +756,21 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.match(/^\/api\/bugs\/[\w-]+$/) && req.method === 'DELETE') {
       return json(res, 405, { error: 'The registry is an archive - entries are never deleted.' });
+    }
+    if (req.method === 'GET' && p === '/api/accuracy') {
+      // How often the agents are right: the tester's decisions on Full test results, and the benchmark history.
+      const acc = require('./lib/accuracy');
+      return json(res, 200, { decisions: acc.fromDecisions([...fullTests.cases.values()]), benchmark: acc.benchmark(path.join(__dirname, 'eval')) });
+    }
+    if (req.method === 'GET' && p === '/api/estimate') {
+      // Time and cost before a run starts, from this install's own finished runs.
+      const est = require('./lib/estimate');
+      const metas = [...runs.values()].map((r) => r.meta);
+      const agent = String(url.searchParams.get('agent') || '');
+      const e = agent === 'fulltest'
+        ? est.forFullTest(metas, { phases: String(url.searchParams.get('phases') || 'static,design,api,ui').split(',').filter(Boolean), family: String(url.searchParams.get('family') || 'core') })
+        : est.forAgent(metas, agent);
+      return json(res, 200, { ...e, text: est.text(e) });
     }
     if (req.method === 'GET' && p === '/api/costs') {
       // ?days=N zawęża do ostatnich N dni (domyślnie wszystkie). Czyta tylko meta, nie zdarzenia.

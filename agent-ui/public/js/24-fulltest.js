@@ -54,6 +54,7 @@ function ftRenderForm(){
   const plan=FT_STAGES.map(s=>s[0]).filter(k=>on.has(k)).map(k=>names[k]+(k==='ui'&&!$('#ftUrl').value.trim()?' (needs a page address)':''));
   $('#ftPlan').textContent=plan.length?'':'Pick at least one phase.';
   $('#ftGo').disabled=!plan.length;
+  if(plan.length)showEstimate($('#ftGo'),'fulltest','&phases='+FT.pick.join(',')+'&family='+encodeURIComponent($('#ftFam').value||'core'));
 }
 /* Before anything is spent: is the task ready to be tested? Shown once per task text; pressing Run again starts anyway. */
 function ftReadyHtml(r){
@@ -213,7 +214,23 @@ async function ftRefresh(force){
   }else ftRenderDetail();
   if(force)ftRenderForm();
 }
-async function loadFullTests(){await ftRefresh(true);ftPoll()}
+async function loadFullTests(){await ftRefresh(true);ftPoll();ftLoadAccuracy()}
+/* Accuracy: precision from the tester's decisions (per layer, per confidence, per week) and the benchmark (lib/accuracy.js). */
+const FT_CONF_NAME={confirmed:'Repeated',likely:'Not repeated',check:'Check by hand'};
+async function ftLoadAccuracy(){
+  let a;try{a=await api('/api/accuracy')}catch(_){return}
+  const d=a.decisions,b=a.benchmark,box=$('#ftAcc');
+  $('#ftAccPanel').hidden=false;
+  const pc=x=>x==null?'–':Math.round(x*100)+'%';
+  const kpi=(label,t,tip)=>`<div class="acc-k" title="${esc(tip||'')}"><span>${label}</span><b>${t&&t.decided?pc(t.precision):'–'}</b><small>${t&&t.decided?t.defects+' of '+t.decided:'no decisions'}</small></div>`;
+  const max=Math.max(1,...d.trend.map(w=>w.decided));
+  const bars=d.trend.map(w=>`<i title="${esc(w.week)}: ${w.decided?pc(w.precision)+' of '+w.decided:'no decisions'}" style="height:${Math.max(2,Math.round(w.decided/max*28))}px" class="${w.decided?(w.precision>=0.8?'hi':w.precision>=0.5?'mid':'lo'):'none'}"></i>`).join('');
+  const conf=Object.entries(d.byConfidence).filter(([k])=>FT_CONF_NAME[k]).map(([k,v])=>`${FT_CONF_NAME[k]} ${pc(v.precision)}`).join(' · ');
+  const bl=b.latest?`Benchmark ${pc(b.latest.recall)} found (${b.latest.found}/${b.latest.total}), ${b.latest.falseAlarms} false alarm${b.latest.falseAlarms===1?'':'s'}${b.baseline?`, baseline ${pc(b.baseline.recall)}`:''} · ${esc(String(b.latest.at||'').slice(0,10))}`:'Benchmark not run yet';
+  box.innerHTML=d.decided?`<div class="acc-row">${kpi('All',d,'Results confirmed as defects, out of all you decided on')}${kpi('API',d.byLayer.api)}${kpi('UI',d.byLayer.ui)}<div class="acc-trend" title="Precision per week, last 8 weeks">${bars}</div></div>
+    <div class="acc-foot">${conf?`<span title="Precision by the confidence the app gave the result">${esc(conf)}</span>`:''}<span>${bl}</span></div>`
+    :`<div class="acc-foot"><span>No decisions yet: confirm the results of a Full test and precision shows here.</span><span>${bl}</span></div>`;
+}
 function ftPoll(){
   clearTimeout(FT.timer);
   const live=!$('#view-fulltest').hidden&&!document.hidden;

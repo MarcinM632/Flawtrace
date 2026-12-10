@@ -40,3 +40,11 @@ The run uses its own Flawtrace instance with a temporary data folder: your sourc
 `test/eval.test.js` (part of `npm test`) starts the shop and proves that every seeded defect is really there and every trap really behaves as its ticket says. It also checks that the scorer tells a good report from a shallow one. When you change the shop, a ticket or a pattern, that test must stay green.
 
 Do not tune prompts to the exact wording of these tickets. The benchmark measures the method, so a change that helps only here is a regression.
+
+## Regression gate and nightly run
+
+Every run appends one line to `eval/history.jsonl`. `node scripts/eval-gate.js` compares the latest line with `eval/baseline.json` and fails when recall drops by more than 5 points (`--tolerance 0.1` for 10) or there is more than one extra false alarm. With no baseline it passes. When a result is good enough to become the bar, accept it with `node scripts/eval-gate.js --accept` and commit `eval/baseline.json`. The gate compares only runs of the same tickets.
+
+`.github/workflows/eval.yml` runs the benchmark and the gate. It runs by hand from the Actions tab, or every night once the repository variable `EVAL_NIGHTLY` is `1`. It needs the secret `ANTHROPIC_API_KEY`, and it spends tokens: the default is one ticket (BENCH-2) with a budget of $3.
+
+The latest result is shown in Full tests, in the Accuracy panel, next to the precision from testers' decisions (defect / not a defect).

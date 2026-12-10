@@ -39,6 +39,7 @@
   <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
   <symbol id="i-restart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.12"/><path d="M20.5 3.5v5h-5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.2c0 5-3.2 8-7.5 9.8-4.3-1.8-7.5-4.8-7.5-9.8V6L12 3Z"/><path d="m9 12 2.2 2.2L15.5 9.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
   <defs>
     <marker id="tpArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 Z" fill="context-stroke"/>
@@ -60,27 +61,28 @@
     <button data-tab="workspace"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Workspace</span><span class="live" id="nb-workspace" hidden></span></button>
     <button data-tab="sources"><svg width="16" height="16"><use href="#i-plug"/></svg><span class="lbl">Sources</span><span class="count" id="srcCount" hidden></span></button>
     <button data-tab="onboarding"><svg width="16" height="16"><use href="#i-book"/></svg><span class="lbl">Onboarding</span></button>
-    <div class="nav-group">Agents</div>
+    <div class="nav-group">Testing</div>
     <button data-tab="runs" class="on"><svg width="16" height="16"><use href="#i-flask"/></svg><span class="lbl">Analyses</span><span class="live" id="nb-runs" hidden></span></button>
-    <button data-tab="qamcp"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">QA MCP</span><span class="live" id="nb-qamcp" hidden></span></button>
+    <button data-tab="fulltest"><svg width="16" height="16"><use href="#i-bolt"/></svg><span class="lbl">Full tests</span></button>
     <button data-tab="uitest"><svg width="16" height="16"><use href="#i-flask"/></svg><span class="lbl">UI Tests</span><span class="live" id="nb-uitest" hidden></span></button>
     <button data-tab="autotest"><svg width="16" height="16"><use href="#i-code"/></svg><span class="lbl">Autotests</span><span class="live" id="nb-autotest" hidden></span><span class="live" id="nb-suiterun" hidden></span></button>
-    <button data-tab="pentest"><svg width="16" height="16"><use href="#i-shield"/></svg><span class="lbl">Pentest</span><span class="live" id="nb-pentest" hidden></span></button>
-    <div class="nav-group">Test Flow</div>
-    <button data-tab="fulltest"><svg width="16" height="16"><use href="#i-bolt"/></svg><span class="lbl">Full tests</span></button>
     <button data-tab="flow"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Test Flow</span><span class="live" id="nb-flow" hidden></span></button>
     <button data-tab="cicd"><svg width="16" height="16"><use href="#i-git"/></svg><span class="lbl">CI/CD</span><span class="live" id="nb-cicd" hidden></span></button>
-    <div class="nav-group">Metrics</div>
+    <div class="nav-group">Results</div>
     <button data-tab="bugs"><svg width="16" height="16"><use href="#i-bug"/></svg><span class="lbl">Bug registry</span><span class="count" id="bugCount">0</span></button>
-    <button data-tab="risk"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Risk</span></button>
-    <button data-tab="tfmonitor"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Release monitoring</span></button>
-    <div class="nav-group">Reference</div>
-    <button data-tab="structure"><svg width="16" height="16"><use href="#i-layers"/></svg><span class="lbl">Structure</span></button>
-    <button data-tab="tools"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">Tools</span></button>
-    <button data-tab="doc"><svg width="16" height="16"><use href="#i-book"/></svg><span class="lbl">Manual testing</span></button>
-    <button data-tab="ai"><svg width="16" height="16"><use href="#i-chip"/></svg><span class="lbl">AI testing</span></button>
-    <button data-tab="autodoc"><svg width="16" height="16"><use href="#i-layers"/></svg><span class="lbl">Automated testing</span></button>
-    <button data-tab="testproc"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Tests procedure</span></button>
+    <button type="button" class="nav-group nav-toggle" id="navMoreBtn" aria-expanded="false" aria-controls="navMore"><span>More tools</span><i class="nav-dot" id="navMoreDot" hidden></i><svg width="12" height="12"><use href="#i-chev"/></svg></button>
+    <div class="nav-more" id="navMore" hidden>
+      <button data-tab="qamcp"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">QA MCP</span><span class="live" id="nb-qamcp" hidden></span></button>
+      <button data-tab="pentest"><svg width="16" height="16"><use href="#i-shield"/></svg><span class="lbl">Pentest</span><span class="live" id="nb-pentest" hidden></span></button>
+      <button data-tab="risk"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Risk</span></button>
+      <button data-tab="tfmonitor"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Release monitoring</span></button>
+      <button data-tab="structure"><svg width="16" height="16"><use href="#i-layers"/></svg><span class="lbl">Structure</span></button>
+      <button data-tab="tools"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">Tools</span></button>
+      <button data-tab="doc"><svg width="16" height="16"><use href="#i-book"/></svg><span class="lbl">Manual testing</span></button>
+      <button data-tab="ai"><svg width="16" height="16"><use href="#i-chip"/></svg><span class="lbl">AI testing</span></button>
+      <button data-tab="autodoc"><svg width="16" height="16"><use href="#i-layers"/></svg><span class="lbl">Automated testing</span></button>
+      <button data-tab="testproc"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Tests procedure</span></button>
+    </div>
   </nav>
   <button class="env-switch" id="envBtn" title="Switch the test environment">
     <span class="env-lbl">Environment</span>
@@ -451,10 +453,15 @@
         <div class="err" id="ftErr"></div>
       </div>
     </section>
+    <section class="panel" id="ftAccPanel" hidden>
+      <div class="panel-h"><h2>Accuracy</h2><p class="help">How often a reported result was a real defect, from your own decisions when you confirm results. Recall (how many real defects were found) is known only on the benchmark shop: npm run eval in agent-ui.</p></div>
+      <div class="panel-b" id="ftAcc"></div>
+    </section>
     <section class="panel">
       <div class="panel-h"><h2>History</h2><span class="meta-r" id="ftListCount"></span></div>
       <div class="list" id="ftList"></div>
     </section>
+
   </div>
   <section class="panel detail" id="ftDetail"></section>
 </main>

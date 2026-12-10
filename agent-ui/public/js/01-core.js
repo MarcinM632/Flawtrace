@@ -419,8 +419,23 @@ const debounce=(fn,ms=150)=>{let h;return(...a)=>{clearTimeout(h);h=setTimeout((
 $('#jiraGo').onclick=async()=>{try{await api('/api/bugs/jira-sync',{method:'POST'});await loadBugs()}catch(e){toast(e.message,'err')}};
 $('#jiraFull').onclick=async()=>{if(!confirm('This fetches all bugs and task comments from Jira again. Nothing is deleted or duplicated, but it takes longer than a normal sync. Continue?'))return;try{await api('/api/bugs/jira-sync?full=1',{method:'POST'});await loadBugs()}catch(e){toast(e.message,'err')}};
 addEventListener('focus',()=>{if(!$('#view-bugs').hidden)loadBugs().catch(()=>{});else if(!$('#view-risk').hidden)loadBugs().then(renderRisk).catch(()=>{})});
+/* Time and cost before a run, from this install's own finished runs (lib/estimate.js). Shown beside the run button. */
+const EST={};
+async function estimate(agent,qs=''){
+  const k=agent+qs;if(EST[k]&&Date.now()-EST[k].at<60000)return EST[k].v;
+  try{const v=await api('/api/estimate?agent='+encodeURIComponent(agent)+qs);EST[k]={at:Date.now(),v};return v}catch(_){return null}
+}
+async function showEstimate(btn,agent,qs=''){
+  if(!btn||!agent)return;
+  let el=document.querySelector('.est[data-for="'+btn.id+'"]');
+  if(!el){el=document.createElement('span');el.className='est';el.dataset.for=btn.id;btn.insertAdjacentElement('beforebegin',el)}
+  const v=await estimate(agent,qs);
+  el.textContent=v&&v.text?v.text:'';el.hidden=!(v&&v.text);
+  el.title=!v||!v.text?'':v.basis==='own'?`From your last ${v.runs||''} finished runs. The figure in brackets is a bad case (80th percentile).`:'Not enough runs of this kind yet: a rough figure from your other runs.';
+}
+const EST_BTN={qamcp:['qGo','qamcp'],uitest:['uGo','uitest'],pentest:['ptGo','pentest'],autotest:['aGo','autotest']};
 function showTab(t){
-  { const b=document.querySelector(`.nav [data-tab="${t}"]`); if(b&&innerWidth<=860)b.scrollIntoView({block:'nearest',inline:'center'}); }
+  { const b=document.querySelector(`.nav [data-tab="${t}"]`); if(b&&b.closest('#navMore')&&$('#navMore').hidden)navMore(true); if(b&&innerWidth<=860)b.scrollIntoView({block:'nearest',inline:'center'}); }
   document.querySelectorAll('.nav [data-tab]').forEach(x=>{
     const on=x.dataset.tab===(t==='runsummary'?'flow':t); x.classList.toggle('on',on);
     on?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current');
@@ -431,6 +446,7 @@ function showTab(t){
   document.title=title+' · Flawtrace';
   try{history.replaceState(null,'',t==='runs'?location.pathname+location.search:'#'+t)}catch(e){}
   scrollTo(0,0);
+  if(EST_BTN[t])showEstimate($('#'+EST_BTN[t][0]),EST_BTN[t][1]);
   if(t==='workspace')loadWorkspace();
   if(t==='bugs')loadBugs().catch(()=>{});
   if(t==='risk')loadBugs().then(renderRisk).catch(()=>{});
@@ -456,6 +472,12 @@ function showTab(t){
   requestAnimationFrame(relayoutDoc);
 }
 document.querySelector('.nav').onclick=e=>{const b=e.target.closest('[data-tab]');if(b)showTab(b.dataset.tab)};
+// "More tools" folds the tabs most people rarely need. It opens by itself when one of them is shown
+// and shows a dot while something in it is running.
+function navMore(open,save){const m=$('#navMore'),b=$('#navMoreBtn');if(!m||!b)return;m.hidden=!open;b.setAttribute('aria-expanded',open?'true':'false');if(save)try{localStorage.setItem('qa.navMore',open?'1':'0')}catch{}}
+{const b=$('#navMoreBtn');if(b){b.onclick=()=>navMore($('#navMore').hidden,true);let o=null;try{o=localStorage.getItem('qa.navMore')}catch{}navMore(o==='1');
+  const dot=()=>{const live=[...document.querySelectorAll('#navMore .live')].some(x=>!x.hidden);$('#navMoreDot').hidden=!live||!$('#navMore').hidden};
+  new MutationObserver(dot).observe($('#navMore'),{subtree:true,attributes:true,attributeFilter:['hidden']});new MutationObserver(dot).observe(b,{attributes:true,attributeFilter:['aria-expanded']});}}
 const showBugs=()=>showTab('bugs');
 /* deep link: #doc / #risk / #bugs / #qamcp … opens that page — applied from init(),
    once the agent list is in, because every page but the docs needs it. */

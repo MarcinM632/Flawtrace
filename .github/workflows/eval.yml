@@ -1,0 +1,64 @@
+name: Benchmark
+
+# The live benchmark (agent-ui/eval): real agents on a shop with seeded defects, scored for recall and false alarms,
+# then checked against agent-ui/eval/baseline.json. It spends real tokens, so it never runs by itself until you set the
+# repository variable EVAL_NIGHTLY to 1 (Settings > Secrets and variables > Actions > Variables) and add the secret
+# ANTHROPIC_API_KEY. "Run workflow" on the Actions page runs it once, with the tickets and phases you choose.
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+    inputs:
+      tickets:
+        description: 'Tickets (comma separated): BENCH-1, BENCH-2, BENCH-3'
+        default: 'BENCH-2'
+      phases:
+        description: 'Phases of the ticket to run (static, whitebox, design, api, ui)'
+        default: 'static,design,api'
+      budget:
+        description: 'Budget per ticket, USD'
+        default: '3'
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+jobs:
+  eval:
+    if: github.event_name == 'workflow_dispatch' || vars.EVAL_NIGHTLY == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: agent-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Tools the agents use
+        run: |
+          pip install pytest requests
+          npm install -g @anthropic-ai/claude-code
+      - name: Check the setup (no tokens)
+        run: npm run eval -- --dry --only "${{ inputs.tickets || 'BENCH-2' }}"
+      - name: Run the benchmark
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          PH="${{ github.event_name == 'workflow_dispatch' && inputs.phases || 'static,design,api' }}"
+          npm run eval -- --only "${{ inputs.tickets || 'BENCH-2' }}" --budget "${{ inputs.budget || '3' }}" ${PH:+--phases "$PH"}
+      - name: Compare with the baseline
+        run: node scripts/eval-gate.js
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ github.run_id }}
+          path: |
+            agent-ui/eval/results/
+            agent-ui/eval/history.jsonl
+          if-no-files-found: ignore

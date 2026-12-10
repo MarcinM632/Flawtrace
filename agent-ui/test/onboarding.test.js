@@ -213,3 +213,26 @@ test('with repositories: the service map is a cited source, each service gets it
   const map = JSON.parse(fs.readFileSync(path.join(kn, 'services', 'map.json'), 'utf8'));
   assert.ok(map.edges.some((e) => e.from === 'shop/web' && e.to === 'shop/orders' && e.via === 'http'));
 });
+
+test('meaning check: a fact its source does not state is removed; an unreadable check keeps the facts; it can be turned off', async () => {
+  const mk = (verifyAnswer, opts = {}) => rig({ llm: async (system, input) => {
+    if (/Extract ONLY/.test(system)) return { text: JSON.stringify({ facts: [{ type: 'rule', text: 'An order is rejected when open orders exceed maxOpenOrders', src: ['S2'] }, { type: 'rule', text: 'An order is accepted when open orders exceed maxOpenOrders', src: ['S3'] }] }) };
+    if (/You check statements/.test(system)) { assert.match(input, /\[S2\] The limit service rejects/); return { text: verifyAnswer }; }
+    if (/You write one document/.test(system)) return { text: '## Limits\n- Orders above maxOpenOrders are rejected [S2]' };
+    return { text: 'Briefing.' };
+  } });
+  let t = mk('{"v":[{"i":1,"a":"yes"},{"i":2,"a":"no"}]}');
+  t.P.start({}); await t.P.whenDone();
+  let v = t.P.view();
+  assert.equal(v.status, 'done', v.error); assert.equal(v.facts.count, 1); assert.equal(v.facts.refuted, 1); assert.equal(v.facts.verified, 0.5);
+  assert.match(v.steps.find((s) => s.key === 'verify').note, /1 confirmed, 0 in part, 1 removed/);
+  t = mk('no idea'); t.P.start({}); await t.P.whenDone(); v = t.P.view();
+  assert.equal(v.facts.count, 2); assert.match(v.steps.find((s) => s.key === 'verify').note, /not checked/);
+  t = mk('{"v":[]}'); t.P.start({ verify: false }); await t.P.whenDone(); v = t.P.view();
+  assert.ok(!v.steps.some((s) => s.key === 'verify')); assert.equal(v.facts.count, 2);
+});
+
+test('excerpt picks the part of a long source that matches the statement', () => {
+  const text = 'Intro text about nothing in particular. '.repeat(60) + 'The refund window is 14 days after delivery. ' + 'Closing words. '.repeat(80);
+  assert.match(ob.excerpt(text, 'Refunds are possible for 14 days after delivery'), /refund window is 14 days/);
+});

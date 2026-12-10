@@ -202,6 +202,26 @@ const SERVICE_SYSTEM = (name, kind, lang) => `You write the knowledge file of ON
 Sections, each only when facts exist for it: "## Purpose" (why it exists and for whom), "## Screens" (UI) or "## Endpoints and behaviour" (API), "## Business rules", "## Flows", "## Terms", "## Works with other services", "## Risks".
 Use ONLY the facts below; they all belong to this service, except integration facts, which say how it works with another one. Do not add anything else. Every bullet ends with its source ids exactly as given, like [S3]. Keep names, statuses, numbers, endpoints and routes exactly as written, in backticks. No introduction, no closing remarks. ${lang}`;
 
+const VERIFY_SYSTEM = `You check statements of a knowledge base against the source excerpts they cite. For each numbered statement decide only from its excerpts:
+"yes" - the excerpts state it (in other words is fine);
+"partly" - the excerpts support part of it, the rest is not there;
+"no" - the excerpts do not state it, or say something different (another number, status, service or condition).
+Never use general knowledge. Answer with ONE JSON object and nothing else: {"v":[{"i":1,"a":"yes"},{"i":2,"a":"no"}]}`;
+
+/** The part of a source that best matches a statement: windows of the text scored by shared words. */
+function excerpt(text, statement, size = 700) {
+  const t = String(text || '');
+  if (t.length <= size) return t;
+  const words = new Set(norm(statement).split(' ').filter((w) => w.length > 2));
+  let best = 0, bestScore = -1;
+  for (let i = 0; i < t.length; i += Math.floor(size / 2)) {
+    const win = norm(t.slice(i, i + size)).split(' ');
+    const score = win.reduce((n, w) => n + (words.has(w) ? 1 : 0), 0);
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  return (best ? '…' : '') + t.slice(best, best + size) + (best + size < t.length ? '…' : '');
+}
+
 const DIGEST_SYSTEM = (lang) => `You write a briefing for a software tester who starts work on this product today and has two minutes to read it.
 Use ONLY the text below. At most 1800 characters. Cover: what the product is for and for whom, its services (name each exactly as written and say in a few words what it does and which other services it uses), the most important business rules with exact values and the service each belongs to, the riskiest areas, and one line on what is still unknown. Plain sentences or short bullets, no headings, no source ids. ${lang}`;
 
@@ -404,6 +424,28 @@ function create(deps) {
     return { facts: dedupe(all), dropped, failed, batches: groups.length, ungrounded, reassigned, rejected };
   }
 
+  /** Second check, by meaning: each fact with the excerpts it cites, judged yes / partly / no. "no" is dropped. An
+   *  answer that cannot be read keeps the facts of its batch (the check removes, it never decides alone that all is well). */
+  async function verify(facts, docs) {
+    const byId = new Map(docs.map((d) => [d.id, d]));
+    const groups = []; for (let i = 0; i < facts.length; i += 25) groups.push(facts.slice(i, i + 25));
+    const verdict = new Map(); let failed = 0, done = 0;
+    await pool(groups, 2, async (g, gi) => {
+      const input = g.map((f, k) => `${k + 1}. ${f.text}${f.term ? ` (term: ${f.term})` : ''}\n${f.src.slice(0, 2).map((id) => { const d = byId.get(id); return d ? `   [${id}] ${clip(excerpt(d.text, f.text + ' ' + (f.term || '')), 900).replace(/\n+/g, ' ')}` : ''; }).filter(Boolean).join('\n')}`).join('\n\n');
+      try {
+        const out = await ask(VERIFY_SYSTEM, input, `Check ${gi + 1}`);
+        const t = out.replace(/```(?:json)?/gi, ''); const a = t.indexOf('{'), b = t.lastIndexOf('}');
+        const j = JSON.parse(t.slice(a, b + 1));
+        for (const v of Array.isArray(j.v) ? j.v : []) { const f = g[Number(v.i) - 1]; if (f && ['yes', 'partly', 'no'].includes(v.a)) verdict.set(f, v.a); }
+      } catch (e) { if (e.cancelled) throw e; failed++; }
+      step('verify', 'running', `${++done} of ${groups.length} batches`);
+    });
+    const kept = facts.filter((f) => verdict.get(f) !== 'no');
+    const refuted = facts.filter((f) => verdict.get(f) === 'no').map((f) => ({ ...f, why: 'the cited sources do not say this' }));
+    for (const f of kept) if (verdict.has(f)) f.checked = verdict.get(f);
+    return { facts: kept, refuted, yes: [...verdict.values()].filter((x) => x === 'yes').length, partly: [...verdict.values()].filter((x) => x === 'partly').length, judged: verdict.size, failed, batches: groups.length };
+  }
+
   function writeFile(rel, content) {
     const target = path.join(kdir(), rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -479,7 +521,7 @@ function create(deps) {
       fs.mkdirSync(workDir, { recursive: true });
       try { fs.writeFileSync(path.join(workDir, 'corpus.json'), JSON.stringify(sc.docs)); } catch (_) { /* optional */ }
       st.scan = { docs: sc.docs.length, chars: sc.chars, counts: sc.counts };
-      const calls = batches(sc.docs, lim.batch).length + OUTPUTS.length + Math.min(MAX_SERVICE_FILES, sc.map.services.length) + 1;
+      const calls = batches(sc.docs, lim.batch).length + Math.ceil(lim.docs * 2.2 / 25) + OUTPUTS.length + Math.min(MAX_SERVICE_FILES, sc.map.services.length) + 1;
       st.map = { services: sc.map.services.length, edges: sc.map.edges.length, names: sc.map.services.map((x) => ({ name: x.name, kind: x.kind, screens: x.uiRoutes.length, endpoints: x.endpoints.length })) };
       st.scan.estimatedCalls = calls;
       step('scan', 'done', `${sc.docs.length} documents (${Object.entries(sc.counts).map(([k, v]) => v + ' ' + k).join(', ') || 'none'})`);
@@ -492,6 +534,16 @@ function create(deps) {
       try { fs.writeFileSync(path.join(workDir, 'facts.json'), JSON.stringify(ex.facts)); fs.writeFileSync(path.join(workDir, 'rejected.json'), JSON.stringify(ex.rejected)); } catch (_) { /* optional */ }
       step('extract', 'done', `${ex.facts.length} facts${ex.dropped ? `, ${ex.dropped} without a source` : ''}${ex.ungrounded ? `, ${ex.ungrounded} naming something the sources do not` : ''}${ex.reassigned ? `, ${ex.reassigned} moved to their own service` : ''}${ex.failed ? `, ${ex.failed} batch(es) failed` : ''}`);
       if (!ex.facts.length) throw new Error('No facts could be taken from the sources. Try a different AI provider or a smaller scope.');
+
+      if (opts.verify !== false) {
+        step('verify', 'running');
+        const vf = await verify(ex.facts, sc.docs);
+        ex.facts = vf.facts;
+        st.facts.count = vf.facts.length; st.facts.refuted = vf.refuted.length; st.facts.verified = vf.judged ? Math.round(((vf.yes + vf.partly) / vf.judged) * 100) / 100 : null;
+        try { fs.writeFileSync(path.join(workDir, 'facts.json'), JSON.stringify(ex.facts)); fs.writeFileSync(path.join(workDir, 'rejected.json'), JSON.stringify([...ex.rejected, ...vf.refuted])); } catch (_) { /* optional */ }
+        step('verify', 'done', vf.judged ? `${vf.yes} confirmed, ${vf.partly} in part, ${vf.refuted.length} removed as not what the source says${vf.failed ? `, ${vf.failed} batch(es) not checked` : ''}` : 'not checked: the AI gave no readable answer');
+        if (!ex.facts.length) throw new Error('No fact passed the check against its sources.');
+      }
 
       step('write', 'running');
       const written = await writeAll(sc.docs, ex.facts, lang, sc.map);
@@ -517,11 +569,11 @@ function create(deps) {
   function start(opts = {}) {
     if (running) throw Object.assign(new Error('Onboarding is already running.'), { status: 409 });
     cancel = false;
-    st = { status: 'running', startedAt: now(), finishedAt: 0, costUsd: 0, calls: 0, error: '', log: [], outputs: st.outputs || [], options: { depth: DEPTH[opts.depth] ? opts.depth : 'standard', language: String(opts.language || 'auto').slice(0, 40), scanOnly: !!opts.scanOnly },
-      steps: [['scan', 'Read the sources'], ['extract', 'Take out facts'], ['write', 'Write the knowledge files'], ['digest', 'Write the briefing']].map(([key, label]) => ({ key, label, status: 'pending', note: '' })) };
+    st = { status: 'running', startedAt: now(), finishedAt: 0, costUsd: 0, calls: 0, error: '', log: [], outputs: st.outputs || [], options: { depth: DEPTH[opts.depth] ? opts.depth : 'standard', language: String(opts.language || 'auto').slice(0, 40), scanOnly: !!opts.scanOnly, verify: opts.verify !== false },
+      steps: [['scan', 'Read the sources'], ['extract', 'Take out facts'], ...(opts.verify === false ? [] : [['verify', 'Check facts against their sources']]), ['write', 'Write the knowledge files'], ['digest', 'Write the briefing']].map(([key, label]) => ({ key, label, status: 'pending', note: '' })) };
     if (opts.scanOnly) st.steps = st.steps.slice(0, 1);
     persist();
-    running = run({ depth: st.options.depth, language: st.options.language, scanOnly: !!opts.scanOnly });
+    running = run({ depth: st.options.depth, language: st.options.language, scanOnly: !!opts.scanOnly, verify: opts.verify !== false });
     return view();
   }
 
@@ -599,4 +651,4 @@ async function pool(items, n, fn) {
   if (err) throw err;
 }
 
-module.exports = { create, batches, parseFacts, dedupe, checkCitations, sourcesIndex, docBlock, anchors, grounded, coverage, servicesToWrite, serviceOfFile, OUTPUTS, MARK, TYPES, DEPTH };
+module.exports = { excerpt, VERIFY_SYSTEM, create, batches, parseFacts, dedupe, checkCitations, sourcesIndex, docBlock, anchors, grounded, coverage, servicesToWrite, serviceOfFile, OUTPUTS, MARK, TYPES, DEPTH };
