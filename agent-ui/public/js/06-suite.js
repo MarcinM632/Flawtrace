@@ -236,7 +236,7 @@ async function renderSuiteDetail(){
     :suRunBlock(SU.run,suRunning()?'Current run':'Latest run',false);
   { const r=SU.view||(!suRunning()&&SU.run); if(r&&r.id&&r.finishedAt){
     const tmr=typeof TM!=='undefined'?TM:{};
-    h+=`<div class="su-export"><span class="tip-anchor su-exp-l">Results elsewhere</span><p class="help">JUnit XML is imported by Xray, TestRail, Zephyr, Azure Test Plans and CI servers. To send it in one click, set them up under Sources &gt; Test management.</p><a class="btn sm" href="/api/suite/history/${encodeURIComponent(r.id)}/junit" download>JUnit XML</a>${tmr.xray&&tmr.xray.ready?`<button class="btn sm" data-su-exp="xray" data-run="${esc(r.id)}">Send to Xray</button>`:''}${tmr.testrail&&tmr.testrail.ready?`<button class="btn sm" data-su-exp="testrail" data-run="${esc(r.id)}">Send to TestRail</button>`:''}<span class="su-exp-out"></span></div>`; } }
+    h+=`<div class="su-export"><span class="tip-anchor su-exp-l">Results elsewhere</span><p class="help">JUnit XML is imported by Xray, TestRail, Zephyr, Azure Test Plans and CI servers. To send it in one click, set them up under Sources &gt; Test management.</p><a class="btn sm" href="/api/suite/history/${encodeURIComponent(r.id)}/junit" download>JUnit XML</a>${tmr.xray&&tmr.xray.ready?`<button class="btn sm" data-su-exp="xray" data-run="${esc(r.id)}">Send to Xray</button>`:''}${tmr.testrail&&tmr.testrail.ready?`<button class="btn sm" data-su-exp="testrail" data-run="${esc(r.id)}">Send to TestRail</button>`:''}${tmr.zephyr&&tmr.zephyr.ready?`<button class="btn sm" data-su-exp="zephyr" data-run="${esc(r.id)}">Send to Zephyr</button>`:''}<span class="su-exp-out"></span></div>`; } }
   h+='<div class="sec-head" style="margin-top:22px"><h4>History</h4><span class="sec-meta">last 30 runs</span></div><div id="suHist"><div class="muted-note">Loading…</div></div></div>';
   box.innerHTML=h;
   if($('#suCancel'))$('#suCancel').onclick=()=>api('/api/suite/cancel',{method:'POST'}).then(()=>suPoll(false)).catch(e=>toast(e.message,'bad'));
@@ -244,6 +244,7 @@ async function renderSuiteDetail(){
   box.querySelectorAll('[data-su-exp]').forEach(b=>b.onclick=async()=>{const out=box.querySelector('.su-exp-out');b.disabled=true;out.textContent='Sending…';
     try{const r=await post('/api/suite/history/'+encodeURIComponent(b.dataset.run)+'/export',{to:b.dataset.suExp});
       out.innerHTML=r.to==='xray'?`Test Execution ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.key)}</a>`:esc(r.key||'created')}`
+        :r.to==='zephyr'?`Test cycle ${r.url?`<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.key)}</a>`:esc(r.key||'created')}`
         :`TestRail run <a href="${esc(r.url)}" target="_blank" rel="noopener">R${esc(r.runId)}</a>: ${r.sent} result(s)${r.unmapped.length?`, ${r.unmapped.length} test(s) without a case id not sent`:''}`}
     catch(err){out.textContent=err.message}b.disabled=false});
   const so=box.querySelector('.su-out');if(so)so.addEventListener('toggle',()=>{SU.outOpen=so.open});

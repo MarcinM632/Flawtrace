@@ -160,16 +160,17 @@ function ftDefectsHtml(){
   const ds=FT.defects||[];if(!ds.length)return '';
   return '<div class="ft-sub">Confirmed defects. A retest replays the steps of the run without a model (API calls over HTTP, browser actions in a fresh browser) and looks for the same faulty behaviour. It also runs by itself when the Jira issue moves to a done status, or when a push names the issue and its commit is deployed.</div>'
     +ds.map(d=>{const [st,cl]=FT_DSTATE[d.state]||[d.state,''];const last=d.retests[0];
-      return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="chk ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}${d.azure?` <a href="${esc(d.azure.url)}" target="_blank" rel="noopener">Azure #${esc(d.azure.id)}</a>`:''}</div>
+      return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="chk ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}${d.azure?` <a href="${esc(d.azure.url)}" target="_blank" rel="noopener">Azure #${esc(d.azure.id)}</a>`:''}${d.linear?` <a href="${esc(d.linear.url)}" target="_blank" rel="noopener">${esc(d.linear.id)}</a>`:''}</div>
         <b>${esc(d.title)}</b>${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
         ${d.pending?`<div class="ft-sub">Retest queued: ${esc(d.pending.reason)}${d.pending.note?', '+esc(d.pending.note):''}</div>`:''}${d.retestable?`<div class="ft-sub">No retest without a model: ${esc(d.retestable)}.</div>`:''}</div>
         <div class="ft-side"><button class="btn sm" data-df-file="${esc(d.id)}" ${d.jira||!FT.jira?'disabled':''} title="${FT.jira?'':'Connect Jira with a token under Sources'}">${d.jira?'Filed':'File in Jira'}</button>
         ${FT.azure||d.azure?`<button class="btn sm" data-df-azure="${esc(d.id)}" ${d.azure?'disabled':''}>${d.azure?'In Azure':'File in Azure'}</button>`:''}
+        ${FT.linear||d.linear?`<button class="btn sm" data-df-linear="${esc(d.id)}" ${d.linear?'disabled':''}>${d.linear?'In Linear':'File in Linear'}</button>`:''}
         <button class="btn sm" data-df-retest="${esc(d.id)}" ${d.retestable||d.state==='retesting'?'disabled':''}>Retest</button></div></div>`}).join('');
 }
 async function ftDefects(){
   if(!FT.view||FT.view.confirm.status!=='done'||FT.view.confirm.auto){FT.defects=[];return}
-  try{const r=await api('/api/defects?case='+encodeURIComponent(FT.view.id));FT.defects=r.defects;FT.jira=r.jira;FT.azure=r.azure}catch(_){FT.defects=[]}
+  try{const r=await api('/api/defects?case='+encodeURIComponent(FT.view.id));FT.defects=r.defects;FT.jira=r.jira;FT.azure=r.azure;FT.linear=r.linear}catch(_){FT.defects=[]}
 }
 function ftAutotestsHtml(v){
   const ok=v.confirm.status==='done';
@@ -275,6 +276,9 @@ $('#ftDetail').onclick=async e=>{
   const az=e.target.closest('[data-df-azure]');
   if(az){if(!confirm('Create a Bug in Azure Boards with the steps and the evidence of this defect?'))return;az.disabled=true;az.textContent='Filing…';
     try{const d=await post('/api/defects/'+az.dataset.dfAzure+'/azure',{});toast('Filed: Azure #'+d.azure.id)}catch(err){toast(err.message,'err')}await ftRefresh(true);return}
+  const ln=e.target.closest('[data-df-linear]');
+  if(ln){if(!confirm('Create an issue in Linear with the steps and the evidence of this defect?'))return;ln.disabled=true;ln.textContent='Filing…';
+    try{const d=await post('/api/defects/'+ln.dataset.dfLinear+'/linear',{});toast('Filed: '+d.linear.id)}catch(err){toast(err.message,'err')}await ftRefresh(true);return}
   const df=e.target.closest('[data-df-file],[data-df-retest]');
   if(df){
     const id=df.dataset.dfFile||df.dataset.dfRetest,retest=!!df.dataset.dfRetest;

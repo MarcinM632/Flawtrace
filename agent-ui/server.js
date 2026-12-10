@@ -90,7 +90,7 @@ function callsOf(runId) {
   return out;
 }
 // Defects confirmed in Full tests: filed in Jira with the evidence, retested without a model after the fix (lib/defects.js).
-const defects = require('./lib/defects').create({ azure: () => tmStore.get('azure'),
+const defects = require('./lib/defects').create({ azure: () => tmStore.get('azure'), linear: () => tmStore.get('linear'),
   dataDir: DATA_DIR, sources, callsOf,
   runMeta: (id) => { const r = runs.get(id); return r ? r.meta : null; },
   uiSteps: (runId) => require('./lib/ui-baseline').readSteps(path.join(DATA_DIR, 'ui-baselines'), runId),
@@ -440,9 +440,10 @@ const server = http.createServer(async (req, res) => {
     // Confirmed defects: the list, filing in Jira, the retest without a model (lib/defects.js).
     if (p === '/api/defects' || p.startsWith('/api/defects/')) {
       try {
-        if (req.method === 'GET' && p === '/api/defects') return json(res, 200, { defects: defects.list({ caseId: url.searchParams.get('case') || '' }), jira: !!sources.jiraRest(), azure: tm.ready('azure', tmStore.get('azure')) });
+        if (req.method === 'GET' && p === '/api/defects') return json(res, 200, { defects: defects.list({ caseId: url.searchParams.get('case') || '' }), jira: !!sources.jiraRest(), azure: tm.ready('azure', tmStore.get('azure')), linear: tm.ready('linear', tmStore.get('linear')) });
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/file$/)) && req.method === 'POST') return json(res, 200, await defects.file(m[1]));
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/azure$/)) && req.method === 'POST') return json(res, 200, await defects.fileAzure(m[1]));
+        if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/linear$/)) && req.method === 'POST') return json(res, 200, await defects.fileLinear(m[1]));
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/retest$/)) && req.method === 'POST') {
           const b = await body(req).catch(() => ({}));
           const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : null;
@@ -769,9 +770,9 @@ const server = http.createServer(async (req, res) => {
     if (p.match(/^\/api\/bugs\/[\w-]+$/) && req.method === 'DELETE') {
       return json(res, 405, { error: 'The registry is an archive - entries are never deleted.' });
     }
-    // Test management and trackers: Xray, TestRail, Azure Boards. Secrets are sealed and never sent back.
+    // Test management and trackers: Xray, TestRail, Zephyr Scale, Azure Boards, Linear. Secrets are sealed and never sent back.
     if (p === '/api/integrations' && req.method === 'GET') return json(res, 200, tmStore.view());
-    if ((m = p.match(/^\/api\/integrations\/(xray|testrail|azure)(\/check)?$/)) && req.method === 'POST') {
+    if ((m = p.match(/^\/api\/integrations\/(xray|testrail|azure|zephyr|linear)(\/check)?$/)) && req.method === 'POST') {
       try {
         const b = await body(req);
         if (m[2]) return json(res, 200, await tm.check(m[1], tmStore.get(m[1])));
@@ -953,7 +954,8 @@ const server = http.createServer(async (req, res) => {
           const b = await body(req);
           if (b.to === 'xray') return json(res, 200, { to: 'xray', ...(await tm.xrayImport(tmStore.get('xray'), tm.junit({ name, timestamp: h.startedAt, cases }))) });
           if (b.to === 'testrail') return json(res, 200, { to: 'testrail', ...(await tm.testrailPush(tmStore.get('testrail'), cases, { name })) });
-          return json(res, 400, { error: 'Send it to xray or testrail.' });
+          if (b.to === 'zephyr') return json(res, 200, { to: 'zephyr', ...(await tm.zephyrImport(tmStore.get('zephyr'), tm.junit({ name, timestamp: h.startedAt, cases }), { name })) });
+          return json(res, 400, { error: 'Send it to xray, testrail or zephyr.' });
         } catch (e) { return json(res, e.code && e.code < 600 ? e.code : 502, { error: e.message, unmapped: e.unmapped }); }
       }
     }

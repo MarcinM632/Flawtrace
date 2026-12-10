@@ -87,3 +87,48 @@ test('team chat: Slack blocks, a Teams Adaptive Card, Discord, and plain JSON fo
   assert.deepEqual(chatBody('https://discord.com/api/webhooks/1/x', m), { content: m.text });
   assert.equal(chatBody('https://chat.example/hook', m).verdict, 'fail');
 });
+
+test('Zephyr Scale: a run becomes a test cycle, the token goes as Bearer, the file and the cycle as two parts', async () => {
+  const calls = [];
+  const fetchImpl = async (url, o) => { calls.push({ url, o }); return new Response(JSON.stringify({ testCycle: { id: 9, key: 'SHOP-R12', url: 'https://acme.atlassian.net/cycle/SHOP-R12' } }), { status: 200 }); };
+  const c = { projectKey: 'SHOP', token: 'z-tok' };
+  const r = await tm.zephyrImport(c, '<testsuite/>', { name: 'Nightly', fetchImpl });
+  assert.deepEqual(r, { key: 'SHOP-R12', url: 'https://acme.atlassian.net/cycle/SHOP-R12' });
+  assert.equal(calls[0].url, `${tm.ZEPHYR_API}/automations/executions/junit?projectKey=SHOP&autoCreateTestCases=true`);
+  assert.equal(calls[0].o.headers.authorization, 'Bearer z-tok');
+  const form = calls[0].o.body;
+  assert.equal(await form.get('file').text(), '<testsuite/>');
+  assert.equal(JSON.parse(await form.get('testCycle').text()).name, 'Nightly');
+  await assert.rejects(tm.zephyrImport({ projectKey: 'SHOP' }, '<x/>', { fetchImpl }), /not set up/);
+  const bad = async () => new Response('{"message":"Invalid token"}', { status: 401 });
+  await assert.rejects(tm.zephyrImport(c, '<x/>', { fetchImpl: bad }), (e) => e.code === 401 && /Zephyr Scale: HTTP 401/.test(e.message));
+});
+
+test('Linear: the team is found by its key, labels by name, the priority comes from the severity', async () => {
+  const calls = [];
+  const fetchImpl = async (url, o) => {
+    const b = JSON.parse(o.body); calls.push({ url, auth: o.headers.authorization, b });
+    if (/teams\(filter/.test(b.query)) return new Response(JSON.stringify({ data: { teams: { nodes: b.variables.key === 'ENG' ? [{ id: 't1', name: 'Engineering', key: 'ENG' }] : [] } } }));
+    if (/labels/.test(b.query)) return new Response(JSON.stringify({ data: { team: { labels: { nodes: [{ id: 'l1', name: 'Bug' }, { id: 'l2', name: 'Frontend' }] } } } }));
+    return new Response(JSON.stringify({ data: { issueCreate: { success: true, issue: { id: 'i1', identifier: 'ENG-42', url: 'https://linear.app/acme/issue/ENG-42' } } } }));
+  };
+  const c = { teamKey: 'ENG', apiKey: 'lin_api_x', labels: 'bug, QA' };
+  const r = await tm.linearIssue(c, { title: 'Total is the whole catalogue', steps: 'GET /api/products?q=mug', severity: 'critical' }, { fetchImpl });
+  assert.deepEqual(r, { id: 'ENG-42', url: 'https://linear.app/acme/issue/ENG-42' });
+  assert.equal(calls[0].url, tm.LINEAR_API); assert.equal(calls[0].auth, 'lin_api_x', 'a personal key goes as it is, without Bearer');
+  const input = calls[2].b.variables.input;
+  assert.deepEqual(input, { teamId: 't1', title: 'Total is the whole catalogue', description: 'GET /api/products?q=mug', priority: 1, labelIds: ['l1'] }, 'only labels that exist (QA does not)');
+  await assert.rejects(tm.linearIssue({ ...c, teamKey: 'OPS' }, { title: 'x' }, { fetchImpl }), /no team with the key OPS/);
+  const errs = async () => new Response(JSON.stringify({ errors: [{ message: 'Authentication required' }] }));
+  await assert.rejects(tm.check('linear', c, { fetchImpl: errs }), /Linear: Authentication required/);
+  assert.match((await tm.check('linear', c, { fetchImpl })).note, /Engineering/);
+});
+
+test('settings for Zephyr and Linear: keys are checked, the secrets sealed', () => {
+  const st = tm.store(fs.mkdtempSync(path.join(os.tmpdir(), 'qa-tm2-')));
+  assert.throws(() => st.save('zephyr', { projectKey: 'shop' }), /project key/);
+  assert.equal(st.save('linear', { teamKey: 'eng', apiKey: 'lin_api_secret' }).linear.ready, true);
+  assert.equal(st.get('linear').teamKey, 'ENG');
+  assert.ok(!JSON.stringify(st.view()).includes('lin_api_secret'));
+  assert.throws(() => st.save('linear', { teamKey: 'ENG-1' }), /team key/);
+});

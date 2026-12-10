@@ -428,11 +428,14 @@ const script = () => {
   return fs.readFileSync(SCRIPT_FILE, 'utf8').replace('/*__CHANGE_CONTEXT__*/ null', () => `(function () { const module = { exports: {} }; ${ctx}\n; return module.exports; })()`);
 };
 
-/* Other CI systems: the same client, findings in the job log and flawtrace-review.md (no comments on lines there). */
+/* Other CI systems: the same client. Findings in the job log, flawtrace-review.md, a comment on the pull request (with a
+   token) and test-results/flawtrace-review.xml for the CI's own test view. No comments on single lines there. */
 const FETCH = 'curl -fsSL -H "Authorization: Bearer $FLAWTRACE_TOKEN" "$FLAWTRACE_URL/api/ci/script" -o flawtrace-ci.js && node flawtrace-ci.js';
 function bitbucketPipeline({ url, failOn = 'critical' }) {
   return `# Flawtrace change review for Bitbucket Pipelines: merge this into bitbucket-pipelines.yml.
-# Repository settings > Repository variables: FLAWTRACE_TOKEN (secured). Findings: the step log and flawtrace-review.md.
+# Repository settings > Repository variables: FLAWTRACE_TOKEN (secured), and BITBUCKET_TOKEN (secured) for a comment on
+# the pull request: a repository access token with Pull requests: Write. Findings: the pull request, the Tests tab
+# (test-results/ is picked up by itself), the step log and flawtrace-review.md.
 pipelines:
   pull-requests:
     '**':
@@ -447,11 +450,14 @@ pipelines:
             - '${FETCH}'
           artifacts:
             - flawtrace-review.md
+            - test-results/**
 `;
 }
 function azurePipeline({ url, failOn = 'critical' }) {
   return `# Flawtrace change review for Azure Pipelines (azure-pipelines.yml or a separate pipeline with a PR trigger).
-# Pipeline > Variables: FLAWTRACE_TOKEN (secret). For Azure Repos add the pipeline as a build validation of the branch.
+# Pipeline > Variables: FLAWTRACE_TOKEN (secret). For Azure Repos add the pipeline as a build validation of the branch;
+# for the comment on the pull request, give the project's build service "Contribute to pull requests" (Project settings >
+# Repositories > Security). Findings: the pull request, the Tests tab, the step log and the flawtrace-review artifact.
 trigger: none
 pr:
   branches:
@@ -471,6 +477,15 @@ steps:
       FLAWTRACE_URL: ${yamlStr(url)}
       FLAWTRACE_FAIL_ON: ${failOn}
       FLAWTRACE_TOKEN: $(FLAWTRACE_TOKEN)
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+  - task: PublishTestResults@2
+    displayName: Flawtrace findings as test results
+    condition: always()
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: test-results/flawtrace-review.xml
+      testRunTitle: Flawtrace change review
+      failTaskOnFailedTests: false
   - publish: flawtrace-review.md
     artifact: flawtrace-review
     condition: always()
@@ -479,18 +494,25 @@ steps:
 function jenkinsStage({ url, failOn = 'critical' }) {
   return `// Flawtrace change review for a Jenkins multibranch pipeline: add this stage to your Jenkinsfile.
 // Manage Jenkins > Credentials: a "Secret text" with the id flawtrace-token. The agent needs node 18+ and git.
+// For a comment on the pull request add a "Secret text" for its host and uncomment its line below: GITHUB_TOKEN
+// (pull requests: write) or BITBUCKET_TOKEN (Pull requests: Write). The findings also show as test results (junit).
 stage('Flawtrace change review') {
   when { changeRequest() }
   environment {
     FLAWTRACE_URL = ${JSON.stringify(url)}
     FLAWTRACE_FAIL_ON = '${failOn}'
     FLAWTRACE_TOKEN = credentials('flawtrace-token')
+    // GITHUB_TOKEN = credentials('github-token')
+    // BITBUCKET_TOKEN = credentials('bitbucket-token')
   }
   steps {
     sh 'git fetch --no-tags origin "+refs/heads/$CHANGE_TARGET:refs/remotes/origin/$CHANGE_TARGET"'
     sh '${FETCH.replace(/'/g, "\\'")}'
   }
-  post { always { archiveArtifacts artifacts: 'flawtrace-review.md', allowEmptyArchive: true } }
+  post { always {
+    archiveArtifacts artifacts: 'flawtrace-review.md', allowEmptyArchive: true
+    junit testResults: 'test-results/flawtrace-review.xml', allowEmptyResults: true
+  } }
 }
 `;
 }

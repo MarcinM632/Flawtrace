@@ -223,6 +223,21 @@ function create(deps) {
     return view(d);
   }
 
+  /** The same defect as an issue in Linear. */
+  async function fileLinear(id) {
+    const d = get(id);
+    if (d.linear) return view(d);
+    const tm = require('./test-management');
+    const cfg = deps.linear ? deps.linear() : null;
+    if (!cfg || !tm.ready('linear', cfg)) throw Object.assign(new Error('Linear is not set up: Sources > Test management.'), { status: 409 });
+    try {
+      const r = await tm.linearIssue(cfg, { title: d.title, steps: jiraText(d, deps.appUrl ? deps.appUrl() : ''), severity: d.severity || 'major' }, { fetchImpl: deps.fetchImpl || fetch });
+      d.linear = { id: r.id, url: r.url, filedAt: now() };
+    } catch (e) { throw Object.assign(new Error('Linear refused the issue: ' + clip((e && e.message) || e, 300)), { status: 502 }); }
+    save();
+    return view(d);
+  }
+
   /** The retest itself. Never throws for a failing replay: the result says what happened. */
   async function retest(id, { login = null, reason = 'by hand' } = {}) {
     const d = get(id);
@@ -303,7 +318,7 @@ function create(deps) {
 
   const listView = (filter = {}) => list.filter((d) => !filter.caseId || d.caseId === filter.caseId).sort((a, b) => b.createdAt - a.createdAt).map(view);
 
-  return { fromCase, file, fileAzure, retest, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
+  return { fromCase, file, fileAzure, fileLinear, retest, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
 }
 
 module.exports = { create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };

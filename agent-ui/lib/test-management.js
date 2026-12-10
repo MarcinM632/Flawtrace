@@ -38,8 +38,8 @@ function casesFromSuiteRun(run) {
 
 /* ---------------------------------------------- settings ---------------------------------------------- */
 
-const SECRET = { xray: ['clientSecret', 'token'], testrail: ['apiKey'], azure: ['pat'] };
-const PLAIN = { xray: ['mode', 'clientId', 'baseUrl', 'projectKey', 'testPlanKey'], testrail: ['url', 'user', 'projectId', 'suiteId'], azure: ['org', 'project', 'areaPath'] };
+const SECRET = { xray: ['clientSecret', 'token'], testrail: ['apiKey'], azure: ['pat'], zephyr: ['token'], linear: ['apiKey'] };
+const PLAIN = { xray: ['mode', 'clientId', 'baseUrl', 'projectKey', 'testPlanKey'], testrail: ['url', 'user', 'projectId', 'suiteId'], azure: ['org', 'project', 'areaPath'], zephyr: ['projectKey', 'baseUrl'], linear: ['teamKey', 'labels'] };
 
 function store(dataDir) {
   const file = path.join(dataDir, 'integrations.json');
@@ -73,6 +73,9 @@ function store(dataDir) {
     if (kind === 'testrail' && c.projectId && !/^\d+$/.test(c.projectId)) throw Object.assign(new Error('The TestRail project id is a number (the P in P12 is not part of it).'), { code: 400 });
     if (kind === 'testrail' && c.suiteId && !/^\d+$/.test(String(c.suiteId).replace(/^S/i, ''))) throw Object.assign(new Error('The TestRail suite id is a number.'), { code: 400 });
     if (kind === 'testrail' && c.suiteId) c.suiteId = String(c.suiteId).replace(/^S/i, '');
+    if (kind === 'zephyr' && c.projectKey && !/^[A-Z][A-Z0-9_]{0,29}$/.test(c.projectKey)) throw Object.assign(new Error('The Jira project key is letters and digits, like SHOP.'), { code: 400 });
+    if (kind === 'linear' && c.teamKey) c.teamKey = c.teamKey.toUpperCase();
+    if (kind === 'linear' && c.teamKey && !/^[A-Z0-9]{1,10}$/.test(c.teamKey)) throw Object.assign(new Error('The Linear team key is the short prefix of its issues, like ENG in ENG-123.'), { code: 400 });
     if (kind === 'xray' && c.projectKey && !/^[A-Z][A-Z0-9_]{0,29}$/.test(c.projectKey)) throw Object.assign(new Error('The Jira project key is letters and digits, like SHOP.'), { code: 400 });
     all[kind] = c; write(all); return view();
   };
@@ -83,6 +86,8 @@ function ready(kind, c) {
   if (kind === 'xray') return !!(c.projectKey && (c.mode === 'server' ? c.baseUrl && c.token : c.clientId && c.clientSecret));
   if (kind === 'testrail') return !!(c.url && c.user && c.apiKey && c.projectId);
   if (kind === 'azure') return !!(c.org && c.project && c.pat);
+  if (kind === 'zephyr') return !!(c.projectKey && c.token);
+  if (kind === 'linear') return !!(c.teamKey && c.apiKey);
   return false;
 }
 
@@ -159,6 +164,52 @@ async function azureBug(c, { title, steps = '', severity = 'major', tags = [] },
   return { id: j.id, url: (j._links && j._links.html && j._links.html.href) || `https://dev.azure.com/${c.org}/${c.project}/_workitems/edit/${j.id}` };
 }
 
+/* Zephyr Scale (Cloud): JUnit results become a test cycle; test cases are created for names it does not know yet. */
+const ZEPHYR_API = 'https://api.zephyrscale.smartbear.com/v2';
+async function zephyrImport(c, xml, { name = 'Flawtrace', fetchImpl = fetch } = {}) {
+  if (!ready('zephyr', c)) throw Object.assign(new Error('Zephyr Scale is not set up: Sources > Test management.'), { code: 409 });
+  const form = new FormData();
+  form.append('file', new Blob([xml], { type: 'application/xml' }), 'flawtrace-junit.xml');
+  form.append('testCycle', new Blob([JSON.stringify({ name: clip(name, 250), description: 'Imported from Flawtrace.' })], { type: 'application/json' }));
+  const r = await fetchImpl(`${ZEPHYR_API}/automations/executions/junit?projectKey=${encodeURIComponent(c.projectKey)}&autoCreateTestCases=true`, { method: 'POST', headers: { authorization: 'Bearer ' + c.token }, body: form, signal: AbortSignal.timeout(60000) });
+  const j = await readOk(r, 'Zephyr Scale');
+  const key = (j && j.testCycle && j.testCycle.key) || '';
+  return { key, url: (j && j.testCycle && j.testCycle.url) || (key && c.baseUrl ? `${c.baseUrl}/projects/${c.projectKey}?selectedItem=com.atlassian.plugins.atlassian-connect-plugin:com.kanoah.test-manager__main-project-page#!/testPlayer/${key}` : '') };
+}
+
+/* Linear: a defect becomes an issue in the team (GraphQL; a personal API key goes in Authorization as it is). */
+const LINEAR_API = 'https://api.linear.app/graphql';
+async function linearCall(c, query, variables, fetchImpl) {
+  const r = await fetchImpl(LINEAR_API, { method: 'POST', headers: { 'content-type': 'application/json', authorization: c.apiKey }, body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(30000) });
+  const j = await readOk(r, 'Linear');
+  if (j && j.errors && j.errors.length) throw Object.assign(new Error('Linear: ' + clip(j.errors.map((e) => e.message).join('; '), 300)), { code: 502 });
+  return (j && j.data) || {};
+}
+async function linearTeam(c, fetchImpl) {
+  const d = await linearCall(c, 'query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id name key } } }', { key: c.teamKey }, fetchImpl);
+  const t = d.teams && d.teams.nodes && d.teams.nodes[0];
+  if (!t) throw Object.assign(new Error(`Linear has no team with the key ${c.teamKey} that this key can see.`), { code: 404 });
+  return t;
+}
+async function linearIssue(c, { title, steps = '', severity = 'major' }, { fetchImpl = fetch } = {}) {
+  if (!ready('linear', c)) throw Object.assign(new Error('Linear is not set up: Sources > Test management.'), { code: 409 });
+  const team = await linearTeam(c, fetchImpl);
+  // Linear priority: 1 urgent, 2 high, 3 medium, 4 low.
+  const PRI = { critical: 1, major: 2, high: 2, medium: 3, minor: 3, low: 4 };
+  let labelIds = [];
+  const names = String(c.labels || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (names.length) {
+    const d = await linearCall(c, 'query($team: String!) { team(id: $team) { labels { nodes { id name } } } }', { team: team.id }, fetchImpl);
+    const all = (d.team && d.team.labels && d.team.labels.nodes) || [];
+    labelIds = all.filter((l) => names.some((n) => n.toLowerCase() === l.name.toLowerCase())).map((l) => l.id);
+  }
+  const d = await linearCall(c, 'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }',
+    { input: { teamId: team.id, title: clip(title, 250), description: steps, priority: PRI[String(severity).toLowerCase()] || 3, ...(labelIds.length ? { labelIds } : {}) } }, fetchImpl);
+  const i = d.issueCreate && d.issueCreate.issue;
+  if (!d.issueCreate || !d.issueCreate.success || !i) throw Object.assign(new Error('Linear did not create the issue.'), { code: 502 });
+  return { id: i.identifier, url: i.url };
+}
+
 /** A cheap call that proves the settings work, without creating anything. */
 async function check(kind, c, { fetchImpl = fetch } = {}) {
   if (!ready(kind, c)) throw Object.assign(new Error('Fill in every field first.'), { code: 400 });
@@ -171,8 +222,13 @@ async function check(kind, c, { fetchImpl = fetch } = {}) {
     const p = await readOk(await fetchImpl(`${c.url}/index.php?/api/v2/get_project/${c.projectId}`, { headers: { authorization: auth, 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000) }), 'TestRail');
     return { ok: true, note: `Project "${clip(p && p.name, 80)}" found.` };
   }
+  if (kind === 'zephyr') {
+    const p = await readOk(await fetchImpl(`${ZEPHYR_API}/projects/${encodeURIComponent(c.projectKey)}`, { headers: { authorization: 'Bearer ' + c.token, accept: 'application/json' }, signal: AbortSignal.timeout(20000) }), 'Zephyr Scale');
+    return { ok: true, note: `Project ${c.projectKey} found${p && p.enabled === false ? ', but Zephyr Scale is switched off in it' : ''}.` };
+  }
+  if (kind === 'linear') { const t = await linearTeam(c, fetchImpl); return { ok: true, note: `Team "${clip(t.name, 80)}" (${t.key}) found.` }; }
   const p = await readOk(await fetchImpl(`https://dev.azure.com/${encodeURIComponent(c.org)}/_apis/projects/${encodeURIComponent(c.project)}?api-version=7.1`, { headers: { authorization: 'Basic ' + Buffer.from(':' + c.pat).toString('base64') }, signal: AbortSignal.timeout(20000) }), 'Azure DevOps');
   return { ok: true, note: `Project "${clip(p && p.name, 80)}" found.` };
 }
 
-module.exports = { junit, casesFromSuiteRun, store, ready, xrayImport, testrailPush, azureBug, check, caseIdsOf, XRAY_CLOUD };
+module.exports = { junit, casesFromSuiteRun, store, ready, xrayImport, testrailPush, azureBug, zephyrImport, linearIssue, check, caseIdsOf, XRAY_CLOUD, ZEPHYR_API, LINEAR_API };

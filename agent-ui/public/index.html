@@ -705,7 +705,7 @@
     </section>
   </div>
     <section class="panel" id="tmPanel">
-      <div class="panel-h"><h2>Test management and trackers <span class="opt">optional</span></h2><p class="help">Send results where the team keeps them. Every run of the API suite can be downloaded as JUnit XML (Test suite &gt; History), which Xray, TestRail, Zephyr, Azure Test Plans and CI servers import. With the settings below it goes there in one click, and a defect from a Full test becomes a Bug in Azure Boards. Secrets are stored sealed and never shown again.</p></div>
+      <div class="panel-h"><h2>Test management and trackers <span class="opt">optional</span></h2><p class="help">Send results where the team keeps them. Every run of the API suite can be downloaded as JUnit XML (Test suite &gt; History), which Xray, TestRail, Zephyr, Azure Test Plans and CI servers import. With the settings below it goes to Xray, TestRail or Zephyr Scale in one click, and a defect from a Full test becomes a Bug in Azure Boards or an issue in Linear. Secrets are stored sealed and never shown again.</p></div>
       <div class="panel-b">
         <details class="tm-box" id="tmXray"><summary><b>Xray</b> <span class="tm-st" id="tmXraySt"></span></summary>
           <p class="help">Xray Cloud: create an API key in Jira (Apps &gt; Xray &gt; API Keys) and paste its client id and secret. Xray Server or Data Center: the Jira address and a personal access token. A run arrives as a new Test Execution in the project, and in the test plan if you give one.</p>
@@ -736,6 +736,17 @@
           </div>
           <div class="src-save"><button type="button" class="btn" data-tm-save="testrail">Save</button><button type="button" class="btn" data-tm-check="testrail">Check</button><button type="button" class="btn danger-t" data-tm-clear="testrail">Remove</button><span class="tm-out" id="tmTestrailOut"></span></div>
         </details>
+        <details class="tm-box" id="tmZephyr"><summary><b>Zephyr Scale</b> <span class="tm-st" id="tmZephyrSt"></span></summary>
+          <p class="help">Zephyr Scale Cloud: a run becomes a test cycle in the Jira project. Tests it does not know yet are created as test cases, matched by name next time. Create the API access token in Jira under your profile &gt; Zephyr API keys.</p>
+          <div class="row2">
+            <div class="field"><label for="tmZeProject">Jira project</label><input id="tmZeProject" placeholder="SHOP" autocomplete="off"></div>
+            <div class="field"><label for="tmZeToken">API access token</label><input id="tmZeToken" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label for="tmZeBase">Jira address <span class="opt">optional, for links</span></label><input id="tmZeBase" placeholder="https://your-org.atlassian.net" autocomplete="off"></div>
+          </div>
+          <div class="src-save"><button type="button" class="btn" data-tm-save="zephyr">Save</button><button type="button" class="btn" data-tm-check="zephyr">Check</button><button type="button" class="btn danger-t" data-tm-clear="zephyr">Remove</button><span class="tm-out" id="tmZephyrOut"></span></div>
+        </details>
         <details class="tm-box" id="tmAzure"><summary><b>Azure DevOps Boards</b> <span class="tm-st" id="tmAzureSt"></span></summary>
           <p class="help">A defect from a Full test becomes a Bug work item, with its steps and evidence. Create a personal access token with Work Items (Read and write). For pipelines on Azure, see CI/CD.</p>
           <div class="row2">
@@ -747,6 +758,17 @@
             <div class="field"><label for="tmAzArea">Area path <span class="opt">optional</span></label><input id="tmAzArea" autocomplete="off"></div>
           </div>
           <div class="src-save"><button type="button" class="btn" data-tm-save="azure">Save</button><button type="button" class="btn" data-tm-check="azure">Check</button><button type="button" class="btn danger-t" data-tm-clear="azure">Remove</button><span class="tm-out" id="tmAzureOut"></span></div>
+        </details>
+        <details class="tm-box" id="tmLinear"><summary><b>Linear</b> <span class="tm-st" id="tmLinearSt"></span></summary>
+          <p class="help">A defect from a Full test becomes an issue in the team, with its steps and evidence and a priority from its severity. Create a personal API key in Linear under Settings &gt; Security &amp; access.</p>
+          <div class="row2">
+            <div class="field"><label for="tmLnTeam">Team key</label><input id="tmLnTeam" placeholder="ENG (as in ENG-123)" autocomplete="off"></div>
+            <div class="field"><label for="tmLnKey">API key</label><input id="tmLnKey" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label for="tmLnLabels">Labels <span class="opt">optional, existing ones, comma-separated</span></label><input id="tmLnLabels" placeholder="Bug, QA" autocomplete="off"></div>
+          </div>
+          <div class="src-save"><button type="button" class="btn" data-tm-save="linear">Save</button><button type="button" class="btn" data-tm-check="linear">Check</button><button type="button" class="btn danger-t" data-tm-clear="linear">Remove</button><span class="tm-out" id="tmLinearOut"></span></div>
         </details>
       </div>
     </section>
@@ -1073,7 +1095,7 @@
       </form>
     </details>
     <details class="cx-more" id="ciOtherBox"><summary>Other CI systems: Jenkins, Bitbucket, Azure DevOps</summary>
-      <p class="cx-hint">The same change review in another CI: the findings appear in the job log and in <code>flawtrace-review.md</code> (comments on lines are for GitHub and GitLab only). Create a CI token above and store it as the secret the file names.</p>
+      <p class="cx-hint">The same change review in another CI. The findings appear as one comment on the pull request, kept up to date (Bitbucket and Azure Repos, and Jenkins building a GitHub or Bitbucket pull request, with the token the file names), in the CI's test results (<code>test-results/flawtrace-review.xml</code>), in the job log and in <code>flawtrace-review.md</code>. Comments on single lines are for GitHub and GitLab only. Create a CI token above and store it as the secret the file names.</p>
       <div class="cx-inline"><select id="ciOtherProv"><option value="jenkins">Jenkins</option><option value="bitbucket">Bitbucket Pipelines</option><option value="azure">Azure Pipelines</option></select><code id="ciOtherPath"></code><button class="btn sm" type="button" id="ciOtherCopy">Copy</button></div>
       <pre id="ciOther" class="ci-pre"></pre>
     </details>

@@ -1,11 +1,13 @@
-/* ---------- Sources > Test management and trackers: Xray, TestRail, Azure Boards ---------- */
+/* ---------- Sources > Test management and trackers: Xray, TestRail, Zephyr Scale, Azure Boards, Linear ---------- */
 const TM_FIELDS={
   xray:{mode:'tmXrayMode',projectKey:'tmXrayProject',clientId:'tmXrayId',clientSecret:'tmXraySecret',token:'tmXrayToken',baseUrl:'tmXrayBase',testPlanKey:'tmXrayPlan'},
   testrail:{url:'tmTrUrl',user:'tmTrUser',apiKey:'tmTrKey',projectId:'tmTrProject',suiteId:'tmTrSuite'},
   azure:{org:'tmAzOrg',project:'tmAzProject',pat:'tmAzPat',areaPath:'tmAzArea'},
+  zephyr:{projectKey:'tmZeProject',token:'tmZeToken',baseUrl:'tmZeBase'},
+  linear:{teamKey:'tmLnTeam',apiKey:'tmLnKey',labels:'tmLnLabels'},
 };
 const TM_SECRET={clientSecret:1,token:1,apiKey:1,pat:1};
-const TM_BOX={xray:'Xray',testrail:'Testrail',azure:'Azure'};
+const TM_BOX={xray:'Xray',testrail:'Testrail',azure:'Azure',zephyr:'Zephyr',linear:'Linear'};
 let TM={};
 function tmXrayMode(){const srv=$('#tmXrayMode').value==='server';document.querySelectorAll('#tmXray .tm-cloud').forEach(e=>e.hidden=srv);document.querySelectorAll('#tmXray .tm-server').forEach(e=>e.hidden=!srv)}
 function tmRender(){

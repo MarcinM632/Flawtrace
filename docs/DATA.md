@@ -25,7 +25,7 @@ A short answer for security reviews and procurement. Every point names the code 
 | **The AI provider you chose** (Settings → AI provider) | The ticket text, excerpts of your sources (Jira, Confluence, repository files, API specification), the code diff under review, and the requests and responses of the test calls the agent makes | Each run you start, and each push check you switch on |
 | **Your Jira / Confluence / repository hosts** | Reads with your token; writes only when you press a button (file a bug, publish a page, comment on a pull request) | On your action |
 | **Your test environment** | The test calls themselves | During API, UI and pentest runs, only to the environment connected under Sources |
-| **TestRail, Xray, Azure DevOps, Slack, Teams** | Test results, a bug, a notification | Only when configured under Sources, and only on your action or on the rule you set |
+| **TestRail, Xray, Zephyr Scale, Azure DevOps, Linear, Slack, Teams** | Test results, a bug, a notification | Only when configured under Sources, and only on your action or on the rule you set |
 | **osv.dev** | Names and versions of your dependencies, not your code | During a dependency scan |
 
 Which AI provider sees your data is up to you (`lib/llm/providers.js`):

@@ -11,6 +11,10 @@
 //   FLAWTRACE_STRICT=1               fail the job when Flawtrace cannot be reached (default: warn and pass)
 //   FLAWTRACE_WAIT_MIN               on a push whose rule makes the pipeline wait (autotests / everything): how long (default 90)
 //   GITHUB_TOKEN / GITLAB_TOKEN      optional: post or update one comment on the PR/MR
+//   BITBUCKET_TOKEN                  optional, Bitbucket Pipelines or Jenkins on Bitbucket: the same on the pull request
+//                                    (or BITBUCKET_USER + BITBUCKET_APP_PASSWORD)
+//   SYSTEM_ACCESSTOKEN               optional, Azure Pipelines: a comment thread on the Azure Repos pull request
+// Every run also writes test-results/flawtrace-review.xml (JUnit) for the test view of Jenkins, Azure and Bitbucket.
 // `node flawtrace-ci.js ai-tests` runs the AI tests chosen for the repository in Flawtrace (FLAWTRACE_REPO overrides it).
 'use strict';
 const { execFileSync } = require('child_process');
@@ -55,16 +59,23 @@ function context() {
     if (!c.base) c.base = env.CI_MERGE_REQUEST_DIFF_BASE_SHA || (env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME ? `origin/${env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME}` : '');
     if (env.CI_PROJECT_URL) c.blobUrl = `${env.CI_PROJECT_URL}/-/blob/${c.head}/`;
   }
-  // Other CI systems: the target branch of the pull request, the repository and the commit (no comments there).
+  // Bitbucket Pipelines, Azure Pipelines and Jenkins: a comment on the pull request where a token allows it.
   else if (env.BITBUCKET_BUILD_NUMBER) {
+    c.provider = 'bitbucket'; c.pr = env.BITBUCKET_PR_ID || null;
     c.repo = env.BITBUCKET_REPO_FULL_NAME || ''; c.head = env.BITBUCKET_COMMIT || ''; c.ref = env.BITBUCKET_BRANCH || '';
+    if (c.repo && c.head) c.blobUrl = `https://bitbucket.org/${c.repo}/src/${c.head}/`;
     if (!c.base && env.BITBUCKET_PR_DESTINATION_BRANCH) c.base = `origin/${env.BITBUCKET_PR_DESTINATION_BRANCH}`;
     if (c.repo && env.BITBUCKET_PR_ID) c.prUrl = `https://bitbucket.org/${c.repo}/pull-requests/${env.BITBUCKET_PR_ID}`;
   } else if (env.TF_BUILD) {
+    c.provider = 'azure'; c.pr = env.SYSTEM_PULLREQUEST_PULLREQUESTID || null;
     c.repo = env.BUILD_REPOSITORY_NAME || ''; c.head = env.SYSTEM_PULLREQUEST_SOURCECOMMITID || env.BUILD_SOURCEVERSION || '';
     c.ref = String(env.SYSTEM_PULLREQUEST_SOURCEBRANCH || env.BUILD_SOURCEBRANCH || '').replace(/^refs\/heads\//, '');
     if (!c.base && env.SYSTEM_PULLREQUEST_TARGETBRANCH) c.base = `origin/${env.SYSTEM_PULLREQUEST_TARGETBRANCH.replace(/^refs\/heads\//, '')}`;
   } else if (env.JENKINS_URL) {
+    c.provider = 'jenkins'; c.pr = env.CHANGE_ID || null;
+    // A multibranch job builds pull requests of GitHub or Bitbucket: the comment goes there, with that host's token.
+    const gh = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(env.CHANGE_URL || ''), bb = /^https:\/\/bitbucket\.org\/([^/]+\/[^/]+)\/pull-requests\/(\d+)/.exec(env.CHANGE_URL || '');
+    if (gh) c.via = { kind: 'github', repo: gh[1], pr: gh[2] }; else if (bb) c.via = { kind: 'bitbucket', repo: bb[1], pr: bb[2] };
     c.repo = String(env.GIT_URL || '').replace(/\.git$/, '').replace(/^.*[:/]([^/]+\/[^/]+)$/, '$1'); c.head = env.GIT_COMMIT || ''; c.ref = env.CHANGE_BRANCH || env.BRANCH_NAME || '';
     c.title = env.CHANGE_TITLE || ''; c.prUrl = /^https:/.test(env.CHANGE_URL || '') ? env.CHANGE_URL : '';
     if (!c.base && env.CHANGE_TARGET) c.base = `origin/${env.CHANGE_TARGET}`;
@@ -191,6 +202,62 @@ async function githubComment(c, markdown) {
       : await fetch(`${api}/repos/${c.repo}/issues/${c.pr}/comments`, { method: 'POST', headers: h, body: JSON.stringify({ body: markdown }) });
     if (!r.ok) log(`Could not post the PR comment (HTTP ${r.status}). Pull requests from forks get a read-only token.`);
   } catch (e) { log('Could not post the PR comment:', e.message); }
+}
+
+/** Bitbucket Cloud: one comment on the pull request, updated on the next run. BITBUCKET_TOKEN (a repository access
+ *  token with Pull requests: Write), or BITBUCKET_USER with BITBUCKET_APP_PASSWORD. */
+async function bitbucketComment(repo, pr, markdown) {
+  const auth = env.BITBUCKET_TOKEN ? `Bearer ${env.BITBUCKET_TOKEN}` : env.BITBUCKET_USER && env.BITBUCKET_APP_PASSWORD ? 'Basic ' + Buffer.from(`${env.BITBUCKET_USER}:${env.BITBUCKET_APP_PASSWORD}`).toString('base64') : '';
+  if (!auth || !repo || !pr) return;
+  const api = (env.BITBUCKET_API_URL || 'https://api.bitbucket.org/2.0').replace(/\/+$/, '');
+  const base = `${api}/repositories/${repo}/pullrequests/${pr}/comments`;
+  const h = { authorization: auth, 'content-type': 'application/json', accept: 'application/json' };
+  try {
+    const list = await (await fetch(`${base}?pagelen=100`, { headers: h })).json();
+    const mine = ((list && list.values) || []).find((x) => !x.deleted && String((x.content && x.content.raw) || '').includes(MARKER));
+    const body = JSON.stringify({ content: { raw: markdown } });
+    const r = mine ? await fetch(`${base}/${mine.id}`, { method: 'PUT', headers: h, body }) : await fetch(base, { method: 'POST', headers: h, body });
+    if (!r.ok) log(`Could not post the pull request comment (HTTP ${r.status}). The token needs Pull requests: Write.`);
+  } catch (e) { log('Could not post the pull request comment:', e.message); }
+}
+
+/** Azure Repos: one comment thread on the pull request, updated on the next run; active while the review fails, closed
+ *  when it passes. Needs SYSTEM_ACCESSTOKEN mapped into the step and "Contribute to pull requests" for the build service. */
+async function azureComment(c, markdown, verdict) {
+  if (!env.SYSTEM_ACCESSTOKEN || !c.pr || !env.SYSTEM_COLLECTIONURI || !env.BUILD_REPOSITORY_ID) return;
+  const base = `${env.SYSTEM_COLLECTIONURI.replace(/\/?$/, '/')}${encodeURIComponent(env.SYSTEM_TEAMPROJECT || '')}/_apis/git/repositories/${env.BUILD_REPOSITORY_ID}/pullRequests/${c.pr}/threads`;
+  const h = { authorization: `Bearer ${env.SYSTEM_ACCESSTOKEN}`, 'content-type': 'application/json', accept: 'application/json' };
+  const status = verdict === 'fail' ? 'active' : 'closed';
+  const v = 'api-version=7.1';
+  try {
+    const list = await (await fetch(`${base}?${v}`, { headers: h })).json();
+    const mine = ((list && list.value) || []).find((t) => t.comments && t.comments[0] && String(t.comments[0].content || '').includes(MARKER));
+    let r;
+    if (mine) {
+      r = await fetch(`${base}/${mine.id}/comments/${mine.comments[0].id}?${v}`, { method: 'PATCH', headers: h, body: JSON.stringify({ content: markdown }) });
+      if (r.ok) r = await fetch(`${base}/${mine.id}?${v}`, { method: 'PATCH', headers: h, body: JSON.stringify({ status }) });
+    } else r = await fetch(`${base}?${v}`, { method: 'POST', headers: h, body: JSON.stringify({ comments: [{ parentCommentId: 0, content: markdown, commentType: 1 }], status }) });
+    if (!r.ok) log(`Could not post the pull request comment (HTTP ${r.status}). Map SYSTEM_ACCESSTOKEN into the step and give the build service "Contribute to pull requests".`);
+  } catch (e) { log('Could not post the pull request comment:', e.message); }
+}
+
+/** The review as JUnit XML in test-results/: Jenkins (junit step), Azure (PublishTestResults) and Bitbucket (found by
+ *  itself in test-results/) show it beside the tests. A finding at or above FLAWTRACE_FAIL_ON is a failure; one below
+ *  it passes with a note, so the test view and the job agree. */
+const SEV_RANK = { critical: 3, major: 2, minor: 1 };
+function junitOf(r) {
+  const x = (t) => String(t == null ? '' : t).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const limit = SEV_RANK[r.failOn] || 99;
+  const cases = (r.findings || []).map((f) => {
+    const name = `${f.severity}: ${f.title} (line ${f.line})`;
+    const body = [f.detail || f.why || '', f.fix ? 'Fix: ' + f.fix : ''].filter(Boolean).join('\n');
+    const fails = (SEV_RANK[f.severity] || 0) >= limit;
+    return `  <testcase classname="${x(String(f.file || 'change').replace(/\//g, '.'))}" name="${x(name)}">${fails ? `<failure message="${x(f.title)}" type="${x(f.severity)}">${x(body)}</failure>` : `<system-out>${x(body)}</system-out>`}</testcase>`;
+  });
+  if (r.verdict === 'incomplete') cases.push(`  <testcase classname="flawtrace" name="every part of the change reviewed"><error message="${x(r.modelError || 'no answer from the model')}"/></testcase>`);
+  if (!cases.length) cases.push('  <testcase classname="flawtrace" name="change review: nothing risky in the added lines"/>');
+  const failures = cases.filter((c) => c.includes('<failure')).length, errors = cases.filter((c) => c.includes('<error')).length;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="Flawtrace change review" tests="${cases.length}" failures="${failures}" errors="${errors}">\n${cases.join('\n')}\n</testsuite>\n`;
 }
 
 /* ------------------------- comments on the changed lines (FLAWTRACE_INLINE=0 turns them off) ------------------------- */
@@ -473,7 +540,13 @@ async function main() {
     fs.writeFileSync('gl-code-quality-report.json', JSON.stringify(j.codequality || []));
     await gitlabComment(c, j.markdown);
     await gitlabInline(c, j);
+  } else if (c.provider === 'bitbucket') await bitbucketComment(c.repo, c.pr, j.markdown);
+  else if (c.provider === 'azure') await azureComment(c, j.markdown, r.verdict);
+  else if (c.provider === 'jenkins' && c.via) {
+    if (c.via.kind === 'github') await githubComment({ repo: c.via.repo, pr: c.via.pr }, j.markdown);
+    else await bitbucketComment(c.via.repo, c.via.pr, j.markdown);
   }
+  try { fs.mkdirSync('test-results', { recursive: true }); fs.writeFileSync('test-results/flawtrace-review.xml', junitOf(r)); } catch (e) { log('Could not write the JUnit report:', e.message); }
   for (const f of r.findings) log(`${f.severity.toUpperCase()} ${f.file}:${f.line} ${f.title}`);
   log(`Verdict: ${r.verdict} (${r.counts.critical} critical, ${r.counts.major} major, ${r.counts.minor} minor; ${r.stats.addedLines} added lines in ${Math.round(r.stats.ms / 1000)} s)`);
   if (r.verdict === 'fail') { log(`Failing because of findings at or above "${r.failOn}". Set FLAWTRACE_FAIL_ON to change this.`); process.exit(1); }
@@ -486,4 +559,5 @@ function warnIncomplete(r) {
   console.log(env.GITHUB_ACTIONS ? `::warning title=Flawtrace::${msg}` : `[flawtrace] warning: ${msg}`);
 }
 
-main().catch((e) => soft(String(e && e.stack || e)));
+if (require.main === module) main().catch((e) => soft(String(e && e.stack || e)));
+module.exports = { context, junitOf, bitbucketComment, azureComment };

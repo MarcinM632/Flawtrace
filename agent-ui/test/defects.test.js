@@ -239,3 +239,22 @@ test('a real UI retest: the recorded actions replayed in a fresh browser show th
     assert.match(r.retests[0].why, /Saved! Welcome anna_k/);
   } finally { await app.close(); }
 });
+
+test('a defect goes to Linear as an issue once, with its steps; without the settings it says where to set them up', async () => {
+  const sent = [];
+  const fetchImpl = async (url, o) => {
+    const b = JSON.parse(o.body); sent.push(b);
+    if (/teams\(filter/.test(b.query)) return new Response(JSON.stringify({ data: { teams: { nodes: [{ id: 't1', name: 'Eng', key: 'ENG' }] } } }));
+    return new Response(JSON.stringify({ data: { issueCreate: { success: true, issue: { id: 'i', identifier: 'ENG-7', url: 'https://linear.app/a/issue/ENG-7' } } } }));
+  };
+  const lin = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-def-lin-'));
+  const s = D.create({ dataDir: lin, sources: require('../lib/sources'), callsOf: () => CALLS, runMeta: () => ({ id: 'run-api' }), endpoints: () => ENDPOINTS, appUrl: () => 'http://flawtrace.local', linear: () => ({ teamKey: 'ENG', apiKey: 'k' }), fetchImpl });
+  const d = s.fromCase(apiCase())[0];
+  const v = await s.fileLinear(d.id);
+  assert.deepEqual({ id: v.linear.id, url: v.linear.url }, { id: 'ENG-7', url: 'https://linear.app/a/issue/ENG-7' });
+  assert.match(sent[1].variables.input.description, /Steps|POST|GET/);
+  await s.fileLinear(d.id); assert.equal(sent.length, 2, 'filed once');
+  const none = D.create({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'qa-def-lin2-')), sources: require('../lib/sources'), callsOf: () => CALLS, runMeta: () => ({ id: 'run-api' }), endpoints: () => ENDPOINTS });
+  const d2 = none.fromCase(apiCase())[0];
+  await assert.rejects(none.fileLinear(d2.id), /Linear is not set up/);
+});
