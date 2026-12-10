@@ -53,6 +53,8 @@ async function assertPublicUrl(raw, { schemes = ['http:', 'https:'] } = {}) {
   if (!host) throw new Error('The address has no host name.');
   if (net.isIP(host)) { if (isPrivateIp(host)) throw new Error('This address is private or internal. Flawtrace Cloud can only reach public addresses.'); return u; }
   if (/^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan)$/i.test(host)) throw new Error('This host name is internal. Flawtrace Cloud can only reach public addresses.');
+  // Tests only: exact public names taken as public without asking DNS, so the tests pass offline. Never set in a deployment.
+  if (String(process.env.QA_GUARD_TEST_PUBLIC || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean).includes(host.toLowerCase())) return u;
   let addrs;
   try { addrs = await dns.lookup(host, { all: true }); } catch (_) { throw new Error('The host name could not be resolved: ' + host); }
   if (!addrs.length) throw new Error('The host name could not be resolved: ' + host);

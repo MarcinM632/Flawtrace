@@ -121,7 +121,7 @@ async function usedBytes(orgId, limitBytes) {
 }
 
 // Only what the product needs. Notably absent: CLOUD_MASTER_SECRET, STRIPE_*, RESEND_API_KEY, ADMIN_EMAILS.
-const PASS = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'PLAYWRIGHT_BROWSERS_PATH', 'QA_PLAYWRIGHT_MCP_BIN', 'QA_PLAYWRIGHT_NO_SANDBOX', 'npm_config_cache', 'NODE_EXTRA_CA_CERTS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'QA_GUARD_ALLOW_LOOPBACK', 'QA_APP_ENV'];
+const PASS = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'PLAYWRIGHT_BROWSERS_PATH', 'QA_PLAYWRIGHT_MCP_BIN', 'QA_PLAYWRIGHT_NO_SANDBOX', 'npm_config_cache', 'NODE_EXTRA_CA_CERTS', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'QA_GUARD_ALLOW_LOOPBACK', 'QA_GUARD_TEST_PUBLIC', 'QA_APP_ENV'];
 function tenantEnv(orgId, port, token) {
   const base = {};
   for (const k of PASS) if (process.env[k] !== undefined) base[k] = process.env[k];
