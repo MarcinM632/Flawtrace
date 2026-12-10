@@ -75,9 +75,27 @@ function create({ sources, knowledgeDir, now = Date.now }) {
       // Serwisy, które zniknęły z konfiguracji (odłączone), usuwamy z bazy, żeby nie zostawały nieaktualne.
       const nowSet = new Set(connectedServices().map((s) => s.source));
       for (const old of Object.keys(storeFor().readIndex())) if (!nowSet.has(old)) { storeFor().remove(old); jobs.delete(old); }
+      writeMap();
       writeReadme();
       return results;
     });
+  }
+
+  /** Mapa serwisów (services/map.json + map.md) z kodu repozytoriów i specyfikacji API: jakie serwisy, UI czy API, ich
+   *  ekrany, endpointy, encje, statusy i zależności. Bez modelu, więc budowana zawsze, zanim ktoś uruchomi onboarding. */
+  function writeMap() {
+    try {
+      const sm = require('./service-map');
+      const st = sources.status();
+      const repos = sources.repoList().filter((r) => r.ready).map((r) => ({ name: r.name, path: r.path }));
+      let api = null;
+      if ((st.api || st.endpoints > 0) && sources.catalogue) { const c = sources.catalogue(); api = { title: (c.specs || []).map((x) => x.title || x.source).filter(Boolean).join(', '), endpoints: c.endpoints || [] }; }
+      const map = sm.build({ repos, api, specsDir: sources.SPECS_DIR || '' });
+      const dir = storeFor().dir; fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'map.json'), JSON.stringify(map));
+      fs.writeFileSync(path.join(dir, 'map.md'), sm.renderMarkdown(map));
+      return map;
+    } catch (_) { return null; /* best-effort */ }
   }
 
   /** Krótki opis struktury w services/README.md, żeby układ był od razu zrozumiały. */
@@ -85,7 +103,7 @@ function create({ sources, knowledgeDir, now = Date.now }) {
     try {
       const idx = storeFor().readIndex();
       const rows = Object.values(idx).map((d) => `- \`${kb.slug(d.source)}.md\` — ${d.title || d.source} (${d.kind}, stan ${d.status})`).join('\n') || '- (brak serwisów — podłącz źródło w Sources)';
-      const md = `# Baza wiedzy per serwis\n\nKażdy podłączony serwis (Jira, Confluence, repozytorium, API) ma TU jeden dokument o tej samej strukturze\nsekcji: ${kb.SECTION_KEYS.join(', ')}. Budowane automatycznie przy podłączeniu źródła, po kolei. Agenci testujący\nczytają te pliki tak jak resztę folderu wiedzy.\n\n## Serwisy\n\n${rows}\n`;
+      const md = `# Baza wiedzy per serwis\n\nKażdy podłączony serwis (Jira, Confluence, repozytorium, API) ma TU jeden dokument o tej samej strukturze\nsekcji: ${kb.SECTION_KEYS.join(', ')}. Budowane automatycznie przy podłączeniu źródła, po kolei. Agenci testujący\nczytają te pliki tak jak resztę folderu wiedzy.\n\n\`map.md\` to mapa serwisów odczytana z kodu: które serwisy są UI, które API, ich ekrany, endpointy, encje,\nstatusy i kto kogo wywołuje.\n\n## Serwisy\n\n${rows}\n`;
       fs.writeFileSync(path.join(storeFor().dir, 'README.md'), md);
     } catch (_) { /* best-effort */ }
   }
@@ -112,7 +130,7 @@ function create({ sources, knowledgeDir, now = Date.now }) {
   }
 
   const doc = (source) => storeFor().readDoc(source);
-  return { connectedServices, initService, initConnected, onSourcesSaved, status, doc };
+  return { connectedServices, initService, initConnected, onSourcesSaved, status, doc, writeMap };
 }
 
 /** Które serwisy budować po zmianie Sources: porównanie konfiguracji przed/po (po stronie `read()`, nie zamaskowanego view). */

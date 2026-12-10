@@ -3,15 +3,15 @@
 const OB={d:null,sel:null,timer:null,sig:''};
 const OB_DEPTH=[['quick','Quick','About 40 documents. Cheapest, good for a first look.'],['standard','Standard','About 90 documents. The usual choice.'],['deep','Deep','About 200 documents. For a large product; costs the most.']];
 const OB_STEP_PILL={pending:['p-cancelled','Waiting'],running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Stopped']};
-const OB_NAMES={'product/overview.md':'Product overview','product/glossary.md':'Glossary','product/business-rules.md':'Business rules','product/test-flows.md':'Key flows and test data','product/known-defects.md':'Known defects and fragile areas','product/digest.md':'Briefing for every agent','lessons/confirmed-defects.md':'Confirmed defects','lessons/false-alarms.md':'False alarms'};
+const OB_NAMES={'services/map.md':'Service map (from the code)','product/architecture.md':'Services and how they work together','product/ui.md':'Screens','product/gaps.md':'What the sources do not say','product/overview.md':'Product overview','product/glossary.md':'Glossary','product/business-rules.md':'Business rules','product/test-flows.md':'Key flows and test data','product/known-defects.md':'Known defects and fragile areas','product/digest.md':'Briefing for every agent','lessons/confirmed-defects.md':'Confirmed defects','lessons/false-alarms.md':'False alarms'};
 const obPill=s=>{const [c,l]=OB_STEP_PILL[s]||OB_STEP_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
-const obName=p=>OB_NAMES[p]||p.replace(/^[a-z]+\//,'').replace(/\.new\.md$/,' (new draft)').replace(/\.md$/,'');
+const obName=p=>OB_NAMES[p]||(/^product\/service-/.test(p)?'Service: '+p.replace(/^product\/service-/,'').replace(/\.md$/,''):'')||p.replace(/^[a-z]+\//,'').replace(/\.new\.md$/,' (new draft)').replace(/\.md$/,'');
 
 function obSourcesHtml(s){
   const chip=(ok,label,hint)=>`<span class="ob-src ${ok?'on':''}" title="${esc(hint)}"><span class="ob-dot"></span>${label}</span>`;
   return chip(s.jira,'Jira',s.jira?'Bugs, epics and stories are read':'Not connected')
     +chip(s.confluence,'Confluence',s.confluence?'Pages are read':'Not connected')
-    +chip(s.repos>0,'Repositories'+(s.repos?' · '+s.repos:''),s.repos?'READMEs, docs and the structure are read':'None cloned')
+    +chip(s.repos>0,'Repositories'+(s.repos?' · '+s.repos:''),s.repos?'Code, READMEs and docs are read; the service map comes from the code':'None cloned')
     +chip(s.api,'API specification',s.api?'The application model is read':'Not imported')
     +chip(s.knowledge>0,'Knowledge files'+(s.knowledge?' · '+s.knowledge:''),'Your own documents in the knowledge folder');
 }
@@ -33,11 +33,23 @@ function obRenderProgress(){
   if(!d||!d.steps||!d.steps.length){box.hidden=true;return}
   box.hidden=false;
   const head=d.status==='running'?'Working…':d.status==='done'?(d.scanOnly?'Scan finished':'Finished'):d.status==='failed'?'Failed':d.status==='cancelled'?'Stopped':'';
-  const scan=d.scan?`<div class="ft-sub">${d.scan.docs} documents read (${esc(Object.entries(d.scan.counts||{}).map(([k,v])=>v+' '+k).join(', ')||'none')}).${d.scanOnly?` A full run would make about <b>${d.scan.estimatedCalls}</b> model calls.`:''}</div>`:'';
+  const scan=d.scan&&d.scanOnly?`<div class="ft-sub">${d.scan.docs} documents read (${esc(Object.entries(d.scan.counts||{}).map(([k,v])=>v+' '+k).join(', ')||'none')}).${d.scanOnly?` A full run would make about <b>${d.scan.estimatedCalls}</b> model calls.`:''}</div>`:'';
   box.querySelector('.panel-b').innerHTML=`<div class="ob-head"><b>${head}</b>${d.status==='running'?'<button class="btn sm danger" id="obStop">Stop</button>':''}<span class="grow"></span>${d.calls?`<span class="muted-note">${d.calls} model calls${d.costUsd?' · $'+d.costUsd.toFixed(2):''}</span>`:''}</div>
     ${d.error?`<div class="ft-warn">${esc(d.error)}</div>`:''}${scan}
+    ${obServicesHtml(d)}
     ${d.steps.map(s=>`<div class="ft-row"><div class="ft-main"><b>${esc(s.label)}</b> ${obPill(s.status)}<div class="ft-sub">${esc(s.note||'')}</div></div></div>`).join('')}
     <details class="rv-raw"><summary>Log</summary><pre>${esc((d.log||[]).join('\n'))}</pre></details>`;
+}
+const OB_KIND={ui:'UI',api:'API','ui+api':'UI + API',worker:'Worker',unknown:'?'};
+function obServicesHtml(d){
+  const m=d.map;if(!m||!m.names||!m.names.length)return'';
+  const cov=new Map(((d.quality&&d.quality.coverage)||[]).map(r=>[r.service,r]));
+  const rows=m.names.map(x=>{const c=cov.get(x.name);const gap=c&&c.missing.length?`<span class="ob-gap" title="No source says anything about ${esc(c.missing.join(', '))}">${c.missing.length} gap${c.missing.length>1?'s':''}</span>`:c?'<span class="ob-ok">covered</span>':'';
+    return `<tr><td class="mono">${esc(x.name)}</td><td>${OB_KIND[x.kind]||esc(x.kind)}</td><td class="num">${x.screens||'–'}</td><td class="num">${x.endpoints||'–'}</td><td class="num">${c?c.facts:'–'}</td><td>${gap}</td></tr>`}).join('');
+  const f=d.facts||{};
+  const q=[f.ungrounded?`${f.ungrounded} rejected as not in the sources`:'',f.reassigned?`${f.reassigned} moved to their own service`:'',d.quality&&d.quality.ungroundedLines?`${d.quality.ungroundedLines} unsupported line(s) removed`:''].filter(Boolean).join(' · ');
+  return `<div class="ob-svc"><div class="ob-svc-h"><b class="tip-anchor">Services</b><span class="help">Read from the code: each repository or package is a service. Every fact is filed under exactly one of them, and a fact naming something its sources do not contain is thrown away.</span><span class="grow"></span><span class="muted-note">${m.edges} dependenc${m.edges===1?'y':'ies'}${q?' · '+esc(q):''}</span></div>
+    <table class="ob-svc-t"><thead><tr><th>Service</th><th>Kind</th><th class="num">Screens</th><th class="num">Endpoints</th><th class="num">Facts</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function obRenderFiles(){
   const d=OB.d,box=$('#obFiles');if(!d)return;

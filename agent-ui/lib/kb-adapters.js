@@ -131,7 +131,19 @@ async function repo(repoInfo, { now = Date.now() } = {}) {
   if (marks.length > 40) doc.notes.risks = `pokazano 40 z ${marks.length} znaczników TODO/FIXME`;
   else if (!marks.length) doc.notes.risks = 'brak znaczników TODO/FIXME w przejrzanych plikach';
 
-  doc.stats = { topDirs: top.length, deps, devDeps: dev, docs: S.references.length, todos: marks.length };
+  // What the code itself says: kind of service (UI or API), its screens and endpoints, entities and status values.
+  let svcs = [];
+  try { svcs = require('./service-map').build({ repos: [{ name: repoInfo.name, path: root }] }).services; } catch (_) { /* best-effort */ }
+  const KIND = { ui: 'UI', api: 'API', 'ui+api': 'UI i API', worker: 'worker', unknown: 'nierozpoznany' };
+  for (const s of svcs) {
+    S.components.push({ name: s.name, detail: `serwis: ${KIND[s.kind] || s.kind}${s.stack.length ? ' (' + s.stack.join(', ') + ')' : ''}`, ref: s.path });
+    for (const r of s.uiRoutes.slice(0, 60)) S.surfaces.push({ value: r.path, detail: `ekran ${s.name}`, ref: r.ref });
+    for (const e of s.endpoints.slice(0, 120)) S.surfaces.push({ value: `${e.method} ${e.path}`, detail: s.name, ref: e.ref });
+    for (const e of s.entities.slice(0, 80)) S.dataModel.push({ entity: e.name, name: e.name, detail: s.name, ref: e.ref });
+    for (const e of s.enums.slice(0, 60)) S.terms.push({ term: e.name, meaning: `wartości: ${e.values.join(', ')} (${s.name})`, ref: e.ref });
+  }
+  if (!S.terms.length) doc.notes.terms = 'w kodzie nie znaleziono typów wyliczeniowych ani statusów';
+  doc.stats = { topDirs: top.length, deps, devDeps: dev, docs: S.references.length, todos: marks.length, services: svcs.length, screens: svcs.reduce((n, s) => n + s.uiRoutes.length, 0), endpoints: svcs.reduce((n, s) => n + s.endpoints.length, 0) };
   return doc;
 }
 const CODE_EXT = /\.(js|jsx|ts|tsx|py|go|rb|java|php|cs|rs|kt|swift|c|cc|cpp|h|scala|vue)$/i;

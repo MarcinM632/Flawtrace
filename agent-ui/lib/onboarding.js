@@ -8,6 +8,14 @@
 //                           risk areas), built only from the facts, with [S] citations checked against the scan.
 //   4. Digest   (model)     A short briefing that every agent gets at the start of every run.
 //
+//   0. Map      (no model)  The service map is read from the code and the API specifications (lib/service-map.js): which
+//                           services exist, UI or API, their screens, endpoints, entities, statuses and who calls whom.
+//                           Every scanned document is tagged with the service it belongs to.
+//
+// Grounding: a fact or a written line that names something (an identifier, a status, a number, a path, a quoted name)
+// must find that name in the documents it cites or in the code's own vocabulary; otherwise it is dropped. Every fact
+// belongs to one service (or to none: "shared"), so the rules of one service never end up under another one.
+//
 // Output lives in <knowledge folder>/product/ and is read by the agents through the same knowledge tools as the rest of
 // the knowledge base. A file the user edited by hand (its generated marker removed) is never overwritten: the new draft
 // is saved beside it as <name>.new.md. Nothing is invented by code; the model only restates what the sources say.
@@ -18,14 +26,19 @@ const MARK = '<!-- flawtrace:generated -->';
 const PER_DOC = 7000;
 const DEPTH = { quick: { chars: 120000, docs: 40, jira: 30, batch: 14000 }, standard: { chars: 250000, docs: 90, jira: 70, batch: 14000 }, deep: { chars: 500000, docs: 200, jira: 160, batch: 14000 } };
 const SHIPPED = new Set(['README.md', 'test-process.md', 'test-techniques.md', 'performance-testing.md']);
-const TYPES = ['module', 'actor', 'term', 'rule', 'flow', 'defect', 'risk', 'env'];
+const TYPES = ['purpose', 'module', 'screen', 'actor', 'term', 'rule', 'flow', 'integration', 'defect', 'risk', 'env'];
+const LAYERS = ['ui', 'api', 'both', ''];
+const SHARED = 'shared';
+const sm = require('./service-map');
 
 // What each generated file is and which facts feed it.
 const OUTPUTS = [
-  { file: 'product/overview.md', title: 'Product overview', types: ['module', 'actor', 'env'], ask: 'what the product is for, its modules and how they relate, who uses it (actors and roles), environments and integrations. Short sections, one per module or actor.' },
-  { file: 'product/glossary.md', title: 'Glossary', types: ['term'], ask: 'a glossary: term, what it means in this product, and the names it goes by in other places (synonyms, translations, field names). Alphabetical bullets "**term** - meaning".' },
-  { file: 'product/business-rules.md', title: 'Business rules', types: ['rule'], ask: 'the business rules, limits, thresholds, validations, statuses and state transitions, grouped by module. Keep exact numbers, field names and status names. Where two sources disagree, list both under "## Conflicts".' },
-  { file: 'product/test-flows.md', title: 'Key flows and test data', types: ['flow', 'env'], ask: 'the main user and API flows. For each: name, preconditions, steps in order, expected result, test data or accounts to use. Only what the sources state.' },
+  { file: 'product/overview.md', title: 'Product overview', types: ['purpose', 'actor', 'env'], ask: 'why the product exists and what problem it solves for whom (start with this), who uses it (actors and roles, and what each may do), environments and external systems. Then one short section per service: what it is for.' },
+  { file: 'product/architecture.md', title: 'Services and how they work together', types: ['module', 'integration'], ask: 'one "## <service>" section per service: what it is responsible for and what it is not. Then "## Between services": each dependency as "A -> B: what A uses B for, what data passes, what happens when B fails". Only what the facts state; the service map is in services/map.md.' },
+  { file: 'product/ui.md', title: 'Screens', types: ['screen'], ask: 'the screens of the user interface, grouped by service: the route or screen name, what the user sees and can do there, the validations and messages shown, and which service or endpoint it uses.' },
+  { file: 'product/glossary.md', title: 'Glossary', types: ['term'], ask: 'a glossary: the term exactly as the product writes it, what it means here, the service it belongs to, and other names for the same thing (synonyms, translations, field or enum names). When a term means different things in two services, give both meanings, each with its service. Alphabetical bullets "**term** (service) - meaning".' },
+  { file: 'product/business-rules.md', title: 'Business rules', types: ['rule'], ask: 'the business rules, limits, thresholds, validations, statuses and state transitions. Keep exact numbers, field names and status names. Where two sources disagree, list both under "## Conflicts".' },
+  { file: 'product/test-flows.md', title: 'Key flows and test data', types: ['flow', 'env'], ask: 'the main flows. For each: name, whether it runs in the UI (name the screens) or the API (name the endpoints) or both, preconditions, steps in order, expected result, test data or accounts to use. Only what the sources state.' },
   { file: 'product/known-defects.md', title: 'Known defects and fragile areas', types: ['defect', 'risk'], ask: 'recurring defect patterns, past defects worth re-checking and the areas that break often. For each: what went wrong, where, and what to re-check when this area changes.' },
 ];
 
@@ -46,30 +59,85 @@ function batches(docs, limit) {
   return out;
 }
 
-const docBlock = (d) => `### [${d.id}] ${d.kind}: ${d.title}${d.ref ? ' (' + d.ref + ')' : ''}\n${d.text}`;
+const docBlock = (d) => `### [${d.id}] ${d.kind}: ${d.title}${d.ref ? ' (' + d.ref + ')' : ''}${d.service ? ' {service: ' + d.service + '}' : ''}\n${d.text}`;
 
-/** Reads the model's answer into facts. Tolerates code fences and text around the JSON. */
-function parseFacts(text, validIds) {
+/* ------------------------------------------------------------ grounding ------------------------------------------------------------ */
+
+const NUMWORD = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, jeden: 1, jedna: 1, dwa: 2, dwie: 2, trzy: 3, cztery: 4, pięć: 5, sześć: 6, siedem: 7, osiem: 8, dziewięć: 9, dziesięć: 10 };
+const PLAIN_CAPS = new Set(['API', 'UI', 'URL', 'ID', 'IDS', 'HTTP', 'HTTPS', 'JSON', 'XML', 'SQL', 'CSV', 'PDF', 'REST', 'CRUD', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'NOT', 'MUST', 'ONLY', 'NO', 'OR', 'AND', 'IF', 'ALL', 'NIE', 'TYLKO', 'QA', 'OK', 'UX', 'BE', 'FE', 'E2E', 'SLA', 'FAQ', 'TBD', 'N/A', 'NA', 'PL', 'EN', 'UTC', 'CET', 'USD', 'EUR', 'PLN']);
+const squash = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** The names a statement relies on: identifiers, quoted names, paths and numbers. Plain words are not checked. */
+function anchors(text) {
+  const t = String(text || '').replace(/\[S\d+\]/g, ' ').replace(/\*\*/g, '').replace(/^\s*(?:\d+[.)]|[-*])\s+/gm, '');
+  const out = new Set();
+  for (const m of t.matchAll(/`([^`\n]{1,80})`/g)) out.add(m[1].trim());
+  for (const m of t.matchAll(/["„“”]([^"„“”\n]{2,60})["“”]/g)) out.add(m[1].trim());
+  const bare = t.replace(/`[^`\n]*`/g, ' ').replace(/["„“”][^"„“”\n]*["“”]/g, ' ');
+  for (const m of bare.matchAll(/(?<![\p{L}\p{N}_./-])((?:[a-z]+[a-z0-9]*[A-Z][A-Za-z0-9]*)|(?:[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*)|(?:[A-Za-z][a-z0-9]*_[A-Za-z0-9_]+)|(?:[A-Z][A-Z0-9]{1,15}(?:[-_][A-Z0-9]+)*))(?![\p{L}\p{N}_])/gu)) if (!PLAIN_CAPS.has(m[1])) out.add(m[1]);
+  for (const m of bare.matchAll(/(?<![\w/])(\/[A-Za-z][\w\-/{}:.*$]*)/g)) out.add(m[1]);
+  for (const m of bare.matchAll(/(?<![\p{L}\p{N}_.,])(\d+(?:[.,]\d+)*)(?![\p{L}\p{N}_])/gu)) out.add(m[1]);
+  return [...out].filter((a) => a.length >= 1);
+}
+
+/** Does every anchor of the statement appear in the source text (or in the code's own vocabulary)? */
+function grounded(text, hay, known) {
+  const anc = anchors(text);
+  if (!anc.length) return { ok: true, missing: [] };
+  const low = String(hay || '').toLowerCase(), sq = squash(hay);
+  const missing = anc.filter((a) => {
+    const al = a.toLowerCase();
+    if (low.includes(al) || (squash(a).length >= 2 && sq.includes(squash(a)))) return false;
+    if (known && (known.has(al) || known.has(sm.normPath(a)))) return false;
+    if (/^\d+$/.test(a)) { const n = Number(a); if (Object.entries(NUMWORD).some(([w, v]) => v === n && new RegExp('(^|[^\\p{L}])' + w + '([^\\p{L}]|$)', 'u').test(low))) return false; }
+    if (a.startsWith('/')) { const parts = a.split('/').filter((x) => x && !/[{}:*$]/.test(x)); return !parts.length || !parts.every((p) => low.includes(p.toLowerCase())); }
+    return true;
+  });
+  return { ok: !missing.length, missing };
+}
+
+/** Reads the model's answer into facts. Tolerates code fences and text around the JSON.
+ *  ctx (optional): { docsById, services:Set, known:Set } adds the service of each fact and the grounding check. */
+function parseFacts(text, validIds, ctx = null) {
   let t = String(text || '').replace(/```(?:json)?/gi, '');
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
   if (a < 0 || b <= a) return { facts: [], dropped: 0, bad: true };
   let j; try { j = JSON.parse(t.slice(a, b + 1)); } catch (_) { return { facts: [], dropped: 0, bad: true }; }
-  const out = []; let dropped = 0;
+  const out = []; let dropped = 0, ungrounded = 0, reassigned = 0;
+  const rejected = [];
   for (const f of Array.isArray(j.facts) ? j.facts : []) {
     const type = TYPES.includes(f && f.type) ? f.type : '';
     const text1 = clip(String(f && f.text || '').replace(/\s+/g, ' ').trim(), 500);
     const src = [...new Set((Array.isArray(f && f.src) ? f.src : [f && f.src]).map((x) => String(x || '').replace(/[\[\]\s]/g, '')).filter((x) => validIds.has(x)))];
     if (!type || text1.length < 8 || !src.length) { dropped++; continue; }
-    out.push({ type, text: text1, src });
+    const fact = { type, text: text1, src };
+    if (ctx) {
+      const docs = src.map((id) => ctx.docsById.get(id)).filter(Boolean);
+      const hay = docs.map((d) => d.title + '\n' + d.text).join('\n');
+      const term = type === 'term' ? String(f.term || '').trim() : '';
+      const g = grounded(text1 + (term ? ' `' + term + '`' : ''), hay, ctx.known);
+      if (!g.ok) { ungrounded++; rejected.push({ ...fact, why: 'not in the cited sources: ' + g.missing.slice(0, 4).join(', ') }); continue; }
+      if (term) fact.term = clip(term, 80);
+      fact.layer = LAYERS.includes(f.layer) ? f.layer : '';
+      // The service: one the map knows (full or short name). A fact taken only from one service's documents belongs to
+      // that service, unless it is about how two services work together.
+      const want = String(f.service || '').trim().toLowerCase();
+      let svc = [...ctx.services].find((s) => s.toLowerCase() === want || s.split('/').pop().toLowerCase() === want) || SHARED;
+      if (ctx.alias && ctx.alias.has(svc)) svc = ctx.alias.get(svc);
+      const own = [...new Set(docs.map((d) => d.service).filter(Boolean))];
+      if (own.length === 1 && svc !== own[0] && type !== 'integration' && !(svc !== SHARED && text1.toLowerCase().includes(svc.split('/').pop().toLowerCase()))) { if (svc !== SHARED) reassigned++; svc = own[0]; }
+      fact.service = svc;
+    }
+    out.push(fact);
   }
-  return { facts: out, dropped, bad: false };
+  return { facts: out, dropped, bad: false, ungrounded, reassigned, rejected };
 }
 
 /** Same statement from two batches: keep one, with the union of sources. */
 function dedupe(facts) {
   const m = new Map();
   for (const f of facts) {
-    const k = f.type + '|' + norm(f.text);
+    const k = f.type + '|' + (f.service || '') + '|' + norm(f.text);
     const have = m.get(k);
     if (have) have.src = [...new Set([...have.src, ...f.src])]; else m.set(k, { ...f, src: [...f.src] });
   }
@@ -78,8 +146,8 @@ function dedupe(facts) {
 
 /** Checks the citations of a generated document against the scan: unknown ids are removed, and a content line that
  *  cites nothing real is dropped. Returns the cleaned text and what was removed. */
-function checkCitations(md, validIds) {
-  let removed = 0, unsourced = 0;
+function checkCitations(md, validIds, docsById = null, known = null) {
+  let removed = 0, unsourced = 0, ungrounded = 0;
   const cited = new Set();
   const lines = String(md || '').replace(/\r\n/g, '\n').split('\n').map((line) => {
     if (/^\s*(#|>|\||```|---)/.test(line) || !line.trim()) return line;
@@ -87,11 +155,15 @@ function checkCitations(md, validIds) {
     let l = line;
     for (const id of ids) if (!validIds.has(id)) { l = l.split('[' + id + ']').join(''); removed++; }
     const good = ids.filter((id) => validIds.has(id));
-    good.forEach((id) => cited.add(id));
     if (/^\s*([-*]|\d+\.)\s+\S/.test(l) && !good.length) { unsourced++; return null; }
+    if (docsById && good.length) {
+      const hay = good.map((id) => { const d = docsById.get(id); return d ? d.title + '\n' + d.text : ''; }).join('\n');
+      if (!grounded(l, hay, known).ok) { ungrounded++; return null; }
+    }
+    good.forEach((id) => cited.add(id));
     return l.replace(/[ \t]+$/g, '');
   }).filter((l) => l !== null);
-  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), removed, unsourced, cited };
+  return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim(), removed, unsourced, ungrounded, cited };
 }
 
 /** The list of the documents a file cites, so every statement can be traced back. */
@@ -107,18 +179,31 @@ const header = (title, ctx) => `${MARK}\n# ${title}\n\n> Generated by Flawtrace 
 
 const LANG = (l) => (l && l !== 'auto' ? `Write in ${l}.` : 'Write in the language of the source documents; keep names, field names, statuses and numbers exactly as they appear.');
 
-const EXTRACT_SYSTEM = (lang) => `You build a product knowledge base for software testers from source documents (specifications, tickets, code documentation, earlier test reports).
+const servicesText = (names) => (names.length ? `\nThe product is made of these services (read from the code; a document heading may name its service as {service: ...}):\n${names.map((n) => '- ' + n).join('\n')}\n` : '\nNo service map is available: use "service":"shared".\n');
+
+const EXTRACT_SYSTEM = (lang, services = []) => `You build a product knowledge base for software testers from source documents (specifications, tickets, code, earlier test reports).
 Extract ONLY what the documents state. Never use general knowledge, never guess, never fill gaps. If a document says nothing useful, return no facts for it.
-Answer with ONE JSON object and nothing else: {"facts":[{"type":"<type>","text":"<one self-contained statement>","src":["S1","S4"]}]}
-Types: module (a part of the product and what it does), actor (a user role or external system and what it may do), term (a word or name and what it means here), rule (a business rule, limit, threshold, validation, status or transition, with the exact values), flow (a user or API flow: steps, preconditions, expected result), defect (a defect or failed check from the past: what went wrong and where), risk (an area that is fragile, complex or often changed), env (an environment, account, test-data or configuration fact).
-Rules: one statement per fact; keep exact names, numbers, field names and status names; "src" lists the ids of the documents the statement comes from (the [S..] in the headings) and must not be empty; at most 30 facts; skip marketing text and anything that is not about how the product behaves. ${lang}`;
+${servicesText(services)}
+Answer with ONE JSON object and nothing else: {"facts":[{"type":"<type>","text":"<one self-contained statement>","src":["S1","S4"],"service":"<service name or shared>","layer":"ui|api|both|","term":"<only for type term: the word exactly as written in the source>"}]}
+Types: purpose (why the product or a service exists, what problem it solves and for whom), module (a part of the product and what it is responsible for), screen (a screen or page of the UI: what the user sees and can do there), actor (a user role or external system and what it may do), term (a word or name and what it means here), rule (a business rule, limit, threshold, validation, status or transition, with the exact values), flow (a user or API flow: steps, preconditions, expected result), integration (how one service uses another: which calls, which data, what happens on failure), defect (a defect or failed check from the past: what went wrong and where), risk (an area that is fragile, complex or often changed), env (an environment, account, test-data or configuration fact).
+Rules:
+- One statement per fact. "src" lists the ids of the documents the statement comes from (the [S..] in the headings) and must not be empty. At most 30 facts.
+- Copy names exactly: identifiers, field names, status and enum values, endpoints, routes, numbers. Put such names in backticks. Never translate, shorten or invent a name; a name that is not in the cited documents makes the fact invalid.
+- "service" is the service the statement is about, spelled as listed above; "shared" when it is about the whole product or no listed service. Never attach a rule of one service to another one. A statement about two services working together is an "integration" fact.
+- "layer": ui when it is about screens, api when about endpoints or backend behaviour, both, or empty.
+- Skip marketing text and anything that is not about how the product behaves or why it exists. ${lang}`;
 
 const WRITE_SYSTEM = (title, ask, lang) => `You write one document of a QA knowledge base: "${title}".
 Write ${ask}
-Use ONLY the facts given below. Do not add anything that is not in them and do not repeat the same fact twice. Every bullet or sentence ends with the ids of its sources exactly as given, like [S3] or [S3][S8]. Use Markdown with ## headings. No introduction, no closing remarks, no advice that is not a fact. ${lang}`;
+Each fact below starts with its service and layer, like [service: orders | layer: api]. Unless the task above says otherwise, group the document by service: one "## <service>" heading per service, and "## Whole product" for facts marked shared. Never move a fact to another service and never merge the rules of two services.
+Use ONLY the facts given below. Do not add anything that is not in them and do not repeat the same fact twice. Every bullet or sentence ends with the ids of its sources exactly as given, like [S3] or [S3][S8]. Keep every name, status, number, endpoint and route exactly as written in the facts, in backticks. Use Markdown. No introduction, no closing remarks, no advice that is not a fact. ${lang}`;
+
+const SERVICE_SYSTEM = (name, kind, lang) => `You write the knowledge file of ONE service of the product: "${name}" (${kind}). A tester reads it before testing this service.
+Sections, each only when facts exist for it: "## Purpose" (why it exists and for whom), "## Screens" (UI) or "## Endpoints and behaviour" (API), "## Business rules", "## Flows", "## Terms", "## Works with other services", "## Risks".
+Use ONLY the facts below; they all belong to this service, except integration facts, which say how it works with another one. Do not add anything else. Every bullet ends with its source ids exactly as given, like [S3]. Keep names, statuses, numbers, endpoints and routes exactly as written, in backticks. No introduction, no closing remarks. ${lang}`;
 
 const DIGEST_SYSTEM = (lang) => `You write a briefing for a software tester who starts work on this product today and has two minutes to read it.
-Use ONLY the text below. At most 1500 characters. Cover: what the product is, its main modules, the most important business rules with exact values, the riskiest areas, and one line on what is still unknown. Plain sentences or short bullets, no headings, no source ids. ${lang}`;
+Use ONLY the text below. At most 1800 characters. Cover: what the product is for and for whom, its services (name each exactly as written and say in a few words what it does and which other services it uses), the most important business rules with exact values and the service each belongs to, the riskiest areas, and one line on what is still unknown. Plain sentences or short bullets, no headings, no source ids. ${lang}`;
 
 /* ------------------------------------------------------------ the engine ------------------------------------------------------------ */
 
@@ -156,12 +241,24 @@ function create(deps) {
     const counts = {};
     const count = (k) => { counts[k] = (counts[k] || 0) + 1; };
 
+    // The service map first: it is read from the code, so it is the most reliable document of all, and every other
+    // document is tagged with the service it is about.
+    const map = buildMap();
+    if (map.services.length) {
+      saveMap(map);
+      log(`Service map: ${map.services.length} service(s), ${map.edges.length} dependenc${map.edges.length === 1 ? 'y' : 'ies'}`);
+      const md = sm.renderMarkdown(map, { limit: 25 });
+      if (add('architecture', 'Service map read from the code', 'services/map.md', md)) count('map');
+    }
+    const tag = (svc) => { const d = docs[docs.length - 1]; if (d && svc) d.service = svc; };
+    const guess = (text) => sm.serviceOf(text, map);
+
     // Documents the team wrote: first, because they are the most reliable.
     for (const f of src.knowledgeFiles().files) {
       const base = path.basename(f.path);
       if (f.path.startsWith('product/') || f.path.startsWith('lessons/') || (SHIPPED.has(base) && !f.path.includes('/'))) continue;
       if (!/\.(md|txt|feature|ya?ml|csv|json)$/i.test(f.path) || f.size > 400000) continue;
-      try { if (add('knowledge', f.path, f.path, fs.readFileSync(path.join(kdir(), f.path), 'utf8'))) count('knowledge'); } catch (_) { /* unreadable */ }
+      try { const t = fs.readFileSync(path.join(kdir(), f.path), 'utf8'); if (add('knowledge', f.path, f.path, t)) { count('knowledge'); tag(guess(f.path + ' ' + t.slice(0, 600))); } } catch (_) { /* unreadable */ }
     }
     stopIfCancelled();
 
@@ -171,7 +268,7 @@ function create(deps) {
         log(`Confluence: ${pages.length} page(s) found`);
         await pool(pages, 4, async (p) => {
           stopIfCancelled();
-          try { const full = await src.confluencePage(p.id); if (add('confluence', full.title, full.url, full.text)) count('confluence'); } catch (e) { log(`Confluence page ${p.id} skipped: ${clip(e.message, 80)}`); }
+          try { const full = await src.confluencePage(p.id); if (add('confluence', full.title, full.url, full.text)) { count('confluence'); tag(guess(full.title) || guess(String(full.text).slice(0, 800))); } } catch (e) { log(`Confluence page ${p.id} skipped: ${clip(e.message, 80)}`); }
         });
       } catch (e) { log('Confluence skipped: ' + clip(e.message, 140)); }
     }
@@ -194,7 +291,7 @@ function create(deps) {
             const text = [`${i.key} [${type}] status: ${(f.status && f.status.name) || ''}${f.resolution ? ' (' + f.resolution.name + ')' : ''}`,
               (f.components || []).length ? 'Components: ' + f.components.map((c) => c.name).join(', ') : '', (f.labels || []).length ? 'Labels: ' + f.labels.join(', ') : '',
               clip(src.adfText(f.description).trim(), 2500), comments ? 'Comments:\n' + comments : ''].filter(Boolean).join('\n');
-            if (add('jira-' + type.toLowerCase(), `${i.key} ${f.summary || ''}`, i.key, text)) count('jira');
+            if (add('jira-' + type.toLowerCase(), `${i.key} ${f.summary || ''}`, i.key, text)) { count('jira'); tag(guess((f.components || []).map((c) => c.name).join(' ')) || guess(`${f.summary || ''} ${(f.labels || []).join(' ')}`)); }
           }
         }
       } catch (e) { log('Jira skipped: ' + clip(e.message, 140)); }
@@ -202,16 +299,34 @@ function create(deps) {
     stopIfCancelled();
 
     for (const r of src.repoList().filter((x) => x.ready)) {
-      try { for (const d of repoDocs(r)) if (add('repo', `${r.name}: ${d.title}`, `${r.name}/${d.title}`, d.text)) count('repo'); } catch (e) { log(`Repository ${r.name} skipped: ${clip(e.message, 100)}`); }
+      try { for (const d of repoDocs(r)) if (add('repo', `${r.name}: ${d.title}`, `${r.name}/${d.title}`, d.text)) { count('repo'); tag(serviceOfFile(map, r.name, d.title)); } } catch (e) { log(`Repository ${r.name} skipped: ${clip(e.message, 100)}`); }
     }
-    if (s.api) { try { if (add('api', 'API model of the test environment', '', src.appModel().markdown)) count('api'); } catch (_) { /* no model */ } }
+    if (s.api) { try { if (add('api', 'API model of the test environment', '', src.appModel().markdown)) { count('api'); const a = map.services.find((x) => x.name === 'api'); tag(a ? (a.sameAs || 'api') : ''); } } catch (_) { /* no model */ } }
 
     // Earlier runs: what the agents reported before, so the next ones start from it.
     try {
       const done = (deps.runs() || []).map((r) => r.meta).filter((m) => m && m.status === 'done' && m.report && !/PRZERWANO/i.test(m.reportStatus || '')).sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0)).slice(0, 25);
       for (const m of done) if (add('run', `${m.agent} run: ${clip(m.ticket, 80)}`, m.id, `Agent: ${m.agent}\nTask: ${m.ticket}\nStatus: ${m.reportStatus || ''}\n${clip(m.report, 3500)}`)) count('run');
     } catch (_) { /* no runs */ }
-    return { docs, counts, chars: budget.chars };
+    return { docs, counts, chars: budget.chars, map };
+  }
+
+  /** The service map from the connected repositories and the imported API (no model, no network). */
+  function buildMap() {
+    const src = deps.sources;
+    try {
+      const repos = (src.repoList ? src.repoList() : []).filter((x) => x.ready).map((r) => ({ name: r.name, path: r.path }));
+      let api = null;
+      if (src.status().api && src.catalogue) { const c = src.catalogue(); api = { title: (c.specs || []).map((x) => x.title || x.source).filter(Boolean).join(', '), endpoints: c.endpoints || [] }; }
+      return sm.build({ repos, api, specsDir: src.SPECS_DIR || '' });
+    } catch (e) { log('Service map skipped: ' + clip(e.message, 120)); return { services: [], edges: [], shared: [], vocabulary: [] }; }
+  }
+  function saveMap(map) {
+    try {
+      const dir = path.join(kdir(), 'services'); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'map.json'), JSON.stringify(map));
+      fs.writeFileSync(path.join(dir, 'map.md'), sm.renderMarkdown(map));
+    } catch (_) { /* best-effort */ }
   }
 
   /** README, docs and a short map of a repository: enough to name modules, not to read the code. */
@@ -234,8 +349,24 @@ function create(deps) {
     if (tree.length) out.push({ title: 'structure', text: 'Files and folders (top levels):\n' + tree.join('\n') });
     const docsFound = tree.filter((p) => /(^|\/)(readme|changelog|contributing|architecture)[^/]*\.(md|txt|rst)$/i.test(p) || /^docs?\/.+\.(md|rst|txt)$/i.test(p)).slice(0, 8);
     for (const p of docsFound) { try { out.push({ title: p, text: fs.readFileSync(path.join(root, p), 'utf8') }); } catch (_) { /* unreadable */ } }
-    const code = tree.filter((p) => /(controller|router|routes?|handler|resolver|endpoint|api)[^/]*\.(js|ts|py|kt|java|go|cs|rb)$/i.test(p)).slice(0, 10);
-    for (const p of code) { try { out.push({ title: p, text: fs.readFileSync(path.join(root, p), 'utf8').split('\n').slice(0, 80).join('\n') }); } catch (_) { /* unreadable */ } }
+    // Code that carries business logic: controllers and routes (the API), services and domain models (the rules), and the
+    // screens and their forms (the UI). Read more of the deeper tree for these, a bounded number of files each.
+    const deep = []; const walk2 = (d, depth) => {
+      let list = []; try { list = fs.readdirSync(d, { withFileTypes: true }); } catch (_) { return; }
+      for (const e of list) { if (skip.has(e.name) || e.name.startsWith('.')) continue; const p = path.join(d, e.name); if (e.isDirectory()) { if (depth < 7) walk2(p, depth + 1); } else deep.push(path.relative(root, p).split(path.sep).join('/')); if (deep.length > 6000) return; }
+    };
+    walk2(root, 0);
+    const notTest = (p) => !/(^|\/)(__tests__|tests?|spec|e2e|mocks?|fixtures?)(\/|$)|\.(test|spec|stories)\./i.test(p);
+    const pick = (re, n) => deep.filter((p) => notTest(p) && re.test(p)).slice(0, n);
+    const groups = [
+      [/(controller|router|routes?|handler|resolver|endpoint)[^/]*\.(js|ts|py|kt|java|go|cs|rb|php)$/i, 10, 120],
+      [/(^|\/)(services?|domain|usecases?|use-cases|policies|rules|validators?|workflows?)\/[^/]+\.(js|ts|py|kt|java|go|cs|rb|php)$|(service|policy|validator|rules?)\.(js|ts|py|kt|java|go|cs|rb|php)$/i, 12, 160],
+      [/(^|\/)(models?|entit(y|ies)|schemas?)\/[^/]+\.(js|ts|py|kt|java|go|cs|rb|php)$|\.prisma$/i, 8, 120],
+      [/(^|\/)(pages|views|screens|routes|app)\/.+\.(jsx|tsx|vue|svelte)$|(page|view|screen|form)\.(jsx|tsx|vue|svelte)$/i, 12, 120],
+      [/(^|\/)(i18n|locales?|lang|translations?)\/.+\.(json|ya?ml|po)$/i, 3, 200],
+    ];
+    const taken = new Set();
+    for (const [re, n, lines] of groups) for (const p of pick(re, n)) { if (taken.has(p)) continue; taken.add(p); try { out.push({ title: p, text: fs.readFileSync(path.join(root, p), 'utf8').split('\n').slice(0, lines).join('\n') }); } catch (_) { /* unreadable */ } }
     return out;
   }
 
@@ -254,21 +385,23 @@ function create(deps) {
     throw lastErr;
   }
 
-  async function extract(docs, lim, lang) {
+  async function extract(docs, lim, lang, map) {
     const valid = new Set(docs.map((d) => d.id));
-    const all = []; let dropped = 0, failed = 0;
+    const ctx = { docsById: new Map(docs.map((d) => [d.id, d])), services: new Set((map.services || []).map((x) => x.name)), known: sm.knownNames(map), alias: new Map((map.services || []).filter((x) => x.sameAs).map((x) => [x.name, x.sameAs])) };
+    const names = (map.services || []).map((x) => `${x.name} (${sm.KIND_LABEL[x.kind] || x.kind})${x.sameAs ? ' = ' + x.sameAs : ''}`);
+    const all = []; let dropped = 0, failed = 0, ungrounded = 0, reassigned = 0; const rejected = [];
     const groups = batches(docs, lim.batch);
     let done = 0;
     await pool(groups, 2, async (g, i) => {
       try {
-        const out = await ask(EXTRACT_SYSTEM(lang), g.map(docBlock).join('\n\n'), `Batch ${i + 1}`);
-        const p = parseFacts(out, valid);
-        if (p.bad) { failed++; log(`Batch ${i + 1}: the answer was not readable, skipped`); } else { all.push(...p.facts); dropped += p.dropped; }
+        const out = await ask(EXTRACT_SYSTEM(lang, names), g.map(docBlock).join('\n\n'), `Batch ${i + 1}`);
+        const p = parseFacts(out, valid, ctx);
+        if (p.bad) { failed++; log(`Batch ${i + 1}: the answer was not readable, skipped`); } else { all.push(...p.facts); dropped += p.dropped; ungrounded += p.ungrounded; reassigned += p.reassigned; rejected.push(...p.rejected); }
       } catch (e) { if (e.cancelled) throw e; failed++; log(`Batch ${i + 1} failed: ${clip(e.message, 120)}`); }
       step('extract', 'running', `${++done} of ${groups.length} batches`);
     });
     if (failed === groups.length && groups.length) throw new Error('The AI did not answer any batch. Check the AI provider under Settings and try again.');
-    return { facts: dedupe(all), dropped, failed, batches: groups.length };
+    return { facts: dedupe(all), dropped, failed, batches: groups.length, ungrounded, reassigned, rejected };
   }
 
   function writeFile(rel, content) {
@@ -281,32 +414,54 @@ function create(deps) {
     return { path: path.relative(kdir(), dest).split(path.sep).join('/'), kept: dest !== target };
   }
 
-  async function writeAll(docs, facts, lang) {
+  async function writeAll(docs, facts, lang, map) {
     const byId = new Map(docs.map((d) => [d.id, d]));
     const valid = new Set(byId.keys());
+    const known = sm.knownNames(map);
     const ctx = { date: new Date(now()).toISOString().slice(0, 10), docs: docs.length };
     const written = [];
-    const todo = OUTPUTS.filter((o) => facts.some((f) => o.types.includes(f.type)));
-    let n = 0;
-    for (const o of todo) {
+    const line = (f) => `- [service: ${f.service || SHARED}${f.layer ? ' | layer: ' + f.layer : ''}] ${f.text}${f.term ? ` (term: \`${f.term}\`)` : ''} ${f.src.map((x) => '[' + x + ']').join('')}`;
+    const jobs = OUTPUTS.filter((o) => facts.some((f) => o.types.includes(f.type))).map((o) => ({ ...o, system: WRITE_SYSTEM(o.title, o.ask, lang), facts: facts.filter((f) => o.types.includes(f.type)) }));
+    // One file per service with everything known about it, so a tester (and an agent) never has to separate them.
+    for (const s of servicesToWrite(map, facts)) {
+      const own = facts.filter((f) => f.service === s.name || (f.type === 'integration' && norm(f.text).includes(norm(s.name.split('/').pop()))));
+      jobs.push({ file: `product/service-${sm.core(s.name) || slugOf(s.name)}.md`, title: `Service: ${s.name}`, system: SERVICE_SYSTEM(s.name, sm.KIND_LABEL[s.kind] || s.kind, lang), facts: own, service: s.name });
+    }
+    let n = 0; let ungrounded = 0;
+    for (const o of jobs) {
       stopIfCancelled();
-      const mine = facts.filter((f) => o.types.includes(f.type));
-      const input = mine.map((f) => `- ${f.text} ${f.src.map((x) => '[' + x + ']').join('')}`).join('\n');
-      step('write', 'running', `${o.title} (${++n} of ${todo.length})`);
+      const input = o.facts.map(line).join('\n');
+      step('write', 'running', `${o.title} (${++n} of ${jobs.length})`);
       try {
-        const md = await ask(WRITE_SYSTEM(o.title, o.ask, lang), clip(input, 60000), o.title);
-        const c = checkCitations(md, valid);
+        const md = await ask(o.system, clip(input, 60000), o.title);
+        const c = checkCitations(md, valid, byId, known);
         if (c.text.length < 40) { log(`${o.title}: nothing usable came back`); continue; }
-        if (c.removed || c.unsourced) log(`${o.title}: removed ${c.removed} unknown source id(s) and ${c.unsourced} unsourced line(s)`);
+        ungrounded += c.ungrounded;
+        if (c.removed || c.unsourced || c.ungrounded) log(`${o.title}: removed ${c.removed} unknown source id(s), ${c.unsourced} unsourced line(s), ${c.ungrounded} line(s) naming something its sources do not`);
         const w = writeFile(o.file, header(o.title, ctx) + c.text + sourcesIndex(c.cited, byId) + '\n');
-        written.push({ title: o.title, path: w.path, facts: mine.length, kept: w.kept });
+        written.push({ title: o.title, path: w.path, facts: o.facts.length, kept: w.kept, service: o.service || '' });
       } catch (e) { if (e.cancelled) throw e; log(`${o.title} failed: ${clip(e.message, 120)}`); }
     }
+    written.ungrounded = ungrounded;
     return written;
   }
 
-  async function digest(written, lang) {
+  /** What is known and what is not, per service: written without a model, so an agent knows where the gaps are. */
+  function writeGaps(map, facts, ctx) {
+    const rows = coverage(map, facts);
+    if (!rows.length) return null;
+    const lines = rows.map((r) => {
+      const miss = r.missing.length ? `nothing found about ${r.missing.join(', ')}. For these, an expected result is an open question, not an assumption.` : 'every part covered.';
+      return `- **${r.service}** (${r.kind}): ${r.facts} fact(s). ${miss}`;
+    });
+    const w = writeFile('product/gaps.md', `${MARK}\n# What the sources do not say\n\n> Generated by Flawtrace onboarding on ${ctx.date}. Per service: which parts of its purpose, rules, flows and terms no source covers.\n\n${lines.join('\n')}\n`);
+    return { title: 'What the sources do not say', path: w.path, kept: w.kept };
+  }
+
+  async function digest(written, lang, map) {
     const parts = [];
+    const svc = sm.briefLines(map);
+    if (svc.length) parts.push('Services (read from the code):\n' + svc.map((x) => '- ' + x).join('\n'));
     for (const w of written) { try { parts.push(fs.readFileSync(path.join(kdir(), w.path), 'utf8').replace(/<!--[\s\S]*?-->/g, '').split('\n## Sources')[0]); } catch (_) { /* skip */ } }
     if (!parts.length) return null;
     const text = clip(await ask(DIGEST_SYSTEM(lang), clip(parts.join('\n\n'), 30000), 'Digest'), 1800).replace(/\[S\d+\]/g, '');
@@ -324,26 +479,30 @@ function create(deps) {
       fs.mkdirSync(workDir, { recursive: true });
       try { fs.writeFileSync(path.join(workDir, 'corpus.json'), JSON.stringify(sc.docs)); } catch (_) { /* optional */ }
       st.scan = { docs: sc.docs.length, chars: sc.chars, counts: sc.counts };
-      const calls = batches(sc.docs, lim.batch).length + OUTPUTS.length + 1;
+      const calls = batches(sc.docs, lim.batch).length + OUTPUTS.length + Math.min(MAX_SERVICE_FILES, sc.map.services.length) + 1;
+      st.map = { services: sc.map.services.length, edges: sc.map.edges.length, names: sc.map.services.map((x) => ({ name: x.name, kind: x.kind, screens: x.uiRoutes.length, endpoints: x.endpoints.length })) };
       st.scan.estimatedCalls = calls;
       step('scan', 'done', `${sc.docs.length} documents (${Object.entries(sc.counts).map(([k, v]) => v + ' ' + k).join(', ') || 'none'})`);
       if (!sc.docs.length) throw new Error('The scan found nothing to learn from. Connect Jira, Confluence or a repository under Sources, or add documents to the knowledge folder.');
       if (opts.scanOnly) { st.status = 'done'; st.finishedAt = now(); st.scanOnly = true; log(`Scan only: about ${calls} model calls would be needed.`); persist(); return; }
 
       step('extract', 'running');
-      const ex = await extract(sc.docs, lim, lang);
-      st.facts = { count: ex.facts.length, dropped: ex.dropped, failedBatches: ex.failed };
-      try { fs.writeFileSync(path.join(workDir, 'facts.json'), JSON.stringify(ex.facts)); } catch (_) { /* optional */ }
-      step('extract', 'done', `${ex.facts.length} facts${ex.dropped ? `, ${ex.dropped} dropped for missing source` : ''}${ex.failed ? `, ${ex.failed} batch(es) failed` : ''}`);
+      const ex = await extract(sc.docs, lim, lang, sc.map);
+      st.facts = { count: ex.facts.length, dropped: ex.dropped, ungrounded: ex.ungrounded, reassigned: ex.reassigned, failedBatches: ex.failed };
+      try { fs.writeFileSync(path.join(workDir, 'facts.json'), JSON.stringify(ex.facts)); fs.writeFileSync(path.join(workDir, 'rejected.json'), JSON.stringify(ex.rejected)); } catch (_) { /* optional */ }
+      step('extract', 'done', `${ex.facts.length} facts${ex.dropped ? `, ${ex.dropped} without a source` : ''}${ex.ungrounded ? `, ${ex.ungrounded} naming something the sources do not` : ''}${ex.reassigned ? `, ${ex.reassigned} moved to their own service` : ''}${ex.failed ? `, ${ex.failed} batch(es) failed` : ''}`);
       if (!ex.facts.length) throw new Error('No facts could be taken from the sources. Try a different AI provider or a smaller scope.');
 
       step('write', 'running');
-      const written = await writeAll(sc.docs, ex.facts, lang);
+      const written = await writeAll(sc.docs, ex.facts, lang, sc.map);
       if (!written.length) throw new Error('No document could be written. Check the AI provider under Settings.');
-      step('write', 'done', `${written.length} document(s)`);
+      const gaps = writeGaps(sc.map, ex.facts, { date: new Date(now()).toISOString().slice(0, 10) });
+      if (gaps) written.push(gaps);
+      st.quality = { ungroundedLines: written.ungrounded || 0, coverage: coverage(sc.map, ex.facts) };
+      step('write', 'done', `${written.length} document(s)${written.ungrounded ? `, ${written.ungrounded} unsupported line(s) removed` : ''}`);
 
       step('digest', 'running');
-      let d = null; try { d = await digest(written, lang); } catch (e) { if (e.cancelled) throw e; log('Briefing skipped: ' + clip(e.message, 120)); }
+      let d = null; try { d = await digest(written, lang, sc.map); } catch (e) { if (e.cancelled) throw e; log('Briefing skipped: ' + clip(e.message, 120)); }
       if (d) written.push(d);
       step('digest', d ? 'done' : 'failed', d ? '' : 'skipped');
 
@@ -379,11 +538,12 @@ function create(deps) {
         out.push({ path: sub + '/' + n, bytes: fs.statSync(p).size, generated: head.startsWith(MARK), modified: fs.statSync(p).mtimeMs });
       }
     }
+    try { const p = path.join(kdir(), 'services', 'map.md'); const stt = fs.statSync(p); out.unshift({ path: 'services/map.md', bytes: stt.size, generated: true, modified: stt.mtimeMs }); } catch (_) { /* no map yet */ }
     return out;
   }
   function readFile(rel) {
     const r = String(rel || '');
-    if (!/^(product|lessons)\/[\w.-]+\.md$/.test(r)) throw Object.assign(new Error('Not an onboarding file.'), { status: 400 });
+    if (!/^(product|lessons)\/[\w.-]+\.md$/.test(r) && r !== 'services/map.md') throw Object.assign(new Error('Not an onboarding file.'), { status: 400 });
     try { return fs.readFileSync(path.join(kdir(), r), 'utf8'); } catch (_) { throw Object.assign(new Error('Not found'), { status: 404 }); }
   }
 
@@ -394,7 +554,41 @@ function create(deps) {
     return { ...st, running: !!running, files: files(), sources: { jira: s.jira, confluence: s.confluence, repos: s.repos, api: s.api, knowledge: own }, llm: deps.llm.current ? deps.llm.current().id : '' };
   }
 
-  return { start, stop, view, readFile, files, scan, _state: () => st, whenDone: () => running };
+  return { start, stop, view, readFile, files, scan, buildMap, _state: () => st, whenDone: () => running };
+}
+
+const MAX_SERVICE_FILES = 10;
+const slugOf = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50);
+
+/** Services worth a file of their own: the ones with at least three facts, the busiest first. */
+function servicesToWrite(map, facts) {
+  return ((map && map.services) || []).map((s) => ({ ...s, n: facts.filter((f) => f.service === s.name).length })).filter((s) => s.n >= 3).sort((a, b) => b.n - a.n).slice(0, MAX_SERVICE_FILES);
+}
+
+/** Per service: how many facts, and which of purpose, rules, flows, terms (and screens for a UI) no fact covers. */
+function coverage(map, facts) {
+  const rows = [];
+  const want = (kind) => ['purpose', 'rule', 'flow', 'term'].concat(/ui/.test(kind) ? ['screen'] : []);
+  const label = { purpose: 'its purpose', rule: 'business rules', flow: 'flows', term: 'terms', screen: 'screens' };
+  for (const s of ((map && map.services) || []).filter((x) => !x.sameAs)) {
+    const mine = facts.filter((f) => f.service === s.name);
+    const alias = ((map.services || []).find((x) => x.sameAs === s.name) || {}).name;
+    const all = mine.concat(alias ? facts.filter((f) => f.service === alias) : []);
+    rows.push({ service: s.name, kind: sm.KIND_LABEL[s.kind] || s.kind, facts: all.length, missing: want(s.kind).filter((t) => !all.some((f) => f.type === t)).map((t) => label[t]) });
+  }
+  if (facts.some((f) => f.service === SHARED)) {
+    const sh = facts.filter((f) => f.service === SHARED || !f.service);
+    rows.push({ service: 'whole product', kind: 'shared', facts: sh.length, missing: ['purpose'].filter((t) => !facts.some((f) => f.type === t)).map(() => 'what the product is for') });
+  }
+  return rows;
+}
+
+/** Which service a repository file belongs to: the package of a monorepo whose folder holds it, else the repository. */
+function serviceOfFile(map, repo, file) {
+  const own = ((map && map.services) || []).filter((s) => s.repo === repo);
+  if (own.length === 1) return own[0].name;
+  const hit = own.filter((s) => s.path && s.path !== '.' && (file === s.path || String(file).startsWith(s.path + '/'))).sort((a, b) => b.path.length - a.path.length)[0];
+  return hit ? hit.name : '';
 }
 
 /** Runs fn over items with at most n at a time. */
@@ -405,4 +599,4 @@ async function pool(items, n, fn) {
   if (err) throw err;
 }
 
-module.exports = { create, batches, parseFacts, dedupe, checkCitations, sourcesIndex, docBlock, OUTPUTS, MARK, TYPES, DEPTH };
+module.exports = { create, batches, parseFacts, dedupe, checkCitations, sourcesIndex, docBlock, anchors, grounded, coverage, servicesToWrite, serviceOfFile, OUTPUTS, MARK, TYPES, DEPTH };

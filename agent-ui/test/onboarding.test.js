@@ -129,3 +129,87 @@ test('lessons: confirmed defects and false alarms are kept once, and reach the d
   fs.writeFileSync(path.join(dir, 'lessons', 'false-alarms.md'), '# mine\n');
   assert.equal(lessons.record(dir, { ticket: 'DEMO-3', items: [{ layer: 'ui', title: 'Another', decision: 'not-defect' }] }), 0, 'a file the user took over is left alone');
 });
+
+test('grounding: a statement naming what its sources do not contain is caught; plain words and list numbers are not', () => {
+  const hay = 'An order is CANCELLED when the payment fails three times. The field maxRetries is 3. POST /api/orders/{id}/cancel.';
+  assert.equal(ob.grounded('Order status becomes `CANCELLED` after 3 failed payments', hay).ok, true);
+  assert.equal(ob.grounded('1. Retries are limited by maxRetries', hay).ok, true, 'a list number is not an anchor');
+  assert.equal(ob.grounded('Retries are limited by three attempts (3)', hay).ok, true);
+  assert.equal(ob.grounded('The call is POST /api/orders/:id/cancel', hay).ok, true, 'path parameters compare by their fixed parts');
+  const bad = ob.grounded('Order status becomes `REFUNDED` after 5 failed payments', hay);
+  assert.equal(bad.ok, false); assert.deepEqual(bad.missing.sort(), ['5', 'REFUNDED']);
+  assert.equal(ob.grounded('A `RefundPolicy` decides it', hay, new Set(['refundpolicy'])).ok, true, 'a name the code defines is real');
+});
+
+test('facts: each belongs to one service, a fact from one service\'s documents cannot be moved to another, ungrounded ones are rejected', () => {
+  const docsById = new Map([['S1', { id: 'S1', title: 'orders.js', text: 'Orders over 5000 need approval. Status PENDING_APPROVAL.', service: 'shop/orders' }], ['S2', { id: 'S2', title: 'Wiki', text: 'Billing charges cards. Orders call billing on checkout.' }]]);
+  const ctx = { docsById, services: new Set(['shop/orders', 'shop/billing']), known: new Set() };
+  const answer = JSON.stringify({ facts: [
+    { type: 'rule', text: 'Orders over 5000 go to `PENDING_APPROVAL`', src: ['S1'], service: 'billing', layer: 'api' },
+    { type: 'rule', text: 'Orders over 9000 are blocked', src: ['S1'], service: 'orders' },
+    { type: 'integration', text: 'Orders call billing on checkout', src: ['S2'], service: 'shop/orders' },
+    { type: 'term', text: 'Approval is a manual step', src: ['S1'], term: 'Approval' },
+    { type: 'purpose', text: 'Billing charges cards', src: ['S2'], service: 'nonsense' },
+  ] });
+  const p = ob.parseFacts(answer, new Set(['S1', 'S2']), ctx);
+  assert.equal(p.facts.length, 4); assert.equal(p.ungrounded, 1); assert.match(p.rejected[0].why, /9000/);
+  assert.equal(p.facts[0].service, 'shop/orders', 'moved back to the service its source belongs to'); assert.equal(p.reassigned, 1); assert.equal(p.facts[0].layer, 'api');
+  assert.equal(p.facts[1].service, 'shop/orders');
+  assert.equal(p.facts[2].term, 'Approval');
+  assert.equal(p.facts[3].service, 'shared', 'an unknown service name falls back to shared');
+});
+
+test('checkCitations with the sources drops a written line whose names its sources do not contain', () => {
+  const byId = new Map([['S1', { id: 'S1', title: 't', text: 'Limit maxOpenOrders is 5.' }]]);
+  const c = ob.checkCitations('## orders\n- `maxOpenOrders` is 5 [S1]\n- `maxOpenOrders` is 50 [S1]\n- Plain sentence [S1]', new Set(['S1']), byId);
+  assert.match(c.text, /is 5 \[S1\]/); assert.doesNotMatch(c.text, /is 50/); assert.equal(c.ungrounded, 1);
+});
+
+test('with repositories: the service map is a cited source, each service gets its own file and the gaps are written down', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ob-repo-'));
+  const w = (rel, text) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  w('orders/package.json', JSON.stringify({ name: 'orders', dependencies: { express: '4' } }));
+  w('orders/README.md', '# Orders\nThe orders service takes orders from shops. An order above 5000 PLN waits for approval in status PENDING_APPROVAL.');
+  w('orders/src/routes/orders.js', "router.post('/orders', create);\nrouter.post('/orders/:id/approve', approve);\n");
+  w('orders/src/models/status.ts', "export enum OrderStatus { NEW = 'NEW', PENDING_APPROVAL = 'PENDING_APPROVAL', APPROVED = 'APPROVED' }\n");
+  w('web/package.json', JSON.stringify({ name: 'web', dependencies: { react: '18' } }));
+  w('web/README.md', '# Web\nThe shop front end used by clerks in the back office. Clerks approve orders on the Approvals screen.');
+  w('web/src/router.tsx', "<Route path=\"/approvals\" element={<A/>} />\nfetch('/orders/1/approve')\n");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ob-svc-'));
+  const kn = path.join(dir, 'knowledge'); fs.mkdirSync(kn, { recursive: true });
+  const llm = async (system, input) => {
+    if (/Extract ONLY/.test(system)) {
+      assert.match(system, /shop\/orders \(API\)/); assert.match(system, /shop\/web \(UI\)/);
+      const id = (re) => { const m = new RegExp('### \\[(S\\d+)\\][^\\n]*' + re).exec(input); return m ? m[1] : null; };
+      const o = id('orders/README'), wb = id('web/README');
+      const facts = [];
+      if (o) facts.push({ type: 'rule', text: 'An order above 5000 PLN waits in `PENDING_APPROVAL`', src: [o], service: 'shop/web', layer: 'api' }, { type: 'purpose', text: 'The orders service takes orders from shops', src: [o], service: 'shop/orders' }, { type: 'rule', text: 'An order above 9999 is refused', src: [o], service: 'shop/orders' }, { type: 'flow', text: 'Create an order, then approve it', src: [o], service: 'shop/orders' });
+      if (wb) facts.push({ type: 'screen', text: 'Clerks approve orders on the Approvals screen', src: [wb], service: 'shop/web', layer: 'ui' });
+      return { text: JSON.stringify({ facts }) };
+    }
+    if (/ONE service/.test(system)) { const id = /\[(S\d+)\]/.exec(input)[1]; return { text: `## Purpose\n- Takes orders from shops [${id}]\n- Refunds end in \`REFUNDED\` [${id}]` }; }
+    if (/You write one document/.test(system)) { const id = /\[(S\d+)\]/.exec(input)[1]; return { text: `## Section\n- A line from the facts [${id}]` }; }
+    return { text: 'Shop with orders and web.' };
+  };
+  const P = ob.create({
+    sources: { status: () => ({ jira: false, confluence: false, repos: 1, api: false }), knowledgeFiles: () => ({ dir: kn, files: [] }), repoList: () => [{ name: 'shop', path: root, ready: true }], jiraProjectKeys: () => [] },
+    llm: { current: () => ({ id: 'anthropic' }), complete: llm },
+    knowledgeDir: () => kn, dataDir: path.join(dir, 'data2'), runs: () => [], now: () => 1700000000000,
+  });
+  P.start({ depth: 'quick' }); await P.whenDone();
+  const v = P.view();
+  assert.equal(v.status, 'done', v.error);
+  assert.equal(v.map.services, 2); assert.equal(v.scan.counts.map, 1);
+  assert.equal(v.facts.ungrounded, 1, '9999 is in no source'); assert.equal(v.facts.reassigned, 1, 'a rule from the orders README stays with orders');
+  const facts = JSON.parse(fs.readFileSync(path.join(dir, 'data2', 'onboarding', 'facts.json'), 'utf8'));
+  assert.equal(facts.find((f) => /5000/.test(f.text)).service, 'shop/orders');
+  const svcFile = fs.readFileSync(path.join(kn, 'product', 'service-orders.md'), 'utf8');
+  assert.match(svcFile, /Takes orders from shops/); assert.doesNotMatch(svcFile, /REFUNDED/, 'a written line naming something the sources do not say is removed');
+  const gaps = fs.readFileSync(path.join(kn, 'product', 'gaps.md'), 'utf8');
+  assert.match(gaps, /\*\*shop\/web\*\* \(UI\): 1 fact\(s\)\. nothing found about its purpose, business rules, flows, terms/);
+  assert.match(gaps, /\*\*shop\/orders\*\* \(API\): 3 fact\(s\)\. nothing found about terms/);
+  assert.ok(fs.existsSync(path.join(kn, 'services', 'map.md'))); assert.ok(P.files().some((f) => f.path === 'services/map.md'));
+  assert.match(P.readFile('services/map.md'), /# Service map/);
+  const map = JSON.parse(fs.readFileSync(path.join(kn, 'services', 'map.json'), 'utf8'));
+  assert.ok(map.edges.some((e) => e.from === 'shop/web' && e.to === 'shop/orders' && e.via === 'http'));
+});
