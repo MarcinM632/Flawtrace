@@ -236,3 +236,31 @@ test('excerpt picks the part of a long source that matches the statement', () =>
   const text = 'Intro text about nothing in particular. '.repeat(60) + 'The refund window is 14 days after delivery. ' + 'Closing words. '.repeat(80);
   assert.match(ob.excerpt(text, 'Refunds are possible for 14 days after delivery'), /refund window is 14 days/);
 });
+
+test('a second run reads only what changed: unchanged documents keep their facts and ids, unchanged files are not rewritten', async () => {
+  const t = rig();
+  t.P.start({}); await t.P.whenDone();
+  assert.equal(t.P.view().status, 'done', t.P.view().error);
+  const first = t.calls.length;
+  // Nothing changed: no extraction, no check, no writing.
+  t.P.start({}); await t.P.whenDone();
+  let v = t.P.view();
+  assert.equal(v.status, 'done', v.error);
+  assert.equal(t.calls.length, first, 'no model call when nothing changed: ' + t.calls.slice(first).map((c) => c.system.slice(0, 60) + ' | ' + c.input.slice(0, 200)).join(' ## '));
+  assert.deepEqual(v.incremental, { changed: 0, unchanged: v.scan.docs, reusedFacts: 2, removed: 0 });
+  assert.equal(v.facts.count, 2);
+  assert.ok(v.outputs.every((o) => o.unchanged || /gaps/.test(o.path)), 'files kept as they are');
+  // One document changes: only it is read again, and the same ids stay.
+  fs.writeFileSync(path.join(t.kn, 'how-we-test.md'), '# How we test\nWe test on staging and on a second environment. Test accounts have the prefix AUTOTEST. Orders above the limit of 5 are rejected.');
+  const before = t.calls.length;
+  t.P.start({}); await t.P.whenDone();
+  v = t.P.view();
+  assert.equal(v.status, 'done', v.error);
+  const extracts = t.calls.slice(before).filter((c) => /Extract ONLY/.test(c.system));
+  assert.equal(extracts.length, 1); assert.match(extracts[0].input, /second environment/); assert.doesNotMatch(extracts[0].input, /limit service rejects/);
+  assert.equal(v.incremental.changed, 1);
+  // From scratch on request.
+  const b2 = t.calls.length;
+  t.P.start({ full: true }); await t.P.whenDone();
+  assert.ok(!t.P.view().incremental); assert.ok(t.calls.slice(b2).filter((c) => /Extract ONLY/.test(c.system)).length >= 1);
+});

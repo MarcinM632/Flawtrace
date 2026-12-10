@@ -2461,3 +2461,4 @@ ul.lint .tg{margin-right:4px}
 .nav-more{display:flex;flex-direction:column;gap:1px}
 .nav-more[hidden]{display:none}
 @media(max-width:860px){.nav button.nav-toggle{display:none}.nav-more,.nav-more[hidden]{display:contents}}
+.ob-full{display:inline-flex;align-items:center;gap:6px;font-size:13px;margin:2px 0 10px}

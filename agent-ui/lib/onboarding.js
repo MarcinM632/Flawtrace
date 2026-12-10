@@ -231,6 +231,21 @@ Use ONLY the text below. At most 1800 characters. Cover: what the product is for
  * deps: { sources, llm, knowledgeDir, dataDir, runs(): [{meta, events}], now? }
  * sources: the lib/sources.js API; llm: { complete(system, input, opts) -> { text, costUsd? }, current() }
  */
+// Incremental refresh: what an earlier run learned is kept per document (by a hash of its text), so a second run sends
+// only new or changed documents to the model, re-checks only new facts and rewrites only files whose input changed.
+const CACHE_V = 1;
+const sha = (t) => require('crypto').createHash('sha1').update(String(t)).digest('hex').slice(0, 16);
+const docKey = (d) => `${d.kind}|${d.ref || d.title}`;
+
+/** Gives each document the [S] id it had in the earlier run, so citations in unchanged files stay true. */
+function stableIds(docs, prevIds) {
+  const used = new Set(); let max = 0;
+  for (const id of Object.values(prevIds || {})) { const n = Number(String(id).slice(1)); if (n > max) max = n; }
+  const out = docs.map((d) => { const was = prevIds && prevIds[docKey(d)]; if (was && !used.has(was)) { used.add(was); return { ...d, id: was }; } return { ...d, id: null }; });
+  for (const d of out) if (!d.id) { do { max++; } while (used.has('S' + max)); d.id = 'S' + max; used.add(d.id); }
+  return out;
+}
+
 function create(deps) {
   const now = deps.now || Date.now;
   const stateFile = path.join(deps.dataDir, 'onboarding.json');
@@ -456,7 +471,10 @@ function create(deps) {
     return { path: path.relative(kdir(), dest).split(path.sep).join('/'), kept: dest !== target };
   }
 
-  async function writeAll(docs, facts, lang, map) {
+  /** A generated file still on disk as written (its marker in place): an unchanged input need not be written again. */
+  const stillOurs = (rel) => { try { return fs.readFileSync(path.join(kdir(), rel), 'utf8').startsWith(MARK); } catch (_) { return false; } };
+
+  async function writeAll(docs, facts, lang, map, cache = {}) {
     const byId = new Map(docs.map((d) => [d.id, d]));
     const valid = new Set(byId.keys());
     const known = sm.knownNames(map);
@@ -473,6 +491,9 @@ function create(deps) {
     for (const o of jobs) {
       stopIfCancelled();
       const input = o.facts.map(line).join('\n');
+      const h = sha(o.system + '\n' + input);
+      if (cache.next) cache.next[o.file] = h;
+      if (cache.prev && cache.prev[o.file] === h && stillOurs(o.file)) { n++; written.push({ title: o.title, path: o.file, facts: o.facts.length, kept: false, service: o.service || '', unchanged: true }); continue; }
       step('write', 'running', `${o.title} (${++n} of ${jobs.length})`);
       try {
         const md = await ask(o.system, clip(input, 60000), o.title);
@@ -481,6 +502,7 @@ function create(deps) {
         ungrounded += c.ungrounded;
         if (c.removed || c.unsourced || c.ungrounded) log(`${o.title}: removed ${c.removed} unknown source id(s), ${c.unsourced} unsourced line(s), ${c.ungrounded} line(s) naming something its sources do not`);
         const w = writeFile(o.file, header(o.title, ctx) + c.text + sourcesIndex(c.cited, byId) + '\n');
+        if (w.kept && cache.next) delete cache.next[o.file];
         written.push({ title: o.title, path: w.path, facts: o.facts.length, kept: w.kept, service: o.service || '' });
       } catch (e) { if (e.cancelled) throw e; log(`${o.title} failed: ${clip(e.message, 120)}`); }
     }
@@ -500,12 +522,15 @@ function create(deps) {
     return { title: 'What the sources do not say', path: w.path, kept: w.kept };
   }
 
-  async function digest(written, lang, map) {
+  async function digest(written, lang, map, cache = {}) {
     const parts = [];
     const svc = sm.briefLines(map);
     if (svc.length) parts.push('Services (read from the code):\n' + svc.map((x) => '- ' + x).join('\n'));
     for (const w of written) { try { parts.push(fs.readFileSync(path.join(kdir(), w.path), 'utf8').replace(/<!--[\s\S]*?-->/g, '').split('\n## Sources')[0]); } catch (_) { /* skip */ } }
     if (!parts.length) return null;
+    const h = sha(DIGEST_SYSTEM(lang) + parts.join('\n\n'));
+    if (cache.next) cache.next['product/digest.md'] = h;
+    if (cache.prev && cache.prev['product/digest.md'] === h && stillOurs('product/digest.md')) return { title: 'Briefing for every agent', path: 'product/digest.md', kept: false, unchanged: true };
     const text = clip(await ask(DIGEST_SYSTEM(lang), clip(parts.join('\n\n'), 30000), 'Digest'), 1800).replace(/\[S\d+\]/g, '');
     const w = writeFile('product/digest.md', `${MARK}\n${text}\n`);
     return { title: 'Briefing for every agent', path: w.path, kept: w.kept };
@@ -528,16 +553,41 @@ function create(deps) {
       if (!sc.docs.length) throw new Error('The scan found nothing to learn from. Connect Jira, Confluence or a repository under Sources, or add documents to the knowledge folder.');
       if (opts.scanOnly) { st.status = 'done'; st.finishedAt = now(); st.scanOnly = true; log(`Scan only: about ${calls} model calls would be needed.`); persist(); return; }
 
+      // What the earlier run already knows. A change of language, services or the extraction prompt starts over.
+      const sig = sha(EXTRACT_SYSTEM(lang, (sc.map.services || []).map((x) => x.name).sort()));
+      let prev = null;
+      if (!opts.full) { try { prev = JSON.parse(fs.readFileSync(path.join(workDir, 'cache.json'), 'utf8')); } catch (_) { prev = null; } }
+      if (prev && (prev.v !== CACHE_V || prev.sig !== sig)) { log('The language, the services or the extraction changed since the last run: everything is read again.'); prev = null; }
+      if (prev) { sc.docs = stableIds(sc.docs, Object.fromEntries(Object.entries(prev.docs || {}).map(([k, v]) => [k, v.id]))); try { fs.writeFileSync(path.join(workDir, 'corpus.json'), JSON.stringify(sc.docs)); } catch (_) { /* optional */ } }
+      const keyOf = new Map(sc.docs.map((d) => [d.id, docKey(d)]));
+      const idOf = new Map(sc.docs.map((d) => [docKey(d), d.id]));
+      const hashOf = new Map(sc.docs.map((d) => [docKey(d), sha(d.text)]));
+      let reused = [], fresh = sc.docs;
+      if (prev) {
+        const same = (k) => prev.docs[k] && prev.docs[k].hash === hashOf.get(k);
+        fresh = sc.docs.filter((d) => !same(docKey(d)));
+        reused = (prev.facts || []).filter((f) => (f.srcKeys || []).length && f.srcKeys.every((k) => idOf.has(k) && same(k))).map(({ srcKeys, ...f }) => ({ ...f, src: srcKeys.map((k) => idOf.get(k)) }));
+        st.incremental = { changed: fresh.length, unchanged: sc.docs.length - fresh.length, reusedFacts: reused.length, removed: Object.keys(prev.docs).filter((k) => !idOf.has(k)).length };
+        log(`Incremental: ${fresh.length} new or changed document(s), ${sc.docs.length - fresh.length} unchanged (${reused.length} fact(s) kept), ${st.incremental.removed} gone.`);
+      }
+
       step('extract', 'running');
-      const ex = await extract(sc.docs, lim, lang, sc.map);
+      const ex = fresh.length ? await extract(fresh, lim, lang, sc.map) : { facts: [], dropped: 0, ungrounded: 0, reassigned: 0, failed: 0, rejected: [] };
+      const newFacts = ex.facts;
+      ex.facts = dedupe([...reused, ...newFacts]);
       st.facts = { count: ex.facts.length, dropped: ex.dropped, ungrounded: ex.ungrounded, reassigned: ex.reassigned, failedBatches: ex.failed };
       try { fs.writeFileSync(path.join(workDir, 'facts.json'), JSON.stringify(ex.facts)); fs.writeFileSync(path.join(workDir, 'rejected.json'), JSON.stringify(ex.rejected)); } catch (_) { /* optional */ }
-      step('extract', 'done', `${ex.facts.length} facts${ex.dropped ? `, ${ex.dropped} without a source` : ''}${ex.ungrounded ? `, ${ex.ungrounded} naming something the sources do not` : ''}${ex.reassigned ? `, ${ex.reassigned} moved to their own service` : ''}${ex.failed ? `, ${ex.failed} batch(es) failed` : ''}`);
+      step('extract', 'done', `${prev ? `${newFacts.length} new from ${fresh.length} changed document(s), ${reused.length} kept; ` : ''}${ex.facts.length} facts${ex.dropped ? `, ${ex.dropped} without a source` : ''}${ex.ungrounded ? `, ${ex.ungrounded} naming something the sources do not` : ''}${ex.reassigned ? `, ${ex.reassigned} moved to their own service` : ''}${ex.failed ? `, ${ex.failed} batch(es) failed` : ''}`);
       if (!ex.facts.length) throw new Error('No facts could be taken from the sources. Try a different AI provider or a smaller scope.');
 
       if (opts.verify !== false) {
         step('verify', 'running');
-        const vf = await verify(ex.facts, sc.docs);
+        // Facts kept from the earlier run were checked then: only the new ones are judged now.
+        const toCheck = ex.facts.filter((f) => !f.checked);
+        const vf = await verify(toCheck, sc.docs);
+        const out = new Set(vf.refuted.map((f) => f.text));
+        vf.facts = ex.facts.filter((f) => f.checked || !out.has(f.text));
+        for (const f of toCheck) if (!f.checked) f.checked = 'unread'; // the AI gave no readable verdict: not asked again next time
         ex.facts = vf.facts;
         st.facts.count = vf.facts.length; st.facts.refuted = vf.refuted.length; st.facts.verified = vf.judged ? Math.round(((vf.yes + vf.partly) / vf.judged) * 100) / 100 : null;
         try { fs.writeFileSync(path.join(workDir, 'facts.json'), JSON.stringify(ex.facts)); fs.writeFileSync(path.join(workDir, 'rejected.json'), JSON.stringify([...ex.rejected, ...vf.refuted])); } catch (_) { /* optional */ }
@@ -546,7 +596,8 @@ function create(deps) {
       }
 
       step('write', 'running');
-      const written = await writeAll(sc.docs, ex.facts, lang, sc.map);
+      const outHashes = {};
+      const written = await writeAll(sc.docs, ex.facts, lang, sc.map, { prev: prev && prev.outputs, next: outHashes });
       if (!written.length) throw new Error('No document could be written. Check the AI provider under Settings.');
       const gaps = writeGaps(sc.map, ex.facts, { date: new Date(now()).toISOString().slice(0, 10) });
       if (gaps) written.push(gaps);
@@ -554,10 +605,15 @@ function create(deps) {
       step('write', 'done', `${written.length} document(s)${written.ungrounded ? `, ${written.ungrounded} unsupported line(s) removed` : ''}`);
 
       step('digest', 'running');
-      let d = null; try { d = await digest(written, lang, sc.map); } catch (e) { if (e.cancelled) throw e; log('Briefing skipped: ' + clip(e.message, 120)); }
+      let d = null; try { d = await digest(written, lang, sc.map, { prev: prev && prev.outputs, next: outHashes }); } catch (e) { if (e.cancelled) throw e; log('Briefing skipped: ' + clip(e.message, 120)); }
       if (d) written.push(d);
       step('digest', d ? 'done' : 'failed', d ? '' : 'skipped');
 
+      try {
+        fs.writeFileSync(path.join(workDir, 'cache.json'), JSON.stringify({ v: CACHE_V, sig, at: now(),
+          docs: Object.fromEntries(sc.docs.map((x) => [docKey(x), { id: x.id, hash: hashOf.get(docKey(x)) }])),
+          facts: ex.facts.map((f) => ({ ...f, srcKeys: f.src.map((id) => keyOf.get(id)).filter(Boolean) })), outputs: outHashes }));
+      } catch (_) { /* the next run is a full one */ }
       st.outputs = written; st.status = 'done'; st.finishedAt = now(); st.finishedBy = 'completed'; log('Finished.');
     } catch (e) {
       st.status = e.cancelled ? 'cancelled' : 'failed'; st.error = e.cancelled ? '' : clip(e.message, 300); st.finishedAt = now();
@@ -569,11 +625,11 @@ function create(deps) {
   function start(opts = {}) {
     if (running) throw Object.assign(new Error('Onboarding is already running.'), { status: 409 });
     cancel = false;
-    st = { status: 'running', startedAt: now(), finishedAt: 0, costUsd: 0, calls: 0, error: '', log: [], outputs: st.outputs || [], options: { depth: DEPTH[opts.depth] ? opts.depth : 'standard', language: String(opts.language || 'auto').slice(0, 40), scanOnly: !!opts.scanOnly, verify: opts.verify !== false },
+    st = { status: 'running', startedAt: now(), finishedAt: 0, costUsd: 0, calls: 0, error: '', log: [], outputs: st.outputs || [], options: { depth: DEPTH[opts.depth] ? opts.depth : 'standard', language: String(opts.language || 'auto').slice(0, 40), scanOnly: !!opts.scanOnly, verify: opts.verify !== false, full: !!opts.full },
       steps: [['scan', 'Read the sources'], ['extract', 'Take out facts'], ...(opts.verify === false ? [] : [['verify', 'Check facts against their sources']]), ['write', 'Write the knowledge files'], ['digest', 'Write the briefing']].map(([key, label]) => ({ key, label, status: 'pending', note: '' })) };
     if (opts.scanOnly) st.steps = st.steps.slice(0, 1);
     persist();
-    running = run({ depth: st.options.depth, language: st.options.language, scanOnly: !!opts.scanOnly, verify: opts.verify !== false });
+    running = run({ depth: st.options.depth, language: st.options.language, scanOnly: !!opts.scanOnly, verify: opts.verify !== false, full: !!opts.full });
     return view();
   }
 

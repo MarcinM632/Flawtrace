@@ -529,7 +529,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/onboarding' || p.startsWith('/api/onboarding/')) {
       try {
         if (req.method === 'GET' && p === '/api/onboarding') return json(res, 200, onboarding.view());
-        if (req.method === 'POST' && p === '/api/onboarding/start') { const b = (await body(req, 1e4).catch(() => ({}))) || {}; return json(res, 202, onboarding.start({ depth: b.depth, language: b.language, scanOnly: !!b.scanOnly, verify: b.verify !== false })); }
+        if (req.method === 'POST' && p === '/api/onboarding/start') { const b = (await body(req, 1e4).catch(() => ({}))) || {}; return json(res, 202, onboarding.start({ depth: b.depth, language: b.language, scanOnly: !!b.scanOnly, verify: b.verify !== false, full: !!b.full })); }
         if (req.method === 'POST' && p === '/api/onboarding/stop') return json(res, 200, onboarding.stop());
         if (req.method === 'GET' && p === '/api/onboarding/file') return json(res, 200, { path: url.searchParams.get('path'), text: onboarding.readFile(url.searchParams.get('path')) });
       } catch (e) { return json(res, e.status || 500, { error: e.message }); }

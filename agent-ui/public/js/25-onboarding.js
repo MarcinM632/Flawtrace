@@ -36,6 +36,7 @@ function obRenderProgress(){
   const scan=d.scan&&d.scanOnly?`<div class="ft-sub">${d.scan.docs} documents read (${esc(Object.entries(d.scan.counts||{}).map(([k,v])=>v+' '+k).join(', ')||'none')}).${d.scanOnly?` A full run would make about <b>${d.scan.estimatedCalls}</b> model calls.`:''}</div>`:'';
   box.querySelector('.panel-b').innerHTML=`<div class="ob-head"><b>${head}</b>${d.status==='running'?'<button class="btn sm danger" id="obStop">Stop</button>':''}<span class="grow"></span>${d.calls?`<span class="muted-note">${d.calls} model calls${d.costUsd?' · $'+d.costUsd.toFixed(2):''}</span>`:''}</div>
     ${d.error?`<div class="ft-warn">${esc(d.error)}</div>`:''}${scan}
+    ${d.incremental?`<div class="ft-sub">Incremental: <b>${d.incremental.changed}</b> new or changed document${d.incremental.changed===1?'':'s'} read, ${d.incremental.unchanged} unchanged (${d.incremental.reusedFacts} fact${d.incremental.reusedFacts===1?'':'s'} kept)${d.incremental.removed?`, ${d.incremental.removed} gone`:''}${(d.outputs||[]).some(o=>o.unchanged)?` · ${(d.outputs||[]).filter(o=>o.unchanged).length} file(s) unchanged, not rewritten`:''}.</div>`:''}
     ${obServicesHtml(d)}
     ${d.steps.map(s=>`<div class="ft-row"><div class="ft-main"><b>${esc(s.label)}</b> ${obPill(s.status)}<div class="ft-sub">${esc(s.note||'')}</div></div></div>`).join('')}
     <details class="rv-raw"><summary>Log</summary><pre>${esc((d.log||[]).join('\n'))}</pre></details>`;
@@ -75,7 +76,7 @@ function obPoll(){
 }
 async function obStart(scanOnly){
   $('#obErr').textContent='';
-  try{await post('/api/onboarding/start',{depth:$('#obDepth').value,language:$('#obLang').value,scanOnly});OB.sig='';await obRefresh(true)}
+  try{await post('/api/onboarding/start',{depth:$('#obDepth').value,language:$('#obLang').value,scanOnly,full:$('#obFull').checked});OB.sig='';await obRefresh(true)}
   catch(e){$('#obErr').textContent=e.message}
 }
 $('#obGo').onclick=()=>obStart(false);

@@ -403,9 +403,10 @@
           <div class="field"><label for="obLang">Language of the files</label><select id="obLang"><option value="auto">Same as the sources</option><option value="English">English</option><option value="Polish">Polish</option></select></div>
         </div>
         <div class="hint" id="obLlm"></div>
+        <label class="ob-full"><input type="checkbox" id="obFull"> Read everything again</label><p class="help">A second run is incremental: only new or changed documents go to the AI, facts from unchanged ones are kept, and a file whose input did not change is not rewritten. Tick this to start from scratch, e.g. after switching the AI provider.</p>
         <div class="ob-acts"><button class="go" id="obGo"><svg width="13" height="13"><use href="#i-play"/></svg> Build product knowledge</button>
           <button class="btn" id="obScan" title="Reads the sources and counts what a full run would need. Makes no model call, so it costs nothing.">Scan only (free)</button></div>
-        <div class="kbd-hint">Run it again any time: files you edited by hand are kept, and the new draft is saved beside them. Results of Full tests you confirm are added to the lessons automatically.</div>
+        <div class="kbd-hint">Run it again any time: only what changed is read, files you edited by hand are kept, and the new draft is saved beside them. Results of Full tests you confirm are added to the lessons automatically.</div>
         <div class="err" id="obErr"></div>
       </div>
     </section>
