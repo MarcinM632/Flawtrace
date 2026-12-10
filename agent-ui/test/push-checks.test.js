@@ -31,7 +31,7 @@ function repoFixture() {
   return { root, up, clone, before, after };
 }
 
-function harness({ repoUrl = 'https://github.com/acme/shop-api.git', clone, reviewStatus = 'done', verdict = 'pass', autotests = null, repos = null } = {}) {
+function harness({ repoUrl = 'https://github.com/acme/shop-api.git', clone, reviewStatus = 'done', verdict = 'pass', autotests = null, repos = null, serviceMap = () => null } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-push-data-'));
   const calls = { submit: [], cases: [], statuses: [] };
   const reviews = new Map();
@@ -43,7 +43,7 @@ function harness({ repoUrl = 'https://github.com/acme/shop-api.git', clone, revi
   const fullTests = { createCase: (ticket, details, opts) => { const id = 'case' + calls.cases.length; calls.cases.push({ ticket, details, opts }); cases.set(id, { status: 'running', problems: 0, text: 'agents running' }); return { id }; } };
   const sources = { repoList: () => repos || (clone ? [{ name: 'shop-api', url: repoUrl, path: clone, ready: true, local: false }] : []) };
   const fetchImpl = async (url, o) => { calls.statuses.push({ url, body: JSON.parse(o.body), headers: o.headers }); return { ok: true, status: 201 }; };
-  const m = pc.create({ dataDir, workspaceId: 'local', ci, fullTests, sources, autotests, retryMs: 5, publicUrl: () => 'https://flawtrace.example', caseSummary: (id) => cases.get(id), fetchImpl });
+  const m = pc.create({ dataDir, workspaceId: 'local', ci, fullTests, sources, autotests, serviceMap, retryMs: 5, publicUrl: () => 'https://flawtrace.example', caseSummary: (id) => cases.get(id), fetchImpl });
   const finishReview = (id, v = verdict) => reviews.set(id, { status: reviewStatus, result: { verdict: v, counts: { critical: v === 'fail' ? 1 : 0, major: 0, minor: 0 } } });
   return { m, calls, reviews, cases, finishReview, dataDir };
 }
@@ -462,4 +462,28 @@ test('AI tests chosen per repository: checked, the MCP token sealed and never sh
   // A null token removes it.
   v = m.saveRule({ id: r.id, aiTests: [{ kind: 'mcp', target: 'https://mcp.example.com/mcp', token: null }] });
   assert.equal(v.rules[0].aiTests[0].tokenSet, false);
+});
+
+test('the service map widens test impact to the services that depend on the change, and the agents are told what it reaches', async () => {
+  const fx = repoFixture();
+  const at = fakeAutotests({ api: [{ state: 'passed', passed: 2, failed: 0, total: 2, text: 'API autotests: 2 passed, 0 failed' }] });
+  const map = {
+    services: [
+      { repo: 'shop-api', name: 'shop-api/payments', path: 'src/payments', kind: 'api', endpoints: [{ method: 'POST', path: '/pay', ref: 'src/payments/Pay.java:3' }], uiRoutes: [] },
+      { repo: 'shop-api', name: 'shop-api/cart-service', path: 'src/cart', kind: 'api', endpoints: [], uiRoutes: [] },
+    ],
+    edges: [{ from: 'shop-api/cart-service', to: 'shop-api/payments', via: 'http', detail: 'POST /pay' }],
+  };
+  const h = harness({ clone: fx.clone, autotests: at, serviceMap: () => map });
+  h.m.saveRule({ name: 'impact', checks: { design: true }, autotests: { api: true, impact: true, apiFiles: ['tests/test_cart.py', 'tests/test_login.py', 'tests/test_payments.py'] } });
+  const d = ['diff --git a/src/payments/Pay.java b/src/payments/Pay.java', '--- a/src/payments/Pay.java', '+++ b/src/payments/Pay.java', '@@ -1 +1 @@', '-a', '+b', ''].join('\n');
+  await h.m.fromPipeline({ provider: 'github', repo: 'acme/shop-api', branch: 'pay', before: fx.before, after: 'c'.repeat(40), commits: [{ id: 'c'.repeat(40), message: 'x' }], diff: d });
+  await settle(h);
+  assert.deepEqual(at.calls.api[0].sort(), ['tests/test_cart.py', 'tests/test_payments.py'], 'the cart tests run: cart calls payments');
+  const e = h.m.events()[0];
+  assert.match(e.autotests.api.impact, /because a service that depends on the change/);
+  assert.deepEqual(e.impact.services.map((s) => [s.name, s.endpoints]), [['shop-api/payments', ['POST /pay']]]);
+  assert.deepEqual(e.impact.dependents.map((x) => x.name), ['shop-api/cart-service']);
+  assert.match(h.calls.cases[0].details, /What this change reaches[\s\S]*shop-api\/cart-service\*\* \(API\) calls shop-api\/payments via http/);
+  assert.deepEqual(pc.serviceWords('shop/orders-service'), ['orders', 'order']);
 });

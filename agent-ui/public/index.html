@@ -906,7 +906,7 @@
           <label class="cx-opt"><input type="checkbox" id="cxAtApi"><span><b>API autotests</b><small id="cxAtApiInfo"></small></span></label>
           <label class="cx-opt"><input type="checkbox" id="cxAtUi"><span><b>UI autotests</b><small id="cxAtUiInfo"></small></span></label>
         </div>
-        <label class="cx-radio" id="cxAtImpactRow"><input type="checkbox" id="cxAtImpact"> Run only the API tests the change can affect <small>(faster; when unsure, all of them run)</small></label>
+        <label class="cx-radio" id="cxAtImpactRow"><input type="checkbox" id="cxAtImpact"> Run only the API tests the change can affect <small>(faster; tests of services that depend on the change run too, from the service map; when unsure, all of them run)</small></label>
         <details class="cx-more" id="cxAtFilesBox" hidden><summary>Only some API test files <span id="cxAtFilesN"></span></summary><div id="cxAtFiles" class="cx-files"></div></details>
       </div>
       <div class="cx-group">

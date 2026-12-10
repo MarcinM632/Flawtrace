@@ -487,4 +487,73 @@ function serviceOf(text, map) {
   return hits.size === 1 ? [...hits][0] : null;
 }
 
-module.exports = { laravelRoutes, fileVars, resolve, build, renderMarkdown, briefLines, serviceOf, knownNames, normPath, core, analyzeService, listFiles, fileRoute, enums, entities, compose, packages, apiVocabulary, KIND_LABEL };
+/**
+ * What a change reaches, from the map: the services whose files changed, the endpoints and screens defined in those
+ * files, and the services that depend on them (callers, two steps out). No model: paths and the map's own edges.
+ * changed: paths relative to a repository root (git diff --name-only). repo: that repository's name in Sources, to
+ * tell apart services of different repositories ('' = any). Files outside every known service are listed apart.
+ * -> { services:[{name, kind, files, endpoints, screens}], dependents:[{name, kind, via, through, depth}], unmapped:[], broad }
+ */
+function impact(changed, map, { repo = '' } = {}) {
+  const out = { services: [], dependents: [], unmapped: [], broad: false };
+  const services = ((map && map.services) || []).filter((s) => s.repo && (!repo || s.repo === repo));
+  if (!services.length) { out.unmapped = [...new Set((changed || []).map(String))]; return out; }
+  const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.?\//, '');
+  const hit = new Map();
+  for (const raw of changed || []) {
+    const f = norm(raw); if (!f) continue;
+    let best = null;
+    for (const s of services) {
+      const base = !s.path || s.path === '.' ? '' : norm(s.path).replace(/\/?$/, '/');
+      if (base && !f.startsWith(base)) continue;
+      if (!best || base.length > best.base.length) best = { s, base };
+    }
+    if (!best) { out.unmapped.push(f); continue; }
+    const h = hit.get(best.s.name) || { s: best.s, files: [], set: new Set() };
+    h.files.push(f); h.set.add(f); hit.set(best.s.name, h);
+  }
+  const inFiles = (list, h) => (list || []).filter((x) => x.ref && h.set.has(String(x.ref).replace(/:\d+$/, '')));
+  for (const h of hit.values()) {
+    // A changed file at the service's root that builds or configures it (package.json, Dockerfile...) touches all of it.
+    const whole = h.files.some((f) => /(^|\/)(package\.json|pom\.xml|build\.gradle(\.kts)?|go\.mod|requirements[^/]*\.txt|Dockerfile|composer\.json|pyproject\.toml)$/i.test(f));
+    if (whole) out.broad = true;
+    out.services.push({ name: h.s.name, kind: h.s.kind, files: h.files,
+      endpoints: inFiles(h.s.endpoints, h).map((e) => `${e.method} ${e.path}`),
+      screens: inFiles(h.s.uiRoutes, h).map((u) => u.path), whole });
+  }
+  // Callers: an edge from -> to means "from" depends on "to", so a change in "to" reaches "from".
+  const seen = new Set(out.services.map((s) => s.name));
+  let frontier = [...seen];
+  for (let depth = 1; depth <= 2 && frontier.length; depth++) {
+    const next = [];
+    for (const name of frontier) for (const e of (map.edges || []).filter((x) => x.to === name)) {
+      const had = out.dependents.find((d) => d.name === e.from && d.through === name);
+      if (had) { if (!had.via.split(', ').includes(e.via)) had.via += ', ' + e.via; if (!had.detail && e.detail) had.detail = e.detail; continue; }
+      if (seen.has(e.from)) continue;
+      seen.add(e.from); next.push(e.from);
+      const s = (map.services || []).find((x) => x.name === e.from) || {};
+      out.dependents.push({ name: e.from, kind: s.kind || 'unknown', via: e.via, through: name, detail: e.detail || '', depth });
+    }
+    frontier = next;
+  }
+  return out;
+}
+
+/** Markdown for a task or report: what the change reaches. '' when the map knows nothing of the change. */
+function impactMarkdown(im) {
+  if (!im || !im.services.length) return '';
+  const lines = ['## What this change reaches (from the service map, read from the code)'];
+  for (const s of im.services) {
+    lines.push(`- **${s.name}** (${KIND_LABEL[s.kind] || s.kind}): ${s.files.length} file(s) changed${s.whole ? ', including its build or configuration: treat the whole service as changed' : ''}.`);
+    if (s.endpoints.length) lines.push(`  Endpoints defined in the changed files: ${s.endpoints.slice(0, 15).join(', ')}${s.endpoints.length > 15 ? ' …' : ''}`);
+    if (s.screens.length) lines.push(`  Screens defined in the changed files: ${s.screens.slice(0, 15).join(', ')}${s.screens.length > 15 ? ' …' : ''}`);
+  }
+  if (im.dependents.length) {
+    lines.push('Services that depend on it (a regression can show up there, not only in the changed service):');
+    for (const d of im.dependents) lines.push(`- **${d.name}** (${KIND_LABEL[d.kind] || d.kind}) calls ${d.through} via ${d.via}${d.detail ? `: ${clip(d.detail, 160)}` : ''}${d.depth > 1 ? ' (indirectly)' : ''}`);
+  } else lines.push('No other service is known to depend on it.');
+  if (im.unmapped.length) lines.push(`Files outside every known service: ${im.unmapped.slice(0, 10).join(', ')}${im.unmapped.length > 10 ? ' …' : ''}`);
+  return lines.join('\n');
+}
+
+module.exports = { impact, impactMarkdown, laravelRoutes, fileVars, resolve, build, renderMarkdown, briefLines, serviceOf, knownNames, normPath, core, analyzeService, listFiles, fileRoute, enums, entities, compose, packages, apiVocabulary, KIND_LABEL };

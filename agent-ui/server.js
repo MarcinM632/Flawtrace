@@ -138,6 +138,7 @@ async function fullTestEnvCheck({ url, tracks, expect, login }) {
 const pushChecks = require('./lib/push-checks').create({
   dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
   autotests: require('./lib/push-autotests').create({ autotestRepo: AUTOTEST_REPO, dataDir: DATA_DIR, suiteLib, uiRun: require('./lib/ui-run'), scrub: require('./lib/uitest').scrub }),
+  serviceMap: () => { try { return JSON.parse(fs.readFileSync(path.join(sources.knowledgeDir(), 'services', 'map.json'), 'utf8')); } catch (_) { return null; } },
   publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
   onPushed: (ev) => defects.onPush(ev),
   caseSummary: (id) => {
@@ -756,6 +757,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (p.match(/^\/api\/bugs\/[\w-]+$/) && req.method === 'DELETE') {
       return json(res, 405, { error: 'The registry is an archive - entries are never deleted.' });
+    }
+    // What a change reaches, from the service map (no model): POST {diff} or {files:[...]}, optional repo.
+    if (req.method === 'POST' && p === '/api/impact') {
+      const b = await body(req, 8 * 1024 * 1024);
+      const sm = require('./lib/service-map');
+      let map = null; try { map = JSON.parse(fs.readFileSync(path.join(sources.knowledgeDir(), 'services', 'map.json'), 'utf8')); } catch (_) { /* not built */ }
+      if (!map) return json(res, 409, { error: 'The service map is not built yet: run Onboarding (or Build the knowledge base) first.' });
+      const files = Array.isArray(b.files) && b.files.length ? b.files.map(String) : require('./lib/push-checks').changedFiles(String(b.diff || ''));
+      if (!files.length) return json(res, 400, { error: 'Send the diff, or the list of changed files.' });
+      const im = sm.impact(files, map, { repo: String(b.repo || '') });
+      return json(res, 200, { ...im, markdown: sm.impactMarkdown(im) });
     }
     if (req.method === 'GET' && p === '/api/accuracy') {
       // How often the agents are right: the tester's decisions on Full test results, and the benchmark history.

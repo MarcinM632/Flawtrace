@@ -139,12 +139,31 @@ function areasOfTestFile(file) {
  * change of unknown files runs them all, and a test whose name says nothing about an area always runs.
  * Returns { files, skipped, all, why }.
  */
-function impactedApiFiles(changed, files) {
+function impactedApiFiles(changed, files, reached = null) {
   const impact = require('./test-impact');
   const tests = files.map((f) => { const areas = areasOfTestFile(f); return { id: f, file: f, areas, always: !areas.length }; });
   const sel = impact.select(changed, tests);
+  // The service map adds what file names cannot see: a test of a service that DEPENDS on the changed one runs too.
+  const words = new Map();
+  for (const d of (reached && reached.dependents) || []) for (const w of serviceWords(d.name)) words.set(w, d.name);
+  let added = 0;
+  if (!sel.broad && words.size) for (const t of tests) {
+    if (!sel.skip.some((x) => x.id === t.id)) continue;
+    const w = t.areas.find((a) => words.has(a));
+    if (w) { sel.skip = sel.skip.filter((x) => x.id !== t.id); sel.run.push({ id: t.id, reason: `depends on the changed service (${words.get(w)})` }); added++; }
+  }
+  if (reached && reached.broad && !sel.broad) { sel.broad = true; sel.reasonAll = `a build or configuration file of ${reached.services.filter((s) => s.whole).map((s) => s.name).join(', ')} changed`; sel.run = tests.map((t) => ({ id: t.id, reason: sel.reasonAll })); sel.skip = []; }
+  sel.selected = sel.run.length; sel.ratio = tests.length ? sel.run.length / tests.length : 0;
   const run = sel.run.map((x) => x.id);
-  return { files: run, skipped: sel.skip.map((x) => x.id), all: sel.broad || run.length === files.length, why: sel.broad ? sel.reasonAll : impact.summary(sel) };
+  const why = sel.broad ? sel.reasonAll : impact.summary(sel) + (added ? ` ${added} of them because a service that depends on the change is tested there.` : '');
+  return { files: run, skipped: sel.skip.map((x) => x.id), all: sel.broad || run.length === files.length, why };
+}
+/** Words of a service name as test file areas spell them: "shop/orders-service" -> orders, order. */
+function serviceWords(name) {
+  const last = String(name || '').toLowerCase().split('/').pop().replace(/[-_]?(service|svc|api|app|server|backend|frontend|web|ui)$/, '');
+  const out = new Set();
+  for (const w of [last, ...last.split(/[-_]+/)]) { if (!w || w.length < 3 || GENERIC.has(w)) continue; out.add(w); out.add(w.endsWith('s') ? w.slice(0, -1) : w + 's'); }
+  return [...out];
 }
 
 function publicAutotests(a) {
@@ -178,7 +197,7 @@ function taskFor(ev, repoName) {
 
 /* ------------------------------------------------------- module ------------------------------------------------------- */
 
-function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, publicUrl = () => '', caseSummary = () => null, onPushed = null, fetchImpl = (...a) => fetch(...a), gitImpl, retryMs = 15000 } = {}) {
+function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPublish, autotests = null, serviceMap = () => null, publicUrl = () => '', caseSummary = () => null, onPushed = null, fetchImpl = (...a) => fetch(...a), gitImpl, retryMs = 15000 } = {}) {
   const dir = path.join(dataDir, 'ci');
   fs.mkdirSync(dir, { recursive: true });
   const cfgFile = path.join(dir, 'push.json');
@@ -390,7 +409,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       message: clip(((e.commits || [])[(e.commits || []).length - 1] || {}).message || '', 160).split('\n')[0], pusher: e.pusher, compareUrl: e.compareUrl,
       ruleId: e.ruleId || '', ruleName: e.ruleName || '', status: e.status, note: e.note || '', reviewId: e.reviewId || '', caseId: e.caseId || '',
       verdict: e.verdict || '', summary: e.summary || '', statusNote: e.statusNote || '', notifyNote: e.notifyNote || '', finishedAt: e.finishedAt || null, sourceRepo: e.sourceRepo || '', skipped: e.skipped || [],
-      autotests: e.autotests ? publicAutotests(e.autotests) : null, waitFor: e.waitFor || 'review',
+      autotests: e.autotests ? publicAutotests(e.autotests) : null, waitFor: e.waitFor || 'review', impact: e.impact || null,
     };
   }
 
@@ -519,6 +538,12 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (!e.base) e.base = e.before && !ZERO.test(e.before) ? e.before : '';
     // The code is usable only when the pushed commit itself is in the local copy, not merely a base to compare with.
     const codeOk = !!(src && src.ready && haveCommit && e.base);
+    // What the change reaches, from the service map (no model): the changed services and those that depend on them.
+    let reached = null;
+    { const map = serviceMap(); const changed = changedFiles(diff);
+      if (map && changed.length) { try { reached = require('./service-map').impact(changed, map, { repo: src ? src.name : '' }); } catch (_) { reached = null; } }
+      if (reached && reached.services.length) e.impact = { services: reached.services.map((s) => ({ name: s.name, kind: s.kind, files: s.files.length, endpoints: s.endpoints.slice(0, 20), screens: s.screens.slice(0, 20), whole: !!s.whole })), dependents: reached.dependents.map((d) => ({ name: d.name, kind: d.kind, via: d.via, through: d.through, depth: d.depth })), unmapped: reached.unmapped.length };
+      else reached = null; }
 
     // 1. Quick change review: the added lines only.
     if (rule.checks.review) {
@@ -537,6 +562,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (stages.whitebox && !codeOk) { stages.whitebox = false; e.skipped.push({ check: 'whitebox', why: src ? 'the pushed commits are not in the local copy' : 'the repository is not connected in Sources (Whitebox reads the code from there)' }); }
     if (STAGES.some((k) => stages[k])) {
       const t = taskFor({ ...e, stat }, codeOk ? src.name : '');
+      if (reached) t.details += '\n\n' + require('./service-map').impactMarkdown(reached) + '\nCheck the services that depend on the change too: a broken contract shows up there first.';
       try {
         const c = fullTests.createCase(t.ticket, t.details, { stages, family: rule.family, url: rule.url, budgetUsd: rule.budgetUsd || 0, username: rule.username || '', password: rule.password ? secrets.open(rule.password) : '', commit: e.after || '', waitDeployMin: rule.waitDeployMin != null ? rule.waitDeployMin : 15 });
         e.caseId = c.id;
@@ -556,7 +582,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
           const changed = changedFiles(diff);
           if (!changed.length) e.autotests.api.impact = 'Test impact: the changed files are unknown, so all chosen tests run.';
           else if (pool.length) {
-            const sel = impactedApiFiles(changed, pool);
+            const sel = impactedApiFiles(changed, pool, reached);
             if (sel.all) e.autotests.api.impact = sel.why;
             else if (!sel.files.length) Object.assign(e.autotests.api, { state: 'skipped', impact: sel.why, text: `API autotests: none of the ${pool.length} test files is affected by this change` });
             else Object.assign(e.autotests.api, { files: sel.files, impact: sel.why });
@@ -755,4 +781,4 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
   return { aiTestsFor, view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, testNotify, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
 }
 
-module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor, changedFiles, areasOfTestFile, impactedApiFiles };
+module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor, changedFiles, areasOfTestFile, impactedApiFiles, serviceWords };

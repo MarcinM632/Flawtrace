@@ -96,3 +96,18 @@ test('the same values under two names in services that talk to each other are sp
   assert.match(sm.renderMarkdown(m), /`OrderState` in shop-ui = `InvoiceStatus` in billing/);
   assert.ok(sm.briefLines(m).includes('same concept, two names: OrderState in shop-ui = InvoiceStatus in billing'));
 });
+
+test('change impact: the changed service, what its changed files define, and who depends on it', () => {
+  const m = sm.build({ repos: [{ name: 'shop', path: shop() }] });
+  const im = sm.impact(['billing/app/main.py'], m, { repo: 'shop' });
+  assert.deepEqual(im.services.map((s) => s.name), ['shop/billing']);
+  assert.deepEqual(im.services[0].endpoints, ['POST /charges']);
+  assert.deepEqual(im.dependents.map((d) => [d.name, d.through, d.depth]), [['shop/orders', 'shop/billing', 1], ['shop/web', 'shop/orders', 2]]);
+  const ui = sm.impact(['web/src/pages/checkout.tsx', 'README.md'], m);
+  assert.deepEqual(ui.services[0].screens, ['/checkout']); assert.deepEqual(ui.dependents, []); assert.deepEqual(ui.unmapped, ['README.md']);
+  const md = sm.impactMarkdown(im);
+  assert.match(md, /\*\*shop\/billing\*\* \(API\): 1 file/); assert.match(md, /\*\*shop\/web\*\* \(UI\) calls shop\/orders .*\(indirectly\)/);
+  assert.equal(sm.impactMarkdown(sm.impact(['x.js'], { services: [] })), '');
+  assert.ok(sm.impact(['orders/package.json'], m).broad, 'a build file of a service touches all of it');
+  assert.deepEqual(sm.impact(['billing/app/main.py'], m, { repo: 'other' }).unmapped, ['billing/app/main.py']);
+});

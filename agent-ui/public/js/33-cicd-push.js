@@ -133,6 +133,16 @@ function cxAutotests(e) {
     return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail">✗ ${esc(x.test)}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}${p.impact ? `<div class="ci-push-meta">${esc(p.impact)}</div>` : ''}`;
   });
 }
+/** What the push reaches, from the service map: changed services (with endpoints and screens) and those that depend on them. */
+function cxImpact(e) {
+  const im = e.impact;
+  if (!im || !(im.services || []).length) return '';
+  const what = (s) => [s.endpoints.length ? s.endpoints.length + ' endpoint' + (s.endpoints.length > 1 ? 's' : '') : '', s.screens.length ? s.screens.length + ' screen' + (s.screens.length > 1 ? 's' : '') : ''].filter(Boolean).join(', ');
+  const tip = (s) => [...s.endpoints, ...s.screens].join('\n');
+  const ch = im.services.map((s) => `<b title="${esc(tip(s))}">${esc(s.name)}</b>${what(s) ? ` <span class="cx-dim">(${esc(what(s))})</span>` : ''}${s.whole ? ' <span class="cx-dim">whole service</span>' : ''}`).join(', ');
+  const dep = (im.dependents || []).map((d) => `<span title="${esc('calls ' + d.through + ' via ' + d.via)}">${esc(d.name)}${d.depth > 1 ? ' <span class="cx-dim">(indirectly)</span>' : ''}</span>`).join(', ');
+  return `<div class="ci-push-meta cx-impact"><b>Reaches</b> ${ch}${dep ? ` → depends on it: ${dep}` : ' · no other service depends on it'}${im.unmapped ? ` <span class="cx-dim">· ${im.unmapped} file(s) outside every service</span>` : ''}</div>`;
+}
 function cxPushes() {
   const P = CI.push, box = document.getElementById('ciPushes');
   box.innerHTML = P.events.length ? P.events.map((e) => {
@@ -147,6 +157,7 @@ function cxPushes() {
         <span class="cx-dim">${e.pusher ? esc(e.pusher) + ' · ' : ''}${esc(ciAgo(e.at))}${e.compareUrl ? ` · <a href="${esc(e.compareUrl)}" target="_blank" rel="noopener">changes</a>` : ''}</span>
         ${e.status !== 'running' ? `<button class="btn sm ci-del" type="button" data-cip-del="${esc(e.id)}" title="Remove from the list">×</button>` : ''}</div>
       ${e.message ? `<div class="ci-push-msg">${esc(e.message)}</div>` : ''}
+      ${cxImpact(e)}
       ${res ? `<div class="cx-results">${res}</div>` : ''}
       ${e.note ? `<div class="ci-push-meta warn">${esc(e.note)}</div>` : ''}
       ${(e.skipped || []).length ? `<div class="ci-push-meta warn">Not run: ${e.skipped.map((s) => esc(s.check) + ' (' + esc(s.why) + ')').join('; ')}</div>` : ''}
