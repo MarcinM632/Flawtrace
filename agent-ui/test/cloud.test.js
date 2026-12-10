@@ -31,7 +31,7 @@ function fakeStripe(method, url) {
   return { id: 'sub_1', status: 'canceled' };
 }
 const freePort = () => new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
-const SITE = () => `localhost:${port}`, APPH = () => `app.localhost:${port}`;
+const SITE = () => `localhost:${port}`, APPH = () => `app.localhost:${port}`, DEMOH = () => `demo.localhost:${port}`;
 
 /** One request to the gateway with a chosen Host header. Returns { status, headers, text, json }. */
 function req(host, method, p, { body, cookie, headers = {}, raw } = {}) {
@@ -57,7 +57,7 @@ before(async () => {
   stripeBase = 'http://127.0.0.1:' + stripe.address().port;
   port = await freePort();
   data = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-cloud-'));
-  gw = spawn('node', ['cloud/server.js'], { cwd: APP, env: { ...process.env, CLOUD_PORT: String(port), CLOUD_DATA: data, SITE_HOST: SITE(), APP_HOST: APPH(), CLOUD_MASTER_SECRET: 'test-master-secret-0123456789abcdef', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_PRICE_ID: 'price_1', STRIPE_PRICE_SEMIANNUAL: 'price_6', STRIPE_PRICE_ANNUAL: 'price_12', PRICE_CURRENCY: 'EUR', PRICE_MONTHLY: '29', PRICE_SEMIANNUAL: '150', PRICE_ANNUAL: '276', STRIPE_WEBHOOK_SECRET: WH_SECRET, STRIPE_API_BASE: stripeBase, COMPANY_NAME: 'Test Co', MAX_SEATS: '3', SIGNUPS_PER_HOUR_PER_IP: '1000', PRICE_LABEL: '29 EUR / month', TRIAL_DAYS: '14', QA_GUARD_TEST_PUBLIC: 'ann.atlassian.net,only-a.atlassian.net' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  gw = spawn('node', ['cloud/server.js'], { cwd: APP, env: { ...process.env, CLOUD_PORT: String(port), CLOUD_DATA: data, SITE_HOST: SITE(), APP_HOST: APPH(), CLOUD_MASTER_SECRET: 'test-master-secret-0123456789abcdef', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_PRICE_ID: 'price_1', STRIPE_PRICE_SEMIANNUAL: 'price_6', STRIPE_PRICE_ANNUAL: 'price_12', PRICE_CURRENCY: 'EUR', PRICE_MONTHLY: '29', PRICE_SEMIANNUAL: '150', PRICE_ANNUAL: '276', STRIPE_WEBHOOK_SECRET: WH_SECRET, STRIPE_API_BASE: stripeBase, COMPANY_NAME: 'Test Co', MAX_SEATS: '3', SIGNUPS_PER_HOUR_PER_IP: '1000', PRICE_LABEL: '29 EUR / month', TRIAL_DAYS: '14', QA_GUARD_TEST_PUBLIC: 'ann.atlassian.net,only-a.atlassian.net', DEMO_HOST: DEMOH() }, stdio: ['ignore', 'pipe', 'pipe'] });
   gw.stderr.on('data', (c) => { out += c; });
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('gateway did not start: ' + out)), 20000);
@@ -543,4 +543,16 @@ test('single sign-on (OIDC): set by the owner, a colleague joins through the pro
     assert.equal((await req(APPH, 'GET', '/_gw/api/audit', { cookie: dev })).status, 403);
     assert.equal((await req(APPH, 'POST', '/_gw/api/sso', { cookie: owner, body: { remove: true }, ...O })).json.configured, false);
   } finally { idp.close(); }
+});
+
+test('the shared demo shop answers on its own host, and a workspace is offered it', async () => {
+  const shop = await req(DEMOH, 'GET', '/api/products?q=mug', { cookie: 'x=1' });
+  assert.equal(shop.status, 200, shop.text);
+  assert.ok(shop.json.items.length > 0);
+  assert.ok(!('set-cookie' in shop.headers));
+  const cookie = await signedIn('demo-user@x.test');
+  const st = await req(APPH, 'GET', '/api/demo', { cookie });
+  assert.equal(st.status, 200, st.text);
+  assert.equal(st.json.shared, true);
+  assert.equal(st.json.url, `http://${DEMOH()}/`);
 });

@@ -17,6 +17,8 @@ const slots = require('./slots');
 const oob = require('./oob');
 const plans = require('./plans');
 const tenants = require('./tenants');
+// The shared demo shop on DEMO_HOST: every workspace can test it before connecting its own product.
+const demoShop = cfg.DEMO_HOST ? require('./demo-shop').create({ dataDir: cfg.DATA, resetHours: cfg.DEMO_RESET_HOURS, memoryMb: cfg.DEMO_MEMORY_MB, uid: cfg.TENANT_ISOLATION === 'uid' ? cfg.DEMO_UID : null, log: (m) => console.log(m) }) : null;
 const tar = require('./tar');
 const sso = require('./sso');
 // The SSO client secrets are sealed with a key only the gateway can derive (not a workspace process).
@@ -449,6 +451,7 @@ const server = http.createServer(async (req, res) => {
       req.resume();
       res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end('ok');
     }
+    if (demoShop && hostOf(req) === cfg.DEMO_HOST) return demoShop.proxy(req, res);
     if (hostOf(req) !== cfg.APP_HOST) return serveSite(req, res, p);
     if (req.method === 'GET' && (p === '/_gw/sso/start' || p === '/_gw/sso/callback')) {
       const q = new URL(req.url, 'http://x').searchParams;
@@ -484,6 +487,7 @@ function start() {
   if (cfg.SECURE && !cfg.RESEND_API_KEY) console.warn('RESEND_API_KEY is not set: e-mails (confirmation, password reset) are only printed in the log, nobody receives them.');
   if (!cfg.STRIPE_SECRET_KEY) console.warn('STRIPE_SECRET_KEY is not set: billing is off, every workspace is free (closed beta).');
   tenants.startSweeper();
+  if (demoShop) demoShop.run();
   setInterval(() => { try { auth.cleanup(); } catch (_) { /* next time */ } }, 3600000).unref();
   return new Promise((ready) => internal.listen(0, '127.0.0.1', () => { tenants.setSlotUrl(`http://127.0.0.1:${internal.address().port}`); ready(); }))
     .then(() => new Promise((resolve) => server.listen(cfg.PORT, cfg.HOST, () => {
@@ -508,7 +512,7 @@ const internal = http.createServer(async (req, res) => {
   } catch (e) { json(res, 500, { error: String(e && e.message || e) }); }
 });
 
-function stop() { tenants.stopAll(); server.close(); internal.close(); db.close(); }
+function stop() { if (demoShop) demoShop.stop(); tenants.stopAll(); server.close(); internal.close(); db.close(); }
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop(); process.exit(0); });
 
 if (require.main === module) start();

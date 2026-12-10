@@ -9,6 +9,15 @@ async function demoLoad() {
 }
 function demoRender() {
   const on = !!DEMO.running;
+  // Flawtrace Cloud: one shared shop for everyone (cloud/demo-shop.js). Nothing to start, and no change to review here.
+  if (DEMO.shared) {
+    $d('demoStart').style.display = 'none'; $d('demoReviewStep').hidden = true;
+    const lbl = $d('demoStartLbl'); if (lbl.firstChild && lbl.firstChild.nodeType === 3) lbl.firstChild.nodeValue = 'Open the shop';
+    // The help texts are tooltips by now (00-tips.js): change the text of the "?" next to each heading.
+    const tip = (el, t) => { const b = el && (el.querySelector('.tip') || (el.nextElementSibling && el.nextElementSibling.matches('.tip') ? el.nextElementSibling : null)); if (b) b.dataset.tip = esc(t); };
+    tip($d('demoStartLbl').parentElement, 'One shop shared by everyone trying Flawtrace. It starts from scratch every few hours, so use made-up data only.');
+    tip($d('demoPanel').querySelector('.panel-h'), 'A small web shop with real defects, ready to test. See what Flawtrace finds, then connect your own product below.');
+  }
   $d('demoStart').textContent = on ? 'Stop' : 'Start';
   $d('demoOpen').hidden = !on;
   if (on) { $d('demoOpen').href = DEMO.url; $d('demoOpen').textContent = 'Open ' + DEMO.url.replace(/\/$/, ''); }

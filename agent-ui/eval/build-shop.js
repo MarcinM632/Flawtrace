@@ -42,7 +42,15 @@ function build(outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-shop-'))) {
   return { outDir, origin, app, branch: BRANCH, originUrl: 'file:///' + origin.split(path.sep).join('/').replace(/^\/+/, '') };
 }
 
-module.exports = { build, BRANCH };
+/** The shop with the change, as plain files and no git: what a shared demo runs (cloud/demo-shop.js). */
+function buildApp(dir) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  copyTree(path.join(HERE, 'shop', 'base'), dir);
+  copyTree(path.join(HERE, 'shop', 'change'), dir);
+  return dir;
+}
+
+module.exports = { build, buildApp, BRANCH };
 
 if (require.main === module) {
   const r = build(process.argv[2] ? path.resolve(process.argv[2]) : undefined);

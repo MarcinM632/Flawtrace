@@ -23,10 +23,13 @@ function freePort(from = 4400) {
   });
 }
 
-function create({ dataDir, ci, hosted = false }) {
+function create({ dataDir, ci, hosted = false, sharedUrl = '' }) {
   const dir = path.join(dataDir, 'demo');
   let child = null, url = '', reviewId = '';
-  const state = () => ({ available: !hosted, running: !!child, url, reviewId });
+  // Hosted: no process of our own, but the cloud may run one shop for everyone (cloud/demo-shop.js, QA_DEMO_URL).
+  const shared = hosted ? String(sharedUrl || '') : '';
+  const state = () => (shared ? { available: true, shared: true, running: true, url: shared, reviewId: '' }
+    : { available: !hosted, running: !!child, url, reviewId });
   function ticketText() { try { return fs.readFileSync(path.join(EVAL, 'tickets', 'BENCH-3.md'), 'utf8'); } catch (_) { return ''; } }
 
   function built() {

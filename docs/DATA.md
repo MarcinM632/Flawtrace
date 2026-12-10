@@ -51,7 +51,8 @@ contract.
   derived per workspace, so one leaked key opens one workspace only. Details and the remaining limits are in
   [CLOUD.md](CLOUD.md).
 - **Switched off in the cloud:**
-  - anything that runs code on the host or reaches private networks, such as the local demo shop;
+  - anything that runs code on the host or reaches private networks (the cloud offers one shared demo shop instead
+    of a local one);
   - the integrations that push to other tools.
   The full list is in `lib/hosted.js` (`HOSTED_DENIED_AREAS`).
 - **Sign-in.** Email and password, or single sign-on (OIDC) that the owner can make the only way in. Every change

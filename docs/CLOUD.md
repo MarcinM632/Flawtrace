@@ -67,6 +67,25 @@ Browsers send `*.localhost` to your machine, so no hosts-file edit is needed. E-
 
 **Activity log.** The gateway records sign-ins (successful and failed), SSO events, invitations, settings and every request that changes something in a workspace: who, what, when and from which address. The workspace process plays no part, so the record does not depend on the product code. The owner sees the latest entries under Account > Activity and downloads them as CSV (`/_gw/api/audit?format=csv`). The operator reads them with `node cloud/admin.js audit <email>`.
 
+## Shared demo shop
+
+With `DEMO_HOST` set, the gateway runs one copy of the benchmark shop (`eval/shop`, with its seeded defects) for
+every workspace, and the Onboarding page of each workspace offers it: open it, run Quick test or UI Tests on it, or
+load the sample results. Nobody has to connect anything first.
+
+- **Set-up.** Point the host at the gateway like the other two, e.g. `DEMO_HOST=demo.flawtrace-shop.com`.
+  - Put it on a domain of its own, not under the app's domain: then the browser never treats the shop and the app as
+    one site.
+  - The session cookie has no `Domain` and the product refuses writes from another origin, so the shop cannot act for
+    a signed-in customer either way.
+- **Shared.** Everyone uses the same shop, so it starts from scratch every `DEMO_RESET_HOURS` (default 6). Accounts,
+  carts and orders live in memory only. It restarts by itself when it crashes or runs out of its `DEMO_MEMORY_MB`
+  (default 256). Its pages are marked `noindex`.
+- **Isolation.** It runs on loopback from fresh copies of its files. Under `TENANT_ISOLATION=uid` it runs as the
+  unprivileged `DEMO_UID` (default 65534, `nobody`). The gateway forwards no cookie to it and passes none back.
+- **Not in the cloud.** The developer's change review of the local demo needs git and a process of its own, so a
+  workspace in the cloud gets the shop and the sample results without it.
+
 ## Operate
 
 ```bash

@@ -2104,6 +2104,7 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 /* Demo shop on Onboarding */
 .demo-steps{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .demo-steps li{display:flex;flex-direction:column;justify-content:space-between;gap:12px;padding:14px;border:1px solid var(--border-subtle,#ddd);border-radius:var(--r,8px)}
+.demo-steps li[hidden]{display:none}
 @media(max-width:900px){.demo-steps{grid-template-columns:1fr}}
 .demo-steps li small{display:block;color:var(--text-secondary);margin-top:2px}
 .demo-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}

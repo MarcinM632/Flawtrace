@@ -14,6 +14,9 @@ const SITE_HOST = (env.SITE_HOST || `localhost:${PORT}`).toLowerCase();
 const APP_HOST = (env.APP_HOST || `app.localhost:${PORT}`).toLowerCase();
 const SECURE = (env.PUBLIC_SCHEME || 'http') === 'https';
 const siteUrl = `${SECURE ? 'https' : 'http'}://${SITE_HOST}`;
+// The shared demo shop (cloud/demo-shop.js), on a host name of its own, e.g. demo.flawtrace-shop.com. Empty: no demo.
+const DEMO_HOST = String(env.DEMO_HOST || '').toLowerCase();
+const demoUrl = DEMO_HOST ? `${SECURE ? 'https' : 'http'}://${DEMO_HOST}/` : '';
 const appUrl = `${SECURE ? 'https' : 'http'}://${APP_HOST}`;
 
 // The master secret derives every customer's own key and signs nothing else. Without one, a random secret is made and
@@ -21,7 +24,10 @@ const appUrl = `${SECURE ? 'https' : 'http'}://${APP_HOST}`;
 const MASTER_SECRET = env.CLOUD_MASTER_SECRET || '';
 
 module.exports = {
-  PORT, DATA, SITE_HOST, APP_HOST, SECURE, siteUrl, appUrl, MASTER_SECRET,
+  PORT, DATA, SITE_HOST, APP_HOST, SECURE, siteUrl, appUrl, MASTER_SECRET, DEMO_HOST, demoUrl,
+  DEMO_RESET_HOURS: int(env.DEMO_RESET_HOURS, 6),
+  DEMO_MEMORY_MB: int(env.DEMO_MEMORY_MB, 256),
+  DEMO_UID: int(env.DEMO_UID, 65534),
   HOST: env.CLOUD_HOST || '127.0.0.1',
   SESSION_DAYS: int(env.SESSION_DAYS, 14),
   TRIAL_DAYS: int(env.TRIAL_DAYS, 14),

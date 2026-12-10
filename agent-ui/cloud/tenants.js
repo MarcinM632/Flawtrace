@@ -130,7 +130,7 @@ function tenantEnv(orgId, port, token) {
     ...base, HOME: path.join(dir, 'home'), USERPROFILE: path.join(dir, 'home'),
     TMPDIR: path.join(dir, 'tmp'), TEMP: path.join(dir, 'tmp'), TMP: path.join(dir, 'tmp'),
     npm_config_cache: path.join(dir, 'home', '.npm'), QA_UMASK: '077',
-    PORT: String(port), QA_HOST: '127.0.0.1', QA_DATA_DIR: dir, QA_HOSTED: '1', QA_GATEWAY_TOKEN: token, QA_ORG_ID: orgId, QA_APP_URL: cfg.appUrl, QA_MASTER_KEY: keyFor(orgId),
+    PORT: String(port), QA_HOST: '127.0.0.1', QA_DATA_DIR: dir, QA_HOSTED: '1', QA_GATEWAY_TOKEN: token, QA_ORG_ID: orgId, QA_APP_URL: cfg.appUrl, ...(cfg.demoUrl ? { QA_DEMO_URL: cfg.demoUrl } : {}), QA_MASTER_KEY: keyFor(orgId),
     QA_API_KEY: crypto.randomBytes(24).toString('hex'), JIRA_SYNC_MINUTES: '999999', QA_HEDGE_GUARD: '0', ...(slotUrl ? { QA_SLOT_URL: slotUrl } : {}),
     NODE_OPTIONS: `--max-old-space-size=${cfg.TENANT_MEMORY_MB}`,
   };
