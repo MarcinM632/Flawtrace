@@ -282,6 +282,8 @@ async function loadHealth(){
   try{renderHealth(await api('/api/suite/health'))}
   catch(e){box.innerHTML='<div class="panel-b"><div class="err">'+esc(e.message)+'</div></div>'}
 }
+const SU_KIND_SHORT={environment:'ENVIRONMENT',auth:'LOGIN',contract:'CONTRACT','test-code':'TEST CODE',assertion:'VALUE',unknown:''};
+const suKind=(k,labels)=>SU_KIND_SHORT[k]?`<span class="tg${k==='assertion'||k==='contract'?' bad':k==='environment'||k==='auth'?' warn':''}" title="${esc((labels||{})[k]||'')}">${SU_KIND_SHORT[k]}</span> `:'';
 function renderHealth(h){
   const box=$('#rpPane');
   if(!h.runs){
@@ -297,7 +299,11 @@ function renderHealth(h){
   }).join('');
   const short=id=>esc(id.replace(/^tests\//,''));
   const list=(items,fn,empty)=>items.length?`<div class="rp-list">${items.map(fn).join('')}</div>`:`<div class="muted-note">${empty}</div>`;
+  const q=h.quarantine||[],QS=new Set(q.map(x=>x.id)),SG=new Map((h.suggestQuarantine||[]).map(x=>[x.id,x.why])),KL=h.kindLabels||{};
   const tips=[];
+  if(SG.size)tips.push(`<b>${SG.size}</b> unstable test${SG.size===1?' is':'s are'} worth a quarantine (button below): ${SG.size===1?'it':'they'} would still run, without turning pushes red.`);
+  const env=h.failingNow.filter(f=>f.kind==='environment'&&!f.quarantined).length;
+  if(env)tips.push(`<b>${env}</b> failure${env===1?'':'s'} now ${env===1?'is':'are'} the environment not answering, not the product: check the environment before reading them as defects.`);
   if(h.flaky.length)tips.push(`<b>${h.flaky.length}</b> unstable test${h.flaky.length===1?'':'s'} pass and fail with no code change. Remove fixed waits, isolate the data they use or retry only the racing check.`);
   if(h.alwaysFailing.length)tips.push(`<b>${h.alwaysFailing.length}</b> test${h.alwaysFailing.length===1?'':'s'} failed in every run. Either the product has a defect (report it in the Bug registry) or the test is out of date.`);
   if(h.tests&&h.everRun<h.tests)tips.push(`<b>${h.tests-h.everRun}</b> of ${h.tests} tests were never run from this app. Run them in the Suite runner.`);
@@ -319,7 +325,11 @@ function renderHealth(h){
       <div><h4>By test level</h4>${lv.length?`<table class="dtbl"><thead><tr><th>Level</th><th class="r">Tests</th><th class="r">Passed</th><th class="r">Failed</th><th class="r">Not run</th></tr></thead><tbody>${lv.map(l=>`<tr><td>${l.level}</td><td class="r mono">${l.tests}</td><td class="r mono">${l.passed}</td><td class="r mono">${l.failed}</td><td class="r mono">${l.notRun}</td></tr>`).join('')}</tbody></table>`:'<div class="muted-note">No tests carry a level marker.</div>'}</div>
     </div>
     <h4>What to improve next</h4><ul class="rp-tips">${tips.map(t=>`<li>${t}</li>`).join('')}</ul>
-    <h4>Failing now</h4>${list(h.failingNow,f=>`<div class="rp-row"><span class="mono">${short(f.id)}</span><span class="note">${esc(f.message||'')}</span></div>`,'Every test that ran last passed.')}
-    <h4>Unstable tests</h4>${list(h.flaky,f=>`<div class="rp-row"><span class="mono">${short(f.id)}</span><span class="note">failed ${f.fails} of ${f.runs} runs, changed result ${f.flips} times</span></div>`,'No test changed its result between runs.')}
+    <h4>Failing now</h4>${list(h.failingNow,f=>`<div class="rp-row"><span class="mono">${short(f.id)}</span><span class="note">${f.kind?suKind(f.kind,KL):''}${f.quarantined?'<span class="tg">QUARANTINED</span> ':''}${esc(f.message||'')}</span></div>`,'Every test that ran last passed.')}
+    <h4>Unstable tests</h4>${list(h.flaky,f=>`<div class="rp-row"><span class="mono">${short(f.id)}</span><span class="note">failed ${f.fails} of ${f.runs} runs, changed result ${f.flips} times</span>${QS.has(f.id)?'<span class="tg">QUARANTINED</span>':SG.has(f.id)?`<button class="btn sm" type="button" data-q-add="${esc(f.id)}" data-q-why="${esc(SG.get(f.id))}">Quarantine</button>`:''}</div>`,'No test changed its result between runs.')}
+    <h4>Quarantine</h4><p class="help">A quarantined test still runs and its result is shown, but its failure does not turn a push red. Use it for a test that fails for reasons the change cannot cause (timing, shared data), and fix it soon: while it is here it protects nothing.</p>
+    ${list(q,x=>`<div class="rp-row"><span class="mono">${short(x.id)}</span><span class="note">${esc(x.reason||'')}${x.at?' · since '+esc(fmtFull(x.at)):''}</span><button class="btn sm" type="button" data-q-del="${esc(x.id)}">Release</button></div>`,'No test is in quarantine.')}
   </div>`;
+  box.querySelectorAll('[data-q-add]').forEach(b=>{b.onclick=async()=>{try{await api('/api/suite/quarantine',{method:'POST',body:JSON.stringify({id:b.dataset.qAdd,reason:b.dataset.qWhy})});toast('In quarantine: it still runs, but does not fail a push');loadHealth&&loadHealth()}catch(e){toast(e.message,'bad')}}});
+  box.querySelectorAll('[data-q-del]').forEach(b=>{b.onclick=async()=>{try{await api('/api/suite/quarantine',{method:'DELETE',body:JSON.stringify({id:b.dataset.qDel})});toast('Released: its failures count again');loadHealth&&loadHealth()}catch(e){toast(e.message,'bad')}}});
 }

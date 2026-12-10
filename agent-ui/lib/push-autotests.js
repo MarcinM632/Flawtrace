@@ -11,7 +11,7 @@ const path = require('path');
 const UI_FOLDER = 'ts-playwright';
 const SKIP_COPY = new Set(['node_modules', 'test-results', 'playwright-report', 'flawtrace-report', 'playwright', '.git']);
 
-function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s }) {
+function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s, quarantine = null }) {
   const uiProject = () => path.join(autotestRepo, UI_FOLDER);
 
   /** What can be chosen in a rule: the Python test files and whether a UI project exists. */
@@ -49,11 +49,17 @@ function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s }) {
     const bad = res.filter(([, o]) => o === 'failed' || o === 'error');
     const passed = res.filter(([, o]) => o === 'passed').length;
     const flaky = res.filter(([, o]) => o === 'flaky').map(([id]) => id);
-    const failures = bad.slice(0, 10).map(([id]) => ({ test: id, why: String((run.messages[id] || '').split('\n')[0]).slice(0, 300) }));
+    // Each failure gets its kind; a quarantined test (or file) still runs and is shown, but does not count.
+    const q = quarantine ? quarantine.list().map((x) => x.id) : [];
+    const isQ = (id) => q.includes(id) || q.includes(String(id).split('::')[0]);
+    const j = require('./test-quarantine').judge(bad.map(([id]) => ({ test: id, why: String((run.messages[id] || '').split('\n')[0]).slice(0, 300) })), isQ);
+    const failures = [...j.counted.slice(0, 10), ...j.quarantined.slice(0, 5).map((f) => ({ ...f, quarantined: true }))];
     if (run.status === 'cancelled') return { state: 'error', passed, failed: bad.length, total: res.length, text: 'the API test run was cancelled', failures };
     if (run.error && !res.length) return { state: 'error', passed, failed: bad.length, total: res.length, text: run.error, failures };
     if (!res.length) return { state: 'error', passed: 0, failed: 0, total: 0, text: 'no API test ran (see Test suite > History)', failures };
-    return { state: bad.length ? 'failed' : 'passed', passed, failed: bad.length, total: res.length, text: `API autotests: ${passed} passed, ${bad.length} failed` + (flaky.length ? `, ${flaky.length} flaky (failed, then passed alone: ${flaky.slice(0, 3).join(', ')}${flaky.length > 3 ? ', …' : ''})` : '') + (run.error ? ` (${run.error})` : ''), failures, flaky: flaky.length, suiteRunId: run.id };
+    const qNote = j.quarantined.length ? `, ${j.quarantined.length} quarantined failed (not counted)` : '';
+    if (j.allEnvironment) return { state: 'error', passed, failed: j.counted.length, total: res.length, text: `API autotests: the environment did not answer in ${j.counted.length} test(s) (connection, timeout or 5xx): not a result of the change` + qNote, failures, flaky: flaky.length, suiteRunId: run.id, kinds: j.kinds };
+    return { state: j.counted.length ? 'failed' : 'passed', passed, failed: j.counted.length, total: res.length, kinds: j.kinds, text: `API autotests: ${passed} passed, ${j.counted.length} failed` + qNote + (flaky.length ? `, ${flaky.length} flaky (failed, then passed alone: ${flaky.slice(0, 3).join(', ')}${flaky.length > 3 ? ', …' : ''})` : '') + (run.error ? ` (${run.error})` : ''), failures, flaky: flaky.length, suiteRunId: run.id };
   }
 
   /** The Playwright UI project on the rule's page. One at a time. */

@@ -123,6 +123,7 @@ function cxActivity(which) {
 }
 document.querySelectorAll('#cxAct button').forEach((b) => { b.onclick = () => cxActivity(b.dataset.v); });
 
+const CX_KIND = { environment: 'ENVIRONMENT', auth: 'LOGIN', contract: 'CONTRACT', 'test-code': 'TEST CODE', assertion: 'VALUE' };
 function cxAutotests(e) {
   const a = e.autotests;
   if (!a) return [];
@@ -130,7 +131,7 @@ function cxAutotests(e) {
     const head = p.state === 'waiting' ? (a.notBefore > Date.now() ? `starts at ${new Date(a.notBefore).toLocaleTimeString()} (after the deploy)` : 'waiting')
       : p.state === 'running' ? (p.note || 'running') : p.state === 'passed' || p.state === 'failed' ? `${p.passed} passed, ${p.failed} failed` : p.state === 'skipped' ? 'not needed: the change does not affect them' : p.text || p.state;
     const cls = p.state === 'failed' ? 'bad' : p.state === 'passed' || p.state === 'skipped' ? 'ok' : p.state === 'error' ? 'warn' : '';
-    return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail">✗ ${esc(x.test)}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}${p.impact ? `<div class="ci-push-meta">${esc(p.impact)}</div>` : ''}`;
+    return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail${x.quarantined ? ' cx-dim' : ''}">${x.quarantined ? '○' : '✗'} ${esc(x.test)}${x.kind && CX_KIND[x.kind] ? ` <span class="tg">${CX_KIND[x.kind]}</span>` : ''}${x.quarantined ? ' <span class="tg">QUARANTINED</span>' : ''}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}${p.impact ? `<div class="ci-push-meta">${esc(p.impact)}</div>` : ''}`;
   });
 }
 /** What the push reaches, from the service map: changed services (with endpoints and screens) and those that depend on them. */

@@ -135,9 +135,10 @@ async function fullTestEnvCheck({ url, tracks, expect, login }) {
   return envCheck.check({ api, ui: tracks.ui && url ? { url } : null, login, loginCheck, expect });
 }
 // Checks on push: a push to GitHub/GitLab (webhook or the pipeline file) starts the agents a rule in CI/CD selects.
+const quarantine = require('./lib/test-quarantine').create({ dataDir: DATA_DIR });
 const pushChecks = require('./lib/push-checks').create({
   dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
-  autotests: require('./lib/push-autotests').create({ autotestRepo: AUTOTEST_REPO, dataDir: DATA_DIR, suiteLib, uiRun: require('./lib/ui-run'), scrub: require('./lib/uitest').scrub }),
+  autotests: require('./lib/push-autotests').create({ autotestRepo: AUTOTEST_REPO, dataDir: DATA_DIR, suiteLib, uiRun: require('./lib/ui-run'), scrub: require('./lib/uitest').scrub, quarantine }),
   serviceMap: () => { try { return JSON.parse(fs.readFileSync(path.join(sources.knowledgeDir(), 'services', 'map.json'), 'utf8')); } catch (_) { return null; } },
   publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
   onPushed: (ev) => defects.onPush(ev),
@@ -900,7 +901,22 @@ const server = http.createServer(async (req, res) => {
       const { proc, ...rest } = suiteLib.suiteRun;
       return json(res, 200, { run: { ...rest, output: rest.output.slice(-12000) } });
     }
-    if (req.method === 'GET' && p === '/api/suite/health') return json(res, 200, require('./lib/suite-health').buildHealth(suite, (await listSuite().catch(() => ({ tests: [] }))).tests || []));
+    if (req.method === 'GET' && p === '/api/suite/health') {
+      const tq = require('./lib/test-quarantine');
+      const h = require('./lib/suite-health').buildHealth(suite, (await listSuite().catch(() => ({ tests: [] }))).tests || []);
+      const q = quarantine.list();
+      h.failingNow = h.failingNow.map((f) => ({ ...f, kind: tq.classify(f.message), quarantined: q.some((x) => x.id === f.id || x.id === f.id.split('::')[0]) }));
+      return json(res, 200, { ...h, quarantine: q, suggestQuarantine: tq.suggest(h, q), kindLabels: tq.KINDS });
+    }
+    // Quarantine: a test that keeps failing for no reason of the change still runs, but does not turn a push red.
+    if (p === '/api/suite/quarantine') {
+      if (req.method === 'GET') return json(res, 200, { quarantine: quarantine.list() });
+      const b = await body(req);
+      try {
+        if (req.method === 'POST') return json(res, 200, { quarantine: quarantine.add(String(b.id || ''), b.reason) });
+        if (req.method === 'DELETE') return json(res, 200, { quarantine: quarantine.remove(String(b.id || '')) });
+      } catch (e) { return json(res, e.code || 500, { error: e.message }); }
+    }
     if (req.method === 'GET' && p === '/api/suite/history') return json(res, 200, suite.runs.map(({ results, messages, output, ...s }) => s));
     if ((m = p.match(/^\/api\/suite\/history\/([\w-]+)$/)) && req.method === 'GET') {
       const h = suite.runs.find((x) => x.id === m[1]);
