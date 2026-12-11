@@ -2255,3 +2255,27 @@ ul.lint .tg{margin-right:4px}
 .su-export{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}.su-exp-out{font-size:12.5px;color:var(--text-secondary)}
 .panel-h h2 .opt{margin-left:8px;font-size:12px;font-weight:400;color:var(--text-tertiary)}
 .su-exp-l{font-size:12.5px;color:var(--text-secondary);margin-right:4px}
+/* process improvement metrics (ISTQB ITP 4.4, TM 2.6) */
+.pm-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:10px}
+.pm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.pm-card{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border:1px solid var(--border-subtle);border-radius:var(--r-sm);background:var(--bg-surface)}
+.pm-card.pm-empty{background:var(--bg-subtle)}
+.pm-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.pm-head h3{margin:0;font-size:13px;font-weight:600;line-height:1.35;color:var(--text-primary)}
+.pm-ref{font-size:10.5px;font-weight:500;color:var(--text-tertiary);white-space:nowrap}
+.panel-h h2 .pm-ref{margin-left:6px}
+.pm-val{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px}
+.pm-val>b{font-size:24px;line-height:1.1;font-weight:650;color:var(--text-primary);font-variant-numeric:tabular-nums}
+.pm-delta{font-size:12px;font-weight:600;color:var(--text-secondary)}
+.pm-delta.ok{color:var(--success)}.pm-delta.bad{color:var(--danger)}
+.pm-prev{font-size:11px;color:var(--text-tertiary)}
+.pm-detail{margin:0;font-size:12px;line-height:1.45;color:var(--text-secondary)}
+.pm-n{font-size:11px;color:var(--text-tertiary)}
+.pm-reason{margin:0;font-size:12px;line-height:1.45;color:var(--text-tertiary)}
+.pm-bd{list-style:none;margin:0;padding:6px 0 0;border-top:1px solid var(--border-subtle);font-size:12px}
+.pm-bd li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;color:var(--text-secondary)}
+.pm-bd li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-bd li b{font-weight:600;color:var(--text-primary);font-variant-numeric:tabular-nums}
+.pm-how summary{cursor:pointer;font-size:11.5px;color:var(--text-tertiary)}
+.pm-how p{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--text-secondary)}
+.pm-gaps{margin:0;padding-left:18px;font-size:12.5px;line-height:1.5}.pm-gaps li{margin-bottom:6px}

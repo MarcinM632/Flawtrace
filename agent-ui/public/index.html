@@ -75,6 +75,7 @@
       <button data-tab="qamcp"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">QA MCP</span><span class="live" id="nb-qamcp" hidden></span></button>
       <button data-tab="pentest"><svg width="16" height="16"><use href="#i-shield"/></svg><span class="lbl">Pentest</span><span class="live" id="nb-pentest" hidden></span></button>
       <button data-tab="risk"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Risk</span></button>
+      <button data-tab="process"><svg width="16" height="16"><use href="#i-chart"/></svg><span class="lbl">Process metrics</span></button>
       <button data-tab="tfmonitor"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Release monitoring</span></button>
       <button data-tab="structure"><svg width="16" height="16"><use href="#i-layers"/></svg><span class="lbl">Structure</span></button>
       <button data-tab="tools"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">Tools</span></button>
@@ -1184,6 +1185,27 @@
   </div>
 </main>
 
+<main id="view-process" class="wide" hidden>
+ <div class="doc viz">
+  <section class="panel">
+    <div class="panel-h"><h2>Period</h2></div>
+    <div class="panel-b">
+      <div class="pm-bar">
+        <div class="seg" id="pmDays" role="group" aria-label="Period">
+          <button type="button" data-d="30">30 days</button><button type="button" data-d="90" class="on">90 days</button><button type="button" data-d="180">180 days</button><button type="button" data-d="365">1 year</button><button type="button" data-d="0">All time</button>
+        </div>
+        <span class="muted-note" id="pmSum"></span>
+      </div>
+      <p class="help">Measures of the test process itself, from the ISTQB syllabi <b>Improving the Test Process</b> (Expert Level, section 4.4) and <b>Test Manager</b> (Advanced Level, sections 2.6 and 4.4). Every value is computed from what Flawtrace recorded: runs, Full tests and the tester's decisions, the bug registry, the retests of confirmed defects, Test suite runs and the Jira defect lifecycle. A metric without enough data says why instead of showing a number. The arrow compares with the period of the same length before.</p>
+    </div>
+  </section>
+  <div id="pmGroups"></div>
+  <section class="panel">
+    <div class="panel-h"><h2>Not measurable from this data</h2></div>
+    <div class="panel-b"><p class="help">What the syllabi also measure, and what would have to be recorded first.</p><ul class="pm-gaps" id="pmGaps"></ul></div>
+  </section>
+ </div>
+</main>
 <main id="view-risk" class="wide" hidden>
  <div class="doc viz">
 
@@ -3122,6 +3144,7 @@
 <script src="/js/37-mcpprompt.js"></script>
 <script src="/js/38-getstarted.js"></script>
 <script src="/js/39-integrations.js"></script>
+<script src="/js/40-process.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

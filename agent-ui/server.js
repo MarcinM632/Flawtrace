@@ -438,6 +438,19 @@ const server = http.createServer(async (req, res) => {
         return json(res, 404, { error: 'Not found' });
       } catch (e) { return json(res, e.status || 500, { error: String((e && e.message) || e) }); }
     }
+    // Process improvement metrics (ISTQB ITP 4.4, TM 2.6): computed on each request from the data the app already holds.
+    if (req.method === 'GET' && p === '/api/process-metrics') {
+      const days = url.searchParams.has('days') ? Number(url.searchParams.get('days')) : 90;
+      if (!Number.isFinite(days) || days < 0 || days > 3650) return json(res, 400, { error: 'days must be between 0 and 3650' });
+      defectLifecycle.refresh(false).catch(() => {});
+      const whitebox = (c) => { const r = c.stages && c.stages.whitebox && c.stages.whitebox.runId && runs.get(c.stages.whitebox.runId); return r && r.meta.report ? parseAnalysis(String(r.meta.report), '').cases.length : 0; };
+      return json(res, 200, require('./lib/process-metrics').compute({
+        runs: [...runs.values()].map((r) => r.meta),
+        cases: [...fullTests.cases.values()].map((c) => ({ ...c, whiteboxFindings: whitebox(c) })),
+        bugs: bugsLib.bugs, defects: defects.all(), suiteRuns: suite.runs, lifecycle: defectLifecycle.state.issues,
+        label: (k) => (AGENTS[k] ? AGENTS[k].label : k),
+      }, { days }));
+    }
     // Metrics generation: katalog (statystyki + dostępne apki/serwisy/wydania), zapisane wykresy, generowanie, usuwanie.
     if (req.method === 'GET' && p === '/api/metrics/catalog') {
       try { return json(res, 200, metricsLib.catalog()); } catch (e) { return json(res, 500, { error: e.message }); }

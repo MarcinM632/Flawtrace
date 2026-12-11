@@ -358,7 +358,7 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* Light, dark or auto (follows the system). The saved choice is applied before first paint by the script in <head>; settings (23-settings.js) change it. */
 
 /* ---------- navigation ---------- */
-const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','tfmonitor','structure','tools','doc','ai','autodoc','testproc','cicd'];
+const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','process','tfmonitor','structure','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
   start:['Start','Get started',''],
   cicd:['Test Flow','CI/CD','Checks every push and pull request before it is merged.'],
@@ -375,6 +375,7 @@ const PAGE={
   fulltest:['Test Flow','Full tests','One task from start to finish: review, whitebox, design and tests. You confirm the results before autotests and docs are written.'],
   runsummary:['Test Flow','Run summary','Every phase of one ticket on one page, from the latest runs.'],
   bugs:['Metrics','Bug registry','Findings in one place, and where they cluster.'],
+  process:['Metrics','Process metrics','How effective, efficient and predictable the test process is, measured as in ISTQB Improving the Test Process 4.4 and Test Manager 2.6.'],
   risk:['Metrics','Risk','Which services break most per change, from the bug registry. Weights: critical 5, major 3, minor 1. Fixed bugs count too.'],
   onboarding:['Workspace','Onboarding','Reads your sources and writes down what the agents should know about the product, each statement with its source.'],
   sources:['Workspace','Sources','What the agents learn from, and the environment they test.'],
@@ -421,6 +422,7 @@ function showTab(t){
   if(t==='workspace')loadWorkspace();
   if(t==='bugs')loadBugs().catch(()=>{});
   if(t==='risk')loadBugs().then(renderRisk).catch(()=>{});
+  if(t==='process')loadProcessMetrics();
   if(t==='fulltest')loadFullTests();
   if(t==='onboarding'){loadOnboarding();if(typeof demoLoad==='function')demoLoad();}
   if(t==='qamcp'){loadEnvStatus();refreshAll();qPendingSync()}
