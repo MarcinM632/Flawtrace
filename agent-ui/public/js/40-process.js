@@ -11,48 +11,118 @@ function pmFmt(v,unit){
   return Math.abs(v)>=10?v.toFixed(0):v.toFixed(2);
 }
 function pmDelta(m){
-  if(m.delta==null||!m.previous)return m.previous&&m.previous.value==null?'<span class="pm-prev">no data before</span>':'';
+  if(m.delta==null)return '';
   const pts=m.unit==='%'?' pts':'';
   const d=(m.delta>0?'+':m.delta<0?'−':'±')+pmFmt(Math.abs(m.delta),m.unit==='%'?'':m.unit).replace(/[%]/,'')+pts;
   const cls=m.trend==='better'?'ok':m.trend==='worse'?'bad':'';
   const arrow=m.delta>0?'▲':m.delta<0?'▼':'•';
-  return `<span class="pm-delta ${cls}" title="Before: ${esc(pmFmt(m.previous.value,m.unit))} (n=${m.previous.n})">${arrow} ${esc(d)}</span><span class="pm-prev">before ${esc(pmFmt(m.previous.value,m.unit))}</span>`;
+  const word=m.trend==='better'?'better':m.trend==='worse'?'worse':'';
+  return `<span class="pm-delta ${cls}" title="Change against the period before${word?': '+word:''}">${arrow} ${esc(d)}</span>`;
 }
+const PM_STATE={good:'On target',watch:'Worth watching',problem:'Needs work',unknown:'Not enough data'};
+const PM_GROUPS=['effectiveness','efficiency','leadtime','predictability','quality'];
+let PM_DATA=null, PM_TAB=(()=>{try{return sessionStorage.getItem('pm-tab')||'overview'}catch(_){return 'overview'}})();
+const pmLevel=m=>m.value==null?'none':((m.health&&m.health.level)||'unknown');
 function pmCard(m){
-  const has=m.value!=null;
+  const has=m.value!=null, lv=pmLevel(m), h=m.health||{};
   const bd=(m.breakdown||[]).length?`<ul class="pm-bd">${m.breakdown.map(b=>`<li><span>${esc(b.label)}</span><b>${b.value==null?'':b.count?esc(String(b.value)):esc(pmFmt(b.value,b.unit||m.unit))}${b.n!=null&&!b.count?` <small>n=${b.n}</small>`:''}</b></li>`).join('')}</ul>`:'';
-  const h=m.health||{};
-  const tgt=h.target!=null&&has?`<span class="pm-tgt">target ${esc(pmFmt(h.target,m.unit))}</span>`:'';
-  return `<article class="pm-card${has?'':' pm-empty'} hl-${esc(h.level||'unknown')}">
-    <div class="pm-head"><h3>${esc(m.label)}</h3><span class="pm-ref">${esc(m.ref)}</span></div>
-    ${has?`<div class="pm-val"><b>${esc(pmFmt(m.value,m.unit))}</b>${pmDelta(m)}${tgt}</div>
+  const meta=[];
+  if(has&&m.previous&&m.previous.value!=null)meta.push(`before ${esc(pmFmt(m.previous.value,m.unit))}`);
+  else if(has&&m.previous)meta.push('no data before');
+  if(has&&h.target!=null)meta.push(`target ${esc(pmFmt(h.target,m.unit))}`);
+  meta.push(m.better==='up'?'higher is better':m.better==='down'?'lower is better':'for orientation');
+  return `<article class="pm-card hl-${lv==='none'?'unknown':lv}${has?'':' pm-empty'}" id="pm-${esc(m.key)}">
+    <div class="pm-head"><span class="pm-state ${lv}">${has?esc(PM_STATE[lv]||''):'No data yet'}</span><span class="pm-ref">${esc(m.ref)}</span></div>
+    <h3>${esc(m.label)}</h3>
+    ${m.plain?`<p class="pm-plain">${esc(m.plain)}</p>`:''}
+    ${has?`<div class="pm-val"><b>${esc(pmFmt(m.value,m.unit))}</b>${pmDelta(m)}</div>
+      <div class="pm-meta">${meta.map(x=>`<span>${x}</span>`).join('')}</div>
       <p class="pm-detail">${esc(m.detail||'')}${m.n?` <span class="pm-n">n=${m.n}</span>`:''}</p>${bd}`
       :`<p class="pm-reason">${esc(m.reason||'No data.')}</p>`}
-    <details class="pm-how"><summary>How it is computed</summary><p>${esc(m.formula)}.${m.better?` ${m.better==='up'?'Higher':'Lower'} is better.`:' Informational: no direction is better.'}</p>${m.note?`<p>${esc(m.note)}</p>`:''}</details>
+    <details class="pm-how"><summary>How it is computed</summary><p>${esc(m.formula)}.</p>${m.note?`<p>${esc(m.note)}</p>`:''}</details>
   </article>`;
+}
+function pmCounts(g){
+  const c={good:0,watch:0,problem:0,unknown:0,none:0};
+  g.metrics.forEach(m=>c[pmLevel(m)]++);return c;
+}
+/* One tile per area: its plain question, a bar of the health of its metrics, and its weakest metric. */
+function pmArea(g){
+  const c=pmCounts(g), tot=g.metrics.length;
+  const seg=k=>c[k]?`<i class="${k}" style="flex:${c[k]}" title="${c[k]} ${esc((PM_STATE[k]||'no data').toLowerCase())}"></i>`:'';
+  const worst=g.metrics.find(m=>pmLevel(m)==='problem')||g.metrics.find(m=>pmLevel(m)==='watch');
+  const state=c.problem?'problem':c.watch?'watch':c.good?'good':'unknown';
+  const say=c.problem?`${c.problem} need${c.problem>1?'':'s'} work`:c.watch?`${c.watch} worth watching`:c.good?`${c.good} on target`:'Not enough data yet';
+  return `<button type="button" class="pm-area a-${state}" data-goto="${esc(g.key)}">
+    <span class="pm-area-t">${esc(g.short)}</span>
+    <span class="pm-area-q">${esc(g.question)}</span>
+    <span class="pm-stack">${seg('problem')}${seg('watch')}${seg('good')}${seg('unknown')}${seg('none')}</span>
+    <span class="pm-area-s"><b class="${state}">${esc(say)}</b><small>${c.unknown+c.none?`${c.unknown+c.none} of ${tot} need more data`:`all ${tot} measured`}</small></span>
+    ${worst?`<span class="pm-area-w">Weakest: ${esc(worst.label)} <b>${esc(pmFmt(worst.value,worst.unit))}</b></span>`:''}
+    <span class="pm-area-go">Open →</span>
+  </button>`;
+}
+function pmBadges(){
+  if(!PM_DATA)return;
+  PM_DATA.groups.forEach(g=>{
+    const c=pmCounts(g), el=document.querySelector(`#pmTabs [data-pt="${g.key}"] .pm-badge`);if(!el)return;
+    const n=c.problem||c.watch;el.hidden=!n;el.textContent=String(n);el.className='pm-badge '+(c.problem?'problem':'watch');
+    el.title=c.problem?`${c.problem} need work`:`${c.watch} worth watching`;
+  });
+}
+function pmRender(){
+  const t=PM_TAB, isGroup=PM_GROUPS.includes(t);
+  document.querySelectorAll('#pmTabs [data-pt]').forEach(b=>{const on=b.dataset.pt===t;b.classList.toggle('on',on);b.setAttribute('aria-selected',String(on))});
+  document.querySelectorAll('#view-process .pm-pane').forEach(p=>p.hidden=p.dataset.pane!==(isGroup?'group':t));
+  $('#pmPeriod').hidden=!(t==='overview'||isGroup);
+  if(t==='improve')loadImprovements();
+  if(!PM_DATA)return;
+  if(t==='overview'){
+    $('#pmAreas').innerHTML=PM_DATA.groups.map(pmArea).join('');
+    const bad=PM_DATA.groups.flatMap(g=>g.metrics).filter(m=>pmLevel(m)==='problem').length;
+    $('#pmNext').innerHTML=bad?`<div class="pm-cta"><div><b>${bad} metric${bad>1?'s need':' needs'} work.</b><span>The Improve tab suggests ready actions and checks whether they helped.</span></div><button class="btn primary" data-goto="improve">Start improving</button></div>`:'';
+  }
+  if(isGroup){
+    const g=PM_DATA.groups.find(x=>x.key===t);
+    const c=pmCounts(g);
+    $('#pmGHead').innerHTML=`<div><h2>${esc(g.short)} <span class="pm-ref">${esc(g.title)} · ${esc(g.ref)}</span></h2><p>${esc(g.question)}</p></div>
+      <div class="pm-gsum">${['problem','watch','good','unknown'].filter(k=>c[k]).map(k=>`<span class="pm-state ${k}">${c[k]} ${esc(PM_STATE[k].toLowerCase())}</span>`).join('')}${c.none?`<span class="pm-state none">${c.none} without data</span>`:''}</div>`;
+    $('#pmGrid').innerHTML=g.metrics.map(pmCard).join('');
+  }
+  if(t==='about')$('#pmGaps').innerHTML=PM_DATA.gaps.map(g=>`<li><b>${esc(g.label)}</b> <span class="pm-ref">${esc(g.ref)}</span><br><span class="muted-note">Needs ${esc(g.needs)}</span></li>`).join('');
+}
+function pmShowTab(t){
+  PM_TAB=t;try{sessionStorage.setItem('pm-tab',t)}catch(_){}
+  pmRender();
+  $('#pmTabs').scrollIntoView({block:'nearest'});
 }
 async function loadProcessMetrics(){
   const seq=++PM_SEQ;
   $('#pmSum').textContent='Computing…';
+  pmRender();
   let r;
   try{r=await api('/api/process-metrics?days='+PM_DAYS)}catch(e){if(seq===PM_SEQ){$('#pmSum').textContent='';toast(e.message,'err')}return}
   if(seq!==PM_SEQ)return;
-  loadImprovements();
-  const range=r.days?`last ${r.days} days`:'all time';
-  $('#pmSum').textContent=`${r.measured} of ${r.total} metrics measurable for the ${range}.`;
-  $('#pmGroups').innerHTML=r.groups.map(g=>`<section class="panel">
-    <div class="panel-h"><h2>${esc(g.title)} <span class="pm-ref">${esc(g.ref)}</span></h2></div>
-    <div class="panel-b"><p class="help">${esc(g.question)}</p><div class="pm-grid">${g.metrics.map(pmCard).join('')}</div></div>
-  </section>`).join('');
-  $('#pmGaps').innerHTML=r.gaps.map(g=>`<li><b>${esc(g.label)}</b> <span class="pm-ref">${esc(g.ref)}</span><br><span class="muted-note">Needs ${esc(g.needs)}</span></li>`).join('');
+  PM_DATA=r;
+  const range=r.days?`the last ${r.days} days`:'all time';
+  $('#pmSum').textContent=`${r.measured} of ${r.total} metrics have data for ${range}. Arrows compare with the ${r.days?r.days+' days':'period'} before.`;
+  pmBadges();pmRender();
+  if(PM_TAB!=='improve')loadImprovements();
 }
 document.querySelectorAll('#pmDays button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('#pmDays button').forEach(x=>x.classList.toggle('on',x===b));
   PM_DAYS=Number(b.dataset.d);loadProcessMetrics();
 });
+$('#pmTabs').addEventListener('click',e=>{const b=e.target.closest('[data-pt]');if(b)pmShowTab(b.dataset.pt)});
+$('#pmTabs').addEventListener('keydown',e=>{
+  if(e.key!=='ArrowRight'&&e.key!=='ArrowLeft')return;
+  const bs=[...document.querySelectorAll('#pmTabs [data-pt]')],i=bs.findIndex(b=>b.dataset.pt===PM_TAB);
+  const n=bs[(i+(e.key==='ArrowRight'?1:-1)+bs.length)%bs.length];pmShowTab(n.dataset.pt);n.focus();
+});
 
 /* ---------- the improvement cycle: measure → choose → try → check (ISTQB ITP 2.4, 6) ---------- */
 let IMP=null, IMP_ALL=false;
+const groupOf=k=>{const g=PM_DATA&&PM_DATA.groups.find(g=>g.metrics.some(m=>m.key===k));return g?g.key:'overview'};
 const IMP_LEVEL={problem:['Needs work','bad'],watch:['Worth watching','warn']};
 const IMP_VERDICT={running:['In progress','info'],waiting:['Waiting for data','info'],improved:['Target reached','ok'],partly:['Clearly better','ok'],slightly:['Slightly better','warn'],'not-improved':['No improvement','bad'],inconclusive:['Not enough data','warn']};
 const IMP_END={kept:['Kept as standard','ok'],replaced:['Replaced','warn'],stopped:['Stopped','muted']};
@@ -75,7 +145,7 @@ function impDiagCard(d){
     <div class="imp-now"><b>${esc(pmFmt(d.value,d.unit))}</b><span>${esc(goal)}</span></div>
     ${impBar(d.value,d.target,d.unit,d.better)}
     <p class="pm-detail">${esc(d.detail)} <span class="pm-n">n=${d.n}</span></p>
-    ${d.inPilot?'<span class="chip info">A pilot is running</span>':`<button class="btn primary sm" data-imp="${esc(d.metric)}">Improve this</button>`}
+    <div class="imp-act">${d.inPilot?'<span class="chip info">A pilot is running</span>':`<button class="btn primary sm" data-imp="${esc(d.metric)}">Improve this</button>`}<button class="btn sm imp-stop" data-goto="${esc(groupOf(d.metric))}" data-metric="${esc(d.metric)}">See the metric</button></div>
   </article>`;
 }
 function impActiveCard(r){
@@ -129,6 +199,9 @@ async function loadImprovements(){
   if(free<=0)document.querySelectorAll('#impDiag [data-imp]').forEach(b=>{b.disabled=true;b.title='Check a running improvement first.'});
   $('#impHist').innerHTML=IMP.history.length?`<details class="imp-log"><summary>What we learned <small>${IMP.history.length}</small></summary><ul>${IMP.history.map(impHistRow).join('')}</ul></details>`:'';
   impStep();
+  const due=IMP.active.filter(r=>r.verdict&&!['running','waiting'].includes(r.verdict.state)).length;
+  const bd=$('#pmBadgeImprove');bd.hidden=!(due||IMP.active.length);bd.textContent=String(due||IMP.active.length);
+  bd.className='pm-badge '+(due?'problem':'info');bd.title=due?`${due} pilot(s) ready to check`:`${IMP.active.length} pilot(s) running`;
 }
 /* The guided choice: an action from the list and a pilot length. Everything else is set by the app. */
 function impOpen(metric){
@@ -176,6 +249,7 @@ addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#impModal').hidden)impCl
 $('#view-process').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.id==='impMore'){IMP_ALL=!IMP_ALL;loadImprovements();return}
+  if(b.dataset.goto){pmShowTab(b.dataset.goto);if(b.dataset.metric){const c=document.getElementById('pm-'+b.dataset.metric);if(c){c.scrollIntoView({block:'center'});c.classList.add('pm-flash');setTimeout(()=>c.classList.remove('pm-flash'),1600)}}return}
   if(b.dataset.imp)return impOpen(b.dataset.imp);
   if(b.dataset.go)return showTab(b.dataset.go);
   if(b.dataset.stop)return impStopOpen(b.dataset.stop);

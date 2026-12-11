@@ -98,6 +98,22 @@ numbers rather than the work.
   of a comment, and was created after Flawtrace first tested that ticket.
 - **n** under each value is the number of observations behind it. A percentage over 3 items is a hint, not a trend.
 
+## The page
+
+The Metrics page has tabs, so each view answers one question:
+
+| Tab | What it shows |
+|---|---|
+| Overview | One tile per area with a bar of its metrics' health (on target, worth watching, needs work, not enough data), the weakest metric, and a link to Improve when something needs work. |
+| Improve | The improvement cycle described below. Its badge counts the pilots running, red when one is ready to check. |
+| Finding defects, Cost and effort, Speed, Predictability, Product and tests | The metric cards of one area (ITP 4.4.2 to 4.4.6). The badge counts the metrics that need work or are worth watching. |
+| About the metrics | How to read a card, where the numbers come from, and what cannot be measured yet. |
+
+Every card says in one plain sentence what the number tells the team, shows its state, the change against the period
+before, the target and whether higher or lower is better. The formula and the syllabus section are behind
+"How it is computed". The period selector applies to the overview and the area tabs; the Improve tab always diagnoses
+the last 90 days.
+
 ## Improvement cycle
 
 The panel **Improve the process** at the top of the page turns the metrics into a guided cycle of four steps, after

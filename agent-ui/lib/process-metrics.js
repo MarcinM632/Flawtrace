@@ -45,12 +45,40 @@ const runDur = (m) => (m.finishedAt && m.startedAt ? m.finishedAt - m.startedAt 
  * { value, n, detail?, breakdown? } or none(reason). `n` is the number of observations behind the value.
  */
 const GROUPS = [
-  { key: 'effectiveness', title: 'Test effectiveness', ref: 'ITP 4.4.2', question: 'Does testing find the defects that matter, and are its results trustworthy?' },
-  { key: 'efficiency', title: 'Test efficiency and cost', ref: 'ITP 4.4.3', question: 'What does finding a defect cost, and is the effort in the right place?' },
-  { key: 'leadtime', title: 'Lead time', ref: 'ITP 4.4.4', question: 'How long does testing and fixing take?' },
-  { key: 'predictability', title: 'Predictability', ref: 'ITP 4.4.5', question: 'Do time, cost and planned tests come out as expected?' },
-  { key: 'quality', title: 'Product quality and test status', ref: 'ITP 4.4.6 · TM 2.6', question: 'What state are the product and the tests in?' },
+  { key: 'effectiveness', short: 'Finding defects', title: 'Test effectiveness', ref: 'ITP 4.4.2', question: 'Does testing find the defects that matter, and are its results trustworthy?' },
+  { key: 'efficiency', short: 'Cost and effort', title: 'Test efficiency and cost', ref: 'ITP 4.4.3', question: 'What does finding a defect cost, and is the effort in the right place?' },
+  { key: 'leadtime', short: 'Speed', title: 'Lead time', ref: 'ITP 4.4.4', question: 'How long does testing and fixing take?' },
+  { key: 'predictability', short: 'Predictability', title: 'Predictability', ref: 'ITP 4.4.5', question: 'Do time, cost and planned tests come out as expected?' },
+  { key: 'quality', short: 'Product and tests', title: 'Product quality and test status', ref: 'ITP 4.4.6 · TM 2.6', question: 'What state are the product and the tests in?' },
 ];
+
+/** One plain sentence per metric: what the number tells the team, without the syllabus terms. */
+const PLAIN = {
+  ddp: 'Of all the defects on the tested tickets, how many testing caught before anyone else did.',
+  escapes: 'How many defects slipped past testing and were reported later, on average per tested ticket.',
+  false_alarms: 'How often a reported problem turned out not to be a defect after the tester checked it.',
+  report_reliability: 'How many test reports still had issues the automatic audit found unresolved.',
+  mutation_score: 'How many deliberately planted faults the autotests caught. It shows whether the autotests really check something.',
+  static_dynamic: 'How much is spent on reviewing before running anything, against running the tests.',
+  early_detection: 'How many defects were found by reading the task and the code, before any test was run.',
+  cost_per_defect: 'What one finding of testing costs, in AI usage.',
+  regression_take_up: 'How many tested tasks got automated tests that guard them from now on.',
+  autotest_first_time: 'How many generated autotests passed without needing a repair.',
+  ft_lead_time: 'How long a Full test takes from start to a finished report.',
+  defect_resolution: 'How long a defect stays open in Jira before it is resolved.',
+  fix_verified: 'How long it takes from finding a defect to a retest that confirms the fix.',
+  duration_error: 'How far the real run time was from the estimate.',
+  cost_error: 'How far the real cost was from the estimate.',
+  budget_slip: 'How much Full tests went over the budget they were given.',
+  test_slip: 'How many planned tests were never run.',
+  pass_rate: 'How many tests of the regression suite pass.',
+  flaky: 'How many tests sometimes pass and sometimes fail with no change in the code.',
+  env_availability: 'How often the test environment was up when testing started.',
+  bad_fix: 'How many fixes failed the retest, so the defect was still there.',
+  find_fix: 'Whether defects are closed as fast as new ones are opened. Below 1 the backlog grows.',
+  concentration: 'How many of the defects sit in the few most affected services. A high share shows where to look first.',
+};
+
 
 const METRICS = [
   {
@@ -381,7 +409,7 @@ function compute(raw, opts = {}) {
     const before = prev ? run(m, prev) : null;
     const delta = now.value != null && before && before.value != null ? now.value - before.value : null;
     const trend = delta == null || m.better == null ? null : Math.abs(delta) < 1e-9 ? 'same' : (delta > 0) === (m.better === 'up') ? 'better' : 'worse';
-    return { key: m.key, group: m.group, label: m.label, unit: m.unit, better: m.better, ref: m.ref, formula: m.formula, note: m.note || '', ...now, previous: before ? { value: before.value, n: before.n } : null, delta, trend };
+    return { key: m.key, group: m.group, label: m.label, unit: m.unit, better: m.better, ref: m.ref, plain: PLAIN[m.key] || '', formula: m.formula, note: m.note || '', ...now, previous: before ? { value: before.value, n: before.n } : null, delta, trend };
   });
   return {
     generatedAt: d.now, days, period: cur, previousPeriod: prev,

@@ -1195,7 +1195,39 @@
 
 <main id="view-process" class="wide" hidden>
  <div class="doc viz">
-  <section class="panel imp">
+  <nav class="pm-tabs" id="pmTabs" role="tablist" aria-label="Metrics sections">
+    <button type="button" role="tab" data-pt="overview" class="on"><span>Overview</span></button>
+    <button type="button" role="tab" data-pt="improve"><span>Improve</span><i class="pm-badge" id="pmBadgeImprove" hidden></i></button>
+    <span class="pm-tabs-sep" aria-hidden="true"></span>
+    <button type="button" role="tab" data-pt="effectiveness"><span>Finding defects</span><i class="pm-badge" hidden></i></button>
+    <button type="button" role="tab" data-pt="efficiency"><span>Cost and effort</span><i class="pm-badge" hidden></i></button>
+    <button type="button" role="tab" data-pt="leadtime"><span>Speed</span><i class="pm-badge" hidden></i></button>
+    <button type="button" role="tab" data-pt="predictability"><span>Predictability</span><i class="pm-badge" hidden></i></button>
+    <button type="button" role="tab" data-pt="quality"><span>Product and tests</span><i class="pm-badge" hidden></i></button>
+    <span class="pm-tabs-sep" aria-hidden="true"></span>
+    <button type="button" role="tab" data-pt="about"><span>About the metrics</span></button>
+  </nav>
+
+  <div class="pm-period" id="pmPeriod">
+    <span class="pm-period-l">Period</span>
+    <div class="seg" id="pmDays" role="group" aria-label="Period">
+      <button type="button" data-d="30">30 days</button><button type="button" data-d="90" class="on">90 days</button><button type="button" data-d="180">180 days</button><button type="button" data-d="365">1 year</button><button type="button" data-d="0">All time</button>
+    </div>
+    <span class="muted-note" id="pmSum"></span>
+  </div>
+
+  <section class="pm-pane" data-pane="overview">
+    <div class="pm-hero">
+      <div><h2>How healthy is your test process?</h2><p>Five areas, each answering one question. Click an area to see its metrics.</p></div>
+      <div class="pm-legend" aria-label="Colours">
+        <span><i class="lg good"></i>On target</span><span><i class="lg watch"></i>Worth watching</span><span><i class="lg problem"></i>Needs work</span><span><i class="lg unknown"></i>Not enough data</span>
+      </div>
+    </div>
+    <div class="pm-areas" id="pmAreas"></div>
+    <div class="pm-next" id="pmNext"></div>
+  </section>
+
+  <section class="pm-pane panel imp" data-pane="improve" hidden>
     <div class="panel-h"><h2>Improve the process</h2></div>
     <div class="panel-b">
       <ol class="imp-steps" id="impSteps">
@@ -1205,27 +1237,47 @@
         <li data-s="4"><b>4</b><span><strong>Check</strong><small>keep it or try another</small></span></li>
       </ol>
       <div id="impActive"></div>
-      <h3 class="imp-h">What to improve now</h3>
+      <h3 class="imp-h">What to improve now <small>based on the last 90 days</small></h3>
       <div id="impDiag"></div>
       <div id="impHist"></div>
     </div>
   </section>
-  <section class="panel">
-    <div class="panel-h"><h2>Period</h2></div>
-    <div class="panel-b">
-      <div class="pm-bar">
-        <div class="seg" id="pmDays" role="group" aria-label="Period">
-          <button type="button" data-d="30">30 days</button><button type="button" data-d="90" class="on">90 days</button><button type="button" data-d="180">180 days</button><button type="button" data-d="365">1 year</button><button type="button" data-d="0">All time</button>
-        </div>
-        <span class="muted-note" id="pmSum"></span>
-      </div>
-      <p class="help">Measures of the test process itself, from the ISTQB syllabi <b>Improving the Test Process</b> (Expert Level, section 4.4) and <b>Test Manager</b> (Advanced Level, sections 2.6 and 4.4). Every value is computed from what Flawtrace recorded: runs, Full tests and the tester's decisions, the bug registry, the retests of confirmed defects, Test suite runs and the Jira defect lifecycle. A metric without enough data says why instead of showing a number. The arrow compares with the period of the same length before.</p>
-    </div>
+
+  <section class="pm-pane" data-pane="group" hidden>
+    <div class="pm-ghead" id="pmGHead"></div>
+    <div class="pm-grid" id="pmGrid"></div>
   </section>
-  <div id="pmGroups"></div>
-  <section class="panel">
-    <div class="panel-h"><h2>Not measurable from this data</h2></div>
-    <div class="panel-b"><p class="help">What the syllabi also measure, and what would have to be recorded first.</p><ul class="pm-gaps" id="pmGaps"></ul></div>
+
+  <section class="pm-pane" data-pane="about" hidden>
+    <section class="panel">
+      <div class="panel-h"><h2>How to read a metric card</h2></div>
+      <div class="panel-b pm-read">
+        <article class="pm-card hl-watch pm-sample" aria-hidden="true">
+          <div class="pm-head"><span class="pm-state watch">Worth watching</span><span class="pm-ref">TM 2.6</span></div>
+          <h3>Test suite pass rate</h3>
+          <p class="pm-plain">How many tests of the regression suite pass.</p>
+          <div class="pm-val"><b>88%</b><span class="pm-delta ok">▲ +6 pts</span></div>
+          <div class="pm-meta"><span>before 82%</span><span>target 95%</span><span>higher is better</span></div>
+          <p class="pm-detail">3 run(s) <span class="pm-n">n=42</span></p>
+        </article>
+        <ol class="pm-explain">
+          <li><b>Colour and label</b>: how the value stands against its target. A metric needs at least 5 observations before it gets a colour.</li>
+          <li><b>One sentence</b>: what the number tells you, in plain words.</li>
+          <li><b>Big number</b>: the value for the chosen period. The arrow compares it with the period of the same length before; green means it got better, red that it got worse.</li>
+          <li><b>Target and direction</b>: the level to aim for, and whether higher or lower is better.</li>
+          <li><b>n</b>: how many observations the value rests on. A percentage over 3 items is a hint, not a trend.</li>
+          <li><b>How it is computed</b> (on each card): the exact formula and the syllabus section (ITP: Improving the Test Process; TM: Test Manager).</li>
+        </ol>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-h"><h2>Where the numbers come from</h2></div>
+      <div class="panel-b"><p class="pm-plain pm-src">Every value is computed from what Flawtrace recorded: runs, Full tests and the tester's decisions, the bug registry, the retests of confirmed defects, Test suite runs and the Jira defect lifecycle. Nothing is typed in or estimated. A metric without enough data says why instead of showing a number. The set follows the ISTQB syllabi <b>Improving the Test Process</b> (Expert Level, 4.4) and <b>Test Manager</b> (Advanced Level, 2.6 and 4.4). Metrics about people are left out on purpose: judging people by these numbers makes them change the numbers rather than the work.</p></div>
+    </section>
+    <section class="panel">
+      <div class="panel-h"><h2>Not measurable from this data</h2></div>
+      <div class="panel-b"><p class="pm-plain pm-src">What the syllabi also measure, and what would have to be recorded first.</p><ul class="pm-gaps" id="pmGaps"></ul></div>
+    </section>
   </section>
  </div>
 </main>
