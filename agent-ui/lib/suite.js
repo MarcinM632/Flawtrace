@@ -5,9 +5,8 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { AUTOTEST_REPO, DATA_DIR } = require('./config');
-const { loadTestSecrets, platStack, redact, runGuard, snapTests } = require('./autotest-repo');
+const { snapTests } = require('./autotest-repo');
 const envLock = require('./env-lock');
-const environment = require('./environment');
 
 // Treść żądania jako UTF-8 (bez rozcinania znaków wielobajtowych na granicy chunków). Zbyt duże ciało
 // kończy się pustym obiektem zamiast wiszącego żądania.
@@ -100,21 +99,14 @@ async function startSuiteRun(targets) {
   if (!Array.isArray(targets) || !targets.length) throw Object.assign(new Error('Select at least one test'), { code: 400 });
   if (targets.length > 400 || !targets.every(targetOk)) throw Object.assign(new Error('The selection contains something that is not a test in autotests/tests'), { code: 400 });
   if (targets.join(' ').length > 24000) throw Object.assign(new Error('The selection is too long. Select whole files instead of single tests.'), { code: 400 });
-  // Zamrożone na ten jeden run: środowisko może się przełączyć w UI, zanim ten przebieg się skończy.
-  const env = environment.profile();
-  const sec = await loadTestSecrets(env.vaultProfile);
-  if (!sec.ok) throw Object.assign(new Error(sec.reason), { code: 409 });
   const release = envLock.tryAcquire('Test suite run');
   if (!release) throw Object.assign(new Error(`The environment is busy: ${envLock.current().label} is running tests on it. Try again when it finishes.`), { code: 409 });
-  // Strażnik reguły Hedge AUTOTEST jak w weryfikacji Autotests: migawka przed, porównanie i przywrócenie po.
-  const guardFile = path.join(DATA_DIR, 'hedge-rule-autotest.suite.snapshot.json');
-  const guarded = process.env.QA_HEDGE_GUARD !== '0' && platStack() && !(await runGuard('snapshot', guardFile)).error;
   const matches = (id, t) => id === t || id.startsWith(t + '::') || id.startsWith(t.replace(/\/?$/, '/'));
   const total = suiteListCache.length ? suiteListCache.filter((x) => targets.some((t) => matches(x.id, t))).length : null;
   const id = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '-' + crypto.randomBytes(2).toString('hex');
-  const run = { id, status: 'running', startedAt: Date.now(), finishedAt: null, targets, total, environment: env.key, results: {}, messages: {}, output: '', proc: null };
+  const run = { id, status: 'running', startedAt: Date.now(), finishedAt: null, targets, total, results: {}, messages: {}, output: '', proc: null };
   suiteRun = run;
-  const childEnv = { ...process.env, ...sec.values, PLAT_ENV_FILE: env.envFile, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' };
+  const childEnv = { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' };
   const pytestArgs = (t) => ['-m', 'pytest', '-v', '--tb=short', '--color=no', '-p', 'no:cacheprovider', ...t];
   const proc = spawn('python', pytestArgs(targets), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   run.proc = proc;
@@ -128,7 +120,7 @@ async function startSuiteRun(targets) {
     else if (o === 'passed' && (run.results[m[1]] === 'failed' || run.results[m[1]] === 'error')) run.results[m[1]] = 'flaky';
   };
   const onData = (chunk) => {
-    const text = redact(chunk.toString('utf8'), sec.values);
+    const text = chunk.toString('utf8');
     run.output = (run.output + text).slice(-60000);
     buf += text;
     let i;
@@ -140,12 +132,6 @@ async function startSuiteRun(targets) {
   const end = async (status, error) => {
     if (run.finishedAt || run.ending) return;
     run.ending = true;
-    if (guarded) {
-      const g = await runGuard('restore', guardFile);
-      if (g.error) error = `Restoring Hedge rule AUTOTEST failed: ${g.error}. Check the rule by hand.`;
-      else if (g.changed) error = `The tests left Hedge rule AUTOTEST changed (${g.diff.slice(0, 8).join('; ')}); `
-        + (g.restored ? 'the app restored it.' : `the app could NOT fully restore it: ${(g.left || []).join('; ')}.`);
-    }
     release();
     clearTimeout(timer);
     if (buf.trim()) onLine(buf.replace(/\r$/, ''));

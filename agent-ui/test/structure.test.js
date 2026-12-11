@@ -30,7 +30,7 @@ test('asembler: agenci z grupą skili i ich skille, biblioteka skili, drzewo pli
   fs.mkdirSync(path.join(kdir, 'services'));
   fs.writeFileSync(path.join(kdir, 'services', 'api.md'), '# api');
   const agentsLib = {
-    AGENTS: { qamcp: { label: 'QA MCP', mode: 'qamcp', absDir: '/x' }, core: { label: 'CORE', dir: 'claudeAgent' } },
+    AGENTS: { qamcp: { label: 'QA MCP', mode: 'qamcp', absDir: '/x' }, core: { label: 'App A', dir: 'claudeAgent' } },
     agentAvailable: () => true, agentReason: () => '', agentDir: (a) => a.absDir || path.join(agentsRoot, a.dir), servicesFor: () => [],
   };
   const b = structure.build({ agentsLib, agentsRoot, knowledgeDir: kdir, kbStatus: () => ({ services: [], sections: [] }) });

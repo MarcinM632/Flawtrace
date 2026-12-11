@@ -1,4 +1,4 @@
-// Defect lifecycle: created/resolved timestamps for every Bug-type issue in PRJ/SVC/OPS, straight
+// Defect lifecycle: created/resolved timestamps for every Bug-type issue in the Jira projects from Sources, straight
 // from Jira. This is the one dataset the bug registry (lib/bugs.js) cannot provide: bugs.json is an
 // explicitly status-less archive (see its own header comment — "nie ma statusu 'naprawiony'"), so
 // opened-vs-closed and resolution-time metrics need the real Jira status/resolutiondate instead.

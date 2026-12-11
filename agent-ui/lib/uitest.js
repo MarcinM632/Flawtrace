@@ -46,8 +46,8 @@ const partialReason = (workDir, report) => {
  * The items of "## Not checked", each with its kind from the tag the agent puts first:
  * [UI cannot] the page cannot show or do it (the clock, a status code alone, the database): not a gap of this run;
  * [other part] another part of a split scenario verifies it; [skipped] (or no tag) budget, a defect in the way, a start
- * state that could not be reached: a gap, the run is partial. Live BENCH-3 split, 2026-12-04: every part ended partial
- * only because "SAVE10 still works on 2026-12-31" cannot be checked through the page.
+ * state that could not be reached: a gap, the run is partial. Without the first two tags a part ends partial only
+ * because a check cannot be done through the page at all.
  */
 function notChecked(report) {
   const s = (String(report || '').split(/^##\s*Not checked\b.*$/im)[1] || '').split(/^##\s/m)[0].replace(/^--- KONIEC.*$/m, '').trim();
@@ -275,7 +275,7 @@ function auditReport(report, status, { seen = [], actions = null, seenRecorded =
   if (!/^(VERIFIED|FAILED|BLOCKED)\b/.test(st)) issues.push({ code: 'status-unknown', text: `Status "${status || ''}" is not VERIFIED, FAILED or BLOCKED` });
   const findings = (text.split(/^##\s*Findings\b/im)[1] || '').replace(/^--- KONIEC TREŚCI ---[\s\S]*$/m, '').trim();
   if (fails.length && /^(none\.?|-)?$/i.test(findings)) issues.push({ code: 'ui-findings-empty', text: 'Lines are FAIL but ## Findings says nothing: name each defect there, with what the page showed and what the task expected' });
-  // Lines no finding names become a problem each for the tester to read (BENCH-3, 2026-12-02: 7 causes, 31 items).
+  // Lines no finding names become a problem each for the tester to read.
   const loose = require('./findings').uiItems(text).filter((i) => !i.members).map((i) => i.id.slice(3));
   if (loose.length >= 3 && !/^(none\.?|-)?$/i.test(findings)) issues.push({ code: 'ui-findings-unlinked', items: loose, text: `${loose.length} FAIL line(s) are not named by any numbered finding (${loose.slice(0, 12).join(', ')}): end the first line of each finding with the lines it explains, e.g. "1. Rejected codes are shown as applied (s8, a6, a7)"` });
   if (actions === 0 && steps > 0) issues.push({ code: 'ui-no-actions', text: `The report has ${steps} step(s) but the run made no browser action` });

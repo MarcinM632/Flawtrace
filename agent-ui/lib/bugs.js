@@ -36,7 +36,7 @@ const saveBugs = () => {
 syncBugs();
 
 // ---------- Import bugów z Jiry ----------
-// Rejestr sam dociąga zgłoszone w Jirze błędy (typ Bug) z projektów PRJ, SVC i OPS. Serwer nie ma
+// Rejestr sam dociąga zgłoszone w Jirze błędy (typ Bug) z projektów Jiry ustawionych w Sources. Serwer nie ma
 // poświadczeń do Jiry — korzysta z konektora Atlassian, który ma `claude`, więc import to krótki,
 // tylko-odczytowy przebieg `claude -p` z jednym narzędziem (JQL). Działa w tle: odpowiedź /api/bugs
 // nie czeka na Jirę, a nowe wpisy pojawiają się po zakończeniu (UI dopytuje o status).
@@ -64,7 +64,7 @@ function jiraBugsPrompt(sinceDay) {
 1. Wywołaj getAccessibleAtlassianResources i weź cloudId.
 2. Wywołaj searchJiraIssuesUsingJql z cloudId, jql: ${jql}, maxResults: 100, view: "evidence", fields: ["summary","status","priority","parent","created"]. Gdy isLast=false, pobieraj kolejne strony przez nextPageToken, aż do końca.
 3. Odpowiedz WYŁĄCZNIE tablicą JSON (bez tekstu przed i po, bez bloku kodu), po jednym obiekcie na zgłoszenie:
-{"key":"SVC-329","summary":"<summary dokładnie jak w Jirze>","priority":"<nazwa priorytetu lub pusty>","status":"<nazwa statusu>","parent":"<klucz parenta lub pusty>","parentSummary":"<summary parenta lub pusty>","created":"<created dokładnie jak w Jirze>"}
+{"key":"PRJ-123","summary":"<summary dokładnie jak w Jirze>","priority":"<nazwa priorytetu lub pusty>","status":"<nazwa statusu>","parent":"<klucz parenta lub pusty>","parentSummary":"<summary parenta lub pusty>","created":"<created dokładnie jak w Jirze>"}
 Brak wyników = []. Niczego nie dopisuj i nie zmieniaj.`;
 }
 
@@ -136,7 +136,7 @@ async function restBugs(sinceDay) {
 
 // Treść ticketów dla QA MCP. Agent QA MCP działa z --strict-mcp-config (tylko serwer `qa`), a to odcina konektor
 // Atlassian, więc sam Jiry nie przeczyta. Dlatego aplikacja pobiera opis i komentarze przed startem i wkleja je do
-// zlecenia. Zakres grup narzędzi liczy się potem z tej treści, a nie z samego "zrób test z komentarza 3 w PRJ-508".
+// zlecenia. Zakres grup narzędzi liczy się potem z tej treści, a nie z samego "zrób test z komentarza 3 w PRJ-101".
 const JIRA_TEXT_END = '=== KONIEC ===';
 function jiraIssueTextPrompt(keys) {
   return `Pobierz z Jiry pełną treść zadań: ${keys.join(', ')}. Tylko odczyt, bez żadnych innych działań.
@@ -198,11 +198,11 @@ function jiraCommentBugsPrompt(sinceDay) {
    - Jeśli numer się powtarza w kilku panelach, to nadal jedna pozycja na element, z tym samym numerem.
    - title: jedno zdanie (do 200 znaków) mówiące, co jest zepsute, w języku oryginału, wierne treści pozycji. Nie dodawaj faktów, których tam nie ma.
    - notes: pełny tekst pozycji bez znaczników HTML, słowo w słowo (zachowaj kroki, numery kont, wartości, nazwy parametrów, przejścia do wiersza), a na końcu linia "Media: " z nazwami plików (atrybut data-alt) z bezpośrednio następującego bloku <details>, jeśli taki jest.
-   - service: dokładnie jedna nazwa z listy poniżej dla projektu zadania, jeśli treść jednoznacznie wskazuje serwis (np. hedger → core-hedger); w przeciwnym razie "nieustalony". Nie wymyślaj nazw spoza listy.
+   - service: dokładnie jedna nazwa z listy poniżej dla projektu zadania, jeśli treść jednoznacznie wskazuje serwis (np. zamówienia → orders-service); w przeciwnym razie "nieustalony". Nie wymyślaj nazw spoza listy.
 Serwisy:
 ${svc}
 5. Odpowiedz WYŁĄCZNIE tablicą JSON (bez tekstu przed i po, bez bloku kodu), po jednym obiekcie na błąd:
-{"task":"PRJ-524","taskSummary":"<summary zadania>","commentId":"268497","num":"3.1","created":"<created komentarza dokładnie jak w Jirze>","title":"...","notes":"...","service":"..."}
+{"task":"PRJ-101","taskSummary":"<summary zadania>","commentId":"268497","num":"3.1","created":"<created komentarza dokładnie jak w Jirze>","title":"...","notes":"...","service":"..."}
 Brak błędów = []. Niczego nie zmyślaj.`;
 }
 const jiraFetchCommentBugs = (sinceDay) => jiraRetry(() => jiraAsk(jiraCommentBugsPrompt(sinceDay), 420000));

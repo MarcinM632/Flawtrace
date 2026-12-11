@@ -12,7 +12,7 @@ Każdy agent ma skille: krótkie, sprawdzalne metody pracy oparte na ISTQB, OWAS
 | Test Design | `business-case-design`, `expected-result-oracle`, `technique-coverage`, `spec-checks`, `whitebox-handoff` | narzędzie Skill |
 | Implementation | `procedure-merge`, `step-executability`, `priority-and-gates` | narzędzie Skill |
 | Completion | `results-consolidation`, `defect-triage`, `lessons-check` | narzędzie Skill |
-| Whitebox (CORE / SVC / mcp) | `edge-cases`, `mapping-check`, `missing-handling`, `impact-in-reality` | narzędzie Skill (wspólne źródło: `agents/_shared/whitebox-skills`) |
+| Whitebox (App A / App B / App C) | `edge-cases`, `mapping-check`, `missing-handling`, `impact-in-reality` | narzędzie Skill (wspólne źródło: `agents/_shared/whitebox-skills`) |
 | Verifier | `finding-adversary`, `quote-vs-line-check`, `report-type-profiles` (tylko profil danego raportu) | w prompcie |
 | QA MCP / Execution | `result-triage`, `endpoint-error-recovery`, `test-data-and-cleanup`, `evidence-from-calls` (+ `procedure-execution` w Execution) | w prompcie |
 | Autotests | `test-from-design`, `independent-fast-tests`, `failure-triage-fix` | w prompcie |

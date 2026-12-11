@@ -1,5 +1,5 @@
 // Autotests: the code gate, the verification loop and the suite runner, end to end with real pytest against a local HTTP
-// server (no PLAT stack, no agent: a fake "agent" edits the files the way a correction would). Runs in the public copy.
+// server (no real environment, no agent: a fake "agent" edits the files the way a correction would).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -15,7 +15,6 @@ fs.mkdirSync(path.join(repoCopy, 'tests'), { recursive: true });
 process.env.QA_AUTOTEST_REPO = repoCopy;
 process.env.QA_DATA_DIR = path.join(tmp, 'data');
 process.env.QA_AUTOTEST_SLOW_S = '1';
-delete process.env.QA_HEDGE_GUARD; // no PLAT stack here: the run must still go ahead, without the rule guard
 const lint = require('../lib/autotest-lint');
 const repo = require('../lib/autotest-repo');
 
@@ -203,14 +202,13 @@ function newRun(extra = {}) {
   fs.mkdirSync(path.join(dir, 'tests', 'q'), { recursive: true });
   return { r, before, file: path.join(dir, 'tests', 'q', 'test_' + name + '.py') };
 }
-const ENV = { key: 'test', vaultProfile: '', envFile: '' };
 
 test('verify: a test that sleeps goes back to the agent before it runs, then passes twice', { skip: NO_PY }, async () => {
   const { r, before, file } = newRun();
   fs.writeFileSync(file, PING_OK.replace('    status, body = get_json("/v1/ping")', '    time.sleep(0.1)\n    status, body = get_json("/v1/ping")'));
   const prompts = [];
   state.hits = {};
-  const v = await repo.verifyAutotests(r, before, async (p) => { prompts.push(p); fs.writeFileSync(file, PING_OK); return { finalText: 'ROZSTRZYGNIĘCIE: NAPRAWIONO\n--- TREŚĆ ---\nusunięto sleep' }; }, ENV);
+  const v = await repo.verifyAutotests(r, before, async (p) => { prompts.push(p); fs.writeFileSync(file, PING_OK); return { finalText: 'ROZSTRZYGNIĘCIE: NAPRAWIONO\n--- TREŚĆ ---\nusunięto sleep' }; });
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /\[no-sleep\]/);
   assert.equal(v.attempts[0].blocked, 'lint');
@@ -224,7 +222,7 @@ test('verify: an agent that does not clean the code up stops the run before the 
   const { r, before, file } = newRun();
   fs.writeFileSync(file, PING_OK.replace('@pytest.mark.SMOKE\n', ''));
   state.hits = {};
-  const v = await repo.verifyAutotests(r, before, async () => ({ finalText: 'ROZSTRZYGNIĘCIE: NIE UDAŁO SIĘ' }), ENV);
+  const v = await repo.verifyAutotests(r, before, async () => ({ finalText: 'ROZSTRZYGNIĘCIE: NIE UDAŁO SIĘ' }));
   assert.equal(v.state, 'failing'); assert.match(v.summary, /agent changed nothing, so the tests were not run/);
   assert.equal(state.hits['/v1/ping'], undefined);
 });
@@ -238,7 +236,7 @@ test('verify: when the QA MCP run passed, "environment defect" is rejected and t
     if (prompts.length === 1) return { finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA\n--- TREŚĆ ---\n### TEST: test_ping_answers_ok\nWERDYKT: DEFEKT ŚRODOWISKA' };
     fs.writeFileSync(file, PING_OK);
     return { finalText: 'ROZSTRZYGNIĘCIE: NAPRAWIONO\n--- TREŚĆ ---\nzła ścieżka' };
-  }, ENV);
+  });
   assert.match(prompts[0], /STATUSEM SUKCES[\s\S]*DEFEKT ŚRODOWISKA jest tu niedozwolony/);
   assert.match(prompts[1], /^APLIKACJA ODRZUCIŁA Twój werdykt DEFEKT ŚRODOWISKA/);
   assert.match(prompts[1], /404/, 'the same failure goes back without running the unchanged tests again');
@@ -250,7 +248,7 @@ test('verify: when the QA MCP run itself reported the error, a defect verdict st
   const { r, before, file } = newRun({ flow: '1. manager_read_ping {}\n   → 404\nWynik końcowy (status: BŁĄD)', sourceStatus: 'BŁĄD' });
   fs.writeFileSync(file, PING_OK.replace('"/v1/ping"', '"/v1/pingg"'));
   const prompts = [];
-  const v = await repo.verifyAutotests(r, before, async (p) => { prompts.push(p); return { finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA\n--- TREŚĆ ---\nping zwraca 404' }; }, ENV);
+  const v = await repo.verifyAutotests(r, before, async (p) => { prompts.push(p); return { finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA\n--- TREŚĆ ---\nping zwraca 404' }; });
   assert.doesNotMatch(prompts[0], /STATUSEM SUKCES/);
   assert.equal(v.state, 'defect');
 });
@@ -262,7 +260,7 @@ test('verify: an unreachable environment is "unverified", and the agent is not a
   process.env.FAKE_BASE = 'http://127.0.0.1:1'; // nothing listens there
   try {
     let calls = 0;
-    const v = await repo.verifyAutotests(r, before, async () => { calls++; return null; }, ENV);
+    const v = await repo.verifyAutotests(r, before, async () => { calls++; return null; });
     assert.equal(v.state, 'unverified', JSON.stringify(v)); assert.equal(calls, 0);
     assert.match(v.summary, /could not be reached/);
   } finally { process.env.FAKE_BASE = keep; }
@@ -272,7 +270,7 @@ test('verify: waiting for a condition instead of a sleep, and the slow test is n
   const { r, before, file } = newRun();
   fs.writeFileSync(file, testFile('', 'test_service_becomes_ready', '    body = wait_until(lambda: get_json("/v1/ready")[1]["ready"], timeout=10, interval=0.1, message="never ready")\n    verify_ready(body)', '\n\ndef verify_ready(ready):\n    assert ready is True, f"ready is {ready}"\n'));
   state.readyAt = Date.now() + 1300; // the first run waits for it; the repeat finds it ready at once
-  const v = await repo.verifyAutotests(r, before, async () => { throw new Error('no fix needed'); }, ENV);
+  const v = await repo.verifyAutotests(r, before, async () => { throw new Error('no fix needed'); });
   assert.equal(v.state, 'passed', JSON.stringify(v));
   assert.ok(!v.slow, 'the repeat is fast: the condition is already true, so wait_until returns at once');
   state.readyAt = 0;

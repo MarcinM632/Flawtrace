@@ -54,7 +54,7 @@ Click **Save and import endpoints**. The endpoints appear in **Tools**. Tick **R
 | Address | The address of your Jira, for example `https://your-org.atlassian.net`. |
 | Email | The email you use to sign in to Jira. |
 | API token | Create it at https://id.atlassian.com/manage-profile/security/api-tokens, then **Create API token**. For Jira Data Center leave the email empty and paste a personal access token. |
-| Projects | The project keys the team works in, for example `PRJ, SVC`. The first key feeds the first product, the second key the second product. Releases, the bug registry and the defect charts need these keys. |
+| Projects | The project keys the team works in, for example `PRJ, SHOP`. The first key feeds the first product, the second key the second product. Releases, the bug registry and the defect charts need these keys. |
 
 Click **Save**. The app then loads Workspace, Releases, the bug registry and the defect charts from Jira. Workspace shows the open tasks assigned to the account of the token.
 

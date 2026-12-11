@@ -284,9 +284,9 @@ $('#go').onclick=async()=>{
 /* ---------- QA MCP ---------- */
 /* The strip answers, before the run starts, the one question worth knowing: which environment
    is this pointed at. Every request the process makes goes through — reads and writes alike. */
-async function loadPlatStatus(sel='#qEnv'){
+async function loadEnvStatus(sel='#qEnv'){
   const el=$(sel);
-  let s; try{s=await api('/api/plat-status')}catch(e){el.innerHTML=`<span class="b bad">status unavailable</span>`;return}
+  let s; try{s=await api('/api/env-status')}catch(e){el.innerHTML=`<span class="b bad">status unavailable</span>`;return}
   if(!s.configured){el.innerHTML=`<span class="b bad">No test environment</span><a class="qenv-a" href="#sources" data-tab-link="sources">Connect in Sources</a>`;return}
   const host=(s.hosts[0]||'').replace(/^https?:\/\//,'').split('/')[0];
   el.innerHTML=[
@@ -298,7 +298,7 @@ async function loadPlatStatus(sel='#qEnv'){
 $('#qGo').onclick=async()=>{
   $('#qErr').textContent='';$('#qGo').disabled=true;
   try{
-    const m=await post('/api/runs',{agent:'qamcp',url:(($('#qProcess').value.match(/https?:\/\/[^\s<>"')]+/)||[''])[0]),ticket:$('#qProcess').value,notes:$('#qNotes').value,scope:$('#qScope').value,dataFiles:FILES.qamcp});
+    const m=await post('/api/runs',{agent:'qamcp',url:(($('#qProcess').value.match(/https?:\/\/[^\s<>"')]+/)||[''])[0]),ticket:$('#qProcess').value,notes:$('#qNotes').value,dataFiles:FILES.qamcp});
     $('#qBrief').innerHTML='';
     await open(m.id);
     FILE_UI.qamcp.clear();
@@ -428,7 +428,7 @@ bindCount('#qProcess','#qCnt',8000);bindCount('#aCase','#aCnt',8000);bindCount('
 
 /* ---------- run detail ---------- */
 const KIND={endpoint:['ep','API'],tool:['tool','TOOL'],text:['say','MSG'],status:['st','SYS']};
-/* HTTP method of each mcp-server endpoint, from the Tools catalogue; loaded once, then paints the endpoint lines by method. */
+/* HTTP method of each endpoint of the test environment, from the Tools catalogue; loaded once, then paints the endpoint lines by method. */
 const EPM={map:null,p:null};
 function paintEp(el){
   const mt=EPM.map&&EPM.map[el.dataset.ep];if(!mt)return;

@@ -14,7 +14,7 @@ const { body, json, jsonEtag, serveStatic } = require('./lib/http');
 const { AGENTS, agentAvailable, agentDir, agentReason, servicesFor } = require('./lib/agents');
 const sources = require('./lib/sources');
 const { AGENTS_ROOT, AGENT_DIRS, AUTOTEST_REPO, DATA_DIR, HOST, MODEL, PORT, ROOT, RUNS_DIR, TICKET_KEY } = require('./lib/config');
-const { chatBatteries, chatCases, parseAnalysis, parseDesign, parseReport } = require('./lib/report-format');
+const { parseAnalysis, parseDesign, parseReport } = require('./lib/report-format');
 const { PE_TARGETS, autotestsFromRun, bgJobs, claudeOnce, parsePE, peBusyRuns, peRun, peSystem, startJob, stripTag, unknownToolsIn } = require('./lib/pe');
 const { SEVERITIES, jira, jiraSync, saveBugs, syncBugs } = require('./lib/bugs');
 const { loadAll, persist, runs } = require('./lib/store');
@@ -26,7 +26,6 @@ const apiMutation = require('./lib/api-mutation');
 const runReport = require('./lib/run-report');
 const ciExport = require('./lib/ci-export');
 const selfHeal = require('./lib/self-heal');
-const environment = require('./lib/environment');
 const { pruneWork, pushToNext, startRun } = require('./lib/run-agent');
 const runSummaryLib = require('./lib/run-summary');
 const { cancelSuiteRun, listSuite, startSuiteRun, suite, suiteFileOk, suiteSummary } = require('./lib/suite');
@@ -207,7 +206,7 @@ function reportForTask(t) {
   const g = workspace.guidanceFor(t.key);
   const autotestMatches = g ? g.autotestMatches.length : 0;
   const missing = [];
-  if (!lastStatic || lastStatic.status !== 'done') missing.push('Static test (CORE/SVC/mcp quick check) not done');
+  if (!lastStatic || lastStatic.status !== 'done') missing.push('Static test (analysis quick check) not done');
   if (!lastDesign || lastDesign.status !== 'done') missing.push('Test design (Phase 4) not done');
   if (!cov || cov.ok == null) missing.push('Coverage not checked yet');
   else if (cov.error) missing.push('Coverage check failed: ' + cov.error);
@@ -252,7 +251,6 @@ const mailReceiver = require('./lib/mail-inbox').receiver(DATA_DIR, { hosted: re
 mailReceiver.apply().then(() => { const st = mailReceiver.state(); if (st.listening) console.log(`Test mail inbox: SMTP on ${st.address}`); else if (st.error) console.log('Test mail inbox: ' + st.error); });
 require('./routes/visual').register(router, { dir: path.join(DATA_DIR, 'ui-baselines'), runs, persist });
 require('./routes/mail').register(router, { dataDir: DATA_DIR, mailReceiver, hosted: require('./lib/hosted').HOSTED });
-const runChatCache = new Map(); // run id -> { stamp, report, data }: wyniki czatu MCP w widoku runu
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -294,18 +292,6 @@ const server = http.createServer(async (req, res) => {
         available: agentAvailable(a),
         reason: agentReason(a),
       })));
-    }
-    // Przełącznik środowiska (przycisk w UI): GET stan, POST zmiana. Zawsze startuje na test-env przy
-    // uruchomieniu apki (stan tylko w pamięci) — eks-test-env trzeba wybrać jawnie w każdej sesji.
-    if (req.method === 'GET' && p === '/api/environment') {
-      return json(res, 200, { current: environment.get(), profiles: environment.list() });
-    }
-    if (req.method === 'POST' && p === '/api/environment') {
-      const b = await body(req);
-      try {
-        environment.set(String(b.key || ''));
-        return json(res, 200, { current: environment.get(), profiles: environment.list() });
-      } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     }
     // Podpowiedzi dla zakładki Autotests: obszary i liczba plików testów osobno dla pytest (tests/*) i Playwright (tests/ui/*).
     if (req.method === 'GET' && p === '/api/autotest-meta') {
@@ -549,7 +535,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/guide') {
       try { return json(res, 200, { text: fs.readFileSync(path.join(ROOT, 'GETTING_STARTED.md'), 'utf8') }); } catch (_) { return json(res, 404, { error: 'GETTING_STARTED.md not found' }); }
     }
-    if (req.method === 'GET' && p === '/api/plat-status') {
+    if (req.method === 'GET' && p === '/api/env-status') {
       const c = sources.read(); const st = sources.status();
       return json(res, 200, { configured: st.api, environment: 'test', hosts: c.api.baseUrl ? [c.api.baseUrl] : [], endpoints: st.endpoints, readOnly: !!c.api.readOnly });
     }
@@ -721,7 +707,7 @@ const server = http.createServer(async (req, res) => {
       defectLifecycle.refresh(true).catch(() => {});
       return json(res, 202, jiraLoaded());
     }
-    // Zakładka Tools: katalog endpointów mcp-server po serwisach; rescan odświeża specyfikacje i porównuje wszystkie endpointy.
+    // Zakładka Tools: katalog endpointów środowiska testowego po serwisach; rescan odświeża specyfikacje i porównuje wszystkie endpointy.
     if (req.method === 'GET' && p === '/api/tools') {
       try { return json(res, 200, await toolsLib.getTools()); } catch (e) { return json(res, 500, { error: e.message }); }
     }
@@ -880,7 +866,6 @@ const server = http.createServer(async (req, res) => {
         // Unknown values drop to '' via parseDevices, so the picker can never inject an arbitrary engine name.
         extra.device = require('./lib/browsers').parseDevices(b.device)[0] || '';
       }
-      if (a.mode === 'qamcp' || a.mode === 'execution') extra.scope = b.scope === 'all' ? 'all' : 'auto';
       // Data files dropped/pasted into the form (e.g. CSVs, or a PDF for Analyses/Autotests): data for the
       // prompt, never an instruction. As many as the tester likes, up to a combined size — startRun caps how
       // much of it actually gets inlined into the prompt text, independent of this transport limit. The client
@@ -1176,34 +1161,7 @@ const server = http.createServer(async (req, res) => {
       // Raport rozłożony na karty dla widoku; stare raporty też (parser rozumie dawny format). null = UI pokaże tekst.
       const mode = (AGENTS[r.meta.agent] || {}).mode || 'qa';
       const view = parseReport(mode, r.meta.report, r.meta.reportStatus);
-      // QA MCP: wiadomości wysłane do testowanego czatu MCP, z dziennika wywołań (dokładny tekst, wywołania narzędzi, odpowiedź).
-      const workDir = path.join(RUNS_DIR, 'work', r.meta.id);
-      // Dziennik wywołań i baterie (setki odpowiedzi) czytane i liczone raz; ponownie tylko, gdy w katalogu runu coś przybyło.
-      let stamp = '';
-      try { stamp = fs.readdirSync(workDir).map((n) => n + ':' + fs.statSync(path.join(workDir, n)).mtimeMs).join('|'); } catch (_) { /* brak katalogu */ }
-      const cached = runChatCache.get(r.meta.id);
-      if (cached && cached.stamp === stamp && cached.report === r.meta.report) return json(res, 200, { meta: r.meta, events: r.events, view, ...cached.data });
-      const chat = mode === 'qamcp' || mode === 'execution' ? chatCases(view, workDir) : [];
-      const batteries = mode === 'qamcp' || mode === 'execution' ? chatBatteries(workDir) : [];
-      // Jakość czatu w całym runie: wszystkie przypadki z werdyktem mcp-server (baterie i pojedyncze pytania z expect),
-      // liczona tym samym kodem i z tymi samymi kryteriami akceptacji co w mcp-server.
-      let quality = null;
-      const scored = [...batteries.flatMap((b) => b.cases), ...chat.filter((c) => c.evaluation).map((c) => ({
-        outcome: c.evaluation.outcome, intent: (c.expect && c.expect.tool) || '', expectClass: (c.expect && c.expect.class) || 'answer', latencyMs: c.latencyMs,
-        attempts: c.evaluation.attempts || 1, pass: c.evaluation.pass, consistentAfterMs: c.evaluation.consistentAfterMs }))];
-      if (scored.length) {
-        try {
-          const ev = await import(require('url').pathToFileURL(path.join(ROOT, 'mcp-server', 'src', 'mcp', 'tools', 'chat-eval.js')).href);
-          quality = ev.metrics(scored, ev.loadAcceptance());
-        } catch (e) { quality = { error: e.message }; }
-      }
-      // Widok pokazuje macierze i tylko błędne pytania, więc pozostałe (setki odpowiedzi z wynikami narzędzi) nie idą do UI.
-      const slim = (c) => ({ ...c, toolCalls: (c.toolCalls || []).map(({ output, ...t }) => t) });
-      const failed = batteries.map(({ cases, ...b }) => ({ ...b, total: cases.length, cases: cases.filter((c) => !c.pass).map(slim) }));
-      const data = { chat: chat.map(slim), batteries: failed, quality };
-      runChatCache.set(r.meta.id, { stamp, report: r.meta.report, data });
-      if (runChatCache.size > 50) runChatCache.delete(runChatCache.keys().next().value);
-      return json(res, 200, { meta: r.meta, events: r.events, view, ...data });
+      return json(res, 200, { meta: r.meta, events: r.events, view });
     }
     if ((m = p.match(/^\/api\/runs\/([\w-]+)\/events$/)) && req.method === 'GET') {
       const r = runs.get(m[1]); if (!r) return json(res, 404, { error: 'Not found' });

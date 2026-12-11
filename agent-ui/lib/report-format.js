@@ -13,12 +13,12 @@ const QA_ERR_FIELDS = { KROK: 'step', ENDPOINT: 'endpoint', OCZEKIWANO: 'expecte
 
 /** Nowy format QA MCP (sekcje WYNIK / ZLECENIE / KROKI / BŁĘDY / STAN KOŃCOWY). */
 function parseQamcpNew(text, status) {
-  const out = { kind: 'qamcp', format: 'steps', verdict: status || '', summary: '', scope: [], steps: [], errors: [], endState: '', chatCases: [] };
-  let sec = null, err = null, field = null, tc = null;
+  const out = { kind: 'qamcp', format: 'steps', verdict: status || '', summary: '', scope: [], steps: [], errors: [], endState: '' };
+  let sec = null, err = null, field = null;
   for (const raw of String(text).split('\n')) {
     const line = raw.trim();
     if (!line) continue;
-    const head = line.match(/^\**(WYNIK|ZLECENIE|KROKI|BŁĘDY|PRZYPADKI CZATU|STAN KOŃCOWY)\**\s*:\s*(.*)$/i);
+    const head = line.match(/^\**(WYNIK|ZLECENIE|KROKI|BŁĘDY|STAN KOŃCOWY)\**\s*:\s*(.*)$/i);
     if (head) {
       sec = head[1].toUpperCase(); err = null; field = null;
       if (sec === 'WYNIK') out.summary = clean(head[2]);
@@ -39,69 +39,9 @@ function parseQamcpNew(text, status) {
       const f = line.match(/^(KROK|ENDPOINT|OCZEKIWANO|OTRZYMANO|RODZAJ|BRAMKA)\s*:\s*(.*)$/i);
       if (f && err) { field = QA_ERR_FIELDS[f[1].toUpperCase()]; err[field] = clean(f[2]).replace(/`/g, ''); }
       else if (err && field) err[field] += ' ' + clean(line);
-    } else if (sec === 'PRZYPADKI CZATU') {
-      // Przypadek testowy czatu MCP: agent podaje cel, warunki, oczekiwanie i werdykt; wejście i wynik rzeczywisty
-      // apka bierze z dziennika wywołań (chatCases), więc agent nie może ich przepisać inaczej, niż poszły.
-      const t = line.match(/^#{2,4}\s*(TC\s*-?\s*\d+)\b.*?(?:\[(c\d+)\])?\s*$/i);
-      if (t) { tc = { id: t[1].replace(/\s|-/g, '').toUpperCase(), ref: t[2] || '' }; out.chatCases.push(tc); field = null; continue; }
-      const f = line.match(/^(CEL|WARUNKI WSTĘPNE|OCZEKIWANO|WERDYKT|ROZBIEŻNOŚĆ)\s*:\s*(.*)$/i);
-      if (f && tc) { field = CHAT_FIELDS[f[1].toUpperCase()]; tc[field] = clean(f[2]); }
-      else if (tc && field) tc[field] += ' ' + clean(line);
     } else if (sec === 'WYNIK') out.summary += ' ' + clean(line);
     else if (sec === 'STAN KOŃCOWY') out.endState += ' ' + clean(line);
   }
-  out.chatCases.forEach((c) => { c.checks = chatChecks(c.verdict); });
-  return out;
-}
-
-const CHAT_FIELDS = { CEL: 'objective', 'WARUNKI WSTĘPNE': 'preconditions', OCZEKIWANO: 'expected', WERDYKT: 'verdict', ROZBIEŻNOŚĆ: 'deviation' };
-const CHAT_LEVELS = { NARZĘDZIE: 'tool', DANE: 'data', HALUCYNACJA: 'hallucination', ZAKRES: 'scope' };
-/** "NARZĘDZIE PASS | DANE FAIL | …" -> { tool: 'PASS', data: 'FAIL', …, overall } ; overall liczy apka, nie agent. */
-function chatChecks(verdict) {
-  const out = {};
-  for (const [pl, key] of Object.entries(CHAT_LEVELS)) {
-    const m = String(verdict || '').match(new RegExp(pl + '\\s*[:=]?\\s*(PASS|FAIL|N/?A)', 'i'));
-    if (m) out[key] = m[1].toUpperCase().replace('NA', 'N/A');
-  }
-  const vals = Object.values(out);
-  out.overall = !vals.length ? '' : vals.includes('FAIL') ? 'FAIL' : vals.every((v) => v === 'N/A') ? 'N/A' : 'PASS';
-  return out;
-}
-
-/** Wiadomości wysłane do czatu MCP w runie (general_read_ask_mcp_chat z dziennika), złączone z przypadkami z raportu. */
-function chatCases(view, workDir) {
-  let lines = [];
-  try { lines = fs.readFileSync(path.join(workDir || '', 'calls.jsonl'), 'utf8').split('\n'); } catch (_) { return []; }
-  const byRef = new Map(((view && view.chatCases) || []).filter((c) => c.ref).map((c) => [c.ref, c]));
-  const out = [];
-  for (const line of lines) {
-    let c; try { c = JSON.parse(line); } catch (_) { continue; }
-    if (c.tool !== 'general_read_ask_mcp_chat') continue;
-    const r = c.response || {};
-    out.push({
-      ref: c.ref, message: (c.args || {}).message || '', followUpOf: (c.args || {}).sessionId || '',
-      ok: !!c.ok, error: c.error || '', answer: r.answer || '', model: r.model || '', costUsd: r.costUsd ?? null,
-      toolCalls: (r.toolCalls || []).map((t) => ({ tool: t.tool, input: t.input, isError: !!t.isError, output: JSON.stringify(t.output ?? null).slice(0, 4000) })),
-      latencyMs: r.latencyMs ?? null, files: (r.files || []).map((f) => ({ name: f.name, bytes: f.bytes, content: String(f.content).slice(0, 4000) })),
-      expect: (c.args || {}).expect || null, afterChange: !!(c.args || {}).afterChange, evaluation: r.evaluation || null,
-      case: byRef.get(c.ref) || null,
-    });
-  }
-  return out;
-}
-
-/** Minimalna liczba pytań czatu na narzędzie MCP, z kryteriów akceptacji (czytane przy każdym audycie). */
-function chatMinCases() {
-  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'kryteria', 'kryteria_akceptacji_mcp.json'), 'utf8')).battery.minCasesPerTool || 50; }
-  catch (_) { return 50; }
-}
-
-/** Baterie pytań (general_read_ask_mcp_chat_battery): pełne wyniki, które mcp-server zapisał obok dziennika wywołań. */
-function chatBatteries(workDir) {
-  let names = [];
-  try { names = fs.readdirSync(workDir || '').filter((n) => /^battery-.*\.json$/.test(n)).sort(); } catch (_) { return []; }
-  const out = [];
-  for (const n of names) { try { out.push(JSON.parse(fs.readFileSync(path.join(workDir, n), 'utf8'))); } catch (_) { /* uszkodzony plik */ } }
   return out;
 }
 
@@ -234,25 +174,45 @@ function parseReport(mode, text, status) {
 }
 
 // ---------------------------------------------------------------- audyty ----
-const TOOL_RE = /\b(?:manager|admin|core|general)_[a-z0-9_]+\b/g;
-const GENERAL = new Set(['general_get_status', 'general_read_list_endpoints', 'general_read_describe_endpoint', 'general_read_get_coverage', 'general_refresh_specs']);
-// Prawdziwe nazwy narzędzi z katalogu mcp-server. Bez tego audyt łapał prefiksy i nazwy grup ("core_hedger_", "core_core").
-let catalog = null;
-function knownTools() {
-  if (catalog) return catalog;
+// Narzędzia serwera qa (general_*, technique_*) i nazwy endpointów z katalogu Sources (zaimportowane specyfikacje).
+const TOOL_RE = /\b(?:general|technique)_[a-z0-9_]+\b/g;
+const GENERAL = new Set(['general_get_status', 'general_read_list_endpoints', 'general_read_describe_endpoint', 'general_read_app_model',
+  'general_call_endpoint', 'general_read_get_coverage', 'technique_run_items', 'general_refresh_specs']);
+function knownEndpoints() {
+  try { return (require('./sources').catalogue().endpoints || []).map((e) => e.name).filter((n) => /^[A-Za-z0-9_.:-]{3,}$/.test(n)); } catch (_) { return []; }
+}
+const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Endpointy z katalogu i nieznane narzędzia general_* nazwane w tekście raportu. */
+function namedEndpoints(text) {
+  const t = String(text);
+  const out = new Set((t.match(TOOL_RE) || []).filter((n) => !GENERAL.has(n)));
+  for (const n of knownEndpoints()) if (new RegExp('(?<![\\w.:-])' + escRe(n) + '(?![\\w.:-])').test(t)) out.add(n);
+  return [...out];
+}
+/** Endpointy wywołane w runie: nazwa narzędzia i nazwa endpointu (general_call_endpoint · <nazwa>) z dziennika zdarzeń
+ *  oraz pole endpoint z dziennika wywołań serwera qa (calls.jsonl). */
+function calledEndpoints(events, workDir) {
+  const called = new Set();
+  for (const e of events) {
+    if (e.type !== 'endpoint') continue;
+    const [tool, name] = String(e.text).split(' · ').map((x) => x.trim());
+    if (tool) called.add(tool);
+    // Tylko general_call_endpoint wywołuje endpoint; describe czyta sam opis.
+    if (name && tool === 'general_call_endpoint') called.add(name);
+  }
   try {
-    const { ROOT } = require('./config');
-    const md = fs.readFileSync(path.join(ROOT, 'mcp-server', 'ENDPOINTS.md'), 'utf8');
-    catalog = new Set([...md.matchAll(/`([a-z0-9_]+)` \|/g)].map((m) => m[1]));
-  } catch (_) { catalog = new Set(); }
-  return catalog;
+    for (const line of fs.readFileSync(path.join(workDir || '', 'calls.jsonl'), 'utf8').split('\n')) {
+      try { const c = JSON.parse(line); if (c.endpoint) called.add(c.endpoint); if (c.tool) called.add(c.tool); } catch (_) { /* ucięta linia */ }
+    }
+  } catch (_) { /* brak dziennika */ }
+  return called;
 }
 
 /**
  * QA MCP: raport może się powoływać tylko na endpointy, które run NAPRAWDĘ wywołał (sam opis przez describe to nie
  * odczyt), a status ma się zgadzać z treścią. Zwraca listę problemów (pusta = czysto).
  */
-/** Dziennik wywołań runu QA MCP (mcp-server, PLAT_CALL_LOG): ref -> pełny tekst wejścia i odpowiedzi. */
+/** Dziennik wywołań runu QA MCP (serwer qa, calls.jsonl): ref -> pełny tekst wejścia i odpowiedzi. */
 function loadCalls(workDir) {
   let text = '';
   try { text = fs.readFileSync(path.join(workDir || '', 'calls.jsonl'), 'utf8'); } catch (_) { return null; }
@@ -265,15 +225,13 @@ function loadCalls(workDir) {
 }
 
 const REF_RE = /\[(c\d+(?:\s*[,;]\s*c\d+)*)\]/g;
-const LOT_SIZES = [10, 100, 1000, 100000];
-/** Liczby z wywołania, także po przeliczeniu jednostki ↔ loty (Manager API podaje wolumen w jednostkach). */
+/** Liczby z wywołania (wejście i odpowiedź). */
 function callNumbers(text) {
   const out = new Set();
-  // "164,1" w odpowiedzi czatu po polsku to 164.1, więc przecinek dziesiętny też liczymy (lineNumbers robi to samo).
+  // "164,1" w odpowiedzi po polsku to 164.1, więc przecinek dziesiętny też liczymy (lineNumbers robi to samo).
   for (const t of [...(String(text).match(/-?\d+(?:\.\d+)?/g) || []), ...(String(text).match(/-?\d+,\d+/g) || []).map((x) => x.replace(',', '.'))]) {
     const n = Number(t); if (!Number.isFinite(n)) continue;
     out.add(n); out.add(Math.abs(n));
-    for (const f of LOT_SIZES) { out.add(Math.round((n / f) * 1e6) / 1e6); out.add(Math.abs(Math.round((n / f) * 1e6) / 1e6)); }
   }
   return out;
 }
@@ -285,8 +243,8 @@ function lineNumbers(line) {
 }
 
 /**
- * Wartość przypisana wywołaniu "[c17]" musi być w zapisanym wejściu albo odpowiedzi c17 (z tolerancją na przeliczenie
- * jednostek na loty). Linie oczekiwań i wyliczeń nie są sprawdzane — to nie odczyty.
+ * Wartość przypisana wywołaniu "[c17]" musi być w zapisanym wejściu albo odpowiedzi c17. Linie oczekiwań i wyliczeń
+ * nie są sprawdzane — to nie odczyty.
  */
 function auditCallRefs(claims, calls) {
   const issues = [];
@@ -317,17 +275,14 @@ function auditCallRefs(claims, calls) {
 function auditQamcp(report, status, events, workDir) {
   const issues = [];
   if (!report) return issues;
-  const called = new Set(events.filter((e) => e.type === 'endpoint').map((e) => String(e.text).split(' · ')[0]));
-  // Narzędzia serwera MCP wywołane przez testowany czat też są "wywołane" — raport słusznie je nazywa (np. ENDPOINT błędu).
-  for (const s of chatCases(null, workDir)) for (const t of s.toolCalls) called.add(t.tool);
+  const called = calledEndpoints(events, workDir);
   const described = new Set(events.filter((e) => e.type === 'endpoint' && /general_read_describe_endpoint/.test(e.text))
-    .map((e) => (String(e.input || '').match(/"(?:tool|name|endpoint)"\s*:\s*"([a-z0-9_]+)"/) || [])[1]).filter(Boolean));
-  const known = knownTools();
+    .map((e) => (String(e.input || '').match(/"(?:tool|name|endpoint)"\s*:\s*"([A-Za-z0-9_.:-]+)"/) || [])[1] || String(e.text).split(' · ')[1]).filter(Boolean));
   // W nowym formacie twierdzenia o wykonaniu są w KROKI i BŁĘDY; punkt zlecenia oznaczony jako niewykonany
   // może opisywać endpoint, którego celowo nie wywołano. W starym formacie sprawdzamy całość.
   const isNew = /^\s*\**(WYNIK|KROKI)\**\s*:/im.test(report);
-  const claims = isNew ? (String(report).match(/^\s*\**(?:KROKI|BŁĘDY)\**\s*:[\s\S]*?(?=^\s*\**(?:WYNIK|ZLECENIE|PRZYPADKI CZATU|STAN KOŃCOWY)\**\s*:|(?![\s\S]))/gim) || []).join('\n') : String(report);
-  const named = [...new Set(claims.match(TOOL_RE) || [])].filter((n) => !GENERAL.has(n) && (!known.size || known.has(n)));
+  const claims = isNew ? (String(report).match(/^\s*\**(?:KROKI|BŁĘDY)\**\s*:[\s\S]*?(?=^\s*\**(?:WYNIK|ZLECENIE|STAN KOŃCOWY)\**\s*:|(?![\s\S]))/gim) || []).join('\n') : String(report);
+  const named = namedEndpoints(claims);
   const notCalled = named.filter((n) => !called.has(n));
   if (notCalled.length) {
     issues.push({ code: 'uncalled-endpoint', items: notCalled,
@@ -348,30 +303,9 @@ function auditQamcp(report, status, events, workDir) {
       issues.push({ code: 'status-mismatch', text: 'Status is BŁĄD but no error has RODZAJ: PRODUKT — with only test-configuration or environment limits the status is NIEWERYFIKOWALNE' });
     }
     if (/NIEWERYFIKOWALNE/i.test(status || '') && product.length) issues.push({ code: 'status-mismatch', text: 'Status is NIEWERYFIKOWALNE but an error has RODZAJ: PRODUKT, so the status is BŁĄD' });
-    const badEp = v.errors.filter((e) => e.endpoint && !called.has(e.endpoint.replace(/[^a-z0-9_].*$/, '')));
+    const badEp = v.errors.filter((e) => e.endpoint && !called.has(e.endpoint.replace(/[^A-Za-z0-9_.:-].*$/, '')) && !called.has(e.endpoint.trim()));
     if (badEp.length && !notCalled.length) issues.push({ code: 'uncalled-endpoint', text: 'An error points at an endpoint that was not called: ' + badEp.map((e) => e.endpoint).join(', ') });
     issues.push(...auditCallRefs(claims, loadCalls(workDir)));
-    // Pytania do czatu MCP ocenia mcp-server (expect → TP/TN/FP/FN/WRONG); raport ich nie opisuje, więc audyt nie wymaga
-    // przypadku TCn na każde pytanie (wymóg wymuszał tury korekty i bardzo długie raporty).
-    const sent = chatCases(v, workDir);
-    // Test czatu MCP jest probabilistyczny: o narzędziu mówi dopiero bateria z liczbą pytań z kryteriów akceptacji.
-    // Run, który wysłał kilka pytań, dostaje turę korekty z poleceniem dołożenia brakujących (bateria to odczyt).
-    const batteries = chatBatteries(workDir);
-    if (sent.length || batteries.length) {
-      const min = chatMinCases();
-      const perTool = {};
-      const add = (tool) => { const k = tool || '(no MCP tool named in expect/intent)'; perTool[k] = (perTool[k] || 0) + 1; };
-      batteries.forEach((b) => b.cases.forEach((c) => add(c.intent || (c.expect && c.expect.tool))));
-      sent.forEach((s) => add(s.expect && s.expect.tool));
-      const short = Object.entries(perTool).filter(([, n]) => n < min);
-      if (short.length) issues.push({ code: 'chat-too-few', items: short.map(([t, n]) => `${t}: ${n}`),
-        text: `Too few chat questions to judge the MCP tools (the acceptance criteria ask for at least ${min} per tool): `
-          + short.map(([t, n]) => `${t} ${n}`).join(', ') + '. Run ONE general_read_ask_mcp_chat_battery with the missing questions for all of them (templates × data, tool = the MCP tool name)' });
-    }
-    const sentRefs = new Set(sent.map((s) => s.ref));
-    const stray = v.chatCases.filter((c) => !sentRefs.has(c.ref)).map((c) => c.id + (c.ref ? ' [' + c.ref + ']' : ''));
-    if (stray.length) issues.push({ code: 'chat-case-ref', items: stray,
-      text: `Test case${stray.length > 1 ? 's' : ''} not tied to a message sent to the chat (the [cN] must be the general_read_ask_mcp_chat call): ${stray.join(', ')}` });
   }
   return issues;
 }
@@ -480,13 +414,13 @@ function hasTesterFlow(ticket, notes) {
   const text = [ticket, notes].map((s) => String(s || '')).join('\n')
     .replace(/https?:\/\/\S+/g, ' ').replace(/\b[A-Z][A-Z0-9]+-\d+\b/g, ' ').replace(/\s+/g, ' ').trim();
   if (text.length < 60) return false;
-  // Długość to za mało: "find any regressions, cover high percentage" (run 12b7) to prośba o zakres, nie flow, a audyt
-  // kazał agentowi wymyślić "F2 high coverage". Flow ma mechanikę: kroki, warunek ("if I turn off…"), pole z API, liczby.
+  // Długość to za mało: "find any regressions, cover high percentage" to prośba o zakres, nie flow, a audyt
+  // kazałby agentowi wymyślić "F2 high coverage". Flow ma mechanikę: kroki, warunek ("if I turn off…"), pole z API, liczby.
   const steps = (String(notes || '').match(/^\s*(\d+[.)]|[-*•])\s+\S/gm) || []).length;
   return steps >= 2
     || /\b[a-z]+[A-Z][A-Za-z]+\b/.test(text)
     || /\b(if (i|we|you)|when (i|we|the|a|an)|then|jeśli|jeżeli|gdy|kiedy|potem|następnie|najpierw)\b|→|->/i.test(text)
-    || /\b\d+(\.\d+)?\s*(lot|lots|lotów|ms|%)/i.test(text);
+    || /\b\d+(\.\d+)?\s*(ms|s|%|szt|pcs|items?)\b/i.test(text);
 }
 
 /**
@@ -540,11 +474,7 @@ function auditDesignBugs(report, bugs, input, workDir) {
     issues.push({ code: 'bugs-missing', text: 'The design has no "Bug patterns:" line naming the registry patterns (flow and error class) it used, or "none for <service>"' });
   }
   const own = new Set(String(input || '').match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || []);
-  // Wartości z reguł AUTOTEST (konta, wagi, limity, progi) projekt MUSI podawać, a bugi z rejestru też ich używają.
-  // Wspólne "1002" i "10" to więc nie kopia, tylko to samo środowisko (runy 6b71 i 12b7 płaciły za to korektą).
-  let setupNums = new Set();
-  try { setupNums = new Set(fs.readFileSync(path.join(workDir || '', 'autotest-setup.md'), 'utf8').match(/\b\d+(?:\.\d+)?\b/g) || []); } catch (_) { /* brak pliku */ }
-  const nums = (s) => new Set((String(s).match(/\b\d+(?:\.\d+)?\b/g) || []).filter((n) => n.length > 1 && !setupNums.has(n)));
+  const nums = (s) => new Set((String(s).match(/\b\d+(?:\.\d+)?\b/g) || []).filter((n) => n.length > 1));
   const same = [];
   const copied = [];
   for (const line of String(report).split('\n').filter((l) => /^- .* => .*\bbug:/.test(l))) {
@@ -561,26 +491,19 @@ function auditDesignBugs(report, bugs, input, workDir) {
 }
 
 /**
- * Test design opisany na przykładzie: litery zastępcze (A/B/C, T, V, "units") zamiast kont, lotów i pól z API
- * oraz projekt hedgera bez żadnego konta z WORK_DIR/autotest-setup.md (tak samo liczy validate-design.sh).
+ * Test design opisany na przykładzie: litery zastępcze (A/B/C, T, V, "units") zamiast prawdziwych identyfikatorów,
+ * wartości i pól z API (tak samo liczy validate-design.sh).
  */
-// Litera to symbol zastępczy tylko wtedy, gdy stoi sama: "B-book", "A-Book", "T+2" (data rozliczenia) i wartości tagów
-// FIX ("59=C or D") to prawdziwe nazwy, więc przed sprawdzeniem są wycinane (tak samo w validate-design.sh).
-const PLACEHOLDER = /\b[A-D] ?(,|and|or|\+) ?[A-D](?![-\w])|\b(on|to|of|for|from|with) [A-D](?![-\w])|\b[A-D] ?= ?(true|false)\b|\b[A-D] (isEnabled|false|true|holds|gets|reaches|stays|keeps)\b|\b(above|below|than|by|reach|reaches|equals?|at) [TVNs](?![-\w])|\b[TV] ?[-+] ?[0-9]|\bunits?\b(?! of lots?)/;
-const placeholderText = (l) => l.replace(/\(src:.*$/, '').replace(/\b\d+=[\w.]+(\s+(or|and)\s+[\w.]+)*/g, ' ')
-  .replace(/\b[AB]-?book\b/gi, ' ').replace(/\b(settle\w*|value date|SettlDate|SettlType)\b[^;,.]*?\bT ?\+ ?\d\b/gi, ' ');
+// Litera to symbol zastępczy tylko wtedy, gdy stoi sama: wartości pól podane wprost ("type=C or D") to prawdziwe nazwy,
+// więc przed sprawdzeniem są wycinane.
+const PLACEHOLDER = /\b[A-D] ?(,|and|or|\+) ?[A-D](?![-\w])|\b(on|to|of|for|from|with) [A-D](?![-\w])|\b[A-D] ?= ?(true|false)\b|\b[A-D] (isEnabled|false|true|holds|gets|reaches|stays|keeps)\b|\b(above|below|than|by|reach|reaches|equals?|at) [TVNs](?![-\w])|\b[TV] ?[-+] ?[0-9]|\bunits?\b/;
+const placeholderText = (l) => l.replace(/\(src:.*$/, '').replace(/\b[a-z]\w+=[\w.]+(\s+(or|and)\s+[\w.]+)*/g, ' ');
 function auditDesignConcrete(report, workDir) {
   if (!report) return [];
   const checks = String(report).split('\n').filter((l) => /^- .* => /.test(l));
   const issues = [];
   const abstract = checks.filter((l) => PLACEHOLDER.test(placeholderText(l)));
-  if (abstract.length) issues.push({ code: 'design-abstract', items: abstract.map((l) => l.slice(0, 80)), text: `${abstract.length} check(s) use placeholders (A/B/C, T, V, units) instead of real accounts, lots and API field names` });
-  let setup = '';
-  try { setup = fs.readFileSync(path.join(workDir || '', 'autotest-setup.md'), 'utf8'); } catch (_) { /* brak pliku: nie dotyczy */ }
-  const ids = [...setup.matchAll(/^\| \d+ \| (\d+) \|/gm), ...setup.matchAll(/klient (\d+)/g)].map((m) => m[1]);
-  if (ids.length && checks.some((l) => /hedg|tranche|hedge exposure/i.test(l)) && !checks.some((l) => ids.some((id) => new RegExp(`\\b${id}\\b`).test(l)))) {
-    issues.push({ code: 'design-no-accounts', text: 'The design is about the hedger but no check names an account from the AUTOTEST rules (autotest-setup.md)' });
-  }
+  if (abstract.length) issues.push({ code: 'design-abstract', items: abstract.map((l) => l.slice(0, 80)), text: `${abstract.length} check(s) use placeholders (A/B/C, T, V, units) instead of real ids, values and API field names` });
   return issues;
 }
 
@@ -768,9 +691,6 @@ function correctionPrompt(mode, issues) {
       + (issues.some((i) => /call-ref|value-not-in-call/.test(i.code))
         ? 'Każda odczytana wartość w KROKI i OTRZYMANO ma po sobie numer wywołania, z którego pochodzi ([c17], pole _call odpowiedzi), i musi w nim być. Wartość wyliczona przez Ciebie (suma, podział wag) to nie odczyt: oznacz ją "(wyliczone: …)". Wartości, której nie ma w żadnym wywołaniu, nie podawaj jako odczytanej. '
         : '')
-      + (issues.some((i) => i.code === 'chat-too-few')
-        ? 'Za mało pytań czatu MCP: general_read_ask_mcp_chat_battery to ODCZYT, więc teraz uruchom JEDNĄ baterię z brakującymi pytaniami dla wszystkich wskazanych narzędzi MCP (szablony × dane, tyle pytań, ile brakuje do minimum, z expect z wyroczni PLAT odczytanej w tym runie, intent = nazwa narzędzia MCP) i oprzyj raport na ich metrykach. '
-        : '')
       + (issues.some((i) => i.code === 'pentest-repo-findings')
         ? 'SKAN KODU (SAST/SCA/SEKRETY): aplikacja statycznie przeskanowała podpięte repozytoria — klasy, na które test API jest ślepy. '
           + 'Wymienione znaleziska (sekrety w kodzie, niebezpieczne wzorce, podatne zależności) o wadze critical/high NIE pojawiają się w raporcie. '
@@ -786,15 +706,15 @@ function correctionPrompt(mode, issues) {
       + (issues.some((i) => i.code === 'pentest-uncovered')
         ? 'POKRYCIE KATALOGU: aplikacja porównała PEŁNY katalog endpointów z tym, co naprawdę wywołałeś w tym runie. '
           + 'Wymienione endpointy nie były ani wywołane, ani wyjaśnione. Dla KAŻDEGO z nich albo wykonaj stosowne sprawdzenia '
-          + '(odczyt wystarcza do pokrycia; nie zapisuj niczego poza zasobami AUTOTEST), albo wpisz go w blok POKRYCIE pod STAN KOŃCOWY '
+          + '(odczyt wystarcza do pokrycia; nie zapisuj niczego poza danymi testowymi), albo wpisz go w blok POKRYCIE pod STAN KOŃCOWY '
           + 'z jednozdaniowym powodem, dlaczego jest poza zakresem. Full sweep nie może cicho pominąć żadnego endpointu z katalogu. '
         : '')
       + 'Zwróć CAŁĄ odpowiedź końcową od nowa, w tym samym formacie (STATUS, --- TREŚĆ ---, --- KONIEC TREŚCI ---).';
   }
   const flow = issues.some((i) => /^flow-/.test(i.code))
     ? 'Przy flow testera: rozpisz zlecenie testera na elementy F1, F2, … i dodaj linię "Flow:" mapującą każdy na punkt (§n) albo To confirm. '
-      + 'Punkty, które tylko zapisują konfigurację reguły (zapisana / odrzucona), a o które tester nie prosił, zastąp sprawdzeniami WYKONUJĄCYMI jego flow '
-      + 'na systemie (konfiguracja w regule AUTOTEST → zachowanie → obserwacja zleceń / ekspozycji), z wynikiem potwierdzonym w kodzie (skill spec-checks, „Flow testera"). '
+      + 'Punkty, które tylko zapisują konfigurację (zapisana / odrzucona), a o które tester nie prosił, zastąp sprawdzeniami WYKONUJĄCYMI jego flow '
+      + 'na systemie (konfiguracja → zachowanie → obserwacja wyniku w danych i odpowiedziach), z wynikiem potwierdzonym w kodzie (skill spec-checks, „Flow testera"). '
     : '';
   const evidence = issues.some((i) => /^evidence-/.test(i.code))
     ? 'Dla każdego błędnego dowodu otwórz plik Read/Grep i podaj prawdziwą ścieżkę i numer linii. Jeśli twierdzenia nie da się poprzeć kodem, '
@@ -805,14 +725,14 @@ function correctionPrompt(mode, issues) {
       + 'z własnymi wartościami z repo. Usuń sprawdzenia, które powtarzają przypadek z rejestru albo dotyczą błędów z sekcji ZGLOSZONE JUZ W TESTOWANYM TICKECIE, '
       + 'i dodaj w nagłówku linię "Bug patterns: <KLUCZ> <klasa błędu> → §n | …" (albo "Bug patterns: none for <serwis>"). '
     : '';
-  const concrete = issues.some((i) => /^design-(abstract|no-accounts)$/.test(i.code))
-    ? 'Opisz sprawdzenia na przykładzie reguł AUTOTEST z autotest-setup.md: prawdziwe numery kont zamiast liter, wolumen w lotach na symbolu z reguły, '
-      + 'progi i limity liczbą, kroki numerowane w kolejności, pola konfiguracji pod nazwą z API, wynik per konto w lotach i miejsce odczytu. '
+  const concrete = issues.some((i) => i.code === 'design-abstract')
+    ? 'Opisz sprawdzenia na przykładzie: prawdziwe identyfikatory zamiast liter, '
+      + 'progi i limity liczbą, kroki numerowane w kolejności, pola pod nazwą z API, oczekiwany wynik liczbą i miejsce odczytu. '
     : '';
   const business = issues.some((i) => /^business-/.test(i.code))
     ? 'Najpierw biznes, potem ISTQB: punkty raportu to przypadki biznesowe z WORK_DIR/business-cases.md (z ticketu, komentarzy, flow, Confluence i historii błędów). '
       + 'Dodaj linię "Business cases: BC1 <sytuacja>→§n | … | BCn→To confirm", przypisz każdy punkt do przypadku, a tytuły opisz jako sytuację użycia i jej skutek '
-      + '(pozycje, ekspozycja, stan, pieniądze), z techniką w nawiasie. Punkt, którego nie da się przypisać do żadnego przypadku, wytnij. '
+      + '(dane, stan, pieniądze, uprawnienia), z techniką w nawiasie. Punkt, którego nie da się przypisać do żadnego przypadku, wytnij. '
     : '';
   const oracle = issues.some((i) => /^oracle-/.test(i.code))
     ? 'WYROCZNIA: oczekiwany wynik checka jest tyle wart, co jego źródło. Każde (src: ...) musi wskazywać coś, co aplikacja znajdzie: klucz testowanego ticketu '
@@ -855,8 +775,6 @@ module.exports = {
   auditDesignFlow,
   auditEvidence,
   auditQamcp,
-  chatBatteries,
-  chatCases,
   correctionPrompt,
   hasTesterFlow,
   parseAnalysis,

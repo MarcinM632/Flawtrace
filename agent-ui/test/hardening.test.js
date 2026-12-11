@@ -19,7 +19,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'sources.json'), JSON.stringify({ knowledgeDir: path.join(dir, 'knowledge') }));
   fs.writeFileSync(path.join(dir, 'bugs.json'), '[{"id":"half');
   port = await new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
-  proc = spawn(process.execPath, ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_SOURCES_FILE: '', QA_PUBLIC_URL: '', QA_ALLOWED_HOSTS: '', JIRA_SYNC_MINUTES: '999999', QA_HEDGE_GUARD: '0' }, stdio: ['ignore', 'pipe', 'ignore'] });
+  proc = spawn(process.execPath, ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_SOURCES_FILE: '', QA_PUBLIC_URL: '', QA_ALLOWED_HOSTS: '', JIRA_SYNC_MINUTES: '999999' }, stdio: ['ignore', 'pipe', 'ignore'] });
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('server did not start')), 20000);
     proc.stdout.on('data', (c) => { if (String(c).includes('Agent UI:')) { clearTimeout(t); resolve(); } });
@@ -72,7 +72,7 @@ test('guard rules: public address, extra hosts, network bind, links to a report'
 });
 
 test('a body that is not an object and a malformed address are client errors, not crashes', async () => {
-  for (const p of ['/api/runs', '/api/bugs', '/api/fulltest', '/api/prompt-engineer', '/api/environment']) {
+  for (const p of ['/api/runs', '/api/bugs', '/api/fulltest', '/api/prompt-engineer']) {
     const r = await call('POST', p, { 'content-type': 'application/json' }, 'null');
     assert.ok(r.status >= 400 && r.status < 500, `${p}: ${r.status} ${r.text}`);
     assert.doesNotMatch(r.text, /Cannot read properties/);

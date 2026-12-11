@@ -101,7 +101,7 @@ test('diff: tylko nowo podłączone/zmienione serwisy; sam token bez reszty nie 
   const d = kbInit.diffServices;
   assert.deepEqual(d({}, { jira: { url: 'https://x', token: 't', projects: 'PRJ' } }), ['jira']);
   assert.deepEqual(d({ jira: { url: 'https://x', token: 't', projects: 'PRJ' } }, { jira: { url: 'https://x', token: 't', projects: 'PRJ' } }), [], 'bez zmian');
-  assert.deepEqual(d({ jira: { url: 'https://x', token: 't', projects: 'PRJ' } }, { jira: { url: 'https://x', token: 't', projects: 'PRJ SVC' } }), ['jira'], 'zmiana projektów');
+  assert.deepEqual(d({ jira: { url: 'https://x', token: 't', projects: 'PRJ' } }, { jira: { url: 'https://x', token: 't', projects: 'PRJ SHOP' } }), ['jira'], 'zmiana projektów');
   assert.deepEqual(d({ repos: [{ name: 'a', url: 'g/a' }] }, { repos: [{ name: 'a', url: 'g/a' }, { name: 'b', url: 'g/b' }] }), ['repo:b']);
   assert.deepEqual(d({}, {}), []);
 });

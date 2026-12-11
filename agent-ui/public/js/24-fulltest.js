@@ -39,7 +39,7 @@ function ftRenderForm(){
   FT.pick=FT.pick.filter(k=>!ftBlocked(k));
   const on=new Set(FT.pick);
   const fam=$('#ftFam');
-  const labels={core:'CORE',svc:'SVC',mcp:'mcp-server'};
+  const labels={core:'App A',svc:'App B',mcp:'App C'};
   const cur=fam.value||'core';
   fam.innerHTML=['core','svc','mcp'].map(k=>`<option value="${k}"${ag.whitebox.includes(k)?'':' disabled'}>${labels[k]}${ag.whitebox.includes(k)?'':' (not available)'}</option>`).join('');
   fam.value=cur;

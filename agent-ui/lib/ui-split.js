@@ -1,6 +1,6 @@
 // UI Tests: a long scenario is split into parts, each verified by its own agent with its own browser and budget, and
-// the reports are joined into one. Before this, one agent carried a whole test design in one context and one budget
-// (BENCH-3, 2026-12-02: 113 browser calls, partial, about 10 boundary cases not checked).
+// the reports are joined into one. One agent carrying a whole test design in one context and one budget runs out
+// of budget on long scenarios and leaves boundary cases unchecked.
 // The split is planned by one model call without a browser (planner), as in Playwright's planner / generator split.
 // Parts that touch the same data of the signed-in user (one cart, one profile) run one after another; otherwise at once.
 // Pure parts (plan parsing, report merge) are exported for tests; the run wiring is in lib/run-agent.js.
@@ -61,8 +61,7 @@ const partGoal = (part, k, n, before = '') => `${part.goal}\n\n(This is part ${k
 /**
  * What a later part must know about the parts that ran before it on the same data (shared plan): the defects they
  * already reported, so the same cause is not reported again as a new item, and what they left on the account.
- * Live BENCH-3 split, 2026-12-04: without it three parts reported the same wrong discount and the same order total
- * as separate findings, and a part fought the codes an earlier part had left.
+ * Without it, parts report the same defect again as separate findings and fight the data an earlier part left.
  */
 function handoff(done) {
   const found = [], left = [];

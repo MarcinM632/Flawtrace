@@ -88,17 +88,6 @@ kbd{
 .flow-mode button{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 8px;font-size:12px}
 .flow-mode button svg{flex:none}
 
-.env-switch{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;width:calc(100% - 20px);
-  margin:0 10px 8px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:var(--r-sm);cursor:pointer;
-  background:var(--bg-surface);font:inherit;color:inherit;transition:border-color .12s var(--ease);
-}
-.env-switch:hover{border-color:var(--border-interactive)}
-.env-lbl{font-size:12px;color:var(--text-secondary)}
-.env-val{display:flex;align-items:center;gap:7px;font:500 12px/1 var(--mono);color:var(--text-primary)}
-.env-val .d{width:6px;height:6px;border-radius:var(--r-pill);background:var(--success);flex:none}
-.env-switch.is-alt{border-color:var(--warning-border)}
-.env-switch.is-alt .env-val .d{background:var(--warning)}
 .side-foot{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   margin:0 10px 12px;padding:8px 8px 8px 12px;border-top:1px solid var(--border-subtle);
@@ -423,7 +412,7 @@ body.modal-open{overflow:hidden}
 .feed .say .tx{color:var(--text-primary)}
 .feed .st .tx{color:var(--text-primary);font-weight:500}
 .feed .st .k{color:var(--warning)}
-/* QA MCP: a call to the plat server is evidence, not noise — it reads differently from a plain tool. */
+/* QA MCP: a call to the qa server is evidence, not noise — it reads differently from a plain tool. */
 .feed .ep{background:var(--accent-bg);box-shadow:inset 2px 0 0 var(--border-accent)}
 .feed .ep .k{color:var(--accent-text)}
 .feed .ep .tx{color:var(--text-primary)}
@@ -968,37 +957,6 @@ pre.errpre{border-color:color-mix(in srgb,var(--danger) 35%,transparent);backgro
 .fc-cause{margin-top:8px;color:var(--text-primary)}
 @media(max-width:560px){.fc-cmp{grid-template-columns:1fr}}
 .fc-cmp.one{grid-template-columns:1fr}
-/* MCP chat test case (ISTQB layout): label column + content */
-.tc .tc-r{display:grid;grid-template-columns:130px minmax(0,1fr);gap:12px;padding:8px 0;border-top:1px solid var(--border-subtle);font-size:12.5px;color:var(--text-primary)}
-.tc .tc-r>span{font-family:var(--sans);font-size:12px;font-weight:600;text-transform:none;color:var(--text-secondary);padding-top:2px}
-.tc pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-word;font-size:11.5px;max-height:260px;overflow:auto}
-.tc .tc-msg{font-size:12.5px;padding:8px 10px;border-radius:var(--r-sm);background:var(--bg-subtle);border:1px solid var(--border-subtle)}
-.tc .tc-calls{margin:0;padding-left:18px}.tc .tc-calls li{margin-bottom:6px}
-.tc .tc-ans{margin-top:8px}.tc .tc-ans>span{font-size:11px;color:var(--text-secondary)}
-.tc .tc-checks{display:flex;flex-wrap:wrap;gap:10px}.tc .tc-checks>span{display:inline-flex;align-items:center;gap:6px}
-@media(max-width:560px){.tc .tc-r{grid-template-columns:1fr;gap:4px}}
-/* MCP chat quality: confusion matrix + metrics vs acceptance criteria + batteries */
-.q h6{margin:12px 0 6px;font-family:var(--sans);font-size:12px;font-weight:600;text-transform:none;color:var(--text-secondary)}
-.q-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:18px}
-@media(max-width:900px){.q-grid{grid-template-columns:1fr}}
-.q table{border-collapse:collapse;width:100%;font-size:12.5px;color:var(--text-primary)}
-.q th,.q td{padding:7px 9px;border:1px solid var(--border-subtle);text-align:left;vertical-align:middle}
-.q th{font-weight:600;color:var(--text-primary);background:var(--bg-subtle)}
-.q-mx td{text-align:center}.q-mx td b{display:block;font-size:16px}.q-mx td small{font-size:10.5px;color:var(--text-secondary)}
-.q-mx td.q-good{background:color-mix(in srgb,var(--success) 14%,transparent)}
-.q-mx td.q-bad{background:var(--danger-bg)}.q-mx td.q-na{color:var(--text-secondary)}
-.q-err{margin:-6px 0 18px 14px;padding-left:12px;border-left:2px solid var(--danger);overflow-x:auto}
-.q-err h6{margin:0 0 4px;font-family:var(--sans);font-size:12px;font-weight:600;text-transform:none;color:var(--danger)}
-@media(max-width:560px){.q-err{margin-left:0}}
-.q-cases{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px;color:var(--text-primary)}
-.q-cases th,.q-cases td{padding:6px 8px;border-bottom:1px solid var(--border-subtle);text-align:left;vertical-align:top}
-.q-cases th{font-family:var(--sans);font-size:12px;text-transform:none;color:var(--text-secondary)}
-.q-cases tr.bad td{background:var(--danger-bg)}
-.q-cases td:first-child{white-space:nowrap}
-.q-cases td.mono{font-size:11px;overflow-wrap:anywhere;max-width:260px}
-.q-det{display:grid;gap:8px;margin:8px 0}.q-det span{font-size:11px;color:var(--text-secondary)}
-.q-det pre,.q-cases pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font-size:11px;max-height:240px;overflow:auto}
-.q-checks{margin:4px 0 0;padding-left:16px;font-size:12px}.q-checks li.bad{color:var(--danger)}
 .fc-steps li.obs{background:var(--warning-bg);color:var(--text-primary);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warning) 35%,transparent)}
 .fc-steps li.obs::before{background:var(--warning);color:var(--text-on-status);border-color:transparent}
 .fc-steps li.obs b{color:var(--warning)}

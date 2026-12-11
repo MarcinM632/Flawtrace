@@ -1,4 +1,4 @@
-// Test Flow — Phase 2: Test Monitoring and Control. Jeden monitor na projekt (PRJ/CORE, SVC, OPS/mcp-server),
+// Test Flow — Phase 2: Test Monitoring and Control. Jeden monitor na projekt Jiry (po jednym na aplikację),
 // nie jeden wspólny dashboard: każdy projekt ma swoje wydania, swoje statusy i swoje ryzyko. Dane to
 // zadania przypisane do nadchodzących wersji (wydań) z Jiry, tylko-do-odczytu, tym samym mechanizmem co
 // rejestr błędów (lib/bugs.js) — krótki `claude -p` z narzędziami Jiry, bo serwer nie ma własnych
@@ -10,7 +10,7 @@ const { DATA_DIR } = require('./config');
 const { AGENTS } = require('./agents');
 const { jiraAsk, jiraRetry } = require('./bugs');
 
-// Ten sam zestaw projektów co rejestr błędów (PRJ→core, SVC→svc, AD→mcp) — spójność w całej aplikacji.
+// Ten sam zestaw projektów co rejestr błędów (lib/sources.js jiraProjectMap) — spójność w całej aplikacji.
 const src = () => require('./sources');
 // product -> its Jira project. With Jira connected in Sources: the first project of the Projects field is the first product.
 const PROJECTS = src().liveMap(() => {
@@ -65,9 +65,9 @@ Zadanie bez żadnej wersji w fixVersions pomiń. Brak wyników = []. Niczego nie
 
 const versionNums = (v) => (v.name.match(/\d+(\.\d+)*/) || [''])[0].split('.').filter(Boolean).map(Number);
 
-/** Wersje nazwane jak produkt tego projektu (etykieta z PROJECTS, np. "CORE 7.3.0"). Projekt PRJ trzyma w
- * Jirze fixVersions kilku różnych komponentów na raz (np. "trading-statistics-python 2.1") — to NIE są
- * wydania CORE i nie mają co robić w zakładce, nawet jeśli mają przypisane zadania z projektu PRJ. */
+/** Wersje nazwane jak produkt tego projektu (etykieta z PROJECTS, np. "App A 7.3.0"). Projekt Jiry bywa, że trzyma
+ * fixVersions kilku różnych komponentów na raz (np. "reporting-lib 2.1") — to NIE są wydania produktu
+ * i nie mają co robić w zakładce. Gdy żadna wersja nie pasuje do etykiety, zostają wszystkie. */
 function versionsForLabel(versions, label) {
   const esc = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp('^' + esc, 'i');
@@ -118,7 +118,7 @@ async function refreshRelease(key) {
     const issues = Array.isArray(list) ? list.filter((it) => it && /^[A-Z][A-Z0-9_]*-\d+$/.test(String(it.key || '').toUpperCase()) && it.version) : [];
     const byVer = new Map();
     for (const it of issues) {
-      // "Backlog" to też realna wersja na stronie wydań Jiry (np. "CORE Backlog") — zostaje jako jedna z zakładek,
+      // "Backlog" to też realna wersja na stronie wydań Jiry (np. "App A Backlog") — zostaje jako jedna z zakładek,
       // tylko nigdy nie zostanie wybrana jako "bieżąca" (pickCurrentVersion odrzuca ją: brak numeru w nazwie).
       if (!byVer.has(it.version)) byVer.set(it.version, { name: it.version, id: it.versionId || '', releaseDate: it.releaseDate || '', issues: [] });
       byVer.get(it.version).issues.push(it);

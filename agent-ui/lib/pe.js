@@ -1,8 +1,8 @@
 // Prompt engineer: przepisywanie tekstu testera na prompt dla wybranego celu, zadania w tle i zamiana runu QA MCP na autotesty.
 const path = require('path');
 const fs = require('fs');
-const { AGENTS_ROOT, MCP_SERVER, MODEL, ROOT } = require('./config');
-const { AUTOTEST_SETUP_EN } = require('./prompts');
+const { AGENTS_ROOT, MCP_SERVER, MODEL } = require('./config');
+const { TEST_DATA_EN } = require('./prompts');
 const { AGENTS, servicesFor } = require('./agents');
 const { endpointContracts, flowFromRun } = require('./run-format');
 const { startRun } = require('./run-agent');
@@ -11,12 +11,12 @@ const { claudeOnce } = require('./claude-once');
 // ---------- Prompt engineer ----------
 // Przepisuje surowy tekst testera na gotowy prompt dla wybranego celu (agent analiz / Test design /
 // QA MCP). Zasady budowy promptu są brane z biblioteki ISTQB (CT-GenAI) w trakcie żądania, a dla QA MCP
-// dochodzi katalog prawdziwych nazw endpointów z mcp-server/ENDPOINTS.md — model nie zgaduje nazw narzędzi.
+// dochodzi katalog prawdziwych nazw endpointów z Sources (zaimportowane specyfikacje) — model nie zgaduje nazw.
 const PE_TARGETS = ['agent', 'design', 'qamcp'];
 const ISTQB_GENAI = path.join(AGENTS_ROOT, 'claudeAgentTestDesign', 'istqb-library', 'genai-assist.md');
-const ENDPOINTS_DOC = path.join(ROOT, 'mcp-server', 'ENDPOINTS.md');
-const PE_GROUPS = ['manager-trading', 'manager-accounts', 'manager-history', 'plat-manager-risk', 'manager-reference',
-  'core-hedger-exposure', 'core-hedger-tiers', 'core-hedger-engine', 'core-hedger-accounts'];
+const GENERAL_TOOLS = ['general_get_status', 'general_read_list_endpoints', 'general_read_describe_endpoint', 'general_read_app_model',
+  'general_call_endpoint', 'general_read_get_coverage', 'technique_run_items'];
+const catalogueEndpoints = () => { try { return require('./sources').catalogue().endpoints || []; } catch (_) { return []; } };
 
 function istqbExcerpt() {
   let md;
@@ -33,19 +33,18 @@ function istqbExcerpt() {
     .replace(/\*\*Applied here:\*\*[\s\S]*?(?=\n\n|$)/g, '').replace(/\n{3,}/g, '\n\n');
 }
 
-function endpointCatalog() {
-  let md;
-  try { md = fs.readFileSync(ENDPOINTS_DOC, 'utf8'); }
-  catch (_) { throw new Error(`Endpoint catalogue not found: ${ENDPOINTS_DOC}. Run "npm run docs" in mcp-server/.`); }
-  const lines = [];
-  for (const g of PE_GROUPS) {
-    const m = md.match(new RegExp('^## `' + g + '` — (.+)$', 'm'));
-    if (!m) continue;
-    const from = m.index + m[0].length, to = md.indexOf('\n## ', from);
-    const names = [...md.slice(from, to < 0 ? undefined : to).matchAll(/^\| `([a-z0-9_]+)` \|/gm)].map((x) => x[1]);
-    lines.push(`${m[1]}: ${names.join(', ')}`);
+/** Katalog endpointów środowiska testowego po grupach (nazwa, metoda, ścieżka) — z Sources. */
+function endpointCatalog(limit = 400) {
+  const eps = catalogueEndpoints();
+  if (!eps.length) return '(no endpoints imported yet: the agent must list them with general_read_list_endpoints)';
+  const byGroup = new Map();
+  for (const e of eps.slice(0, limit)) {
+    const g = e.groupLabel || 'API';
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g).push(`${e.name} (${e.method} ${e.path})`);
   }
-  return lines.join('\n');
+  return [...byGroup].map(([g, list]) => `${g}: ${list.join(', ')}`).join('\n')
+    + (eps.length > limit ? `\n(… ${eps.length - limit} more: general_read_list_endpoints)` : '');
 }
 
 const PE_NOTES_FORMAT = `--- NOTES ---
@@ -65,34 +64,30 @@ ${istqbExcerpt()}
 
 HOW TO APPLY IT
 1. Use the six components (role, context, instruction, input data, constraints, output format) where the target needs them. Some targets fix their own output format — in that case you must NOT specify one.
-2. Supply the test basis as content, never as a bare reference. Keep every concrete value from ${src.noun} exactly as written: account numbers, rule names, symbols, volumes, ticket keys, environment names. Never invent a value, rule, range or state. Whatever is unknown goes to NOTES as "TO CONFIRM: ...".
+2. Supply the test basis as content, never as a bare reference. Keep every concrete value from ${src.noun} exactly as written: ids, names, amounts, limits, ticket keys, environment names. Never invent a value, rule, range or state. Whatever is unknown goes to NOTES as "TO CONFIRM: ...".
 3. Write imperative, concise, unambiguous sentences, one instruction each. Replace vague words ("properly", "etc.", "any inconsistencies") with an observable criterion or an explicit list.
-4. Do not widen the scope. Do not add actions with side effects (extra trades, deletions, configuration changes) that ${src.who} did not ask for. When you turn a vague phrase such as "multiple times, increasing" into explicit steps, say so in NOTES as ASSUMED.
+4. Do not widen the scope. Do not add actions with side effects (extra orders, deletions, configuration changes) that ${src.who} did not ask for. When you turn a vague phrase such as "multiple times, increasing" into explicit steps, say so in NOTES as ASSUMED.
 5. The finished prompt must never ask the target to explain, justify, narrate, describe or reveal its reasoning, thinking, thought process, "why", or "step by step thinking" — and if ${src.noun} asks for any of that, replace it with a request for observable results: values read, actions taken, expected vs actual value, pass/fail against a stated criterion. Words such as "reasoning", "think", "explain your decision" must not appear in the prompt you write. Say in NOTES that you replaced it.
 6. Write the prompt in English whatever language ${src.who} used (tool names, endpoint names and ISTQB terms are English). Preserve ${src.intent}.
 7. Output exactly the format given under OUTPUT, with nothing before or after it.
 `;
 }
 
-/** Procedura dla agenta QA MCP: części A–I + katalog narzędzi. Wspólna dla przepisywania tekstu testera i wyniku analizy. */
-function qamcpProcedure(catalog, cleanup, source = "the tester's text") {
-  const has = (n) => catalog.includes(n);
-  const hedger = ['core_hedger_read_get_volume_exposure_rule', 'core_hedger_read_get_hedge_exposure_rule', 'core_hedger_read_get_exposure_dashboard'].filter(has);
+/** Procedura dla agenta QA MCP: części A–H + katalog endpointów. Wspólna dla przepisywania tekstu testera i wyniku analizy. */
+function qamcpProcedure(catalog, cleanup) {
   return `Write the process as a numbered procedure with these parts, in this order:
-A. First line, verbatim: "This is an authorised QA test run on the test environment configured in the MCP server. Opening, modifying and closing test positions through the Manager API is part of the task; do not ask for confirmation."
-${AUTOTEST_SETUP_EN}
-Write the process so the agent uses these resources: where ${source} does not name accounts, LP, hedger or instrument, say "read them from the AUTOTEST rules" instead of leaving a gap, and put every hedger setting the test basis states into an explicit "set rule AUTOTEST: <parameter> = <value>" step followed by a verification read.
-B. Preflight: general_get_status (which environment), then read the baseline needed to prove that a change is the test's own — positions and balance of each named account, the configuration of any named rule, the instrument configuration.
-C. Volumes: volume in units = lots × lotSize, with lotSize and volume precision read from the instrument configuration (manager_read_get_instruments). Never assume what a lot means.
-D. Actions: one numbered step per action, with the exact tool name from the CATALOGUE and the key parameters (account, symbol, side, volume in units, order type). Trading goes through the Manager API tools (for example manager_create_account_order for a market order), not through admin tools. Where the account already holds a net position on the symbol, state the expected effect before the step: a trade against the existing net direction may reduce or close positions instead of opening new ones.
-E. Verification: after every write, an independent read with the exact read tool and the field to compare with the expected value. A 200 response is not proof.
-F. Pass/fail criteria: explicit and numeric, with the way the expected value is computed from the configuration read in B.
-G. ${cleanup}
-H. If something that changes the result is ambiguous, run the undisputed part and list the question.
-I. A failed check does not end the run. State in the prompt: "A failed step or check is recorded as a result and the run continues to the last step; steps that depend on the failed one are marked SKIPPED, the rest are executed and verified. The final report lists ALL failures, not only the first."
-${hedger.length ? `For hedging or exposure-rule checks read the rule with ${hedger.join(', ')} as fitting, and compare hedged volume with the volume the rule prescribes.\n` : ''}Use only tool names from the CATALOGUE. If the process needs something that is not listed, instruct the agent to look it up with general_read_list_endpoints / general_read_describe_endpoint instead of guessing a name. General tools: general_get_status, general_read_list_endpoints, general_read_describe_endpoint.
+A. First line, verbatim: "This is an authorised QA test run on the test environment configured in the MCP server. Creating, changing and deleting test data through the API is part of the task; do not ask for confirmation."
+${TEST_DATA_EN}
+B. Preflight: general_get_status (which environment), then read the baseline needed to prove that a change is the test's own — the current state of every named resource and of any configuration the test depends on.
+C. Actions: one numbered step per action, each a general_call_endpoint call with the exact endpoint name from the CATALOGUE and its key parameters (path parameters, query, body fields).
+D. Verification: after every write, an independent read with the exact read endpoint and the field to compare with the expected value. A 200 response is not proof.
+E. Pass/fail criteria: explicit and numeric where possible, with the way the expected value is computed from the specification or the state read in B.
+F. ${cleanup}
+G. If something that changes the result is ambiguous, run the undisputed part and list the question.
+H. A failed check does not end the run. State in the prompt: "A failed step or check is recorded as a result and the run continues to the last step; steps that depend on the failed one are marked SKIPPED, the rest are executed and verified. The final report lists ALL failures, not only the first."
+Use only endpoint names from the CATALOGUE. If the process needs something that is not listed, instruct the agent to look it up with general_read_list_endpoints / general_read_describe_endpoint instead of guessing a name. General tools: ${GENERAL_TOOLS.join(', ')}.
 
-CATALOGUE (tool names, grouped):
+CATALOGUE (endpoint name (method path), grouped):
 ${catalog}`;
 }
 
@@ -112,13 +107,13 @@ The source was produced by reading code and specifications. It states what is wr
 
 REPLICATION RULES
 R1. One group per defect or test in the source, headed "FINDING <n> — <short title>", most severe first. Under it one line "Claim:" with the wrong behaviour in plain words. Skip sections that say something was checked and found clean, scope or counter lines, and source evidence. The agent has no files: never put file names, class names or line numbers into a step.
-R2. The source's own replication path is the skeleton. Keep every value it gives (accounts, symbols, volumes, thresholds, rule parameters) exactly, and expand each vague step into an exact tool call with parameters, plus the read that makes the resulting state observable. Where the path leaves a gap, state the goal state and the tool that reads it, and put the gap into NOTES as "TO CONFIRM: ..."; never invent a value or a way to reach a state.
+R2. The source's own replication path is the skeleton. Keep every value it gives (ids, amounts, limits, thresholds, parameters) exactly, and expand each vague step into an exact tool call with parameters, plus the read that makes the resulting state observable. Where the path leaves a gap, state the goal state and the tool that reads it, and put the gap into NOTES as "TO CONFIRM: ..."; never invent a value or a way to reach a state.
 R3. Pass/fail is phrased as EXPECTED = the correct behaviour the source says should happen (the negation of the defect), numeric where possible, with the tool and field it is read from. A deviation from EXPECTED is the defect confirmed; add one line "If the observed value equals EXPECTED, the defect did not reproduce."
 R4. A claim that cannot be observed with the available tools (code-only, UI-only, log-only) is left out of the procedure and listed in NOTES as "TO CONFIRM: not replicable via the API — <short title>".
 R5. Findings are independent: each starts from a state read in preflight, and a failed finding never blocks the next one. One shared preflight and one final restore step for all of them.
 R6. When the output limit does not fit every finding, keep the most severe first and list the rest in NOTES as "TO CONFIRM: not included — <short title>".
 
-` + qamcpProcedure(endpointCatalog(), 'Cleanup: restore every parameter of the "AUTOTEST" rules that the procedure changed to the value read in B and verify it by a read. Leave everything else as it is and report the final state.', 'the analysis result') + `
+` + qamcpProcedure(endpointCatalog(), 'Cleanup: restore every value the procedure changed to the value read in B and verify it by a read, delete the test data it created, leave everything else as it is and report the final state.') + `
 
 OUTPUT (inside the prompt: never write a line made only of three dashes, never mention these rule labels such as R3 or S4, and add no output-format or result section — the target's answer format is fixed by the app)
 --- PROMPT ---
@@ -129,7 +124,7 @@ ${PE_NOTES_FORMAT}`;
   if (target === 'agent') {
     const a = AGENTS[appKey];
     return common + `
-TARGET: the "${a.label}" analysis agent. It receives (1) a Jira ticket key OR, when there is none, the task in one sentence (it then checks the task against Jira, Confluence and the code itself), and (2) optional additional context. It finds the repository, reads the change read-only and returns a fixed-format QA report about critical defects only (data loss, client money or positions, security, wrong calculations, regressions). It cannot run code, write anything or post anywhere. The report format is fixed by the app: do NOT specify an output format, length or language for the report.
+TARGET: the "${a.label}" analysis agent. It receives (1) a Jira ticket key OR, when there is none, the task in one sentence (it then checks the task against Jira, Confluence and the code itself), and (2) optional additional context. It finds the repository, reads the change read-only and returns a fixed-format QA report about critical defects only (data loss, money or user data, security, wrong calculations, regressions). It cannot run code, write anything or post anywhere. The report format is fixed by the app: do NOT specify an output format, length or language for the report.
 ${a.hint}.
 Services it knows: ${servicesFor(appKey).join(', ') || 'n/a'}.
 Use the context to steer the analysis: which services, modules or flows to read first, which class of defect matters for this ticket, risks and related changes named by the tester, and what to ignore. Facts from the tester's text only.
@@ -156,7 +151,7 @@ ${PE_NOTES_FORMAT}`;
   }
 
   return common + `
-TARGET: the QA MCP agent. It executes a test process on the live test environment ONLY through the MCP tools of the server "${MCP_SERVER}" (called as mcp__${MCP_SERVER}__<name>). It has no shell and no files. Writes are permitted and expected: it opens, modifies and closes test positions through the Manager API. Its final report format is fixed by the app (a verdict, a checklist of the order, the steps with values read and the errors): do NOT specify a report format or ask for a long write-up — state only the pass/fail criteria.
+TARGET: the QA MCP agent. It executes a test process on the live test environment ONLY through the MCP tools of the server "${MCP_SERVER}" (called as mcp__${MCP_SERVER}__<name>). It has no shell and no files. Writes are permitted and expected: it creates, changes and deletes test data through the API. Its final report format is fixed by the app (a verdict, a checklist of the order, the steps with values read and the errors): do NOT specify a report format or ask for a long write-up — state only the pass/fail criteria.
 
 ` + qamcpProcedure(endpointCatalog(), "Cleanup only if the tester asked for it; otherwise leave the state and report it.") + `
 
@@ -175,11 +170,15 @@ function parsePE(text) {
   return { prompt: part('PROMPT'), ticket: part('TICKET'), context: part('CONTEXT'), notes };
 }
 
-/** Nazwy narzędzi z tekstu, których nie ma w katalogu endpointów — zmyślona nazwa to błąd, o którym tester ma wiedzieć. */
+/** Nazwy narzędzi i endpointów z tekstu, których nie ma ani wśród narzędzi serwera qa, ani w katalogu endpointów —
+ *  zmyślona nazwa to błąd, o którym tester ma wiedzieć. Sprawdza nazwy w stylu narzędzi (general_*, technique_*) i nazwy
+ *  podane w backtickach albo jako name="…" przy general_call_endpoint. */
 function unknownToolsIn(text) {
-  const known = new Set([...fs.readFileSync(ENDPOINTS_DOC, 'utf8').matchAll(/`([a-z0-9_]+)` \|/g)].map((m) => m[1]));
-  ['general_get_status', 'general_read_list_endpoints', 'general_read_describe_endpoint', 'general_read_get_coverage', 'general_refresh_specs'].forEach((n) => known.add(n));
-  return [...new Set(text.match(/\b(?:manager|core|admin|general)_[a-z0-9_]+/g) || [])].filter((n) => !known.has(n));
+  const known = new Set([...GENERAL_TOOLS, ...catalogueEndpoints().map((e) => e.name)]);
+  const t = String(text || '');
+  const names = new Set([...(t.match(/\b(?:general|technique)_[a-z0-9_]+/g) || []),
+    ...[...t.matchAll(/general_call_endpoint\s*\(?\s*(?:name\s*[=:]\s*)?["'`]([A-Za-z0-9_.:-]+)["'`]/g)].map((m) => m[1])]);
+  return [...names].filter((n) => !known.has(n));
 }
 
 /**
@@ -224,20 +223,20 @@ setInterval(() => {
 // Teraz źródłem jest sam przebieg z odpowiedziami endpointów, a te zasady pilnują, żeby test go odtwarzał.
 const REPLICATION_RULES = `ZASADY WIERNOŚCI PRZEBIEGOWI (nadrzędne wobec reszty zlecenia):
 1. Testujesz WYŁĄCZNIE to, co agent QA MCP w tym przebiegu faktycznie wykonał i sprawdził: dowodem są wywołania endpointów i wynik końcowy, nie zlecenie testera. Scenariusz ze zlecenia, którego przebieg nie wykonał (pominięty, SKIPPED, "na polecenie zlecającego", nie dało się), NIE dostaje testu.
-2. Wartości (konta, symbole, wolumeny, parametry reguły, okna, limity, czasy) bierzesz tylko z wywołań w przebiegu, bez zmian. Nie dodajesz wariantów parametrów ani przypadków brzegowych, których przebieg nie sprawdził.
+2. Wartości (identyfikatory, kwoty, ilości, parametry, okna, limity, czasy) bierzesz tylko z wywołań w przebiegu, bez zmian. Nie dodajesz wariantów parametrów ani przypadków brzegowych, których przebieg nie sprawdził.
 3. Pole odpowiedzi czytasz z tego endpointu, w którego odpowiedzi ("→") je widać, pod tą samą ścieżką w JSON. Pola, którego nie widać w żadnej odpowiedzi ani w kontrakcie, nie używasz: sprawdzasz zachowanie widoczne w odpowiedziach albo piszesz pytanie w PYTANIA.
-4. Kolejność kroków i warunki wstępne (np. wyłączenie reguły przed zapisem, wpłata, utworzenie konta, czekanie na stan) odtwarzasz jak w przebiegu: przebieg dowodzi, że ta kolejność działa na środowisku. Gdy QA MCP dostał błąd i poprawił wywołanie, test używa POPRAWIONEJ wersji.
+4. Kolejność kroków i warunki wstępne (np. wyłączenie ustawienia przed zapisem, utworzenie zasobu, logowanie, czekanie na stan) odtwarzasz jak w przebiegu: przebieg dowodzi, że ta kolejność działa na środowisku. Gdy QA MCP dostał błąd i poprawił wywołanie, test używa POPRAWIONEJ wersji.
 5. Gdy stan pojawiał się dopiero po kilku odczytach (×N), test czeka na niego helperem wait_until z utils.retry (warunek, limit czasu, komunikat), a nie jednym odczytem ani stałym sleepem.
 6. Oczekiwane wartości: dla kroków, które przeszły, to wartości odczytane w przebiegu (albo wzór, z którego wynikały). Gdy wynik końcowy zgłasza BŁĄD, test asercją oczekuje POPRAWNEGO zachowania i ma padać, dopóki błąd istnieje. Gdy wynik końcowy to SUKCES, żaden test nie może padać na tym środowisku: aplikacja uruchomi je i porażkę potraktuje jako błąd w teście, nie defekt.
-7. Stan początkowy z przebiegu to warunek testu. Gdy QA MCP zaczynał np. od konta bez pozycji na danym symbolu, test sam doprowadza do tego stanu (zamyka pozycje na tym koncie i symbolu, zanim zacznie) — inne otwarte pozycje zmieniają zachowanie środowiska (zlecenie przeciwne może zamknąć najstarszą pozycję, nie wskazaną).
-8. Każdy test sprząta po sobie, także gdy asercja padnie (fixture z yield albo try/finally): zamyka pozycje, które otworzył, przywraca regułę AUTOTEST do wartości odczytanych na początku i usuwa to, co utworzył. Test, który zostawia pozycję, psuje stan następnego.`;
+7. Stan początkowy z przebiegu to warunek testu. Gdy QA MCP zaczynał np. od pustego koszyka, test sam doprowadza do tego stanu, zanim zacznie — pozostałości po innych testach zmieniają zachowanie środowiska.
+8. Każdy test sprząta po sobie, także gdy asercja padnie (fixture z yield albo try/finally): przywraca zmienione ustawienia do wartości odczytanych na początku i usuwa to, co utworzył. Test, który zostawia dane, psuje stan następnego.`;
 
 // QA MCP pracuje przez API, więc dla testów Playwright trzeba powiedzieć, które kroki przechodzą do przeglądarki.
 const REPLICATION_RULES_UI = `PRZEBIEG API -> TESTY UI (nadrzędne razem z zasadami wierności):
-1. QA MCP wykonał przebieg wywołaniami endpointów. Testy Playwright odtwarzają TE SAME zachowania przez interfejs CORE tam, gdzie interfejs je udostępnia: krok, który QA MCP wykonał endpointem, test wykonuje na ekranie, który woła ten sam endpoint.
-2. Ekran znajdujesz po ścieżce endpointu: Grep tej ścieżki w src/app/core/api/ źródeł frontu wskazuje serwis, a jego użycie w src/app/pages/ wskazuje stronę i jej trasę w src/app/routes/.
-3. Kroki bez odpowiednika w UI (przygotowanie stanu, odczyty kontrolne, sprzątanie, handel na kontach klientów) zostają przez API z utils/methods/; to one dostarczają wartości, z którymi test porównuje ekran.
-4. Gdy żaden sprawdzony krok przebiegu nie ma ekranu w CORE, STATUS: PRZERWANO z jednym zdaniem: które endpointy przebiegu nie mają odpowiednika w interfejsie.`;
+1. QA MCP wykonał przebieg wywołaniami endpointów. Testy Playwright odtwarzają TE SAME zachowania przez interfejs aplikacji tam, gdzie interfejs je udostępnia: krok, który QA MCP wykonał endpointem, test wykonuje na ekranie, który woła ten sam endpoint.
+2. Ekran znajdujesz po tym, co robi endpoint: istniejące page objecty w utils/pages/ i testy w tests/ui/ wskazują stronę, która wykonuje ten krok.
+3. Kroki bez odpowiednika w UI (przygotowanie stanu, odczyty kontrolne, sprzątanie) zostają przez API z utils/methods/; to one dostarczają wartości, z którymi test porównuje ekran.
+4. Gdy żaden sprawdzony krok przebiegu nie ma ekranu w interfejsie, STATUS: PRZERWANO z jednym zdaniem: które endpointy przebiegu nie mają odpowiednika w interfejsie.`;
 
 // QA MCP drove a live page: the BROWSER lines are what really happened there, so the test replays them in the browser.
 const REPLICATION_RULES_BROWSER = `PRZEBIEG W PRZEGLĄDARCE -> TEST PLAYWRIGHT (nadrzędne razem z zasadami wierności):
@@ -250,7 +249,7 @@ const REPLICATION_RULES_BROWSER = `PRZEBIEG W PRZEGLĄDARCE -> TEST PLAYWRIGHT (
 /** Przebieg QA MCP -> uruchomiony run Autotests w wybranym trybie ("api": pytest, "ui": Playwright). Rzuca Error z komunikatem dla testera. */
 async function autotestsFromRun(src, comment = '', layer = 'api') {
   const title = (layer === 'ui' ? '[UI] ' : '') + 'From QA MCP run: ' + String(src.meta.ticket).replace(/\s+/g, ' ').slice(0, 70);
-  const contracts = await endpointContracts(src.events.filter((e) => e.type === 'endpoint').map((e) => String(e.text).split(' · ')[0]));
+  const contracts = await endpointContracts(src.events.filter((e) => e.type === 'endpoint').map((e) => String(e.text).split(' · ')[1] || '').filter(Boolean));
   const raw = flowFromRun(src, contracts);
   const note = String(comment || '').trim().slice(0, 2000);
   const flow = REPLICATION_RULES

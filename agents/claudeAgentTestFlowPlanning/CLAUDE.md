@@ -24,7 +24,7 @@ When two sources disagree, the newer and more specific one wins, and the differe
 2. Read `WORK_DIR/bug-registry.md` with Grep for the service and function: defect classes this area already had.
 3. Risks. Load the skill `risk-assessment`. Product risks (`P1`...) and project risks (`J1`...) are listed separately. Each has likelihood, impact and exposure (low, medium, high) and the evidence of the rating. Every finding of step 1 is also a product risk. At most 12 risks; merge similar ones.
 4. Priority. Start from `WORK_DIR/risk-metrics.md` for the service. Raise it to High when any product risk has high likelihood and high impact. One sentence of reasoning (skill `verdict-gate`).
-5. Entry and exit criteria. Load the skill `entry-exit-criteria`. Concrete and checkable, each with a measure and a source, taken from how-we-test.md, the ticket, the code and `autotest-setup.md`. Never "code ready".
+5. Entry and exit criteria. Load the skill `entry-exit-criteria`. Concrete and checkable, each with a measure and a source, taken from how-we-test.md, the ticket and the code. Never "code ready".
 6. Verdict. Load the skill `verdict-gate`. `GOTOWY DO FAZY 2` only when no risk is high and high and there is no impossible assumption; otherwise `WYMAGA POPRAWY` with the reasons and the blockers.
 
 

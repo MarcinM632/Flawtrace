@@ -1,11 +1,7 @@
-// Testy jednostkowe logiki, której nie obejmuje test API (bo wymaga modelu albo repo autotestów): zakres narzędzi, pętla weryfikacji
-// z atrapą bramki, poczekalnia. Pracują na KOPII repo autotestów (QA_AUTOTEST_REPO), więc prawdziwe autotests/ jest nietknięte.
+// Testy jednostkowe logiki, której nie obejmuje test API (bo wymaga modelu albo repo autotestów): narzędzia per tryb, pętla
+// weryfikacji z atrapą API, poczekalnia. Pracują na KOPII repo autotestów (QA_AUTOTEST_REPO), więc prawdziwe autotests/ jest nietknięte.
 //   node --test test/units.test.js
 const { test, before, after } = require('node:test');
-// The public copy of autotests/ has no test files, HTTP client or environment config (see autotests/README.md),
-// so tests that need the real suite are skipped there. They run where tests/smoke exists.
-const NO_PRIVATE_TESTS = !require('fs').existsSync(require('path').join(__dirname, '..', '..', 'autotests', 'tests', 'smoke'))
-  && 'needs the private autotests/ suite';
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -16,14 +12,56 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ui-units-'));
 const repoCopy = path.join(tmp, 'autotests');
 const real = path.resolve(__dirname, '..', '..', 'autotests');
 fs.cpSync(real, repoCopy, { recursive: true, filter: (s) => !['__pycache__', '.pytest_cache'].includes(path.basename(s)) });
+// autotests/ starts as scaffolding without an HTTP client or tests: the copy gets a minimal client (address from BASE_URL)
+// and one smoke test, so the verification loop runs real pytest against the mock API below.
+const put = (rel, src) => { const f = path.join(repoCopy, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, src); };
+put('utils/http.py', `"""Minimal HTTP client of the unit-test copy: the address of the API comes from BASE_URL."""
+import json
+import os
+import urllib.request
+
+
+def get(path):
+    base = os.environ.get("BASE_URL", "").rstrip("/")
+    if not base:
+        raise RuntimeError("No base URL: set BASE_URL before running API tests")
+    with urllib.request.urlopen(base + path, timeout=5) as r:
+        return json.loads(r.read().decode())
+`);
+put('tests/smoke/test_environment_is_alive.py', `from utils.imports import *
+from utils.http import get
+
+
+@pytest.mark.SMOKE
+def test_environment_is_alive(request):
+    scenario = """GIVEN the shop API
+        WHEN ping is read
+        THEN it says ok"""
+    add_scenario_to_report(request, scenario)
+    assert get("/v1/ping")["ok"] is True, "ping is not ok"
+`);
 process.env.QA_AUTOTEST_REPO = repoCopy;
 process.env.QA_DATA_DIR = path.join(tmp, 'data');
-process.env.QA_HEDGE_GUARD = '0'; // strażnik reguły AUTOTEST łączy się z prawdziwym środowiskiem
-process.env.PLAT_MANAGER_TOKEN = process.env.PLAT_MANAGER_TOKEN || 'unit-test-token';
 
 const scope = require('../lib/scope');
 const repo = require('../lib/autotest-repo');
 const { AUTOTEST_REPO, RUNS_DIR } = require('../lib/config');
+
+// The catalogue of the test environment (Sources > API): the QA MCP audit checks endpoint names against it.
+const SHOP_SPEC = { openapi: '3.0.0', info: { title: 'Shop', version: '1' }, paths: {
+  '/cart/{customerId}': { get: { operationId: 'get_cart', tags: ['cart'] } },
+  '/cart/{customerId}/items/{itemId}': { delete: { operationId: 'remove_cart_item', tags: ['cart'] } },
+  '/discounts': { get: { operationId: 'get_discounts', tags: ['cart'] } },
+  '/orders/{id}': { get: { operationId: 'get_order', tags: ['orders'] } },
+  '/warehouse/connectors': { get: { operationId: 'list_warehouse_connectors', tags: ['warehouse'] } },
+} };
+function withShopSpec(fn) {
+  const { SPECS_DIR } = require('../lib/sources');
+  const f = path.join(SPECS_DIR, 'unit-shop.json');
+  fs.mkdirSync(SPECS_DIR, { recursive: true });
+  fs.writeFileSync(f, JSON.stringify(SHOP_SPEC));
+  try { return fn(); } finally { fs.rmSync(f, { force: true }); }
+}
 
 let mock;
 before(async () => {
@@ -34,7 +72,7 @@ before(async () => {
     s.statusCode = 404; s.end('{}');
   });
   await new Promise((r) => mock.listen(0, '127.0.0.1', r));
-  process.env.PLAT_MANAGER_BASE_URL = 'http://127.0.0.1:' + mock.address().port;
+  process.env.BASE_URL = 'http://127.0.0.1:' + mock.address().port;
 });
 after(() => { mock.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* tymczasowe */ } });
 
@@ -44,11 +82,6 @@ test('the app is pointed at the copy, never at the real autotests/', () => {
 });
 
 // ---------------------------------------------------------------- scope
-test('scopeFor: without a tool group map every run gets the whole API', () => {
-  const s = scope.scopeFor('Open an order and check the balance', 'auto');
-  assert.equal(s.mode, 'all'); assert.equal(s.groups, null);
-});
-
 test('built-in tool sets and run time limits per mode', () => {
   assert.deepEqual(scope.BUILTIN_TOOLS.qamcp, ['ToolSearch']);
   for (const t of ['Read', 'Grep', 'Glob', 'Write', 'Edit', 'ToolSearch']) assert.ok(scope.BUILTIN_TOOLS.autotest.includes(t), t);
@@ -70,25 +103,18 @@ test('addUsage accumulates tokens and turns across passes', () => {
   assert.deepEqual(meta.usage, { input: 4, output: 15, cacheCreate: 100, cacheRead: 1500, turns: 5 });
 });
 
-test('redact removes credential values but leaves short or empty ones alone', () => {
-  assert.equal(repo.redact('token=SECRET-VALUE-123 ok', { A: 'SECRET-VALUE-123' }), 'token=*** ok');
-  assert.equal(repo.redact('abc', { A: 'abc', B: '' }), 'abc');
-  assert.equal(repo.redact(null, {}), '');
-});
-
 // ---------------------------------------------------------------- verification loop + staging
 const BAD = `from utils.imports import *
-from utils.http import get, MANAGER
+from utils.http import get
 
 
-@pytest.mark.MANAGER
 @pytest.mark.SMOKE
 def test_ping_is_served(request):
-    scenario = """GIVEN a gateway
+    scenario = """GIVEN the shop API
         WHEN ping is read
         THEN it says ok"""
     add_scenario_to_report(request, scenario)
-    body = get(MANAGER, "/v1/pingg")
+    body = get("/v1/pingg")
     assert body["ok"] is True, "ping not ok"
 `;
 const GOOD = BAD.replace('/v1/pingg', '/v1/ping');
@@ -110,7 +136,7 @@ test('staging: copy has no caches and the real repo stays untouched until Save',
   assert.ok(!fs.existsSync(path.join(AUTOTEST_REPO, 'tests', '_unit')), 'nothing leaks into the repo');
 });
 
-test('verify: a failing test is sent to the agent, fixed, and must pass twice', { skip: NO_PRIVATE_TESTS }, async () => {
+test('verify: a failing test is sent to the agent, fixed, and must pass twice', async () => {
   const { r, before, file } = newRun('verify-fix');
   fs.writeFileSync(file, BAD);
   let calls = 0; let promptSeen = '';
@@ -122,10 +148,9 @@ test('verify: a failing test is sent to the agent, fixed, and must pass twice', 
   assert.equal(v.state, 'passed'); assert.equal(v.rounds, 1); assert.equal(calls, 1);
   assert.match(promptSeen, /404/, 'the agent receives the real pytest output');
   assert.equal(v.attempts.length, 4, 'fail, unchanged re-run, fixed re-run, full repeat'); assert.equal(v.attempts[1].repeat, true); assert.equal(v.attempts[3].repeat, true);
-  assert.ok(!JSON.stringify(v).includes(process.env.PLAT_MANAGER_TOKEN) || process.env.PLAT_MANAGER_TOKEN.length < 4);
 });
 
-test('verify: an agent that blames the environment and changes nothing yields "defect"', { skip: NO_PRIVATE_TESTS }, async () => {
+test('verify: an agent that blames the environment and changes nothing yields "defect"', async () => {
   const { r, before, file } = newRun('verify-defect');
   fs.writeFileSync(file, BAD);
   const v = await repo.verifyAutotests(r, before, async () => ({ finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA\n--- TREŚĆ ---\nping zwraca 404', cost: 0 }));
@@ -133,17 +158,17 @@ test('verify: an agent that blames the environment and changes nothing yields "d
   assert.equal(fs.readFileSync(file, 'utf8'), BAD, 'the assertion was not weakened to make it pass');
 });
 
-const STEP_NOTE = `### TEST: test_three_quick_rejects_bench_the_first_lp
+const STEP_NOTE = `### TEST: test_third_declined_payment_blocks_the_card
 WERDYKT: DEFEKT ŚRODOWISKA
-SPRAWDZA: Po 3 odrzuceniach w 5 s hedger przestaje wysyłać zlecenia do pierwszego LP.
+SPRAWDZA: Po 3 odrzuconych płatnościach w 5 minut sklep blokuje kartę.
 KROKI:
-1. Test otwiera BUY 25 lotów SYMBOL1 na koncie 1001.
-2. Hedger wysyła zlecenie do LP A, LP A odrzuca je: Not enough margin!
-3. [BŁĄD] Hedger wysyła do LP A czwarte zlecenie,
+1. Test składa zamówienie na 25 sztuk P-100 dla klienta 1001.
+2. Bramka płatności odrzuca płatność kartą A: Insufficient funds!
+3. [BŁĄD] Sklep przyjmuje czwartą płatność kartą A,
    choć limit w regule to 3.
-OCZEKIWANO: dokładnie 3 odrzucenia, potem zlecenie do LP B.
-JEST: 4 odrzucenia, dopiero potem LP B.
-PRZYCZYNA: test czeka poprawnie; LP jest wyłączany o jedno odrzucenie za późno.
+OCZEKIWANO: dokładnie 3 odrzucenia, potem blokada karty.
+JEST: 4 odrzucenia, dopiero potem blokada.
+PRZYCZYNA: test czeka poprawnie; karta jest blokowana o jedno odrzucenie za późno.
 ### TEST: test_second
 KROKI:
 1. Coś się dzieje.
@@ -152,31 +177,31 @@ JEST: (nie widać w wyniku pytest)`;
 test('verify: the fix agent\'s step-by-step answer is parsed into cases', () => {
   const c = repo.parseFixNote(STEP_NOTE);
   assert.equal(c.length, 2);
-  assert.equal(c[0].test, 'test_three_quick_rejects_bench_the_first_lp');
+  assert.equal(c[0].test, 'test_third_declined_payment_blocks_the_card');
   assert.equal(c[0].verdict, 'DEFEKT ŚRODOWISKA');
   assert.equal(c[0].steps.length, 3);
   assert.deepEqual(c[0].steps.map((s) => s.bad), [false, false, true]);
-  assert.equal(c[0].steps[2].text, 'Hedger wysyła do LP A czwarte zlecenie, choć limit w regule to 3.', 'wrapped step lines are joined, the marker is removed');
+  assert.equal(c[0].steps[2].text, 'Sklep przyjmuje czwartą płatność kartą A, choć limit w regule to 3.', 'wrapped step lines are joined, the marker is removed');
   assert.match(c[0].expected, /dokładnie 3/); assert.match(c[0].actual, /4 odrzucenia/); assert.match(c[0].cause, /za późno/);
   assert.deepEqual(repo.parseFixNote('zła ścieżka w helperze'), [], 'free text yields no cases, the UI shows it as text');
 });
 
-test('verify: the fix prompt asks for steps and the cases are kept on the attempt', { skip: NO_PRIVATE_TESTS }, async () => {
+test('verify: the fix prompt asks for steps and the cases are kept on the attempt', async () => {
   const { r, before, file } = newRun('verify-steps');
-  r.flow = 'ZASADY...\n=== PRZEBIEG QA MCP ===\n1. manager_read_get_account_positions {"clientId":"1001"}\n   → {"positions":[]}';
+  r.flow = 'ZASADY...\n=== PRZEBIEG QA MCP ===\n1. general_call_endpoint · get_cart {"customerId":"1001"}\n   → {"items":[]}';
   fs.writeFileSync(file, BAD);
   let promptSeen = '';
   const LONG = STEP_NOTE.replace('za późno.', 'za późno. ' + 'Dalszy opis dowodu. '.repeat(60));
   const v = await repo.verifyAutotests(r, before, async (p) => { promptSeen = p; return { finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA\n--- TREŚĆ ---\n' + LONG, cost: 0 }; });
   assert.match(promptSeen, /KROKI:/); assert.match(promptSeen, /\[BŁĄD\]/);
-  assert.match(promptSeen, /<przebieg_qa_mcp>[\s\S]*"positions":\[\][\s\S]*<\/przebieg_qa_mcp>/, 'the fix agent can compare the test with the QA MCP run');
+  assert.match(promptSeen, /<przebieg_qa_mcp>[\s\S]*"items":\[\][\s\S]*<\/przebieg_qa_mcp>/, 'the fix agent can compare the test with the QA MCP run');
   assert.match(promptSeen, /STAN POCZĄTKOWY/);
   assert.equal(v.state, 'defect');
   assert.equal(v.attempts[0].cases.length, 2);
   assert.equal(v.attempts[0].note, LONG, 'the answer is no longer cut at 900 characters');
 });
 
-test('verify: stops after two fixes and reports failing', { skip: NO_PRIVATE_TESTS }, async () => {
+test('verify: stops after two fixes and reports failing', async () => {
   const { r, before, file } = newRun('verify-fail');
   fs.writeFileSync(file, BAD);
   let calls = 0;
@@ -187,7 +212,7 @@ test('verify: stops after two fixes and reports failing', { skip: NO_PRIVATE_TES
   assert.equal(v.state, 'failing'); assert.equal(calls, 2);
 });
 
-test('verify: a fix that changes nothing ends the loop without another pytest run', { skip: NO_PRIVATE_TESTS }, async () => {
+test('verify: a fix that changes nothing ends the loop without another pytest run', async () => {
   const { r, before, file } = newRun('verify-nochange');
   fs.writeFileSync(file, BAD);
   let calls = 0;
@@ -197,7 +222,7 @@ test('verify: a fix that changes nothing ends the loop without another pytest ru
   assert.match(v.summary, /changed nothing/);
 });
 
-test('verify: after a fix only the failed tests run, then everything once more', { skip: NO_PRIVATE_TESTS }, async () => {
+test('verify: after a fix only the failed tests run, then everything once more', async () => {
   const { r, before, file } = newRun('verify-only');
   const second = (src) => src.split('\n\n\n')[1].replace('test_ping_is_served', 'test_ping_is_served_again');
   fs.writeFileSync(file, GOOD + '\n\n' + second(BAD));
@@ -213,16 +238,16 @@ test('QA MCP -> Autotests: the flow carries what each endpoint returned', () => 
   const { toolResultText } = require('../lib/run-agent');
   assert.equal(toolResultText([{ type: 'text', text: '{"a":1}' }, { type: 'image' }]), '{"a":1}\n');
   assert.equal(toolResultText('plain'), 'plain');
-  const ev = (input, output, extra = {}) => ({ type: 'endpoint', text: 'core_hedger_read_get_lp_short_info', input, output, ...extra });
-  const src = { meta: { ticket: 'check cooldown', report: 'SUKCES', reportStatus: 'SUKCES' }, events: [
-    ev('{"id":"r1"}', '{"lps":[{"id":"A","rejectCooldownUntil":null}]}'),
-    ev('{"id":"r1"}', '{"lps":[{"id":"A","rejectCooldownUntil":1760000060000}]}'), // ponowiony odczyt: zostaje ostatnia odpowiedź
-    { type: 'endpoint', text: 'manager_create_account_order', input: '{"volume":2500}', output: 'Bad Request: volume', error: true },
-    { type: 'text', who: 'main', text: 'A dostał cooldown' },
+  const ev = (input, output, extra = {}) => ({ type: 'endpoint', text: 'get_stock_level', input, output, ...extra });
+  const src = { meta: { ticket: 'check reservation', report: 'SUKCES', reportStatus: 'SUKCES' }, events: [
+    ev('{"sku":"P-100"}', '{"stock":[{"sku":"P-100","reservedUntil":null}]}'),
+    ev('{"sku":"P-100"}', '{"stock":[{"sku":"P-100","reservedUntil":1760000060000}]}'), // ponowiony odczyt: zostaje ostatnia odpowiedź
+    { type: 'endpoint', text: 'create_order', input: '{"quantity":2500}', output: 'Bad Request: quantity', error: true },
+    { type: 'text', who: 'main', text: 'P-100 zarezerwowany' },
   ] };
   const flow = flowFromRun(src, []);
-  assert.match(flow, /core_hedger_read_get_lp_short_info \{"id":"r1"\}  ×2\n   → \{"lps":\[\{"id":"A","rejectCooldownUntil":1760000060000\}\]\}/);
-  assert.match(flow, /→ BŁĄD: Bad Request: volume/);
+  assert.match(flow, /get_stock_level \{"sku":"P-100"\}  ×2\n   → \{"stock":\[\{"sku":"P-100","reservedUntil":1760000060000\}\]\}/);
+  assert.match(flow, /→ BŁĄD: Bad Request: quantity/);
   assert.match(flow, /NAPRAWDĘ zwrócił/);
   const old = flowFromRun({ meta: src.meta, events: [{ type: 'endpoint', text: 'x_read', input: '{}' }] }, []);
   assert.match(old, /nie zapisywał odpowiedzi/, 'runs recorded before this change say so instead of pretending');
@@ -233,22 +258,22 @@ test('QA MCP -> Autotests: the flow carries what each endpoint returned', () => 
 });
 
 test('verify: failed tests are read from the pytest summary', () => {
-  assert.deepEqual(repo.failedTests('x\nFAILED tests/a/test_x.py::test_one[2012-SYMBOL1] - AssertionError: no\nFAILED tests/a/test_x.py::test_two - E\n1 failed'),
+  assert.deepEqual(repo.failedTests('x\nFAILED tests/a/test_x.py::test_one[1001-P-100] - AssertionError: no\nFAILED tests/a/test_x.py::test_two - E\n1 failed'),
     { files: ['tests/a/test_x.py'], names: ['test_one', 'test_two'] });
   assert.equal(repo.failedTests('ERROR tests/a/test_x.py - ImportError'), null, 'a collection error means: run everything');
   assert.equal(repo.failedTests('5 passed'), null);
 });
 
-test('verify: an unreachable environment is "unverified", not a test failure', { skip: NO_PRIVATE_TESTS }, async () => {
-  const keep = process.env.PLAT_MANAGER_BASE_URL;
-  process.env.PLAT_MANAGER_BASE_URL = 'http://127.0.0.1:1'; // nothing listens there
+test('verify: an unreachable environment is "unverified", not a test failure', async () => {
+  const keep = process.env.BASE_URL;
+  process.env.BASE_URL = 'http://127.0.0.1:1'; // nothing listens there
   try {
     const { r, before, file } = newRun('verify-env');
     fs.writeFileSync(file, GOOD);
     let calls = 0;
     const v = await repo.verifyAutotests(r, before, async () => { calls++; return null; });
     assert.equal(v.state, 'unverified'); assert.equal(calls, 0, 'the agent is not asked to "fix" an environment problem');
-  } finally { process.env.PLAT_MANAGER_BASE_URL = keep; }
+  } finally { process.env.BASE_URL = keep; }
 });
 
 test('saveStaged: only verified runs, refuses conflicts, copies, then cleans up', async () => {
@@ -367,22 +392,22 @@ test('qa MCP server: lists, describes and calls endpoints, numbers every call an
 
 // ---------------------------------------------------------------- report cards + hallucination audit
 const rf = require('../lib/report-format');
-const QA_NEW = `WYNIK: BUY 0.01 lota otworzył jedną pozycję, ale zamknięcie zamknęło inną.
+const QA_NEW = `WYNIK: dodanie 1 sztuki do koszyka dodało jedną pozycję, ale usunięcie usunęło inną.
 ZLECENIE:
-- [ZROBIONO] Otwórz BUY 0.01 lota SYMBOL1 na koncie 1001
-- [POMINIĘTO] Sprawdź marżę — zależała od kroku 3; manager_read_get_account_balance nie był potrzebny
+- [ZROBIONO] Dodaj 1 sztukę P-100 do koszyka klienta 1001
+- [POMINIĘTO] Sprawdź rabat — zależał od kroku 3; get_discounts nie był potrzebny
 KROKI:
-1. Konto 1001 nie ma pozycji SYMBOL1 (odczyt: 0).
-2. BUY 0.01 lota: nowa pozycja, wolumen 1.
-3. [BŁĄD] Zlecenie zamykające zamknęło starszą pozycję, wskazana została.
+1. Koszyk klienta 1001 nie ma P-100 (odczyt: 0).
+2. Dodanie 1 sztuki: nowa pozycja, ilość 1.
+3. [BŁĄD] Usunięcie pozycji usunęło starszą pozycję, nie wskazaną.
 BŁĘDY:
-### Zamknięcie trafia w złą pozycję
+### Usunięcie trafia w złą pozycję
 KROK: 3
-ENDPOINT: \`manager_create_account_order\`
-OCZEKIWANO: zamknięta pozycja z closingClOrdId.
-OTRZYMANO: zamknięta najstarsza pozycja.
+ENDPOINT: \`remove_cart_item\`
+OCZEKIWANO: usunięta pozycja o podanym itemId.
+OTRZYMANO: usunięta najstarsza pozycja.
 RODZAJ: PRODUKT
-STAN KOŃCOWY: konto 1001 bez pozycji, reguła AUTOTEST bez zmian.`;
+STAN KOŃCOWY: koszyk klienta 1001 pusty, dane testowe bez zmian.`;
 
 test('report cards: QA MCP new and old format', () => {
   const v = rf.parseQamcp(QA_NEW, 'BŁĄD');
@@ -390,27 +415,27 @@ test('report cards: QA MCP new and old format', () => {
   assert.equal(v.scope.length, 2); assert.equal(v.scope[1].tag, 'POMINIĘTO');
   assert.deepEqual(v.steps.map((s) => s.bad), [false, false, true]);
   assert.equal(v.errors.length, 1);
-  assert.deepEqual([v.errors[0].step, v.errors[0].endpoint, v.errors[0].kind], ['3', 'manager_create_account_order', 'PRODUKT']);
-  assert.match(v.endState, /bez pozycji/);
-  const old = rf.parseQamcp('**BŁĄD** — 1 z 3 nie zagrało.\n\nReplikacja:\n1. Otwórz.\n2. Zamknij.\n\nBłędy:\n1. Gdzie: `manager_create_account_order` w kroku 2\n   Oczekiwano: zamknięta.\n   Otrzymano: otwarta.\n\nPominięte: krok 3', 'BŁĄD');
+  assert.deepEqual([v.errors[0].step, v.errors[0].endpoint, v.errors[0].kind], ['3', 'remove_cart_item', 'PRODUKT']);
+  assert.match(v.endState, /pusty/);
+  const old = rf.parseQamcp('**BŁĄD** — 1 z 3 nie zagrało.\n\nReplikacja:\n1. Otwórz.\n2. Zamknij.\n\nBłędy:\n1. Gdzie: `remove_cart_item` w kroku 2\n   Oczekiwano: zamknięta.\n   Otrzymano: otwarta.\n\nPominięte: krok 3', 'BŁĄD');
   assert.equal(old.format, 'legacy'); assert.equal(old.steps.length, 2);
-  assert.deepEqual([old.errors[0].endpoint, old.errors[0].step, old.errors[0].expected], ['manager_create_account_order', '2', 'zamknięta.']);
+  assert.deepEqual([old.errors[0].endpoint, old.errors[0].step, old.errors[0].expected], ['remove_cart_item', '2', 'zamknięta.']);
   assert.equal(old.skipped, 'krok 3');
 });
 
 test('report cards: Analyses new (steps on lines, [BŁĄD]) and old (inline steps)', () => {
-  const v = rf.parseAnalysis('PRJ-508\n\n1. LP za późno\nCo się dzieje: 4 odrzucenia.\nPowinno być: 3 odrzucenia.\nDlaczego to groźne: dłużej bez hedge.\nŚcieżka do replikacji:\n1) Ustaw limit 3.\n2) [BŁĄD] Zobacz 4 odrzucenia.\nDowód: A.kt:27\nwhitebox: 0 | static: 1 | dynamic: 0', 'RAPORT OK');
-  assert.equal(v.ticket, 'PRJ-508'); assert.equal(v.cases.length, 1);
+  const v = rf.parseAnalysis('PRJ-101\n\n1. Blokada karty za późno\nCo się dzieje: 4 odrzucenia.\nPowinno być: 3 odrzucenia.\nDlaczego to groźne: dłużej bez blokady.\nŚcieżka do replikacji:\n1) Ustaw limit 3.\n2) [BŁĄD] Zobacz 4 odrzucenia.\nDowód: A.kt:27\nwhitebox: 0 | static: 1 | dynamic: 0', 'RAPORT OK');
+  assert.equal(v.ticket, 'PRJ-101'); assert.equal(v.cases.length, 1);
   const c = v.cases[0];
   assert.deepEqual([c.actual, c.expected, c.proof], ['4 odrzucenia.', '3 odrzucenia.', 'A.kt:27']);
   assert.deepEqual(c.steps.map((s) => [s.text, !!s.bad]), [['Ustaw limit 3.', false], ['Zobacz 4 odrzucenia.', true]]);
-  const old = rf.parseAnalysis('SVC-1\n\n1. T\nCo się dzieje: x\nDlaczego to groźne: y\nŚcieżka do replikacji: 1) a 2) b 3) c\nDowód: B.kt:1\nSprawdzone i czyste: z\nwhitebox: 1 | static: 0 | dynamic: 0', 'RAPORT OK');
+  const old = rf.parseAnalysis('SHOP-1\n\n1. T\nCo się dzieje: x\nDlaczego to groźne: y\nŚcieżka do replikacji: 1) a 2) b 3) c\nDowód: B.kt:1\nSprawdzone i czyste: z\nwhitebox: 1 | static: 0 | dynamic: 0', 'RAPORT OK');
   assert.equal(old.cases[0].steps.length, 3); assert.equal(old.cases[0].steps[2].obs, true, 'old reports: the last step carries the observation');
   assert.equal(old.clean, 'z');
   const wide = rf.parseAnalysis('PRJ-2\nwhitebox: 3 | diff: 40 | mode: whitebox | repos: 2 | contacts: 4 | callers: 9\nBrak krytycznych przypadków: guard at A.kt:5.\nIntegracje: A.kt event x → B.kt:7 handles it\nPoza zmianą: 9 callers checked, none relies on the old default\nSprawdzone i czyste: A.kt: limit vs validator', 'RAPORT OK');
   assert.equal(wide.integration, 'A.kt event x → B.kt:7 handles it'); assert.equal(wide.outside, '9 callers checked, none relies on the old default'); assert.equal(wide.clean, 'A.kt: limit vs validator');
   assert.match(wide.coverage, /repos: 2 \| contacts: 4 \| callers: 9/);
-  assert.equal(rf.parseAnalysis('PRJ-1\n[Hedger] — brak krytycznych przypadków.', 'RAPORT OK').none, '[Hedger] — brak krytycznych przypadków.');
+  assert.equal(rf.parseAnalysis('PRJ-1\n[Payments] — brak krytycznych przypadków.', 'RAPORT OK').none, '[Payments] — brak krytycznych przypadków.');
 });
 
 test('report cards: Test design sections and checks', () => {
@@ -421,17 +446,17 @@ test('report cards: Test design sections and checks', () => {
   assert.equal(rf.parseReport('qa', '', 'x'), null);
 });
 
-test('audit: QA MCP report may only name endpoints the run really called', () => {
+test('audit: QA MCP report may only name endpoints the run really called', () => withShopSpec(() => {
   const ev = (n) => ({ type: 'endpoint', text: n });
-  const events = [ev('general_get_status'), ev('manager_read_get_account_positions'), ev('manager_create_account_order')];
-  assert.deepEqual(rf.auditQamcp(QA_NEW, 'BŁĄD', events), [], 'a tool named only in a skipped order item is not a claim');
-  const lied = QA_NEW.replace('2. BUY 0.01 lota', '2. Odczyt admin_read_get_external_lp_connectors zwraca 3 konektory. BUY 0.01 lota');
-  const a = rf.auditQamcp(lied, 'BŁĄD', [...events, { type: 'endpoint', text: 'general_read_describe_endpoint', input: '{"tool":"admin_read_get_external_lp_connectors"}' }]);
-  assert.equal(a[0].code, 'uncalled-endpoint'); assert.deepEqual(a[0].items, ['admin_read_get_external_lp_connectors']);
+  const events = [ev('general_get_status'), ev('general_call_endpoint · get_cart'), ev('general_call_endpoint · remove_cart_item')];
+  assert.deepEqual(rf.auditQamcp(QA_NEW, 'BŁĄD', events), [], 'an endpoint named only in a skipped order item is not a claim');
+  const lied = QA_NEW.replace('2. Dodanie 1 sztuki', '2. Odczyt list_warehouse_connectors zwraca 3 konektory. Dodanie 1 sztuki');
+  const a = rf.auditQamcp(lied, 'BŁĄD', [...events, { type: 'endpoint', text: 'general_read_describe_endpoint · list_warehouse_connectors', input: '{"name":"list_warehouse_connectors"}' }]);
+  assert.equal(a[0].code, 'uncalled-endpoint'); assert.deepEqual(a[0].items, ['list_warehouse_connectors']);
   assert.match(a[0].text, /only their description was read/);
   assert.ok(rf.auditQamcp(QA_NEW, 'SUKCES', events).some((i) => i.code === 'status-mismatch'));
-  assert.match(rf.correctionPrompt('qamcp', a), /admin_read_get_external_lp_connectors[\s\S]*niczego nie zapisuj/);
-});
+  assert.match(rf.correctionPrompt('qamcp', a), /list_warehouse_connectors[\s\S]*niczego nie zapisuj/);
+}));
 
 test('audit: every file:line in an analysis must exist in the downloaded code', () => {
   const wd = path.join(tmp, 'audit-wd');
@@ -555,67 +580,64 @@ test('Pentest coverage: the app compares the real call log with the full catalog
 });
 
 test('Test design: a tester flow must be mapped and run, not replaced by config-save checks', () => {
-  const flow = 'please cover PRJ-508: rejecting trades moves orders to other accounts in the matrix or the next priority; two no-funds accounts in one tranche, exposure moves to two funded ones; vary minOrderStep and maxLotPerTrade per account';
-  assert.equal(rf.hasTesterFlow('PRJ-508', ''), false, 'a bare ticket key is not a flow');
-  assert.equal(rf.hasTesterFlow('https://your-org.atlassian.net/browse/PRJ-508', 'check it'), false);
-  assert.equal(rf.hasTesterFlow('PRJ-508', flow), true);
-  const head = 'TEST DESIGN — X\nTest basis: PRJ-508\n';
-  const saves = '## 1. Limits  [BVA, ISTQB FL v4.0 §4.2.2]\n- Save maxRejectsCount 3, window 300 => rejected "x" (src: V.kt:75)\n- Save maxRejectsCount 3, window 301 => saved (src: V.kt:75)\n- Put A and B in one tranche, open BUY 25 lots => C and D fill the tranche (src: flow; A.kt:85)\n';
-  const bad = rf.auditDesignFlow(head + saves, 'PRJ-508', flow);
+  const flow = 'please cover PRJ-101: a declined card moves the payment to the next saved card or the next priority; two expired cards in one checkout, the payment moves to two valid ones; vary minAmount and maxItemsPerOrder per customer';
+  assert.equal(rf.hasTesterFlow('PRJ-101', ''), false, 'a bare ticket key is not a flow');
+  assert.equal(rf.hasTesterFlow('https://your-org.atlassian.net/browse/PRJ-101', 'check it'), false);
+  assert.equal(rf.hasTesterFlow('PRJ-101', flow), true);
+  const head = 'TEST DESIGN — X\nTest basis: PRJ-101\n';
+  const saves = '## 1. Limits  [BVA, ISTQB FL v4.0 §4.2.2]\n- Save maxDeclines 3, window 300 => rejected "x" (src: V.kt:75)\n- Save maxDeclines 3, window 301 => saved (src: V.kt:75)\n- Put cards A and B in one checkout, order 25 items => C and D pay the order (src: flow; A.kt:85)\n';
+  const bad = rf.auditDesignFlow(head + saves, 'PRJ-101', flow);
   assert.deepEqual(bad.map((i) => i.code), ['flow-missing', 'flow-replaced']);
-  const good = rf.auditDesignFlow(head + 'Flow: F1 two no-funds accounts→§1\n## 1. Rotation (F1)  [DT, ISTQB FL v4.0 §4.2.3]\n- Put A and B in one tranche, open BUY 25 lots => C and D fill the tranche (src: flow; A.kt:85)\n', 'PRJ-508', flow);
+  const good = rf.auditDesignFlow(head + 'Flow: F1 two expired cards→§1\n## 1. Rotation (F1)  [DT, ISTQB FL v4.0 §4.2.3]\n- Put cards A and B in one checkout, order 25 items => C and D pay the order (src: flow; A.kt:85)\n', 'PRJ-101', flow);
   assert.deepEqual(good, []);
-  assert.deepEqual(rf.auditDesignFlow(head + saves, 'PRJ-508', ''), [], 'no flow given: validation points are allowed');
+  assert.deepEqual(rf.auditDesignFlow(head + saves, 'PRJ-101', ''), [], 'no flow given: validation points are allowed');
   assert.match(rf.correctionPrompt('design', bad), /F1, F2[\s\S]*WYKONUJĄCYMI/);
 });
 
 test('Test design: the bug registry teaches flows and error classes, never cases to copy', () => {
   const { DATA_DIR } = require('../lib/config');
   const reg = [
-    { service: 'core-hedger', severity: 'krytyczny', ticket: 'PRJ-508', title: 'Reject loop with rejectsTimeWindow 10 and cooldown 100', notes: 'Reported in PRJ-508, item #3. https://x/y\n\n1. I set rejectsTimeWindow=10 [ms], additionalCooldownExecution=100 [ms]\n2. rotation never happens\nMedia: a.mp4' },
-    { service: 'core-hedger', severity: 'wazny', ticket: 'PRJ-318', title: 'Leftovers after disable and enable', notes: 'Replikacja: disable the rule, enable it, open 5 lots => old orders stay' },
+    { service: 'payments', severity: 'krytyczny', ticket: 'PRJ-101', title: 'Decline loop with declineWindow 10 and cooldown 100', notes: 'Reported in PRJ-101, item #3. https://x/y\n\n1. I set declineWindow=10 [ms], retryCooldown=100 [ms]\n2. rotation never happens\nMedia: a.mp4' },
+    { service: 'payments', severity: 'wazny', ticket: 'PRJ-102', title: 'Leftovers after disable and enable', notes: 'Replikacja: disable the rule, enable it, order 5 items => old reservations stay' },
   ];
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(path.join(DATA_DIR, 'bugs.json'), JSON.stringify(reg));
   const { writeBugRegistry } = require('../lib/run-agent');
   const d = path.join(tmp, 'reg'); fs.mkdirSync(d, { recursive: true });
-  writeBugRegistry(d, 'PRJ-508\nplease cover rotation');
+  writeBugRegistry(d, 'PRJ-101\nplease cover rotation');
   const md = fs.readFileSync(path.join(d, 'bug-registry.md'), 'utf8');
   assert.match(md, /NIE lista przypadków do skopiowania/);
-  assert.match(md, /^- \[ZGLOSZONY\] PRJ-508 /m, 'bugs of the ticket under test are marked as already reported');
-  assert.doesNotMatch(md, /^- \[krytyczny\] PRJ-508/m);
+  assert.match(md, /^- \[ZGLOSZONY\] PRJ-101 /m, 'bugs of the ticket under test are marked as already reported');
+  assert.doesNotMatch(md, /^- \[krytyczny\] PRJ-101/m);
   assert.match(md, /Replikacja: disable the rule/);
-  writeBugRegistry(d, 'PRJ-600');
+  writeBugRegistry(d, 'PRJ-200');
   const other = fs.readFileSync(path.join(d, 'bug-registry.md'), 'utf8');
-  assert.match(other, /Replikacja: 1\. I set rejectsTimeWindow=10 \[ms\].*rotation never happens/, 'flow comes from the notes when there is no Replikacja line');
+  assert.match(other, /Replikacja: 1\. I set declineWindow=10 \[ms\].*rotation never happens/, 'flow comes from the notes when there is no Replikacja line');
   assert.doesNotMatch(other, /Media:|https:\/\//);
 
-  const head = 'TEST DESIGN — X\nTest basis: PRJ-600\n';
-  const ok = rf.auditDesignBugs(head + 'Bug patterns: PRJ-318 leftovers after disable/enable → §2\n## 2. Re-enable  [ST, ISTQB FL v4.0 §4.2.4]\n- Disable rule R, enable it, open 3 lots => only new orders (src: R.kt:10 | bug:PRJ-318)\n', reg, 'PRJ-600');
+  const head = 'TEST DESIGN — X\nTest basis: PRJ-200\n';
+  const ok = rf.auditDesignBugs(head + 'Bug patterns: PRJ-102 leftovers after disable/enable → §2\n## 2. Re-enable  [ST, ISTQB FL v4.0 §4.2.4]\n- Disable rule R, enable it, order 3 items => only new reservations (src: R.kt:10 | bug:PRJ-102)\n', reg, 'PRJ-200');
   assert.deepEqual(ok, []);
-  const bad = rf.auditDesignBugs(head + '## 1. Loop\n- Set rejectsTimeWindow 10 ms and cooldown 100 ms => rotation never happens (src: V.kt:5 | bug:PRJ-508)\n', reg, 'PRJ-508');
+  const bad = rf.auditDesignBugs(head + '## 1. Loop\n- Set declineWindow 10 ms and cooldown 100 ms => rotation never happens (src: V.kt:5 | bug:PRJ-101)\n', reg, 'PRJ-101');
   assert.deepEqual(bad.map((i) => i.code), ['bugs-missing', 'bugs-same-ticket']);
-  const copy = rf.auditDesignBugs(head + 'Bug patterns: PRJ-508 reject loop → §1\n## 1. Loop\n- Set rejectsTimeWindow 10 ms and cooldown 100 ms => rotation never happens (src: V.kt:5 | bug:PRJ-508)\n', reg, 'PRJ-600');
+  const copy = rf.auditDesignBugs(head + 'Bug patterns: PRJ-101 decline loop → §1\n## 1. Loop\n- Set declineWindow 10 ms and cooldown 100 ms => rotation never happens (src: V.kt:5 | bug:PRJ-101)\n', reg, 'PRJ-200');
   assert.deepEqual(copy.map((i) => i.code), ['bugs-copied']);
   assert.match(rf.correctionPrompt('design', bad), /wzorzec, nie kopia/);
   assert.match(require('../lib/prompts').OVERRIDE_DESIGN, /REJESTR BŁĘDÓW TO WZORZEC, NIE KOPIA/);
 });
 
-test('Test design: checks are written on the AUTOTEST accounts in lots, not on placeholders', () => {
-  const d = path.join(tmp, 'setup'); fs.mkdirSync(d, { recursive: true });
-  fs.writeFileSync(path.join(d, 'autotest-setup.md'), '| priority | hedgerId |\n|---|---|\n| 1 | 1002 | SYMBOL1 |\n| 1 | 1004 | SYMBOL1 |\n- system SYS: klient 1001 coveragePercentage 100\n');
-  const head = 'TEST DESIGN — X\n## 1. Reduction  [ST, ISTQB FL v4.0 §4.2.4]\n';
-  const abstract = rf.auditDesignConcrete(head + '- A, B, C enabled, raise net above T; rule off, C false, on => C position unchanged in hedge total (src: X.kt:1)\n- Reduce net by V units => SELL only on A and B (src: X.kt:2)\n', d);
-  assert.deepEqual(abstract.map((i) => i.code), ['design-abstract', 'design-no-accounts']);
+test('Test design: checks are written on real values, not on placeholders', () => {
+  const head = 'TEST DESIGN — X\n## 1. Discount  [ST, ISTQB FL v4.0 §4.2.4]\n';
+  const abstract = rf.auditDesignConcrete(head + '- A, B, C in the cart, raise the total above T; code off, C false, on => C price unchanged in the total (src: X.kt:1)\n- Reduce the total by V units => discount only on A and B (src: X.kt:2)\n');
+  assert.deepEqual(abstract.map((i) => i.code), ['design-abstract']);
   assert.equal(abstract[0].items.length, 2);
-  const real = rf.auditDesignConcrete(head + '- 1) client 1001 BUY 30 lots SYMBOL1; 2) rule off, 1004 isEnabled=false, rule on => 1004 keeps its lots, hedge total unchanged (src: X.kt:1)\n', d);
+  const real = rf.auditDesignConcrete(head + '- 1) customer 1001 orders 30 items P-100; 2) code SAVE10 off, P-200 isEnabled=false, code on => P-200 keeps its price, total unchanged (src: X.kt:1)\n');
   assert.deepEqual(real, []);
-  assert.deepEqual(rf.auditDesignConcrete(head + '- Logon with SenderCompID FEED1 while PLAT is down => Logout 58 "PLAT unavailable" (src: S.kt:9)\n', d), [], 'non-hedger designs need no AUTOTEST account');
-  assert.match(rf.correctionPrompt('design', abstract), /prawdziwe numery kont zamiast liter/);
-  assert.match(require('../lib/prompts').OVERRIDE_DESIGN, /OPIS NA PRZYKŁADZIE AUTOTEST/);
+  assert.match(rf.correctionPrompt('design', abstract), /prawdziwe identyfikatory zamiast liter/);
+  assert.match(require('../lib/prompts').OVERRIDE_DESIGN, /OPIS NA PRZYKŁADZIE, NIE NA SYMBOLACH/);
 });
 
-test('Test design gets the list of existing autotests and the tester text as its order', { skip: NO_PRIVATE_TESTS }, () => {
+test('Test design gets the list of existing autotests and the tester text as its order', () => {
   const { writeAutotestCoverage } = require('../lib/run-agent');
   const d = path.join(tmp, 'cov'); fs.mkdirSync(d, { recursive: true });
   writeAutotestCoverage(d);
@@ -627,59 +649,52 @@ test('Test design gets the list of existing autotests and the tester text as its
   assert.match(p, /Granice walidacji projektujesz jako osobne sprawdzenia TYLKO wtedy/);
 });
 
-// ---------------------------------------------------------------- audit fixes 2026-10-22
-test('verify guards: shared code pulls its dependants in, trading on hedger accounts and dropped checks are caught', () => {
+// ---------------------------------------------------------------- audit fixes
+test('verify guards: shared code pulls its dependants in, dropped checks are counted', () => {
   const d = path.join(tmp, 'guards');
   const w = (rel, src) => { fs.mkdirSync(path.dirname(path.join(d, rel)), { recursive: true }); fs.writeFileSync(path.join(d, rel), src); };
-  w('utils/methods/hedger_utils.py', 'def enable_all_assignments(rule_id):\n    pass\n');
-  w('tests/hedger/conftest.py', 'from utils.methods.hedger_utils import enable_all_assignments\n');
-  w('tests/hedger/test_a.py', 'def test_a():\n    assert 1\n');
-  w('tests/trading/test_b.py', 'def test_b():\n    assert 1\n');
-  w('tests/trading/test_c.py', 'from utils.methods.hedger_utils import enable_all_assignments\ndef test_c():\n    assert 1\n');
-  assert.deepEqual(repo.affectedTests(d, ['utils/methods/hedger_utils.py']), ['tests/hedger/test_a.py', 'tests/trading/test_c.py'], 'importers and tests under an importing conftest');
-  assert.deepEqual(repo.affectedTests(d, ['tests/hedger/conftest.py']), ['tests/hedger/test_a.py']);
-  assert.deepEqual(repo.affectedTests(d, ['tests/trading/test_b.py']), ['tests/trading/test_b.py']);
-  w('tests/hedger/conftest.py', 'def flatten(hedger_ids, symbol):\n    for hedger_id in hedger_ids:\n        set_net_position(hedger_id, symbol, 0)\n');
-  assert.equal(repo.hedgerTrades(d).length, 1);
-  assert.match(repo.hedgerTrades(d)[0], /conftest\.py:3/);
+  w('utils/methods/order_utils.py', 'def cancel_all_orders(customer_id):\n    pass\n');
+  w('tests/accounts/conftest.py', 'from utils.methods.order_utils import cancel_all_orders\n');
+  w('tests/accounts/test_a.py', 'def test_a():\n    assert 1\n');
+  w('tests/orders/test_b.py', 'def test_b():\n    assert 1\n');
+  w('tests/orders/test_c.py', 'from utils.methods.order_utils import cancel_all_orders\ndef test_c():\n    assert 1\n');
+  assert.deepEqual(repo.affectedTests(d, ['utils/methods/order_utils.py']), ['tests/accounts/test_a.py', 'tests/orders/test_c.py'], 'importers and tests under an importing conftest');
+  assert.deepEqual(repo.affectedTests(d, ['tests/accounts/conftest.py']), ['tests/accounts/test_a.py']);
+  assert.deepEqual(repo.affectedTests(d, ['tests/orders/test_b.py']), ['tests/orders/test_b.py']);
   assert.equal(repo.checkCount('def verify_x():\n    assert a\nassert b\nverify_x()\n'), 3, 'asserts and verify calls, not verify definitions');
 });
 
-test('design audits: real domain text is not a placeholder, AUTOTEST values are not a copied bug, a wish is not a flow', () => {
-  const d = path.join(tmp, 'setup2'); fs.mkdirSync(d, { recursive: true });
-  fs.writeFileSync(path.join(d, 'autotest-setup.md'), '| 1 | 1002 | SYMBOL1 | 50 | 13 |\n| 1 | 1003 | SYMBOL1 | 20 | 10 |\n- klient 1001 100\n');
+test('design audits: real names are not placeholders, a wish is not a flow', () => {
   const head = 'TEST DESIGN\n## 1. x\n';
-  for (const l of ['- Route client 1001 to B-book group => order goes to B-book (src: R.kt:1)', '- settlement date T+2 for SYMBOL2 => SettlDate is trade date + 2 days (src: S.kt:1)', '- Send 59=C or D => rejected (src: F.kt:3)']) {
-    assert.deepEqual(rf.auditDesignConcrete(head + l + '\n', d), [], l);
+  for (const l of ['- Plan A-Premium for customer 1001 => monthly price 20 (src: R.kt:1)', '- Send status=C or D => rejected (src: F.kt:3)']) {
+    assert.deepEqual(rf.auditDesignConcrete(head + l + '\n'), [], l);
   }
-  assert.equal(rf.auditDesignConcrete(head + '- Reduce net by V units => SELL only on A and B (src: X.kt:2)\n', d)[0].code, 'design-abstract');
-  const reg = [{ ticket: 'PRJ-524', title: 'Reduction: 1002 got 10 lots', notes: 'client 1001 BUY 40 lots' }];
-  assert.deepEqual(rf.auditDesignBugs('Bug patterns: PRJ-524 split → §1\n- client 1001 BUY 28 lots => 1002, 1003 split 10 lots (src: X.kt:1; bug:PRJ-524)\n', reg, 'PRJ-629', d), []);
-  assert.equal(rf.hasTesterFlow('https://x/browse/PRJ-629', 'Find any regressions or mistakes made within this new functionality - make sure to cover high percentage of coverage'), false);
-  assert.equal(rf.hasTesterFlow('PRJ-629', 'please verify there are no regressions, for example if i turn off an account, it does not hedge for this account'), true);
+  assert.equal(rf.auditDesignConcrete(head + '- Reduce the total by V units => discount only on A and B (src: X.kt:2)\n')[0].code, 'design-abstract');
+  assert.equal(rf.hasTesterFlow('https://x/browse/PRJ-103', 'Find any regressions or mistakes made within this new functionality - make sure to cover high percentage of coverage'), false);
+  assert.equal(rf.hasTesterFlow('PRJ-103', 'please verify there are no regressions, for example if i turn off a product, it is not sold to this customer'), true);
 });
 
 test('QA MCP audit: BŁĄD needs a product error', () => {
-  const rep = (kind) => `WYNIK: x\nZLECENIE:\n1. [ZROBIONO] a\nKROKI:\n1. [BŁĄD] b\nBŁĘDY:\n### t\nKROK: 1\nENDPOINT: \`manager_read_get_account_positions\`\nOCZEKIWANO: a\nOTRZYMANO: b\nRODZAJ: ${kind}\nBRAMKA: c\nSTAN KOŃCOWY: ok`;
-  const ev = [{ type: 'endpoint', text: 'manager_read_get_account_positions' }];
+  const rep = (kind) => `WYNIK: x\nZLECENIE:\n1. [ZROBIONO] a\nKROKI:\n1. [BŁĄD] b\nBŁĘDY:\n### t\nKROK: 1\nENDPOINT: \`get_cart\`\nOCZEKIWANO: a\nOTRZYMANO: b\nRODZAJ: ${kind}\nBRAMKA: c\nSTAN KOŃCOWY: ok`;
+  const ev = [{ type: 'endpoint', text: 'general_call_endpoint · get_cart' }];
   assert.ok(rf.auditQamcp(rep('OGRANICZENIE ŚRODOWISKA'), 'BŁĄD', ev).some((i) => i.code === 'status-mismatch'));
   assert.ok(!rf.auditQamcp(rep('PRODUKT'), 'BŁĄD', ev).some((i) => i.code === 'status-mismatch'));
   assert.ok(rf.auditQamcp(rep('PRODUKT'), 'NIEWERYFIKOWALNE', ev).some((i) => i.code === 'status-mismatch'));
 });
 
-test('QA MCP audit: every value cited with [cN] must be in that call, units may be shown as lots', () => {
+test('QA MCP audit: every value cited with [cN] must be in that call', () => {
   const d = path.join(tmp, 'calls'); fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(d, 'calls.jsonl'), [
-    { ref: 'c1', tool: 'manager_read_get_account_positions', args: { clientId: '1001' }, ok: true, response: { positions: [{ instrument: 'SYMBOL1', volume: '600' }] } },
-    { ref: 'c2', tool: 'core_hedger_read_get_exposure_dashboard', args: {}, ok: true, response: { volumeNetExposure: 6, hedgeExposureInfo: { hedgerExposures: [{ hedgerId: 1002, netExposure: 3 }] } } },
+    { ref: 'c1', tool: 'general_call_endpoint', endpoint: 'get_cart', args: { customerId: '1001' }, ok: true, response: { items: [{ sku: 'P-100', quantity: 6 }] } },
+    { ref: 'c2', tool: 'general_call_endpoint', endpoint: 'get_order', args: { id: '77' }, ok: true, response: { total: 30, lines: [{ sku: 'P-200', quantity: 3 }] } },
   ].map((c) => JSON.stringify(c)).join('\n') + '\n');
-  const ev = [{ type: 'endpoint', text: 'manager_read_get_account_positions' }, { type: 'endpoint', text: 'core_hedger_read_get_exposure_dashboard' }];
+  const ev = [{ type: 'endpoint', text: 'general_call_endpoint · get_cart' }, { type: 'endpoint', text: 'general_call_endpoint · get_order' }];
   const rep = (steps) => `WYNIK: x\nZLECENIE:\n1. [ZROBIONO] a\nKROKI:\n${steps}\nSTAN KOŃCOWY: ok`;
-  assert.deepEqual(rf.auditQamcp(rep('1. Klient 1001 ma 6 lotów SYMBOL1 [c1].\n2. Hedger 1002 trzyma 3 loty [c2].'), 'SUKCES', ev, d), [], '600 units = 6 lots');
-  const bad = rf.auditQamcp(rep('1. Klient 1001 ma 7 lotów SYMBOL1 [c1].\n2. Hedger 1002 trzyma 3 loty [c9].'), 'SUKCES', ev, d);
+  assert.deepEqual(rf.auditQamcp(rep('1. Klient 1001 ma 6 sztuk w koszyku [c1].\n2. Zamówienie 77 ma 3 sztuki [c2].'), 'SUKCES', ev, d), []);
+  const bad = rf.auditQamcp(rep('1. Klient 1001 ma 7 sztuk w koszyku [c1].\n2. Zamówienie 77 ma 3 sztuki [c9].'), 'SUKCES', ev, d);
   assert.deepEqual(bad.map((i) => i.code).sort(), ['unknown-call-ref', 'value-not-in-call']);
-  assert.equal(rf.auditQamcp(rep('1. Klient 1001 ma 6 lotów SYMBOL1.'), 'SUKCES', ev, d)[0].code, 'no-call-refs');
-  assert.deepEqual(rf.auditQamcp(rep('1. Klient 1001 ma 7 lotów SYMBOL1.'), 'SUKCES', ev, path.join(tmp, 'no-calls')), [], 'runs without a call log are not checked');
+  assert.equal(rf.auditQamcp(rep('1. Klient 1001 ma 6 sztuk w koszyku.'), 'SUKCES', ev, d)[0].code, 'no-call-refs');
+  assert.deepEqual(rf.auditQamcp(rep('1. Klient 1001 ma 7 sztuk w koszyku.'), 'SUKCES', ev, path.join(tmp, 'no-calls')), [], 'runs without a call log are not checked');
   assert.match(rf.correctionPrompt('qamcp', bad), /\(wyliczone/);
 });
 

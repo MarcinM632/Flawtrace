@@ -1,6 +1,6 @@
 // Saved autotests for push rules: the tests already accepted into autotests/ run on every push a rule matches.
 //  - API tests: the Python suite in autotests/tests (whole suite, or the files the rule picks), on the environment
-//    selected in the app, with the same secrets, environment lock and Hedge guard as Test suite > Run.
+//    selected in the app, with the same secrets, and environment lock as Test suite > Run.
 //  - UI tests: the TypeScript Playwright project in autotests/ts-playwright, on the page address of the rule (BASE_URL),
 //    with the rule's login. Run in a copy under <data>/ci/ui-suite so node_modules and reports stay out of autotests/.
 // Both are async and report { state: 'passed'|'failed'|'error', passed, failed, total, text, failures }.

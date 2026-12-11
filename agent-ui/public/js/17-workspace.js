@@ -25,7 +25,7 @@ function wsCovPill(c){
 }
 
 // Etykiety faz Test Flow (lib/run-agent.js FLOW_NEXT) — "design" tutaj to Faza 4 Test design, nie mylić
-// z ad-hoc agentami CORE/SVC/mcp (bez mode), które nie są częścią tego łańcucha.
+// z ad-hoc agentami analiz (bez mode), które nie są częścią tego łańcucha.
 const WS_FLOW_LABEL={planning:'Planning',analysis:'Analysis',design:'Test design',implementation:'Implementation',execution:'Execution',completion:'Completion'};
 
 async function loadWorkspace(){

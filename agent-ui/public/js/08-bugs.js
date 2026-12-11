@@ -43,7 +43,7 @@ async function loadBugs(){
   if($('#view-bugs').hidden)return;
   renderAppTabs();fillServiceFilter();renderBugs();
 }
-/* Each app gets its own chart — CORE, SVC and mcp-server are separate systems, so their
+/* Each app gets its own chart — the apps are separate systems, so their
    bug counts are never summed. The tab picks what is shown below. */
 function renderAppTabs(){
   const apps=bugApps();

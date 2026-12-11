@@ -252,7 +252,7 @@ function jiraProjectKeys() {
 }
 
 // Without Jira in Sources the app falls back to the Atlassian connector of Claude Code and these example keys.
-const DEFAULT_PROJECTS = { PRJ: 'core', SVC: 'svc', OPS: 'mcp' };
+const DEFAULT_PROJECTS = { PRJ: 'core', SHOP: 'svc', OPS: 'mcp' };
 const PRODUCT_AGENTS = ['core', 'svc', 'mcp'];
 
 /** Jira project key -> product agent. The first project in the Projects field feeds the first product, and so on. */

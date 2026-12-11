@@ -1,5 +1,5 @@
 // QA Agents UI: tools. Klasyczny skrypt: wszystkie pliki z js/ dzielą jeden zakres globalny i ładują się po kolei (kolejność jest istotna).
-/* ---------- tools: endpoints available through mcp-server, by service ---------- */
+/* ---------- tools: endpoints of the test environment, by service ---------- */
 const TL={data:null,open:new Set(),ep:new Set(),q:'',changed:false,busy:false,error:null};
 const tlAgo=t=>{if(!t)return 'never';const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?'just now':s<3600?Math.round(s/60)+' min ago':s<86400?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
 async function loadTools(){
@@ -29,9 +29,6 @@ function tlReport(){
   const h=TL.data&&TL.data.history[0];
   if(!h)return '';
   const f=(h.fetched||[]);const bad=f.filter(x=>!x.ok);
-  if(h.rolledBack)return '<div class="tl-rep bad"><b>Last scan · '+esc(tlAgo(h.at))+' · the new specification was NOT applied.</b> It adds services that mcp-server does not map to a group yet, so the previous specification was put back and nothing was lost. '
-    +(h.unmapped&&h.unmapped.length?'New and unmapped: <span class="mono">'+h.unmapped.map(esc).join(', ')+'</span>. Assign them in <span class="mono">mcp-server/src/mcp/groups.js</span>, then reinitialize again.':esc(h.error||''))+'</div>'
-    +(bad.length?'<div class="tl-rep warn"><b>Not refreshed from the service:</b><ul>'+bad.map(x=>`<li>${esc(x.label)}${x.message?': '+esc(x.message):''}</li>`).join('')+'</ul></div>':'');
   let s='<div class="tl-rep"><b>Last scan · '+esc(tlAgo(h.at))+'</b> · '+h.total+' endpoints · ';
   s+=h.baseline?'first scan, this is now the reference state':`${h.added.length} new · ${h.changed.length} with changed parameters · ${h.removed.length} removed`;
   s+='</div>';

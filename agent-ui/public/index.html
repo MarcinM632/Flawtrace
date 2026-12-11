@@ -84,10 +84,6 @@
       <button data-tab="testproc"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Tests procedure</span></button>
     </div>
   </nav>
-  <button class="env-switch" id="envBtn" title="Switch the test environment">
-    <span class="env-lbl">Environment</span>
-    <span class="env-val"><span class="d"></span><span id="envBtnTxt">Test environment</span></span>
-  </button>
   <div class="side-foot">
     <div class="conn wait" id="conn"><span class="d"></span><span id="connTxt">Connecting…</span></div>
     <button class="icon-btn" id="settingsBtn" title="Settings: theme, how to connect, welcome tour" aria-label="Settings"><svg width="15" height="15"><use href="#i-gear"/></svg></button>
@@ -244,7 +240,6 @@
           <div id="qBrief"></div>
         </div>
         <textarea id="qNotes" hidden></textarea>
-        <select id="qScope" hidden><option value="auto" selected>auto</option></select>
         <div class="kbd-hint">or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd></div>
         <div class="err" id="qErr"></div>
       </div>
@@ -628,7 +623,7 @@
         <p class="help">create a token at <a href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noopener">Atlassian API tokens</a> and use the email you sign in with. For Jira Data Center leave the email empty and paste a personal access token. Workspace shows the tasks assigned to the account of this token. Projects are read in order: the first key feeds the first product, the second key the second product.</p>
         <div class="row2">
           <div class="field"><label for="srcJiraUrl">Address</label><input id="srcJiraUrl" placeholder="https://your-org.atlassian.net" autocomplete="off"></div>
-          <div class="field"><label for="srcJiraProj">Projects <span class="opt">needed for releases and bugs</span></label><input id="srcJiraProj" placeholder="PRJ, SVC" autocomplete="off"></div>
+          <div class="field"><label for="srcJiraProj">Projects <span class="opt">needed for releases and bugs</span></label><input id="srcJiraProj" placeholder="PRJ, SHOP" autocomplete="off"></div>
         </div>
         <div class="row2">
           <div class="field"><label for="srcJiraEmail">Email</label><input id="srcJiraEmail" autocomplete="off"></div>
@@ -1008,7 +1003,7 @@
         <div class="cx-grid">
           <div class="cx-field"><span class="cx-lbl">Name</span><input id="cxName" maxlength="60" placeholder="the repository name"></div>
           <div class="cx-field"><span class="cx-lbl">Code for the agents</span><select id="cxSrc"></select></div>
-          <div class="cx-field"><span class="cx-lbl">Code family (Whitebox)</span><select id="cxFam"><option value="core">CORE</option><option value="svc">SVC</option><option value="mcp">mcp-server</option></select></div>
+          <div class="cx-field"><span class="cx-lbl">Code family (Whitebox)</span><select id="cxFam"><option value="core">App A</option><option value="svc">App B</option><option value="mcp">App C</option></select></div>
         </div>
         <label class="cx-radio"><input type="checkbox" id="cxFailProb" checked> Mark the commit as failed when the agents find problems</label>
       </details>
@@ -1376,7 +1371,7 @@
       <div class="dcard" id="d-grey">
         <h4>Grey box <span class="tag">mixed</span></h4>
         <p>You drive it from the outside, but you know some internals such as the database schema, the API contract or the log format, and you use that knowledge to check the result. Most QA work in this team looks like this.</p>
-        <div class="ex"><b>Example</b>Save a group in Admin, then check the row landed in the database.</div>
+        <div class="ex"><b>Example</b>Save a discount code in the back office, then check the row landed in the database.</div>
       </div>
       <div class="dcard" id="d-auto">
         <h4>Manual vs automation <span class="tag">who runs it</span></h4>
@@ -1397,18 +1392,18 @@
         <h4>Unit and component <span class="tag">smallest</span></h4>
         <p>One function or class, on its own, with everything around it faked. Fast, precise, and it points
         straight at the broken line. ISTQB calls this <em>component testing</em>.</p>
-        <div class="ex"><b>Example</b>The swap formula returns 35 instead of 3.5 for 35 % at price precision 3.</div>
+        <div class="ex"><b>Example</b>The tax formula returns 35 instead of 3.5 for a 35 % rate at two-decimal precision.</div>
       </div>
       <div class="dcard" id="d-integration">
         <h4>Integration <span class="tag">the seams</span></h4>
         <p>Two or more parts working together. Every part can be correct on its own while the pair is still wrong, for example because of mismatched units, swapped fields or a format nobody agreed on.</p>
-        <div class="ex"><b>Example</b>MCP → connector → PLAT: does the value survive all three hops unchanged?</div>
+        <div class="ex"><b>Example</b>Checkout → payment service → order service: does the amount survive all three hops unchanged?</div>
       </div>
       <div class="dcard" id="d-system">
         <h4>System <span class="tag">whole product</span></h4>
         <p>The complete system end to end, in an environment close to production, doing what a real user would do.
         This is where most manual testing happens.</p>
-        <div class="ex"><b>Example</b>Open a position in the Manager and see it arrive in the LP session.</div>
+        <div class="ex"><b>Example</b>Place an order in the shop and see it arrive in the warehouse system.</div>
       </div>
       <div class="dcard">
         <h4>Acceptance <span class="tag">the customer</span></h4>
@@ -1428,12 +1423,12 @@
         <h4>Incremental <span class="tag acc">one at a time</span></h4>
         <p>Add one part, test, add the next. Slower to set up, but when something fails you already know it was the
         piece you just added.</p>
-        <div class="ex"><b>Example</b>Add the router, test. Add the quoter, test. Add the config service, test.</div>
+        <div class="ex"><b>Example</b>Add the cart, test. Add the pricing service, test. Add the config service, test.</div>
       </div>
       <div class="dcard" id="d-topdown">
         <h4>Top-down <span class="tag">needs stubs</span></h4>
         <p>Start at the top layer and replace everything underneath with stubs. You see the user-facing flow early, but the <em>stubs</em> take time to write.</p>
-        <div class="ex"><b>Example</b>Test the Admin screen against a fake API that always returns 3 groups.</div>
+        <div class="ex"><b>Example</b>Test the back-office screen against a fake API that always returns 3 discount codes.</div>
       </div>
       <div class="dcard" id="d-bottomup">
         <h4>Bottom-up <span class="tag">needs drivers</span></h4>
@@ -1457,12 +1452,12 @@
       <div class="dcard" id="d-functional">
         <h4>Functional <span class="tag acc">what it does</span></h4>
         <p>Behaviour against the rules: correct results, correct rejections and correct messages. The design techniques in sections 6 to 8 are used here.</p>
-        <div class="ex"><b>Example</b>A limit order fills when the price reaches the limit and not before.</div>
+        <div class="ex"><b>Example</b>A discount code applies when the subtotal reaches its minimum and not before.</div>
       </div>
       <div class="dcard" id="d-nonfunctional">
         <h4>Non-functional <span class="tag">how well</span></h4>
         <p>Everything the feature must also be: fast, stable, usable, portable and secure. It is the same feature with a different question, and usually a different kind of defect.</p>
-        <div class="ex"><b>Example</b>The same order fills in under 200 ms with 500 users online.</div>
+        <div class="ex"><b>Example</b>The same checkout completes in under 200 ms with 500 users online.</div>
       </div>
       <div class="dcard" id="d-usability">
         <h4>Usability <span class="tag">can they use it</span></h4>
@@ -1473,7 +1468,7 @@
       <div class="dcard" id="d-compatibility">
         <h4>Compatibility <span class="tag">elsewhere</span></h4>
         <p>Does it still behave correctly in other browsers, clients, versions or operating systems? The number of combinations grows quickly, which is why pairwise testing is used here.</p>
-        <div class="ex"><b>Example</b>Same MCP answer in Claude Desktop, Claude Code and Onyx.</div>
+        <div class="ex"><b>Example</b>Same MCP answer in Claude Desktop, Claude Code and another MCP client.</div>
       </div>
     </div>
   </div>
@@ -1522,23 +1517,23 @@
       <div class="dcard">
         <h4>Equivalence partitioning <span class="tag acc">start here</span></h4>
         <p>Split each input into groups that the system should treat in the same way, then test one value from each group, including the invalid groups. Groups must not overlap and must not be empty.</p>
-        <div class="ex"><b>Example</b>Volume below 0, equal to 0, from 0.01 to 100 and above 100 gives 4 tests instead of 400.</div>
+        <div class="ex"><b>Example</b>Quantity below 0, equal to 0, from 1 to 100 and above 100 gives 4 tests instead of 400.</div>
       </div>
       <div class="dcard">
         <h4>Boundary value analysis <span class="tag">the edges</span></h4>
         <p>Mistakes cluster at the edges of those groups. Test the boundary and its neighbour, which is 2-value analysis, or the boundary and <em>both</em> neighbours, which is the stricter 3-value analysis. It only works for ordered groups.</p>
-        <div class="ex"><b>Example</b>Ledger limit 92 days → try 91, 92, 93.</div>
+        <div class="ex"><b>Example</b>Return window 30 days → try 29, 30, 31.</div>
       </div>
       <div class="dcard">
         <h4>Decision table <span class="tag">combined rules</span></h4>
         <p>For business rules where several conditions combine. One column per rule; test every feasible column.
         It also exposes rules the spec forgot to state.</p>
-        <div class="ex"><b>Example</b>Retail client, sufficient margin and open market lead to fill, reject or queue.</div>
+        <div class="ex"><b>Example</b>Registered customer, enough stock and a valid card lead to accept, reject or back-order.</div>
       </div>
       <div class="dcard">
         <h4>State transition <span class="tag">has states</span></h4>
         <p>Used for anything with a lifecycle. Test every valid transition, which is the usual target, and attempt the invalid ones, <b>one invalid per test case</b>, so one defect cannot hide another.</p>
-        <div class="ex"><b>Example</b>Pending to Filled is valid, Pending to Cancelled is valid, Filled to Cancelled is invalid and should be attempted.</div>
+        <div class="ex"><b>Example</b>Pending to Paid is valid, Pending to Cancelled is valid, Shipped to Cancelled is invalid and should be attempted.</div>
       </div>
       <div class="dcard">
         <h4>Pairwise <span class="tag">too many combos</span></h4>
@@ -1554,13 +1549,13 @@
       <div class="dcard">
         <h4>Use case testing <span class="tag">real flows</span></h4>
         <p>One test for the main path, plus enough tests to cover every alternative path and every error path. This is closest to how the product is really used and is also useful for performance profiles.</p>
-        <div class="ex"><b>Example</b>Place order → main path; no margin, market closed, LP down → 3 more.</div>
+        <div class="ex"><b>Example</b>Place order → main path; card declined, item out of stock, payment service down → 3 more.</div>
       </div>
       <div class="dcard">
         <h4>Combine them <span class="tag">usually best</span></h4>
         <p>They are not rivals. A decision table tells you which combinations matter; partitioning tells you which
         value to use inside each condition.</p>
-        <div class="ex"><b>Example</b>For the decision table row where margin is not sufficient, choose a boundary value.</div>
+        <div class="ex"><b>Example</b>For the decision table row where stock is not sufficient, choose a boundary value.</div>
       </div>
     </div>
     <div class="keyline"><span class="k">◆</span><span><b>Empirical backing for pairwise:</b> in a medical-device study, 66&nbsp;% of failures came from a single variable, and single- plus two-variable interactions accounted for 97&nbsp;%. The residual risk is failures needing three or more variables at once.</span></div>
@@ -1579,7 +1574,7 @@
       <div class="dcard">
         <h4>Exploratory <span class="tag">timeboxed</span></h4>
         <p>A session with a <em>charter</em>, which is a goal, and a time limit. You design, run and learn at the same time, and each test follows from what the previous one showed.</p>
-        <div class="ex"><b>Example</b>Spend 60 minutes trying to break the ledger date filter and take notes as you go.</div>
+        <div class="ex"><b>Example</b>Spend 60 minutes trying to break the order history date filter and take notes as you go.</div>
       </div>
       <div class="dcard">
         <h4>Checklist-based <span class="tag">memory aid</span></h4>
@@ -2839,7 +2834,7 @@
       <div class="dcard">
         <h4>What it buys you <span class="tag acc">the point</span></h4>
         <p>Fast and repeatable regression testing on every change, checks a person cannot do well such as thousands of combinations, exact numbers and timing, and a living specification, because a readable test states what the system is supposed to do.</p>
-        <div class="ex"><b>Example</b>After every hedger deploy, the same exposure scenarios run in minutes and give the same verdict for the same build.</div>
+        <div class="ex"><b>Example</b>After every checkout deploy, the same order scenarios run in minutes and give the same verdict for the same build.</div>
       </div>
       <div class="dcard">
         <h4>What it does not replace <span class="tag">limits</span></h4>
@@ -2875,7 +2870,7 @@
       <div class="dcard" id="d-at-levels">
         <h4>What each level is for <span class="tag">the layers</span></h4>
         <p><b>Unit</b>: one function or class, no network, a few milliseconds. <b>Integration and contract</b>: two components and the agreement between them, such as the shape of requests and responses. <b>API and service</b>: a deployed service tested through its real interface. <b>End-to-end</b>: a user flow across several services.</p>
-        <div class="ex"><b>In our suite</b>The hedger tests are service-level: real PLAT and CORE gateways on test-env, no UI. That is the right level for exposure and routing rules.</div>
+        <div class="ex"><b>In our suite</b>The order tests are service-level: the real API on the test environment, no UI. That is the right level for pricing and discount rules.</div>
       </div>
       <div class="dcard" id="d-at-select">
         <h4>Choosing what to automate <span class="tag">selection</span></h4>
@@ -2905,21 +2900,21 @@
       </div>
       <div class="dcard" id="d-at-adapt">
         <h4>Adaptation layer <span class="tag">clients &amp; helpers</span></h4>
-        <p>API clients, page objects or protocol helpers hide URLs, authentication, payload shapes and parsing. Helpers are named after the business action, such as<span class="mono">open_market_order</span>,
-        <span class="mono">enable_all_assignments</span>, and not after the HTTP call.</p>
+        <p>API clients, page objects or protocol helpers hide URLs, authentication, payload shapes and parsing. Helpers are named after the business action, such as <span class="mono">place_order</span>,
+        <span class="mono">apply_discount_code</span>, and not after the HTTP call.</p>
         <div class="ex"><b>In our suite</b><span class="mono">utils/http.py</span> handles transport and tokens, <span class="mono">utils/methods/*_utils.py</span> contains business actions and <span class="mono">tests/…</span> contains scenarios only.</div>
       </div>
       <div class="dcard" id="d-at-config">
         <h4>Configuration out of code <span class="tag">one place</span></h4>
-        <p>Environment URLs, accounts, symbols and timeouts live in configuration, not scattered through tests.
+        <p>Environment URLs, accounts, product ids and timeouts live in configuration, not scattered through tests.
         Secrets never sit in the repository. The same suite must run against another environment by changing
         configuration only.</p>
-        <div class="ex"><b>In our suite</b><span class="mono">utils/config.py</span> plus the mcp-server vault for tokens; tests never contain a password.</div>
+        <div class="ex"><b>In our suite</b><span class="mono">utils/config.py</span> reads tokens from environment variables; tests never contain a password.</div>
       </div>
       <div class="dcard" id="d-at-approach">
         <h4>Scripting approaches <span class="tag">how tests are written</span></h4>
         <p><b>Linear</b>, recorded and copied steps, then <b>structured</b>, shared functions, then <b>data-driven</b>, one script with many data rows, then <b>keyword-driven</b>, tests composed from business keywords, and finally <b>model-based</b>, cases generated from a model. Higher approaches cost more to start and much less to maintain.</p>
-        <div class="ex"><b>Example</b><span class="mono">@pytest.mark.parametrize</span> over volumes and sides is data-driven: one test body, every row reported separately.</div>
+        <div class="ex"><b>Example</b><span class="mono">@pytest.mark.parametrize</span> over quantities and discount codes is data-driven: one test body, every row reported separately.</div>
       </div>
     </div>
   </div>
@@ -2932,18 +2927,18 @@
       <div class="dcard" id="d-at-aaa">
         <h4>Arrange, Act, Assert <span class="tag acc">three blocks</span></h4>
         <p><b>Arrange</b> the preconditions, <b>act</b> once, which is the behaviour under test, and <b>assert</b> on the outcome. Given, When, Then is the same idea in business language. Mixing the blocks, for example asserting, acting again and asserting, usually means two tests in one.</p>
-        <div class="ex"><b>Example</b>Arrange: rule on, account 1004 disabled. Act: client 1001 buys 30 lots SYMBOL1. Assert: 1004 received no order, the others got the split.</div>
+        <div class="ex"><b>Example</b>Arrange: 10% discount code active, cart with 3 items. Act: apply the code and check out. Assert: the order total is 90% of the cart and the code is marked used.</div>
       </div>
       <div class="dcard" id="d-at-one">
         <h4>One behaviour per test <span class="tag">focus</span></h4>
-        <p>A test checks one rule, so a failure points to one cause. The name states the rule and the expected outcome, for example <span class="mono">test_disabled_hedger_gets_no_share</span>, not
-        <span class="mono">test_hedger_3</span>. Several assertions are fine when they describe the same outcome.</p>
+        <p>A test checks one rule, so a failure points to one cause. The name states the rule and the expected outcome, for example <span class="mono">test_expired_code_gives_no_discount</span>, not
+        <span class="mono">test_discount_3</span>. Several assertions are fine when they describe the same outcome.</p>
         <div class="ex"><b>Smell</b>A test called full flow that fails on step 7 of 12 tells you nothing until someone reads the log.</div>
       </div>
       <div class="dcard" id="d-at-assert">
         <h4>Assertions that explain <span class="tag">the failure is the report</span></h4>
         <p>Assert on exact expected values derived from the specification, not just on the fact that something was returned. Include the context in the message: expected value, actual value, the account and the step. Never assert on a value the test calculated in the same way as the product.</p>
-        <div class="ex"><b>Example</b><span class="mono">assert vol == 6, f"1002 should hedge 6 lots, got {vol}"</span> beats a bare <span class="mono">assert vol</span>.</div>
+        <div class="ex"><b>Example</b><span class="mono">assert total == 90, f"order total should be 90 after the discount, got {total}"</span> beats a bare <span class="mono">assert total</span>.</div>
       </div>
       <div class="dcard" id="d-at-first">
         <h4>FIRST <span class="tag">properties to check</span></h4>
@@ -2958,17 +2953,17 @@
   <!-- 5 -->
   <div class="card dsec" id="d-at-state">
     <h3><span class="num">5</span>State and data: the test owns what it changes</h3>
-    <p class="lead">Most unstable suites are not unstable because of timing but because tests share state: an account, a rule, an open position left by the previous test.</p>
+    <p class="lead">Most unstable suites are not unstable because of timing but because tests share state: an account, a discount code, an open cart left by the previous test.</p>
     <div class="dgrid">
       <div class="dcard" id="d-at-fixture">
         <h4>Fixtures <span class="tag acc">setup in one place</span></h4>
-        <p>The known state a test starts from, built by shared and named fixtures instead of copied setup. The scope is chosen deliberately: per test for anything the test changes, and per module or session only for expensive read-only items such as a login token or a downloaded instrument list.</p>
-        <div class="ex"><b>In our suite</b><span class="mono">autotest_rule</span> in <span class="mono">tests/hedger/conftest.py</span> prepares the AUTOTEST hedge rule for each test.</div>
+        <p>The known state a test starts from, built by shared and named fixtures instead of copied setup. The scope is chosen deliberately: per test for anything the test changes, and per module or session only for expensive read-only items such as a login token or a downloaded product catalogue.</p>
+        <div class="ex"><b>In our suite</b><span class="mono">test_user</span> in <span class="mono">tests/conftest.py</span> creates a fresh test account for each test and removes it afterwards.</div>
       </div>
       <div class="dcard" id="d-at-teardown">
         <h4>Teardown that always runs <span class="tag">leave it clean</span></h4>
         <p>Restore what was changed in a <span class="mono">yield</span> fixture or <span class="mono">finally</span>, so it runs even when the assertion fails. Then verify the clean state instead of assuming it, because the next test depends on it.</p>
-        <div class="ex"><b>In our suite</b>Exposure is zeroed only after the rule is on and every matrix account is <span class="mono">isEnabled=true</span>, then the state is read back to confirm it is 0.</div>
+        <div class="ex"><b>In our suite</b>A test that changes a discount code restores it in a <span class="mono">yield</span> fixture, then reads the code back to confirm it is <span class="mono">active=true</span> again.</div>
       </div>
       <div class="dcard" id="d-at-data">
         <h4>Test data <span class="tag">known, owned, unique</span></h4>
@@ -2992,7 +2987,7 @@
       <div class="dcard" id="d-at-wait">
         <h4>Wait for a condition, not for time <span class="tag acc">no sleep</span></h4>
         <p>Asynchronous systems need waiting, but a fixed <span class="mono">sleep(5)</span> is either too short, which makes the test unstable, or too long, which makes it slow. Poll for the expected state with a timeout and a clear message when it never arrives.</p>
-        <div class="ex"><b>Example</b>Check positions every 0.5 s for up to 10 s until account 1002 shows 6 lots, instead of waiting 10 s and reading once.</div>
+        <div class="ex"><b>Example</b>Check the order every 0.5 s for up to 10 s until its status is PAID, instead of waiting 10 s and reading once.</div>
       </div>
       <div class="dcard" id="d-at-retry">
         <h4>Retries are not fixes <span class="tag">be honest</span></h4>
@@ -3028,8 +3023,8 @@
       <div class="dcard" id="d-at-markers">
         <h4>Tags and selection <span class="tag">run what you need</span></h4>
         <p>Markers group tests by area, risk or cost so a run can be selected: smoke only, everything touching
-        trading, one service. Strict markers stop a typo from silently creating a new, empty group.</p>
-        <div class="ex"><b>In our suite</b><span class="mono">pytest.ini</span> defines PLAT, CORE, ADMIN, MANAGER, TRADING and SMOKE with <span class="mono">--strict-markers</span>.</div>
+        payments, one service. Strict markers stop a typo from silently creating a new, empty group.</p>
+        <div class="ex"><b>In our suite</b><span class="mono">pytest.ini</span> defines SMOKE, UI, INTEGRATION and SYSTEM with <span class="mono">--strict-markers</span>.</div>
       </div>
       <div class="dcard" id="d-at-report">
         <h4>Reports with evidence <span class="tag">traceable</span></h4>

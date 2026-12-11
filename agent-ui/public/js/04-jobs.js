@@ -121,8 +121,7 @@ function paint(m){
     +mi('Started',fmtFull(m.startedAt))
     +mi('Duration',dur(m),'elapsed')
     +(m.costUsd?mi('Cost','$'+m.costUsd.toFixed(2)):m.costUnknown?mi('Cost','unknown'):'')
-    +(m.usage?mi('Tokens',fmtTok(m.usage),null,'input + cache written / cache read / output · '+m.usage.turns+' turns'):'')
-    +(m.scope&&(m.agent==='qamcp'||m.agent==='execution'||m.agent==='pentest')?mi('Tools',m.scope.groups?m.scope.groups.length+' groups · '+m.scope.tools:'all '+m.scope.tools,null,m.scope.groups?m.scope.groups.join(', '):'every tool group'):'');
+    +(m.usage?mi('Tokens',fmtTok(m.usage),null,'input + cache written / cache read / output · '+m.usage.turns+' turns'):'');
   $('#actions').innerHTML=(m.status==='running'?`<button class="btn danger" id="cancel">${ico('x')} Cancel run</button>`:'')
     +(FLOW_NEXT[m.agent]&&m.status==='done'&&!m.pushedTo?`<button class="btn" id="pushNext" title="Starts ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]])} with this report as its input">${ico('play')} Push to ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]])}</button>`:'')
     +(m.pushedTo?`<button class="btn" id="pushedTag" title="Open the run this was pushed to">${ico('check')} Pushed to ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]]||'the next phase')}</button>`:'')
@@ -161,7 +160,6 @@ function paint(m){
   if(m.error)h+=`<div class="sec-head"><h4 style="color:var(--danger)">Error</h4></div><pre class="errpre">${esc(m.error)}</pre>`;
   const out=m.report||(!m.error&&m.finalText)||'';
   if(out)h+=`<div class="sec-head"${m.error?' style="margin-top:20px"':''}><h4>${m.report?'Report':'Agent answer'}</h4>${m.reportStatus?`<span class="tag-s">${esc(m.reportStatus)}</span>`:''}<span class="grow"></span><button class="btn sm" id="copy">${ico('copy',13)} Copy</button></div>${m.report&&m.view?reportBlock(m,m.view):`<pre>${esc(out)}</pre>`}`;
-  h+=chatQualitySection(m);
   if(!h)h=`<div class="muted-note">${m.status==='cancelled'?'The run was cancelled before it produced a report.':'No report was produced.'}</div>`;
   h+=savedBlock(m);
   r.innerHTML=h;

@@ -1,18 +1,14 @@
 // Czyste funkcje pomocnicze runów: opis narzędzi i endpointów, wyciąganie raportu, przebieg QA MCP jako wejście dla Autotests.
-const { spawn } = require('child_process');
-const path = require('path');
-const { MCP_SERVER, ROOT } = require('./config');
+const { MCP_SERVER } = require('./config');
 
-// Wywołania serwera `plat` są treścią raportu QA MCP, nie szumem — dostają własny typ zdarzenia,
-// żeby UI mogło je zliczyć i wypisać osobno. `mcp__${MCP_SERVER}__manager_read_get_account_balance`
-// pokazujemy jako `manager_read_get_account_balance`, bo prefiks jest zawsze ten sam.
+// Wywołania serwera `qa` są treścią raportu QA MCP, nie szumem — dostają własny typ zdarzenia,
+// żeby UI mogło je zliczyć i wypisać osobno. `mcp__${MCP_SERVER}__general_call_endpoint`
+// pokazujemy jako `general_call_endpoint · <endpoint>`, bo prefiks jest zawsze ten sam.
 const MCP_PREFIX = `mcp__${MCP_SERVER}__`;
 const isEndpoint = (name) => typeof name === 'string' && name.startsWith(MCP_PREFIX);
 function summarizeEndpoint(name, input) {
   const short = name.slice(MCP_PREFIX.length);
-  // Wiadomość do testowanego czatu MCP jest wejściem przypadku testowego, więc log pokazuje jej treść.
-  if (short === 'general_read_ask_mcp_chat' && input && input.message) return `${short} · „${String(input.message).replace(/\s+/g, ' ').slice(0, 160)}”`;
-  const arg = input && (input.clientId || input['order.clientId'] || input.symbol || input.target);
+  const arg = input && (input.name || (input.method && input.path ? input.method + ' ' + input.path : '') || input.target);
   return arg ? `${short} · ${String(arg).slice(0, 40)}` : short;
 }
 
@@ -55,20 +51,18 @@ function extractReport(text) {
 }
 
 // ---------- Autotests: z logu QA MCP, pliki, sprawdzenie ----------
-/** Bramka, metoda, ścieżka i kontrakt wskazanych narzędzi — z lokalnego katalogu mcp-server, bez sieci. */
-function endpointContracts(names) {
-  return new Promise((resolve) => {
-    const safe = [...new Set(names)].filter((n) => /^[a-z0-9_]+$/.test(n) && !n.startsWith('general_'));
-    if (!safe.length) return resolve([]);
-    const proc = spawn('node', ['tools/describe-endpoints.mjs', ...safe], { cwd: path.join(ROOT, 'mcp-server'), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-    let out = '';
-    const timer = setTimeout(() => { proc.kill(); resolve([]); }, 20000);
-    proc.stdout.on('data', (c) => { out += c; });
-    proc.on('error', () => { clearTimeout(timer); resolve([]); });
-    proc.on('close', () => {
-      clearTimeout(timer);
-      try { resolve(JSON.parse(out.trim().split('\n').pop())); } catch (_) { resolve([]); }
-    });
+/** Metoda, ścieżka i kontrakt endpointów wywołanych w przebiegu — z katalogu Sources (zaimportowane specyfikacje), bez sieci.
+ *  Bierze nazwy endpointów (argument name wywołania general_call_endpoint). */
+async function endpointContracts(names) {
+  const want = [...new Set(names)].filter((n) => /^[A-Za-z0-9_.:-]+$/.test(n) && !n.startsWith('general_') && !n.startsWith('technique_'));
+  if (!want.length) return [];
+  let eps = [];
+  try { eps = require('./sources').catalogue().endpoints || []; } catch (_) { return []; }
+  return want.map((n) => {
+    const e = eps.find((x) => x.name === n);
+    if (!e) return { tool: n, error: 'not in the catalogue' };
+    return { tool: e.name, method: e.method, path: e.path, group: e.groupLabel || '', readOnly: !!e.read,
+      input: { params: (e.params || []).filter((p) => p.in !== 'body').map((p) => p.name), body: e.body || null }, response: {} };
   });
 }
 
@@ -113,7 +107,7 @@ function flowFromRun(src, contracts = []) {
   }
   const hasOutputs = src.events.some((e) => e.type === 'endpoint' && e.output);
   let known = contracts.filter((c) => !c.error).map((c) =>
-    '- ' + c.tool + ': ' + c.gateway.toUpperCase() + ' ' + c.method + ' ' + c.path + (c.readOnly ? '  (odczyt)' : '  (zapis)')
+    '- ' + c.tool + ': ' + (c.group ? c.group + ' ' : '') + c.method + ' ' + c.path + (c.readOnly ? '  (odczyt)' : '  (zapis)')
     + '\n    wejście: ' + JSON.stringify(c.input) + (c.response && Object.keys(c.response).length ? '\n    odpowiedź: ' + JSON.stringify(c.response).slice(0, 400) : '')).join('\n');
   if (known.length > 6500) known = known.slice(0, 6500) + '\n(… cut)';
   const m = src.meta;
@@ -121,7 +115,7 @@ function flowFromRun(src, contracts = []) {
     + '\n\nPrzebieg — wywołania endpointów po kolei (nazwa i parametry JSON)'
     + (hasOutputs ? '; pod wywołaniem po "→" odpowiedź, którą endpoint NAPRAWDĘ zwrócił (skrócona)' : '; ten run nie zapisywał odpowiedzi endpointów, więc pola znasz tylko z kontraktów i notatek')
     + '; "note" to krótka notatka agenta o wyniku kroku:\n' + steps
-    + (known ? '\n\nEndpointy z tego przebiegu — bramka, metoda, ścieżka i kontrakt (z katalogu serwera MCP; to są fakty dla helperów):\n' + known : '')
+    + (known ? '\n\nEndpointy z tego przebiegu — grupa, metoda, ścieżka i kontrakt (z katalogu Sources; to są fakty dla helperów):\n' + known : '')
     + '\n\nWynik końcowy' + (m.reportStatus ? ' (status: ' + m.reportStatus + ')' : '') + ':\n'
     + String(m.report || m.finalText || '(brak)').slice(0, 3000);
 }

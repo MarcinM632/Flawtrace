@@ -11,7 +11,6 @@ set -euo pipefail
 
 # Repositories connected in the Sources tab are cloned by the app into QA_REPOS_DIR (DATA_DIR/repos).
 QA_ROOT="${QA_REPOS_DIR:-$HOME/qa/repos}"
-MCP_LOCAL="$HOME/qa/local/mcp-server"
 GIT_HOST="${QA_GIT_HOST:-git.example.internal}"
 if [ -f "$HOME/.ssh/id_qa" ]; then export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_qa -o BatchMode=yes"; fi
 export GIT_TERMINAL_PROMPT=0
@@ -22,7 +21,7 @@ die() { echo "qa-git: $*" >&2; exit 2; }
 
 allowed_dir() {
   local d; d="$(cd "$1" 2>/dev/null && pwd)" || die "brak katalogu: $1"
-  case "$d" in "$QA_ROOT"/*|"$MCP_LOCAL") ;; *) die "katalog poza dozwolonymi repozytoriami: $d" ;; esac
+  case "$d" in "$QA_ROOT"/*) ;; *) die "katalog poza dozwolonymi repozytoriami: $d" ;; esac
 }
 
 safe_git() {
@@ -61,12 +60,9 @@ safe_git() {
 }
 
 group_for() {
-  case "$1" in
-    svc-*) echo "platform/svc" ;;
-    core-*) echo "platform/core" ;;
-    plat-*|fix-*) echo "platform" ;;
-    *) die "nieznana grupa GitLab dla repo: $1 (dodaj do group_for)" ;;
-  esac
+  # Grupa (namespace) repozytoriów na hoście gita; bez QA_GIT_GROUP repo musi być podłączone w Sources.
+  [ -n "${QA_GIT_GROUP:-}" ] || die "repo $1 nie jest podłączone w Sources, a QA_GIT_GROUP nie jest ustawione"
+  echo "$QA_GIT_GROUP"
 }
 
 prepare() {
@@ -75,20 +71,17 @@ prepare() {
   [ -z "$ref" ] || [[ "$ref" =~ ^[0-9a-f]{7,40}$ ]] || [[ "$ref" =~ ^[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$ ]] || die "niepoprawny commit: $ref"
   [[ "$repo" =~ ^[a-z0-9._-]+$ ]] || die "niepoprawna nazwa repo"
   # Jeden klucz albo lista po przecinku (np. ticket nadrzędny + podzadania Backend/Frontend):
-  # merge i gałąź noszą zwykle klucz PODZADANIA, więc samo PRJ-615 nie znajdzie zmiany z PRJ-616.
+  # merge i gałąź noszą zwykle klucz PODZADANIA, więc samo PRJ-101 nie znajdzie zmiany z PRJ-102.
   local -a keys; IFS=',' read -r -a keys <<< "$tickets"
   local k; for k in "${keys[@]}"; do [[ "$k" =~ ^[A-Z][A-Z0-9]*-[0-9]+$ ]] || die "niepoprawny klucz ticketu: $k"; done
   local ticket="${keys[0]}" keyre; keyre=$(IFS='|'; echo "${keys[*]}")
   mkdir -p "$work"
   local dir
-  if [ "$repo" = "mcp-server" ]; then dir="$MCP_LOCAL"
-  else
-    dir="$QA_ROOT/$repo"
-    if [ ! -d "$dir/.git" ]; then
-      [ -z "${QA_REPOS_DIR:-}" ] || die "repo $repo is not connected in Sources. Connected: $(ls "$QA_ROOT" 2>/dev/null | tr '\n' ' ')"
-      mkdir -p "$QA_ROOT"
-      git clone --no-checkout "git@$GIT_HOST:$(group_for "$repo")/$repo.git" "$dir" >&2
-    fi
+  dir="$QA_ROOT/$repo"
+  if [ ! -d "$dir/.git" ]; then
+    [ -z "${QA_REPOS_DIR:-}" ] || die "repo $repo is not connected in Sources. Connected: $(ls "$QA_ROOT" 2>/dev/null | tr '\n' ' ')"
+    mkdir -p "$QA_ROOT"
+    git clone --no-checkout "git@$GIT_HOST:$(group_for "$repo")/$repo.git" "$dir" >&2
   fi
   git -C "$dir" fetch origin --prune >&2
 
@@ -115,7 +108,7 @@ prepare() {
   else
     local -a greps=(); for k in "${keys[@]}"; do greps+=(--grep="$k"); done
     m=$(git -C "$dir" log "origin/$base" --merges "${greps[@]}" -n1 --format=%H || true)
-    # Squash albo zwykły commit z kluczem w komunikacie ("Resolve PRJ-524 ...") — bez merge commita.
+    # Squash albo zwykły commit z kluczem w komunikacie ("Resolve PRJ-101 ...") — bez merge commita.
     [ -n "$m" ] || m=$(git -C "$dir" log "origin/$base" --no-merges "${greps[@]}" -n1 --format=%H || true)
     if [ -n "$m" ]; then mode=whitebox; range="$m^1 $m"; after="$m"; before="$m^1"
     else mode=static; after="origin/$base"; fi

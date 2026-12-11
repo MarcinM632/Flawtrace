@@ -10,13 +10,13 @@ A criterion is good when someone can look at one place and answer yes or no. The
 ## The form of every criterion
 `<what must be true> — measure: <the number, the state or the artefact that shows it> (src: ...)`
 - The measure is a number, a named state, or a named artefact (a ticket status, a file, a resource on the environment, a build version).
-- The src is where the rule comes from: `how-we-test.md`, the ticket, a page, the code, `autotest-setup.md`.
+- The src is where the rule comes from: `how-we-test.md`, the ticket, a page, the code.
 - No vague words: ready, done, stable, sufficient, appropriate, adequate, as needed, enough, good, working, tested. The validator rejects them.
 
 ## Entry criteria: where to look
 - **Understanding**: the task has no open Critical finding of the static check; open questions to the author are answered or listed. Measure: the number of open questions, the status of the ticket.
 - **Code**: the change is on the branch or the build that the test environment runs. Measure: the build or commit id, or the deployment named in the sources.
-- **Environment**: the test environment is reachable and the AUTOTEST resources the task needs exist in the state `autotest-setup.md` describes. Measure: the resources by name and their key values.
+- **Environment**: the test environment is reachable and the test data the task needs (how-we-test.md: test accounts, test data prefix) exists. Measure: the records by name and their key values.
 - **Data and access**: accounts, rules and values named in the task exist; the sources the agents use are connected. Measure: named resources, a successful read.
 - **Specification**: the expected results of the acceptance criteria are written in a source. Measure: each criterion has a statement of the result.
 

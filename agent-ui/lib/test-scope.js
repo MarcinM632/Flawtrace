@@ -2,7 +2,7 @@
 // QA MCP i Autotests nie mają narzędzia Skill, więc zamiast wstrzykiwać CAŁY skill do systemowego prompta
 // (jak DOMAIN_BRIEF — tu by napuchł z każdym nowym serwisem), dopasowujemy pliki po nazwie serwisu/apki
 // znalezionej w treści zadania i zapisujemy tylko trafienia do WORK_DIR — agent czyta je przez Grep,
-// tak samo jak bug-registry.md i autotest-setup.md.
+// tak samo jak bug-registry.md.
 const fs = require('fs');
 const path = require('path');
 const { AGENTS_ROOT } = require('./config');

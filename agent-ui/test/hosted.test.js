@@ -77,7 +77,7 @@ before(async () => {
   fs.writeFileSync(path.join(dataDir, 'jira-sync.json'), JSON.stringify({ lastTry: Date.now(), lastOk: Date.now(), lastComments: Date.now(), added: 0, found: 0, error: '' }));
   const port = await freePort();
   base = 'http://127.0.0.1:' + port;
-  proc = spawn('node', ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dataDir, QA_HOSTED: '1', QA_GATEWAY_TOKEN: TOKEN, QA_MASTER_KEY: 'tenant-master-key-0123456789', QA_API_KEY: 'k', JIRA_SYNC_MINUTES: '999999', QA_HEDGE_GUARD: '0', QA_GUARD_TEST_PUBLIC: 'example.atlassian.net' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn('node', ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dataDir, QA_HOSTED: '1', QA_GATEWAY_TOKEN: TOKEN, QA_MASTER_KEY: 'tenant-master-key-0123456789', QA_API_KEY: 'k', JIRA_SYNC_MINUTES: '999999', QA_GUARD_TEST_PUBLIC: 'example.atlassian.net' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('server did not start')), 20000);
     proc.stdout.on('data', (c) => { if (String(c).includes('Agent UI:')) { clearTimeout(t); resolve(); } });

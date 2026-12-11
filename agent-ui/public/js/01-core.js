@@ -274,35 +274,6 @@ $('#restartBtn').onclick=async()=>{
   },1000);
 };
 
-/* ---------- test environment switch ---------- */
-/* Which environment every run (QA MCP, Autotests, Test suite) executes against. In-memory on the
-   server, so a restarted app is always back on test-env — eks-test-env is a per-session choice. */
-let ENV_STATE={current:'test-env',profiles:[]};
-function renderEnvBtn(){
-  const b=$('#envBtn'); if(!b)return;
-  const p=ENV_STATE.profiles.find(x=>x.key===ENV_STATE.current)||{label:ENV_STATE.current};
-  b.classList.toggle('is-alt',ENV_STATE.current!=='test-env');
-  $('#envBtnTxt').textContent=p.label;
-  b.title=`Test environment: ${p.label}. Click to switch.`;
-}
-async function loadEnv(){
-  try{ENV_STATE=await api('/api/environment')}catch(e){return}
-  renderEnvBtn();
-}
-$('#envBtn').onclick=async()=>{
-  const next=ENV_STATE.profiles.find(p=>p.key!==ENV_STATE.current);
-  if(!next)return;
-  if(next.confirm&&!confirm(`Switch the test environment to ${next.label}?\n\nFrom this point on, every run of QA MCP, Autotests and the test suite uses ${next.label} until you switch back.`))return;
-  try{
-    ENV_STATE=await post('/api/environment',{key:next.key});
-    renderEnvBtn();
-    if(!$('#view-qamcp').hidden)loadPlatStatus();
-    if(!$('#view-pentest').hidden)loadPlatStatus('#ptEnv');
-    if(!$('#view-flow').hidden)loadPlatStatus('#flEnv');
-    toast(`Environment switched to ${ENV_STATE.current}`,'ok');
-  }catch(e){toast(e.message,'err')}
-};
-loadEnv();
 
 /* ---------- data file attachment (Analyses / QA MCP / Autotests) ---------- */
 /* Lets a tester attach any number of files alongside the prompt. Each is embedded into the
@@ -452,10 +423,10 @@ function showTab(t){
   if(t==='risk')loadBugs().then(renderRisk).catch(()=>{});
   if(t==='fulltest')loadFullTests();
   if(t==='onboarding'){loadOnboarding();if(typeof demoLoad==='function')demoLoad();}
-  if(t==='qamcp'){loadPlatStatus();refreshAll();qPendingSync()}
-  if(t==='pentest'){loadPlatStatus('#ptEnv');refreshAll()}
+  if(t==='qamcp'){loadEnvStatus();refreshAll();qPendingSync()}
+  if(t==='pentest'){loadEnvStatus('#ptEnv');refreshAll()}
   if(t==='uitest')refreshAll();
-  if(t==='flow'){loadPlatStatus('#flEnv');refreshAll();qPendingSync()}
+  if(t==='flow'){loadEnvStatus('#flEnv');refreshAll();qPendingSync()}
   if(t==='autotest'){loadAutotestMeta();refreshAll();qPendingSync();atSetSub(AT_SUB)}
   if(t==='runs')refreshAll();
   if(t==='tfmonitor')loadMonitor();

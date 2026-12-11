@@ -32,7 +32,7 @@ const fmtSecs = (s) => s >= 3600 ? Math.floor(s / 3600) + 'h ' + String(Math.flo
 
 const STATS = [
   { key: 'bugs_by_severity', label: 'Bugs by severity', chartType: 'donut', needsRelease: false, desc: 'How findings split across critical / major / minor.' },
-  { key: 'bugs_by_app', label: 'Bugs by app', chartType: 'donut', needsRelease: false, desc: 'Raw finding count, split across CORE / SVC / mcp-server.' },
+  { key: 'bugs_by_app', label: 'Bugs by app', chartType: 'donut', needsRelease: false, desc: 'Raw finding count, split across the apps.' },
   { key: 'bugs_by_service', label: 'Bugs by service', chartType: 'bars', needsRelease: false, desc: 'Raw finding count, ranked by service.' },
   { key: 'avg_bugs_per_task', label: 'Average bugs per task, by service', chartType: 'bars', needsRelease: false, desc: 'Findings ÷ distinct tickets touched, per service.' },
   { key: 'risk_score', label: 'Risk score by service', chartType: 'bars', needsRelease: false, desc: 'Severity-weighted damage per ticket touched (likelihood × impact, ISTQB CTFL §5.2).' },
@@ -335,7 +335,7 @@ const ECON_GRANULARITIES = {
     ],
   },
   app: {
-    label: 'By app — CORE / SVC / mcp-server (only 3 rows — results here are illustrative, not statistically powered)',
+    label: 'By app (only 3 rows — results here are illustrative, not statistically powered)',
     unitLabel: 'app',
     variables: [
       { key: 'bug_count', label: 'Bug count', desc: 'Findings logged against this app.' },

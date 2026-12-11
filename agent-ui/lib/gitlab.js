@@ -30,7 +30,7 @@ async function api(pathAndQuery) {
 // Projekty nie zmieniają nazwy z minuty na minutę — jeden proces trzyma to w pamięci na cały czas działania.
 const projectCache = new Map(); // service name -> {id, path, default_branch} | null (nie znaleziono)
 
-/** Projekt GitLaba dla nazwy serwisu (np. "core-hedger" — tak samo jak katalog agenta bez
+/** Projekt GitLaba dla nazwy serwisu (np. "orders-service" — tak samo jak katalog agenta bez
  * sufiksu -develop/-master). Dopasowanie: dokładna ścieżka projektu, inaczej pierwszy wynik wyszukiwania. */
 async function findProject(service) {
   if (projectCache.has(service)) return projectCache.get(service);

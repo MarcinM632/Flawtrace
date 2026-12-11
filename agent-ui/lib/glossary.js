@@ -1,7 +1,6 @@
 // Słowniki zespołu dla QA MCP: slowniki/slownik_tlumaczen.md (co znaczy słowo) i slowniki/slownik_zakazow.md (czego nie
-// robić). Wpis "## słowo, słowo" trafia do system promptu, gdy któreś z jego słów jest w zleceniu; narzędzia wymienione we
-// wpisie tłumaczeń ładują swoje grupy. Pliki czytane przy każdym runie, więc tester edytuje je bez restartu serwera.
-// Powód: "usuń LP z test_env" nie ładowało narzędzi LP z PLAT Admin, a agent sięgał po narzędzia CORE (runy 073101, 073244).
+// robić). Wpis "## słowo, słowo" trafia do system promptu, gdy któreś z jego słów jest w zleceniu. Pliki czytane przy
+// każdym runie, więc tester edytuje je bez restartu serwera.
 const fs = require('fs');
 const path = require('path');
 const { APP_DIR } = require('./config');
@@ -20,7 +19,7 @@ function entries(file) {
   }).filter((e) => e.terms.length && e.body);
 }
 
-// Słowo łapie od początku wyrazu, więc "LP" łapie też "LPs" i "LP-ów"; spacja w słowie dopuszcza spację, "_" albo "-".
+// Słowo łapie od początku wyrazu, więc "API" łapie też "APIs" i "API-ów"; spacja w słowie dopuszcza spację, "_" albo "-".
 const termRe = (t) => new RegExp('(?<![\\p{L}\\p{N}])' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s_-]*'), 'iu');
 const matching = (list, text) => list.filter((e) => e.terms.some((t) => termRe(t).test(text)));
 
@@ -28,14 +27,6 @@ const matching = (list, text) => list.filter((e) => e.terms.some((t) => termRe(t
 function glossaryFor(text) {
   const s = String(text || '');
   return { tlumaczenia: matching(entries(FILES.tlumaczenia), s), zakazy: matching(entries(FILES.zakazy), s) };
-}
-
-/** Grupy narzędzi z dopasowanych tłumaczeń (zakazy niczego nie ładują). */
-function glossaryGroups(text, tg) {
-  const groups = new Set();
-  for (const e of glossaryFor(text).tlumaczenia)
-    for (const n of e.body.match(/\b(?:admin|manager|core)_[a-z0-9_]+\b/g) || []) if (tg.tools[n]) groups.add(tg.tools[n]);
-  return groups;
 }
 
 /** Blok do system promptu QA MCP; pusty, gdy nic nie pasuje. */
@@ -47,4 +38,4 @@ function glossaryPrompt(g) {
     + (g.zakazy.length ? '\n\nZAKAZY:\n' + g.zakazy.map(fmt).join('\n\n') : '');
 }
 
-module.exports = { glossaryFor, glossaryGroups, glossaryPrompt };
+module.exports = { glossaryFor, glossaryPrompt };

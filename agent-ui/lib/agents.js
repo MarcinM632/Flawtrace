@@ -6,9 +6,9 @@ const { AGENTS_ROOT, AUTOTEST_REPO, ROOT } = require('./config');
 const AGENTS = {
   // Agenci analiz biorą klucz ticketu ALBO zwykły opis zadania. Bez klucza weryfikują opis z Jirą,
   // Confluence i kodem (patrz OVERRIDE) — brak ticketu nie jest powodem do przerwania.
-  core: { label: 'CORE', dir: 'claudeAgent', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
-  svc: { label: 'SVC', dir: 'claudeAgentB', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
-  mcp: { label: 'mcp-server', dir: 'claudeAgentMcp', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
+  core: { label: 'App A', dir: 'claudeAgent', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
+  svc: { label: 'App B', dir: 'claudeAgentB', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
+  mcp: { label: 'App C', dir: 'claudeAgentMcp', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
   // Static: recenzja samego taska (testowanie statyczne wg ISTQB) wobec istniejącego kodu i specyfikacji; nic nie uruchamia.
   static: {
     label: 'Static', dir: 'claudeAgentStatic', mode: 'static', freeform: true,
@@ -19,8 +19,8 @@ const AGENTS = {
     hint: 'Ticket key or requirement',
     pattern: /^.{3,300}$/s,
   },
-  // Wykonuje proces testowy napisany prozą, uderzając w prawdziwe PLAT/CORE przez serwer MCP `qa`
-  // (nasz wrapper mcp-server, nie zewnętrzny mcp-server — stąd osobna nazwa klucza w .mcp.json).
+  // Wykonuje proces testowy napisany prozą na żywym środowisku testowym przez serwer MCP `qa`
+  // (mcp/api-server.js nad API z Sources; nazwa klucza w .mcp.json).
   // Pracuje w ROOT, bo tam lezy .mcp.json - bez tego CLI nie zobaczy serwera.
   qamcp: {
     label: 'QA MCP', absDir: ROOT, mode: 'qamcp', freeform: true,
@@ -99,8 +99,7 @@ const agentAvailable = (a) => (a.mode === 'uitest'
   ? fs.existsSync(path.join(a.absDir, 'README.md'))
   : fs.existsSync(path.join(agentDir(a), 'CLAUDE.md')));
 
-// Services per app - for the bug registry. Taken from the agent folders + a fixed extra list.
-const EXTRA_SERVICES = { svc: ['connector-service', 'plat-admin-api', 'plat-admin-client', 'fix-connector'], mcp: ['mcp-server'] };
+// Services per app - for the bug registry. Taken from the agent folders.
 function servicesFor(key) {
   // QA MCP pracuje na żywym środowisku, Autotests na cudzym repo — ani jedno, ani drugie nie ma
   // tu katalogów serwisów do wyliczenia.
@@ -109,10 +108,10 @@ function servicesFor(key) {
   let found = [];
   try {
     found = fs.readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !['qa-library', 'sandbox-autotesty', 'mcp-server'].includes(e.name))
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !['qa-library'].includes(e.name))
       .map((e) => e.name.replace(/-(develop|master|main)$/, ''));
   } catch (_) { /* brak folderu agenta */ }
-  return [...new Set([...found, ...(EXTRA_SERVICES[key] || [])])].sort();
+  return [...new Set(found)].sort();
 }
 
 /** Why an agent cannot run, in words for the UI. Empty when it can. */

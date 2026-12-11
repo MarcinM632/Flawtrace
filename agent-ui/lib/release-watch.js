@@ -1,6 +1,6 @@
 // Wykrywanie nowych tasków w BIEŻĄCYM wydaniu (Jira, lib/test-monitor.js) i automatyczny start
 // testowania statycznego (static/white-box + bramka domain-rules — to jest zwykły, domyślny tryb
-// agenta CORE/SVC/AI, lib/run-agent.js startRun bez `mode`). Odświeża się same co godzinę, niezależnie
+// agenta analiz, lib/run-agent.js startRun bez `mode`). Odświeża się same co godzinę, niezależnie
 // od tego, czy ktoś ma otwartą appkę: pierwszy przebieg po starcie serwera tylko zapisuje punkt
 // odniesienia (żeby nie odpalić testu dla całego istniejącego backlogu wydania), każdy kolejny zgłasza
 // i testuje TYLKO klucze, których nie było w poprzednim odczycie.

@@ -135,7 +135,7 @@ function renderSuiteList(){
       if(!SU.closed.has(k))for(const t of tests){
         h+=`<label class="su-row su-t" title="${esc(t.id)}"><input type="checkbox" class="su-cb" data-ids="t:${esc(t.id)}" ${SU.sel.has(t.id)?'checked':''}>
           <span class="su-body"><span class="su-nm">${esc(t.name.replace(/^test_/,'').replace(/_/g,' '))}${t.param?`<span class="su-pm mono">[${esc(t.param)}]</span>`:''}</span>
-          <span class="su-meta">${suDot(t.id)}${t.markers.filter(m=>m!=='MANAGER'&&m!=='PLAT'&&m!=='ADMIN').map(m=>`<span class="su-mk">${esc(m)}</span>`).join('')}</span></span></label>`;
+          <span class="su-meta">${suDot(t.id)}${t.markers.map(m=>`<span class="su-mk">${esc(m)}</span>`).join('')}</span></span></label>`;
       }
       h+='</div>';
     }

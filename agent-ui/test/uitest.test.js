@@ -84,7 +84,7 @@ test('Not checked: only [skipped] or untagged items make a run partial; [UI cann
   assert.match(ui.OVERRIDE_UITEST, /\[UI cannot\]/);
 });
 
-test('adding the same product several times does not stop the run (BENCH-3, 2026-12-01)', () => {
+test('adding the same product several times does not stop the run', () => {
   const g = ui.guard('https://t.example.com');
   for (let i = 0; i < 10; i++) assert.strictEqual(g.check('browser_click', { target: 'li button' }), '');
 });

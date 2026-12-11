@@ -1,4 +1,4 @@
-// Workspace: "co teraz testować" — zadania przypisane do mnie w Jirze (PRJ/SVC/OPS), ustawione w
+// Workspace: "co teraz testować" — zadania przypisane do mnie w Jirze (projekty z Sources), ustawione w
 // kolejności testowania: najpierw priorytet nadany w Jirze, przy remisie serwis o najwyższym
 // ryzyku (ta sama ważona gęstość defektów co w zakładce Risk, liczona z rejestru błędów). Ten sam
 // mechanizm co lib/test-monitor.js i lib/bugs.js: serwer nie ma poświadczeń do Jiry, więc dane to
@@ -65,7 +65,7 @@ function prompt() {
 1. Wywołaj getAccessibleAtlassianResources i weź cloudId.
 2. Wywołaj searchJiraIssuesUsingJql z cloudId, jql: project in (${projects}) AND assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, updated DESC, maxResults: 100, fields: ["summary","status","priority","issuetype","components","parent","created","comment","description"]. Gdy isLast=false, pobieraj kolejne strony przez nextPageToken, aż do końca.
 3. Pole components to tablica obiektów — weź z niej nazwy (component.name), połącz przecinkiem w "components".
-4. Pole "service": użyj components, summary ORAZ description. Chodzi o to, który serwis trzyma ZMIENIANĄ LOGIKĘ BIZNESOWĄ, nie o to, co dodatkowo może być tknięte przy okazji (np. warstwa UI/wyświetlania) — jeśli nazwa serwisu z listy (albo jego domena, np. "Hedger" = core-hedger, "Notification"/"mailing" = notification-service, "Feed" = core-feed-analyser) pojawia się wprost w tytule, components lub opisie, wybierz ten serwis, nawet jeśli dotyczy to "dashboardu"/ekranu — dashboardy i raporty w CORE to zwykle endpointy i logika SAMEGO tego serwisu domenowego, nie osobnej aplikacji frontendowej. "nieustalony" zostaw tylko wtedy, gdy NIC — ani tytuł, ani components, ani opis — nie wskazuje żadnej nazwy/domeny z listy. Nie wymyślaj nazw spoza listy.
+4. Pole "service": użyj components, summary ORAZ description. Chodzi o to, który serwis trzyma ZMIENIANĄ LOGIKĘ BIZNESOWĄ, nie o to, co dodatkowo może być tknięte przy okazji (np. warstwa UI/wyświetlania) — jeśli nazwa serwisu z listy (albo jego domena, np. "Checkout" = checkout-service, "Notification"/"mailing" = notification-service, "Payments" = payment-service) pojawia się wprost w tytule, components lub opisie, wybierz ten serwis, nawet jeśli dotyczy to "dashboardu"/ekranu — dashboardy i raporty to zwykle endpointy i logika SAMEGO tego serwisu domenowego, nie osobnej aplikacji frontendowej. "nieustalony" zostaw tylko wtedy, gdy NIC — ani tytuł, ani components, ani opis — nie wskazuje żadnej nazwy/domeny z listy. Nie wymyślaj nazw spoza listy.
 Serwisy:
 ${svc}
 5. Pole "comments": liczba z fields.comment.total (liczba całkowita, 0 gdy brak). Pole "created": fields.created dokładnie jak w Jirze.
@@ -144,7 +144,7 @@ function ranked() {
     .sort((a, b) => a.priorityRank - b.priorityRank || b.riskScore - a.riskScore);
 }
 
-// Pliki autotestów NASZEGO repo (lib/config AUTOTEST_REPO — nie zewnętrzne reference-tests), żeby
+// Pliki autotestów NASZEGO repo (lib/config AUTOTEST_REPO), żeby
 // sugestia "jakie autotesty" wskazywała istniejące pliki, a nie zmyślone nazwy.
 function listAutotestFiles() {
   const root = path.join(AUTOTEST_REPO, 'tests');

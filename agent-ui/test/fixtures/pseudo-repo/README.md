@@ -14,7 +14,7 @@ node test/fixtures/pseudo-repo/build.js <durable-folder>/out --data-dir <durable
 QA_DATA_DIR=<durable-folder>/data npm start
 ```
 
-Keep the folder: the app clones from `<durable-folder>/out/origin`. In the Analyses tab (CORE) paste the contents of `DEMO-101.md`, or only the key `DEMO-101` and the text as notes. Save the final report to a file and score it:
+Keep the folder: the app clones from `<durable-folder>/out/origin`. In the Analyses tab (App A) paste the contents of `DEMO-101.md`, or only the key `DEMO-101` and the text as notes. Save the final report to a file and score it:
 
 ```
 node test/fixtures/pseudo-repo/score.js report.txt

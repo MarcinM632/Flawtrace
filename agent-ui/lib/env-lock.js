@@ -1,5 +1,5 @@
-// Jeden przebieg pytest na środowisku naraz. Weryfikacja Autotests i zakładka Test suite używają tej samej reguły
-// Hedge AUTOTEST i tych samych kont; dwa przebiegi równolegle nadpisują sobie regułę i pozycje (2026-10-20).
+// One run at a time on the test environment. Autotests verification, the Test suite tab, QA MCP and the mutation check
+// write test data to the same environment: two at once would change each other's data and fail each other's checks.
 let holder = null;
 const waiters = [];
 

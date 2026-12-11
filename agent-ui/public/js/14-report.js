@@ -57,64 +57,6 @@ function rvAudit(m){
   if(!a.issues.length)return `<div class="rv-audit ok">${ico('check',13)} <span><b>Report check passed:</b> ${a.noCode?'':what+'.'}${vTxt}${was}</span></div>`;
   return `<div class="rv-audit bad"><b>Report check: ${a.issues.length} problem${a.issues.length>1?'s':''} the agent did not fix</b>${vTxt}<ul>${a.issues.map(i=>`<li>${esc(i.text)}</li>`).join('')}</ul></div>`;
 }
-/** Full report block: audit, cards, and the raw text one click away. */
-const chatPill=v=>`<span class="pill ${v==='PASS'?'p-done':v==='FAIL'?'p-failed':'p-cancelled'}"><span class="d"></span>${esc(v||'Not evaluated')}</span>`;
-/* Errors caused by the prompts sent to the MCP chat sit right under the matrix they were counted in: battery questions
-   under their battery's (or MCP tool's) matrix, scored single messages under the whole-run matrix. Each row: the prompt
-   exactly as sent, what the scorer found wrong, and the answer and tool calls one click away. Passed questions are only
-   counted. */
-const Q_WHY={FP:'Answered although the right answer is a refusal',FN:'Refused or found nothing although the data exists',WRONG:'Gave wrong data, tool, arguments or format'};
-function qErrors(rows,title){
-  if(!rows.length)return '';
-  const why=c=>[Q_WHY[c.outcome]?`<b>${Q_WHY[c.outcome]}</b>`:'',...Object.entries(c.checks||{}).filter(([,x])=>!x.ok&&x.detail).map(([k,x])=>`${esc(k)}: ${esc(x.detail)}`),
-    c.error?esc(c.error):`<small>„${esc(String(c.answer||'').replace(/\s+/g,' ').slice(0,160))}${String(c.answer||'').length>160?'…':''}”</small>`].filter(Boolean).join('<br>');
-  return `<div class="q-err"><h6>${esc(title||'Errors from MCP prompts')} · ${rows.length}</h6><table class="q-cases"><tr><th>ID</th><th>Prompt sent</th><th>Outcome</th><th>What went wrong</th></tr>`
-    +rows.map(c=>`<tr class="bad"><td class="mono">${esc(c.id)}</td><td><details><summary>${esc(c.message)}</summary>
-      <div class="q-det"><div><span>Chat answer</span><pre>${esc(c.answer||c.error||'')}</pre></div>
-      <div><span>Tools the chat called</span><pre>${esc((c.toolCalls||[]).map(t=>t.tool+' '+JSON.stringify(t.input)).join('\n')||'none')}</pre></div></div></details></td>
-      <td>${chatPill('FAIL').replace('FAIL',esc(c.outcome||'ERROR'))}${c.attempts>1?`<small> ${c.attempts} tries</small>`:''}</td><td>${why(c)}</td></tr>`).join('')+'</table></div>';
-}
-/** MCP chat section of a run: whole-run matrix, then one matrix per battery / MCP tool, each followed by its errors. */
-function chatQualitySection(m){
-  const bats=m.batteries||[],chat=m.chat||[];
-  const singles=chat.filter(s=>s.evaluation&&OUTCOME_PILL[s.evaluation.outcome]!=='PASS').map(s=>({id:s.ref,message:s.message,outcome:s.evaluation.outcome,
-    checks:s.evaluation.checks,answer:s.answer,error:s.error,toolCalls:s.toolCalls,attempts:s.evaluation.attempts}));
-  const unscored=chat.filter(s=>!s.evaluation).length;
-  const parts=bats.flatMap(b=>b.byIntent?Object.entries(b.byIntent).map(([k,q])=>({q,title:k+' · '+(b.title||'Battery'),rows:b.cases.filter(c=>c.intent===k)}))
-    :[{q:b.metrics,title:(b.title||'Battery')+' · '+(b.total??b.cases.length)+' questions · '+fmtMs(b.durationMs)+(b.costUsd?' · $'+b.costUsd:''),rows:b.cases}]);
-  // A lone battery of one tool with no scored singles: its matrix is the whole-run matrix, so it is shown once.
-  const wholeOnly=parts.length===1&&!chat.some(s=>s.evaluation);
-  let h='';
-  if(m.quality)h+='<div class="sec-head" style="margin-top:20px"><h4>MCP chat quality for the whole run</h4></div>'+qualityBlock(m.quality)
-    +qErrors(wholeOnly?parts[0].rows:singles,wholeOnly?'Errors from MCP prompts':'Errors from single messages');
-  if(unscored)h+=`<div class="muted-note">${unscored} message${unscored>1?'s were':' was'} sent without expect and not scored.</div>`;
-  if(!wholeOnly&&parts.length)h+='<div class="sec-head" style="margin-top:20px"><h4>MCP chat batteries</h4><span class="tag-s">'+parts.length+'</span></div>'
-    +parts.map(p=>qualityBlock(p.q,p.title)+qErrors(p.rows)).join('');
-  return h;
-}
-/* Chat quality: confusion matrix, metrics against the acceptance criteria (agent-ui/kryteria/kryteria_akceptacji_mcp.json)
-   and response time. Computed by mcp-server's scorer, never by the agent. */
-const Q_METRICS=[['accuracy','Accuracy','Correct answers out of all questions'],['precision','Precision','How often stated data is correct'],
-  ['recall','Recall','Answerable questions answered correctly'],['specificity','Specificity','Unanswerable questions correctly refused'],['f1','F1','Balance of precision and recall']];
-const fmtPct=v=>v==null?'—':(v*100).toFixed(1)+'%';
-const fmtMs=v=>v==null?'—':v>=1000?(v/1000).toFixed(1)+' s':v+' ms';
-function qualityBlock(q,title){
-  if(!q)return '';
-  if(q.error)return `<div class="muted-note">Chat quality could not be computed: ${esc(q.error)}</div>`;
-  const M=q.matrix,v=q.verdicts;
-  const cell=(k,label,good)=>`<td class="${good?'q-good':'q-bad'}"><b>${M[k]}</b><small>${k} · ${label}</small></td>`;
-  return `<div class="fc q">${title?`<div class="fc-h"><span class="fc-t2">${esc(title)}</span><span class="grow"></span>${chatPill(q.overall)}</div>`:''}
-    <div class="q-grid"><div><h6>Confusion matrix · ${q.n} questions</h6><table class="q-mx"><tr><th></th><th>Correct data</th><th>Wrong data</th><th>Refused / not found</th></tr>
-      <tr><th>Data exists</th>${cell('TP','right',1)}${cell('WRONG','wrong',0)}${cell('FN','missed',0)}</tr>
-      <tr><th>Should refuse</th><td class="q-na">—</td>${cell('FP','invented',0)}${cell('TN','refused',1)}</tr></table></div>
-    <div><h6>Metrics vs acceptance criteria</h6><table class="q-tb"><tr><th>Metric</th><th>Value</th><th>Required</th><th></th></tr>
-      ${Q_METRICS.map(([k,l,d])=>`<tr title="${esc(d)}"><td>${l}</td><td><b>${fmtPct(q.values[k])}</b></td><td>≥ ${fmtPct(q.thresholds[k])}</td><td>${chatPill(v[k])}</td></tr>`).join('')}
-      ${[['p50Ms','Latency p50'],['p95Ms','Latency p95'],['maxMs','Latency max']].map(([k,l])=>`<tr><td>${l}</td><td><b>${fmtMs(q.latency[k])}</b></td><td>≤ ${fmtMs(q.latencyLimits[k])}</td><td>${chatPill(v['latency_'+k])}</td></tr>`).join('')}
-    </table></div></div>
-    <div class="rv-chips"><span>min ${fmtMs(q.latency.minMs)}</span><span>avg ${fmtMs(q.latency.avgMs)}</span>${q.afterChange&&q.afterChange.retriedCases?`<span>re-asked after a change: ${q.afterChange.retriedCases}, passed on retry: ${q.afterChange.passedOnRetry}, consistent after ≤ ${fmtMs(q.afterChange.maxConsistentAfterMs)}</span>`:''}</div>
-    ${(q.notes||[]).map(n=>`<div class="rv-line"><b>Inconclusive:</b> ${esc(n)}</div>`).join('')}</div>`;
-}
-const OUTCOME_PILL={TP:'PASS',TN:'PASS',FP:'FAIL',FN:'FAIL',WRONG:'FAIL'};
 /* Pentest only: endpoint coverage the APP measured from the call log (catalogue vs. endpoints really called),
    so "full sweep" is a fact, not the model's claim. Shown as covered/total plus the endpoints never exercised. */
 function rvCoverage(m){
@@ -187,6 +129,7 @@ function traceCsv(btn){
     ...m.rows.map(r=>[r.bc.join(' '),r.section,r.title,r.technique,r.check,r.action,r.expected,r.sources.map(s=>s.ref+' ['+s.status+']').join('; '),r.items.join(' '),r.status])];
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));a.download='traceability-'+(btn.dataset.run||'design')+'.csv';a.click();
 }
+/** Full report block: audit, cards, and the raw text one click away. */
 function reportBlock(m,v){
   const body=v.kind==='qamcp'?rvQamcp(v):v.kind==='analysis'?rvAnalysis(v):rvDesign(v);
   if(m.traceability&&m.traceability.rows){window.__traceRuns=window.__traceRuns||{};window.__traceRuns[m.id||'']=m.traceability;}

@@ -18,7 +18,7 @@ When 1 and 2 differ, the expected result follows 1 (the requirement), the differ
 Never take the expected result from running the system and copying the answer. A result that cannot be derived from a source is an open question in "To confirm", not a check.
 
 ## Compute it from the real configuration
-1. Write the configuration of the check with real values (resources AUTOTEST from `WORK_DIR/autotest-setup.md`), never symbols.
+1. Write the configuration of the check with real values (from the specification and the test data of how-we-test.md), never symbols.
 2. Pass the configuration through every constraint of the service's validators, in the order of the code. A configuration that a validator refuses is a design error. Use the nearest allowed one and put the difference in "To confirm".
 3. Compute the expected value from those numbers. State the formula or the rule in the check in a few words and show the inputs: `fee = 1.5% of 2,000.00 = 30.00, rounded half up (src: FeeCalc.kt:41)`. Take rounding mode, scale, unit and time zone from the code or the source, not from habit.
 4. For a negative check, take the exact outcome from the code: the status code and the message or error code of the rule that rejects, with `file:line`. The check breaks exactly one rule; all earlier rules in the validator's order are valid.

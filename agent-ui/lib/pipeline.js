@@ -88,7 +88,7 @@ function evidenceOf(ref, c) {
 const uiItems = (report) => F.uiItems(report, clip);
 
 /** The API and UI tracks run at the same time on one environment, so records they create must not collide
- *  (BENCH-3, 2026-12-01: both took autotest-b3-01..03 and the UI run lost actions on "already exists"). */
+ *  (otherwise both take the same ids and one track fails on "already exists"). */
 const ownRecords = (track) => `The ${track === 'api' ? 'UI' : 'API'} track runs at the same time on the same environment. `
   + `Every account or record you create gets "${track}" before its number (the design's autotest-x-01@shop.test becomes autotest-x-${track}01@shop.test); never use one the other track may create.`;
 

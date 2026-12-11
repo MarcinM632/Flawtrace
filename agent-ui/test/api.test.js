@@ -2,10 +2,6 @@
 // i nie wołają modelu, więc nic nie kosztują ani nie dotykają prawdziwych runów i rejestru błędów.
 //   node --test test/            (z katalogu agent-ui)
 const { test, before, after } = require('node:test');
-// The public copy of autotests/ has no test files, HTTP client or environment config (see autotests/README.md),
-// so tests that need the real suite are skipped there. They run where tests/smoke exists.
-const NO_PRIVATE_TESTS = !require('fs').existsSync(require('path').join(__dirname, '..', '..', 'autotests', 'tests', 'smoke'))
-  && 'needs the private autotests/ suite';
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const net = require('node:net');
@@ -14,7 +10,21 @@ const os = require('node:os');
 const path = require('node:path');
 
 const APP = path.resolve(__dirname, '..');
-let proc, base, dataDir;
+let proc, base, dataDir, repoDir;
+
+// A small autotest repo for the suite endpoints: a copy of autotests/ with a config module and a few tests.
+function makeRepo() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ui-repo-'));
+  fs.cpSync(path.resolve(APP, '..', 'autotests'), dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'utils', 'config.py'), 'import os\n\nBASE_URL = os.environ.get("BASE_URL", "http://localhost:8080")\n');
+  const smoke = path.join(dir, 'tests', 'smoke'); fs.mkdirSync(smoke, { recursive: true });
+  for (const n of ['health', 'cart', 'orders', 'discounts', 'products']) {
+    fs.writeFileSync(path.join(smoke, `test_${n}.py`), `import pytest\n\n\n@pytest.mark.SMOKE\ndef test_${n}_is_alive():\n    assert True\n`);
+  }
+  const ui = path.join(dir, 'tests', 'ui', 'shop_checkout'); fs.mkdirSync(ui, { recursive: true });
+  fs.writeFileSync(path.join(ui, 'test_checkout.py'), 'import pytest\n\n\n@pytest.mark.UI\ndef test_checkout_page():\n    assert True\n');
+  return dir;
+}
 
 function freePort() {
   return new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
@@ -25,6 +35,7 @@ const send = (method, p, body) => j(p, { method, headers: { 'content-type': 'app
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ui-test-'));
+  repoDir = makeRepo();
   fs.mkdirSync(path.join(dataDir, 'runs'));
   const run = {
     meta: { id: '20260101000000-aaaa', agent: 'qamcp', label: 'QA MCP', ticket: 'Fixture run', notes: '', folder: '', source: '', brief: '', status: 'done',
@@ -37,7 +48,7 @@ before(async () => {
   fs.writeFileSync(path.join(dataDir, 'jira-sync.json'), JSON.stringify({ lastTry: Date.now(), lastOk: Date.now(), lastComments: Date.now(), added: 0, found: 0, error: '' }));
   const port = await freePort();
   base = 'http://127.0.0.1:' + port;
-  proc = spawn('node', ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dataDir, JIRA_SYNC_MINUTES: '999999', QA_HEDGE_GUARD: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn('node', ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dataDir, QA_AUTOTEST_REPO: repoDir, JIRA_SYNC_MINUTES: '999999' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('server did not start')), 20000);
     proc.stdout.on('data', (c) => { if (String(c).includes('Agent UI:')) { clearTimeout(t); resolve(); } });
@@ -45,7 +56,7 @@ before(async () => {
   });
 });
 
-after(() => { if (proc) proc.kill(); try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch (_) { /* tymczasowe */ } });
+after(() => { if (proc) proc.kill(); try { fs.rmSync(dataDir, { recursive: true, force: true }); fs.rmSync(repoDir, { recursive: true, force: true }); } catch (_) { /* tymczasowe */ } });
 
 test('static files are served, with ETag revalidation and without path traversal', async () => {
   for (const p of ['/', '/index.html', '/app.css', '/js/01-core.js', '/js/10-main.js']) {
@@ -54,7 +65,7 @@ test('static files are served, with ETag revalidation and without path traversal
   const r = await get('/app.css'); const etag = r.headers.get('etag'); await r.arrayBuffer();
   assert.ok(etag);
   assert.equal((await get('/app.css', { headers: { 'if-none-match': etag } })).status, 304);
-  for (const p of ['/../server.js', '/js/..%2f..%2fserver.js', '/nonexistent.js', '/server.js', '/tool-groups.json']) {
+  for (const p of ['/../server.js', '/js/..%2f..%2fserver.js', '/nonexistent.js', '/server.js', '/package.json']) {
     assert.equal((await get(p)).status, 404, p);
   }
   const html = await (await get('/')).text();
@@ -74,30 +85,30 @@ test('/api/agents lists every app with its fields', async () => {
   assert.equal(body.find((a) => a.key === 'autotest').available, true);
 });
 
-test('/api/plat-status and /api/autotest-meta describe the environment and the repo', { skip: NO_PRIVATE_TESTS }, async () => {
-  const s = await j('/api/plat-status');
+test('/api/env-status and /api/autotest-meta describe the environment and the repo', async () => {
+  const s = await j('/api/env-status');
   assert.equal(s.status, 200); assert.ok('environment' in s.body && Array.isArray(s.body.hosts) && 'endpoints' in s.body);
   const m = await j('/api/autotest-meta');
   assert.equal(m.body.available, true); assert.ok(m.body.folders.includes('smoke')); assert.ok(m.body.tests >= 1);
 });
 
-test('/api/autotest-meta splits pytest areas from Playwright areas under tests/ui/', { skip: NO_PRIVATE_TESTS }, async () => {
+test('/api/autotest-meta splits pytest areas from Playwright areas under tests/ui/', async () => {
   const m = (await j('/api/autotest-meta')).body;
   assert.ok(!m.folders.includes('ui'), 'tests/ui is not offered as a pytest area');
-  assert.ok(m.ui.folders.includes('ui/prj_risk')); assert.ok(m.ui.tests >= 1);
+  assert.ok(m.ui.folders.includes('ui/shop_checkout')); assert.ok(m.ui.tests >= 1);
 });
 
 test('POST /api/runs: a pytest autotest cannot be written into tests/ui/', async () => {
-  const r = await send('POST', '/api/runs', { agent: 'autotest', layer: 'api', ticket: 'Balance is reported for an existing account', folder: 'ui/prj_risk' });
+  const r = await send('POST', '/api/runs', { agent: 'autotest', layer: 'api', ticket: 'An order is shown for an existing customer', folder: 'ui/shop_checkout' });
   assert.equal(r.status, 400); assert.match(r.body.error, /Playwright/);
 });
 
-test('/api/runs: slim list, ETag, full on request; detail and 404', { skip: NO_PRIVATE_TESTS }, async () => {
+test('/api/runs: slim list, ETag, full on request; detail and 404', async () => {
   const list = await j('/api/runs');
   assert.equal(list.status, 200);
   const r = list.body.find((x) => x.id === '20260101000000-aaaa');
   assert.ok(r);
-  assert.deepEqual(Object.keys(r).sort(), ['agent', 'costUsd', 'finishedAt', 'id', 'label', 'startedAt', 'status', 'ticket']);
+  assert.deepEqual(Object.keys(r).sort(), ['agent', 'costUsd', 'finishedAt', 'id', 'label', 'pushedTo', 'startedAt', 'status', 'ticket']);
   const etag = list.headers.get('etag');
   assert.equal((await get('/api/runs', { headers: { 'if-none-match': etag } })).status, 304);
   const full = await j('/api/runs?full=1');
@@ -108,12 +119,12 @@ test('/api/runs: slim list, ETag, full on request; detail and 404', { skip: NO_P
   assert.equal((await send('POST', '/api/runs/nope/cancel', {})).status, 404);
 });
 
-test('POST /api/runs validates before any model is called', { skip: NO_PRIVATE_TESTS }, async () => {
+test('POST /api/runs validates before any model is called', async () => {
   assert.equal((await send('POST', '/api/runs', { agent: 'nonexistent', ticket: 'x' })).status, 400);
   const short = await send('POST', '/api/runs', { agent: 'qamcp', ticket: 'x' });
-  assert.equal(short.status, 400);
+  assert.ok([400, 409].includes(short.status), 'refused before the model: ' + short.status);
   const bad = await send('POST', '/api/runs', { agent: 'core', ticket: '' });
-  assert.equal(bad.status, 400);
+  assert.ok([400, 409].includes(bad.status), 'refused before the model: ' + bad.status);
 });
 
 test('bug registry: add, correct, list, never delete', async () => {
@@ -122,7 +133,7 @@ test('bug registry: add, correct, list, never delete', async () => {
   assert.equal((await send('POST', '/api/bugs', { agent: 'zzz', service: 's', title: 't' })).status, 400);
   assert.equal((await send('POST', '/api/bugs', { agent: 'core', service: '', title: 't' })).status, 400);
   assert.equal((await send('POST', '/api/bugs', { agent: 'core', service: 's', title: '' })).status, 400);
-  const add = await send('POST', '/api/bugs', { agent: 'core', service: 'core-hedger', title: 'Fixture bug', ticket: 'prj-1', severity: 'krytyczny', notes: 'n' });
+  const add = await send('POST', '/api/bugs', { agent: 'core', service: 'checkout', title: 'Fixture bug', ticket: 'prj-1', severity: 'krytyczny', notes: 'n' });
   assert.equal(add.status, 201); assert.equal(add.body.ticket, 'PRJ-1'); assert.equal(add.body.severity, 'krytyczny');
   const patch = await send('PATCH', '/api/bugs/' + add.body.id, { severity: 'drobny', notes: 'changed' });
   assert.equal(patch.body.severity, 'drobny'); assert.equal(patch.body.notes, 'changed');
@@ -138,7 +149,7 @@ test('/api/jobs and the prompt engineer validate input', async () => {
   assert.equal((await send('POST', '/api/prompt-engineer', { target: 'nope', text: 'x' })).status, 400);
 });
 
-test('test suite: list, validation, history, file read and write guard', { skip: NO_PRIVATE_TESTS }, async () => {
+test('test suite: list, validation, history, file read and write guard', async () => {
   const s = await j('/api/suite');
   assert.equal(s.status, 200); assert.equal(s.body.error, null);
   assert.ok(s.body.tests.length >= 5);
@@ -152,8 +163,8 @@ test('test suite: list, validation, history, file read and write guard', { skip:
   assert.deepEqual((await j('/api/suite/history')).body, []);
   assert.equal((await j('/api/suite/history/none')).status, 404);
   const f = await j('/api/suite/file?path=utils/config.py');
-  assert.equal(f.status, 200); assert.match(f.body.content, /PLAT_ENV_FILE/);
-  for (const bad of ['../mcp-server/.env', 'conftest.py', 'utils/../../x.py', 'tests/x.txt']) assert.equal((await j('/api/suite/file?path=' + encodeURIComponent(bad))).status, 400, bad);
+  assert.equal(f.status, 200); assert.match(f.body.content, /BASE_URL/);
+  for (const bad of ['../.env', 'conftest.py', 'utils/../../x.py', 'tests/x.txt']) assert.equal((await j('/api/suite/file?path=' + encodeURIComponent(bad))).status, 400, bad);
   assert.equal((await send('PUT', '/api/suite/file', { path: '../x.py', content: '' })).status, 400);
   assert.equal((await send('PUT', '/api/suite/file', { path: 'tests/smoke/missing_file.py', content: 'x' })).status, 404);
 });

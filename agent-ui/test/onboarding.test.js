@@ -15,7 +15,7 @@ test('parseFacts: keeps valid facts, drops those without a real source, survives
     { type: 'rule', text: 'No source at all here', src: [] },
     { type: 'rule', text: 'Wrong source id used', src: ['S9'] },
     { type: 'banana', text: 'Unknown type of fact', src: ['S1'] },
-    { type: 'term', text: 'LP means liquidity provider', src: 'S2' },
+    { type: 'term', text: 'SKU means stock keeping unit', src: 'S2' },
   ] }) + '\n```';
   const out = ob.parseFacts(answer, ids('S1', 'S2'));
   assert.equal(out.facts.length, 2); assert.equal(out.dropped, 3); assert.deepEqual(out.facts[1].src, ['S2']);

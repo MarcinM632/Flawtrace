@@ -102,7 +102,7 @@ function annotate(report, verdicts) {
  * The report with every DUPLICATE finding moved into the finding of the same cause: its lines go under that finding
  * ("Same cause, seen again: ..."), its FAIL references join that finding's headline (so the lines stay grouped), and
  * the findings are numbered again. Nothing is dropped. Parallel parts of a split run cannot see each other's findings,
- * so this is where their repeats meet (full BENCH-3, 2026-12-04: one wrong discount reported by three parts).
+ * so this is where their repeats meet.
  */
 function fold(report, verdicts) {
   const dup = new Map(verdicts.filter((v) => v.verdict === 'DUPLICATE').map((v) => [v.n, v.of]));

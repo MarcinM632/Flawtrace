@@ -10,14 +10,10 @@ to the agent to fix when they fail), and only a test run that passed twice in a 
 here with the **Save to repo** button. Nothing reaches this directory without that click, and nothing
 is ever committed or pushed.
 
-This repo is self-contained. It borrows its *style* from a separate reference-tests repo —
-thin tests, a BDD scenario, logic in named helpers below the test — but shares no code with it
-and never writes to it.
-
-> This public copy has had its actual test files, HTTP client and environment config removed —
-> they were specific to the private system under test. What remains is the scaffolding
-> (`conftest.py`, `pytest.ini`, `utils/retry.py`, `utils/scenario.py`, `utils/imports.py`) and the
-> conventions below, which describe how the suite works in general.
+This repo is self-contained: thin tests, a BDD scenario, logic in named helpers below the test.
+It starts as scaffolding (`conftest.py`, `pytest.ini`, `utils/retry.py`, `utils/scenario.py`,
+`utils/imports.py`) and the conventions below; the tests, the HTTP client and the environment
+config of your system are added by the Autotests tab.
 
 ## Running
 
@@ -42,31 +38,31 @@ utils/
   retry.py           wait_until and retry_on_failure, for state that lands asynchronously
   scenario.py        add_scenario_to_report
   pages/             page objects for UI tests (selectors live here, never in a test)
-tests/               the tests, in a folder per area (removed in this copy)
+tests/               the tests, in a folder per area (created by the Autotests tab)
 ```
 
 ## How a test is written
 
 ```python
 from utils.imports import *
-from utils.methods.account_utils import get_account_balance
+from utils.methods.order_utils import get_order
 
 
-@pytest.mark.parametrize("client_id", [1001])
-def test_balance_is_reported_for_an_existing_account(request, client_id):
-    scenario = f"""GIVEN account {client_id} exists
-        WHEN its balance is read through the backend
-        THEN the response reports that account with a numeric balance"""
+@pytest.mark.parametrize("order_id", [1001])
+def test_order_is_returned_for_an_existing_id(request, order_id):
+    scenario = f"""GIVEN order {order_id} exists
+        WHEN it is read through the backend
+        THEN the response is that order with a numeric total"""
     add_scenario_to_report(request, scenario)
 
-    balance = get_account_balance(client_id)
+    order = get_order(order_id)
 
-    verify_balance_belongs_to_account(balance, client_id)
+    verify_order_matches_id(order, order_id)
 
 
-def verify_balance_belongs_to_account(balance, client_id):
-    assert str(balance["clientId"]) == str(client_id), \
-        f"Balance was returned for {balance['clientId']}, expected {client_id}"
+def verify_order_matches_id(order, order_id):
+    assert str(order["id"]) == str(order_id), \
+        f"Order {order['id']} was returned, expected {order_id}"
 ```
 
 ## Keep it simple
@@ -76,12 +72,12 @@ A test should be readable by someone who has never opened the code.
 - **One test checks one thing.** A long flow becomes several small, independent tests; each prepares
   its own state. The same step repeated with different values is one test with `parametrize`.
 - **The name says what is tested**, as a short English sentence (about nine words at most):
-  `test_buy_order_opens_a_long_position`, not `test_flow_3` or `test_create_account_order_200`.
+  `test_discount_code_lowers_the_order_total`, not `test_flow_3` or `test_create_order_200`.
   No endpoint names, abbreviations or numbers in it. The file is named the same way: `test_<what>.py`.
 - **The scenario is three or four short lines** of `GIVEN / WHEN / THEN`, one plain sentence each, as if
   told to a colleague. No endpoint paths, field names or internal units.
-- **Failure messages explain the problem in words**: "Position size is 5 lots, expected 1 lot".
-- **Folders are services/areas**, one short lowercase word, e.g. `trading`, `accounts`, `instruments`.
+- **Failure messages explain the problem in words**: "Cart holds 5 items, expected 1 item".
+- **Folders are services/areas**, one short lowercase word, e.g. `orders`, `accounts`, `products`.
   Use an existing folder when one fits.
 
 Rules the agent follows, and reviewers should hold it to:
