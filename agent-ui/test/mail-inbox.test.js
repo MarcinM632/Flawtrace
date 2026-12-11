@@ -246,7 +246,8 @@ test('the Settings routes: save, the receiver starts, Test sends itself a messag
   try {
     assert.equal((await call('GET', '/api/mail')).body.settings.provider, 'off');
     assert.equal((await call('POST', '/api/mail/test')).status, 409);
-    const port = 20000 + Math.floor(Math.random() * 20000);
+    // A port the system just handed out, not a random one that another job on the runner may hold.
+    const port = await new Promise((ok) => { const s = require('node:net').createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
     const put = await call('PUT', '/api/mail', { provider: 'builtin', smtpPort: port, domain: 'qa.example.test' });
     assert.equal(put.status, 200, JSON.stringify(put.body));
     assert.equal(put.body.receiver.listening, true);
