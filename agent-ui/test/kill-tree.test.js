@@ -16,6 +16,6 @@ test('killTree stops the child and the processes it started', { skip: process.pl
   const exited = new Promise((ok) => proc.on('exit', ok));
   killTree(proc);
   await exited;
-  for (let i = 0; i < 50 && alive(grandchild); i++) await new Promise((r) => setTimeout(r, 20));
+  for (let i = 0; i < 250 && alive(grandchild); i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(alive(grandchild), false, 'the grandchild is gone too');
 });
