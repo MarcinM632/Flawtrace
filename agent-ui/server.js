@@ -156,6 +156,19 @@ const pushChecks = require('./lib/push-checks').create({
     return { status: v.status, problems: white + confirm, text, costUsd: v.costUsd };
   },
 });
+// Process metrics and the improvement cycle read the same data: runs, Full tests, registry, defects, suite, Jira.
+const processMetrics = require('./lib/process-metrics');
+const improvementsLib = require('./lib/improvements');
+function processData() {
+  const whitebox = (c) => { const r = c.stages && c.stages.whitebox && c.stages.whitebox.runId && runs.get(c.stages.whitebox.runId); return r && r.meta.report ? parseAnalysis(String(r.meta.report), '').cases.length : 0; };
+  return {
+    runs: [...runs.values()].map((r) => r.meta),
+    cases: [...fullTests.cases.values()].map((c) => ({ ...c, whiteboxFindings: whitebox(c) })),
+    bugs: bugsLib.bugs, defects: defects.all(), suiteRuns: suite.runs, lifecycle: defectLifecycle.state.issues,
+    label: (k) => (AGENTS[k] ? AGENTS[k].label : k),
+  };
+}
+const improvements = improvementsLib.create({ file: path.join(DATA_DIR, 'improvements.json'), measure: (key, period) => processMetrics.measure(processData(), key, period) });
 const releaseWatch = require('./lib/release-watch');
 releaseWatch.start(); // co godzinę: nowe taski w bieżącym wydaniu -> auto static test + powiadomienie w UI
 const coverage = require('./lib/coverage');
@@ -443,13 +456,19 @@ const server = http.createServer(async (req, res) => {
       const days = url.searchParams.has('days') ? Number(url.searchParams.get('days')) : 90;
       if (!Number.isFinite(days) || days < 0 || days > 3650) return json(res, 400, { error: 'days must be between 0 and 3650' });
       defectLifecycle.refresh(false).catch(() => {});
-      const whitebox = (c) => { const r = c.stages && c.stages.whitebox && c.stages.whitebox.runId && runs.get(c.stages.whitebox.runId); return r && r.meta.report ? parseAnalysis(String(r.meta.report), '').cases.length : 0; };
-      return json(res, 200, require('./lib/process-metrics').compute({
-        runs: [...runs.values()].map((r) => r.meta),
-        cases: [...fullTests.cases.values()].map((c) => ({ ...c, whiteboxFindings: whitebox(c) })),
-        bugs: bugsLib.bugs, defects: defects.all(), suiteRuns: suite.runs, lifecycle: defectLifecycle.state.issues,
-        label: (k) => (AGENTS[k] ? AGENTS[k].label : k),
-      }, { days }));
+      const card = processMetrics.compute(processData(), { days });
+      for (const g of card.groups) for (const m of g.metrics) m.health = improvementsLib.health(m);
+      return json(res, 200, card);
+    }
+    // The improvement cycle on top of them (ITP 2.4, 6): diagnosis, pilots, verdicts, the learning log.
+    if (p === '/api/improvements' || p.startsWith('/api/improvements/')) {
+      const card = () => processMetrics.compute(processData(), { days: 90 });
+      if (req.method === 'GET' && p === '/api/improvements') return json(res, 200, improvements.view(card()));
+      try {
+        if (req.method === 'POST' && p === '/api/improvements') return json(res, 201, improvements.start(await body(req).catch(() => ({})) || {}, card()));
+        if ((m = p.match(/^\/api\/improvements\/([a-f0-9]{12})\/decide$/)) && req.method === 'POST') return json(res, 200, improvements.decide(m[1], await body(req).catch(() => ({})) || {}));
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      return json(res, 404, { error: 'Not found' });
     }
     // Metrics generation: katalog (statystyki + dostępne apki/serwisy/wydania), zapisane wykresy, generowanie, usuwanie.
     if (req.method === 'GET' && p === '/api/metrics/catalog') {

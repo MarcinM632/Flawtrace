@@ -391,4 +391,12 @@ function compute(raw, opts = {}) {
   };
 }
 
-module.exports = { compute, prepare, METRICS, GROUPS, GAPS, STATIC_AGENTS, DYNAMIC_AGENTS };
+/** One metric over an explicit window { from, to }: the before/after comparison of an improvement. */
+function measure(raw, key, period, now) {
+  const m = METRICS.find((x) => x.key === key);
+  if (!m) throw new Error('Unknown metric: ' + key);
+  const d = prepare({ ...raw, now: now || raw.now });
+  try { return m.calc(d, period); } catch (e) { return none('Could not be computed: ' + ((e && e.message) || e)); }
+}
+
+module.exports = { compute, measure, prepare, METRICS, GROUPS, GAPS, STATIC_AGENTS, DYNAMIC_AGENTS };

@@ -97,3 +97,34 @@ numbers rather than the work.
 - **Escaped defects:** a Jira bug counts as escaped only when it points to a tested ticket, as its parent or as the task
   of a comment, and was created after Flawtrace first tested that ticket.
 - **n** under each value is the number of observations behind it. A percentage over 3 items is a hint, not a trend.
+
+## Improvement cycle
+
+The panel **Improve the process** at the top of the page turns the metrics into a guided cycle of four steps, after
+ITP 2.4 (IDEAL, Deming) and ITP chapter 6:
+
+1. **Measure.** Each metric with at least 5 observations gets a health level: good, watch or problem, against a target
+   from the syllabi or common practice. Cost and time metrics have no absolute target; they are a problem when they are
+   20% worse than the period before. The weak spots are listed worst first (ITP 6.3).
+2. **Choose.** Each weak metric offers a short list of ready actions, each with its steps, its reason and the page where
+   it is done. The user picks one action and a pilot length of 14, 30 or 60 days (ITP 6.4).
+3. **Try.** The pilot starts. The value the user saw is frozen as the baseline, and the target is set by the app
+   (ITP 6.5.1). The card shows the days left, the steps and the value measured since the start.
+4. **Check.** When the time is up and at least 5 observations exist, Flawtrace judges the pilot: target reached, clearly
+   better (at least half way), slightly better, or no improvement. Without data after three times the pilot length it is
+   not judgeable. The user then keeps the action as the standard, tries another action, or stops with a reason. Every
+   pilot goes into the learning log (ITP 6.6).
+
+### Guard rails
+
+The server enforces these rules, so the cycle cannot be bent from the page or the API:
+
+- only a metric the diagnosis shows as weak can get a pilot, and only with an action from its list;
+- one pilot per metric, and at most 3 at once, so their effects stay apart;
+- the baseline and the target cannot be edited;
+- "keep as standard" is offered only when the pilot reached the target or got at least half way there;
+- "try another action" and "keep" are possible only after the verdict; stopping needs one of the listed reasons.
+
+Pilots are stored in `improvements.json` in the data directory. The API is `GET /api/improvements`,
+`POST /api/improvements` with `{metric, action, days}`, and `POST /api/improvements/:id/decide` with
+`{decision: keep|retry|stop, reason}`.

@@ -20,7 +20,7 @@ function gatewayOk(req) {
 // flagę `hosted` i są sprawdzane przez router.
 const HOSTED_AREAS = new Set([
   'accuracy', 'agents', 'aitest', 'autotest-meta', 'bugs', 'costs', 'coverage', 'defects', 'environment', 'estimate', 'fulltest', 'gateway', 'getstarted', 'impact',
-  'guide', 'jira', 'jobs', 'knowledge', 'llm', 'mcpprompt', 'mcptest', 'metrics', 'process-metrics', 'onboarding', 'pentest', 'env-status',
+  'guide', 'jira', 'jobs', 'knowledge', 'llm', 'mcpprompt', 'mcptest', 'metrics', 'process-metrics', 'improvements', 'onboarding', 'pentest', 'env-status',
   'prompt-engineer', 'quicktest', 'release-watch', 'run-summary', 'runs', 'sources', 'structure', 'test-flow', 'tools',
   'workspace',
 ]);
