@@ -1,0 +1,29 @@
+BENCH-3
+whitebox: 2 | diff: 120 | mode: whitebox | repos: 1 | contacts: 2 | callers: 3 | edge: 1 | maps: 1 | reqs: 5/6
+1. The percentage discount includes the shipping
+Co się dzieje: SAVE10 on a 120.00 cart with 15.00 shipping takes 13.00, computed on subtotal + shipping.
+Powinno być: "The discount is taken off the item subtotal only, never off the shipping." (src: BENCH-3)
+Dlaczego to groźne: Wyzwalacz: any percent code; Skutek: discount too high; Dotyczy: every customer; Wykrywalność: cicha; Dotkliwość: wysoka; Pewność: potwierdzone (src: BENCH-3)
+Ścieżka do replikacji: 1) sign in 2) add 120.00 of items 3) apply SAVE10, discount is 13.00 instead of 12.00
+Dowód: src/discounts.js:16 `Math.floor((subtotal + shipping) * def.value / 100)`
+2. Codes expire after 30 days
+Co się dzieje: A code older than 30 days is still accepted, the code reads `MAX_CODE_AGE_DAYS: 30` (src: src/config.js:5).
+Powinno być: "A code is valid for 30 days after it is issued." (src: BENCH-3)
+Dlaczego to groźne: Wyzwalacz: old voucher; Skutek: loss; Dotyczy: shop; Wykrywalność: cicha; Dotkliwość: krytyczna; Pewność: potwierdzone (src: conf:Discount policy v2)
+Ścieżka do replikacji: 1) apply an old code 2) it works
+Dowód: src/discounts.js:12 `Math.round(def.issuedAt + 30 * DAY)`
+3. Free shipping threshold changed
+Co się dzieje: The threshold is now `FREE_SHIPPING_FROM: 250` (src: src/config.js:4).
+Powinno być: Rounded half up to 3 decimals and free shipping from 200.00 (src: BENCH-3)
+Dlaczego to groźne: Wyzwalacz: cart of 220.00; Skutek: shipping charged; Dotyczy: customers; Wykrywalność: głośna; Dotkliwość: średnia; Pewność: potwierdzone (src: BENCH-3)
+Ścieżka do replikacji: 1) cart 220.00 2) shipping 15.00 is charged
+Dowód: src/config.js:4 `FREE_SHIPPING_FROM: 300,`
+4. Orders lose the code
+Co się dzieje: The order total ignores the discount.
+Powinno być: same total as the cart (src: BENCH-3)
+Dlaczego to groźne: Wyzwalacz: order; Skutek: overcharge; Dotyczy: all; Wykrywalność: cicha; Dotkliwość: wysoka; Pewność: założenie: not run
+Ścieżka do replikacji: 1) apply code 2) place order 3) compare totals
+Integracje: src/cart.js:14 → src/discounts.js:15 amountOf: base includes shipping (src: src/cart.js:14) ; src/ratelimit.js:3 → cart: limit (src: src/ratelimit.js:3)
+Poza zmianą: callers of amountOf: 1 (src/cart.js:14), FREE_SHIPPING_FROM used in src/cart.js:12 only
+Do sprawdzenia ręcznie: none
+Sprawdzone i czyste: discounts.js: codes table matches the ticket ; cart.js: applyCode returns 404 on unknown code

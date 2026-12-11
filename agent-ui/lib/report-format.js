@@ -643,8 +643,10 @@ function sourceTexts(workDir, input = '') {
  * A quote whose words are mostly not in the sources at all is taken for a translation of a source in another
  * language: then only its numbers are checked. Returns [] when there is no source text to compare with.
  */
-function auditSourceQuotes(report, workDir, input = '') {
+function auditSourceQuotes(report, workDir, input = '', { lines = /^(R\d+ \[|Task says:)/, prefix = 'static' } = {}) {
   const issues = [];
+  // Outside Static ("Powinno być:" of Analyses) a quotation may also be code: that is checked against the code, not here.
+  const codeLike = (q) => prefix !== 'static' && /[(){}\[\]=<>;_`]/.test(q);
   const { text, logged } = sourceTexts(workDir, input);
   const corpus = ' ' + words(text) + ' ';
   if (corpus.trim().length < 40) return issues;
@@ -652,29 +654,88 @@ function auditSourceQuotes(report, workDir, input = '') {
   const numbers = new Set(corpus.split(' ').filter((w) => /^\d+$/.test(w)));
   const notThere = [], numberNotThere = [];
   for (const line of String(report || '').split('\n')) {
-    if (!/^(R\d+ \[|Task says:)/.test(line)) continue;
+    if (!lines.test(line)) continue;
     const src = [...line.matchAll(/\(src:\s*([^)]*)\)/g)].map((m) => m[1]).join(', ');
     // A requirement taken from the code is checked against the code (auditEvidence), not here.
     if (src && src.split(/[,;]/).every((r) => !r.trim() || /^[\w./-]+\.[A-Za-z]\w{0,5}:\d+(-\d+)?$/.test(r.trim()))) continue;
     for (const qm of line.matchAll(/"([^"]{12,400})"|“([^”]{12,400})”|„([^”]{12,400})”/g)) {
       const quote = qm[1] || qm[2] || qm[3];
+      if (codeLike(quote)) continue;
       const pieces = quote.split(/\.\.\.|…|\[\.\.\.\]/).map(words).filter((p) => p.split(' ').length >= 3);
       if (!pieces.length || pieces.every((p) => corpus.includes(' ' + p + ' '))) continue;
       const ws = words(quote).split(' ').filter((w) => w.length >= 3);
       const known = ws.filter((w) => vocab.has(w)).length / Math.max(1, ws.length);
-      const short = `"${quote.length > 90 ? quote.slice(0, 87) + '...' : quote}" (${line.slice(0, line.indexOf(' ')) || 'line'})`;
+      const short = `"${quote.length > 90 ? quote.slice(0, 87) + '...' : quote}" (${line.slice(0, line.search(/[ :]/)) || 'line'})`;
       if (known >= 0.6) { notThere.push(short); continue; }
       const nums = (words(quote).match(/\b\d+\b/g) || []).filter((n) => !numbers.has(n));
       if (nums.length) numberNotThere.push(`${short}: ${[...new Set(nums)].join(', ')}`);
     }
   }
-  if (notThere.length) issues.push({ code: 'static-quote-not-in-source', items: notThere, text: `${notThere.length} quote(s) of the task are not in the ticket, the comments or the pages read in this run: ${notThere.slice(0, 5).join('; ')}. Open the source again and copy its exact words; when the words are not there, the requirement is not in the source: remove it or make it an open question` });
-  if (numberNotThere.length) issues.push({ code: 'static-number-not-in-source', items: numberNotThere, text: `Numbers in quotes of the task appear in no source read in this run: ${numberNotThere.slice(0, 5).join('; ')}. Quote the source in its own language and with its own numbers` });
+  if (notThere.length) issues.push({ code: prefix + '-quote-not-in-source', items: notThere, text: `${notThere.length} quote(s) of the ${prefix === 'static' ? 'task' : 'sources'} are not in the ticket, the comments or the pages read in this run: ${notThere.slice(0, 5).join('; ')}. Open the source again and copy its exact words; when the words are not there, the requirement is not in the source: remove it or make it an open question` });
+  if (numberNotThere.length) issues.push({ code: prefix + '-number-not-in-source', items: numberNotThere, text: `Numbers in quotes of the ${prefix === 'static' ? 'task' : 'sources'} appear in no source read in this run: ${numberNotThere.slice(0, 5).join('; ')}. Quote the source in its own language and with its own numbers` });
   if (logged) {
     const pages = ' ' + words(logged.filter((c) => /^confluence_/.test(c.tool)).map((c) => c.text).join('\n')) + ' ';
     const cited = [...new Set([...String(report || '').matchAll(/\(src:[^)]*?\bconf:\s*([^,;)|]+)/g)].map((m) => m[1].trim()).filter(Boolean))];
     const unread = cited.filter((t) => !pages.includes(' ' + words(t) + ' '));
-    if (unread.length) issues.push({ code: 'static-page-not-read', items: unread, text: `The report cites Confluence page(s) that were not read in this run: ${unread.slice(0, 5).map((t) => 'conf:' + t).join(', ')}. Read the page with confluence_get_page and quote it, or remove the reference` });
+    if (unread.length) issues.push({ code: prefix + '-page-not-read', items: unread, text: `The report cites Confluence page(s) that were not read in this run: ${unread.slice(0, 5).map((t) => 'conf:' + t).join(', ')}. Read the page with confluence_get_page and quote it, or remove the reference` });
+  }
+  return issues;
+}
+
+// ---------------------------------------------------------------- Analyses (whitebox)
+// Files whose diff says nothing about behaviour: the same list as raport-qa/scripts/validate-report.sh.
+const NO_REVIEW = /(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|\.lock|\.png|\.jpe?g|\.gif|\.svg|\.ico|\.woff2?|\.min\.js|\.min\.css|\.map|\.snap)$/i;
+/** The files changed by the diffs prepare wrote into WORK_DIR (<TICKET>.diff, <TICKET>-<repo>.diff). */
+function changedFiles(workDir) {
+  const out = new Set();
+  let ents = []; try { ents = fs.readdirSync(workDir); } catch (_) { return []; }
+  for (const f of ents.filter((e) => /\.diff$/.test(e))) {
+    let text = ''; try { text = fs.readFileSync(path.join(workDir, f), 'utf8'); } catch (_) { continue; }
+    for (const m of text.matchAll(/^diff --git a\/.* b\/(.+)$/gm)) if (!NO_REVIEW.test(m[1])) out.add(m[1].trim());
+  }
+  return [...out];
+}
+
+/**
+ * Analyses: what raport-qa/scripts/validate-report.sh demands, checked by the app itself, so a report the agent never
+ * validated (or validated and then changed) cannot pass. Each finding has its evidence and its consequence, the three
+ * jobs are answered, and every changed file of the diff is named in the report.
+ */
+function auditWhitebox(report, workDir) {
+  const issues = [];
+  const text = String(report || '');
+  if (!text.trim()) return issues;
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
+  const TAIL = /^(Integracje|Poza zmianą|Do sprawdzenia ręcznie|Sprawdzone i czyste):/;
+  if (!/brak krytycznych przypadk/i.test(text)) {
+    const blocks = [];
+    let cur = null;
+    for (const l of lines) {
+      const m = l.match(/^(\d+)\.\s+(.*)$/);
+      if (m) { cur = { n: m[1], title: m[2].trim(), body: [] }; blocks.push(cur); continue; }
+      if (TAIL.test(l)) { cur = null; continue; }
+      if (cur) cur.body.push(l);
+    }
+    if (!blocks.length) issues.push({ code: 'whitebox-no-findings', text: 'The report has neither numbered findings nor the line "Brak krytycznych przypadków" with its reasoning' });
+    const noProof = [], noImpact = [];
+    for (const b of blocks) {
+      const proof = b.body.find((l) => /^Dowód:/.test(l)) || '';
+      if (!/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+/.test(proof)) noProof.push(`${b.n}. ${b.title}`);
+      const why = b.body.find((l) => /^Dlaczego to groźne:/.test(l)) || '';
+      if (!/Dotkliwość:\s*(krytyczna|wysoka|średnia|niska)/.test(why) || !/Pewność:\s*(potwierdzone|założenie)/.test(why)) noImpact.push(`${b.n}. ${b.title}`);
+    }
+    if (noProof.length) issues.push({ code: 'whitebox-no-proof', items: noProof, text: `${noProof.length} finding(s) have no "Dowód:" line with a file:line of the downloaded code: ${noProof.slice(0, 5).join('; ')}. Prove each one in the code, or move it to "Do sprawdzenia ręcznie"` });
+    if (noImpact.length) issues.push({ code: 'whitebox-no-impact', items: noImpact, text: `${noImpact.length} finding(s) have no "Dlaczego to groźne:" line with "Dotkliwość: krytyczna|wysoka|średnia|niska" and "Pewność: potwierdzone (src: ...)|założenie: ...": ${noImpact.slice(0, 5).join('; ')}` });
+  }
+  const missingTail = ['Integracje', 'Poza zmianą', 'Sprawdzone i czyste'].filter((k) => !lines.some((l) => l.startsWith(k + ':')));
+  if (missingTail.length) issues.push({ code: 'whitebox-missing-lines', items: missingTail, text: `The report has no line ${missingTail.map((k) => '"' + k + ':"').join(', ')}: each says what was checked (or one sentence why nothing applies)` });
+  const changed = changedFiles(workDir);
+  if (changed.length) {
+    const unnamed = changed.filter((f) => !text.includes(path.posix.basename(f)));
+    if (unnamed.length) issues.push({ code: 'whitebox-file-unaccounted', items: unnamed, text: `${unnamed.length} of ${changed.length} changed files are not named in the report: ${unnamed.slice(0, 12).join(', ')}. Read each one in full and add it to a finding or to "Sprawdzone i czyste" with what you verified in it` });
+    const read = Number((text.match(/^whitebox:\s*(\d+)/m) || [])[1]);
+    if (!Number.isFinite(read)) issues.push({ code: 'whitebox-no-header', text: 'The report has no header line "whitebox: <n files read> | diff: ... | mode: ... | repos: ... | contacts: ... | callers: ... | edge: ... | maps: ... | reqs: ..."' });
+    else if (read < changed.length) issues.push({ code: 'whitebox-files-not-read', text: `The header says ${read} files read, but the diff changes ${changed.length}: read every changed file in full` });
   }
   return issues;
 }
@@ -783,6 +844,8 @@ function correctionPrompt(mode, issues) {
 
 module.exports = {
   auditStatic,
+  auditWhitebox,
+  changedFiles,
   auditSourceQuotes,
   SOURCE_LOG,
   sourceTexts,

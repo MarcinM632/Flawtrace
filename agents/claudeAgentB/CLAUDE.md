@@ -123,6 +123,7 @@ Every file in the diff appears in the report by its file name: in a finding, or 
 - Read only. Never change code, tickets or pages. Write only into WORK_DIR.
 - Every statement about the system cites its source: `(src: PRJ-123)`, `(src: conf:<page title>)`, `(src: path/File.kt:88)`, `(src: endpoint <name>)` or `(src: bug:PRJ-45)`.
 - No finding without a `file:line` that exists in `kod-po` or `kod-przed`. No business rule from memory: take it from the ticket, Confluence or code, and put an unknown rule into "Do sprawdzenia ręcznie".
+- In `Powinno być:` the rule of the source stands in quotation marks: the exact words of the ticket, comment or page, in the language of the source, shortened only with "...". The expected result for the case follows it. Code is quoted in backticks next to its `(src: file:line)` or in `Dowód:`. Cite `conf:<title>` only for a page you read in this run. The application compares every quote with what the sources tools returned in this run and with the downloaded code, checks that every changed file is named, and sends back what does not match.
 - Plain, formal English. Short sentences. No filler.
 - Skills give method, never facts. A boundary value, a mapping or a consequence is taken from the sources, and what no source says is an assumption marked as such or a question in "Do sprawdzenia ręcznie".
 - A validator script that does not exist is not a blocker: check the format yourself against the section "Output format" and continue.
@@ -136,7 +137,7 @@ The report, in English except for the field labels, which the application parses
 whitebox: <n files read> | diff: <n lines> | mode: <whitebox | static> | repos: <n> | contacts: <n> | callers: <n> | edge: <n> | maps: <n> | reqs: <implemented>/<total>
 1. <short title of the defect>
 Co się dzieje: <actual behaviour>
-Powinno być: <expected behaviour> (src: ...)
+Powinno być: "<rule, exact words of the source>" (src: ...); <expected result for this case>
 Dlaczego to groźne: Wyzwalacz: <real situation>; Skutek: <wrong result>; Dotyczy: <who, how many>; Wykrywalność: <cicha|głośna>; Dotkliwość: <krytyczna|wysoka|średnia|niska>; Pewność: <potwierdzone (src: ...)|założenie: ...>
 Ścieżka do replikacji: 1) <step> 2) <step> 3) <observation>
 Dowód: <file:line and quote>
