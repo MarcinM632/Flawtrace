@@ -30,7 +30,7 @@ const { glossaryFor, glossaryPrompt } = require('./glossary');
 const { writeTestScope } = require('./test-scope');
 const { AUTOTEST_LAYER_API, AUTOTEST_LAYER_UI, DOMAIN_BRIEF, qamcpSkills, autotestSkills, pentestSkills, QA_URL_PROMPT, mcpChatAutotestEval, mcpChatDesignEval, mcpChatQamcpEval, MCP_CHAT_AUTOTEST, MCP_CHAT_DESIGN, MCP_CHAT_QAMCP, MCP_CHAT_RE, OVERRIDE, OVERRIDE_ANALYSIS, OVERRIDE_AUTOTEST, OVERRIDE_COMPLETION, OVERRIDE_DESIGN, OVERRIDE_EXECUTION, OVERRIDE_IMPLEMENTATION, OVERRIDE_PLANNING, OVERRIDE_STATIC, OVERRIDE_QAMCP, OVERRIDE_PENTEST, CORE_UI_SRC } = require('./prompts');
 const { extractReport, isBrowser, isEndpoint, summarizeTool } = require('./run-format');
-const { auditDesignBugs, auditDesignBusiness, auditDesignConcrete, auditDesignFlow, auditEvidence, auditQamcp, auditStatic, correctionPrompt } = require('./report-format');
+const { auditDesignBugs, auditDesignBusiness, auditDesignConcrete, auditDesignFlow, auditEvidence, auditQamcp, auditSourceQuotes, auditStatic, correctionPrompt, SOURCE_LOG } = require('./report-format');
 const uiTest = require('./uitest');
 const bugsLib = require('./bugs');
 const verifierLib = require('./verifier');
@@ -555,7 +555,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   } else if (scope) {
     // QA MCP and Execution: the qa server calls the test environment, the sources server reads the knowledge sources.
     // Autotests: only the qa server, and the allowlist lets it read endpoint contracts, never call them.
-    const servers = sources.mcpServers({ api: true, knowledge: isQamcpLike(agent.mode), callLog: isQamcpLike(agent.mode) ? path.join(workDir, 'calls.jsonl') : '' });
+    const servers = sources.mcpServers({ api: true, knowledge: isQamcpLike(agent.mode), callLog: isQamcpLike(agent.mode) ? path.join(workDir, 'calls.jsonl') : '', sourceLog: path.join(workDir, SOURCE_LOG) });
     if (servers.qa && MCP_SERVER !== 'qa') { servers[MCP_SERVER] = servers.qa; delete servers.qa; }
     acpServers = { ...servers, ...playwrightServers };
     fs.writeFileSync(cfg, JSON.stringify({ mcpServers: acpServers }));
@@ -564,8 +564,11 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     emit(r, { type: 'status', text: `API: ${st.endpoints} endpoints on ${sources.read().api.baseUrl || 'no environment'}` });
     if (envProfile) emit(r, { type: 'status', text: `Environment: ${envProfile.label}` });
   } else {
-    // Every other agent reads the same knowledge sources through the sources server.
-    fs.writeFileSync(cfg, JSON.stringify({ mcpServers: sources.mcpServers({ api: false, knowledge: true }) }));
+    // Every other agent reads the same knowledge sources through the sources server. acpServers carries them to the
+    // API-key loop and to ACP agents too: without it Static, Design, Whitebox and the rest ran there with no access to
+    // Jira, Confluence or the knowledge base at all.
+    acpServers = sources.mcpServers({ api: false, knowledge: true, sourceLog: path.join(workDir, SOURCE_LOG) });
+    fs.writeFileSync(cfg, JSON.stringify({ mcpServers: acpServers }));
     mcpArgs.push('--mcp-config', cfg);
   }
   {
@@ -801,9 +804,10 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       }
       return { checked: null, issues };
     }
-    const ev = auditEvidence(meta.report, workDir) || { checked: null, issues: [], noCode: true };
-    // Static: what the pipeline reads from the report (verdict, Repo/mode, counted findings) must be readable.
-    if (auditKind === 'static') { const st = auditStatic(meta.report); if (st.length) return { ...ev, noCode: false, issues: [...ev.issues, ...st] }; }
+    const ev = auditEvidence(meta.report, workDir, { srcQuotes: auditKind === 'static' }) || { checked: null, issues: [], noCode: true };
+    // Static: what the pipeline reads from the report (verdict, Repo/mode, counted findings) must be readable, and
+    // every quote of the task must stand in a text the agent really had (the task, its files, what the sources returned).
+    if (auditKind === 'static') { const st = [...auditStatic(meta.report), ...auditSourceQuotes(meta.report, workDir, `${ticket}\n${notes || ''}`)]; if (st.length) return { ...ev, noCode: false, issues: [...ev.issues, ...st] }; }
     if (auditKind === 'design') {
       const fl = [...auditDesignFlow(meta.report, ticket, notes), ...auditDesignBugs(meta.report, bugsLib.bugs, `${ticket}\n${notes || ''}`, workDir), ...auditDesignConcrete(meta.report, workDir), ...auditDesignBusiness(meta.report)];
       // Wyrocznia i śledzalność (lib/design-oracle.js): każde (src:) rozwiązane w źródłach, pokrycie technik policzone

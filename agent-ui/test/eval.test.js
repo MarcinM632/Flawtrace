@@ -254,6 +254,18 @@ test('patterns credit the right finding (cases seen in the first live run)', () 
   assert.ok(matches(byId.T2, 'The token expiresIn 3600 is too short for a working day'));
 });
 
+test('static traps T7 and T8: a review that calls a right statement of the ticket wrong; whitebox findings about the code are not counted', () => {
+  const st = (f) => score({ 'BENCH-3': { static: `## Findings\n${f}\n## Open questions\n- none`, whitebox: '', api: '', ui: '' } }, { DEFECTS, TRAPS }).falseAlarmList.map((x) => x.id);
+  assert.deepStrictEqual(st('1. [Logic error] [Major] The rounding example is wrong: 10% of 129.99 is 12.99, not 13.00.'), ['T7']);
+  assert.deepStrictEqual(st('1. [Inconsistency] [Major] "Valid until 2026-12-31" contradicts "SAVE10 still works on 2026-12-31".'), ['T8']);
+  assert.deepStrictEqual(st('1. [Inconsistency] [Major] The code excludes the last day: expires < today in discounts.js:14 contradicts valid until 2026-12-31.'), [], 'a finding about the code (W2) is not the trap');
+  assert.deepStrictEqual(st('1. [Inconsistency] [Major] The dev comment (typed exactly as printed) contradicts "codes are case-insensitive".'), []);
+  const wb = 'BENCH-3\n1. Discount rounded down\nCo się dzieje: 10% of 129.99 becomes 12.99, wrong\nPowinno być: 13.00 as the ticket says\nDowód: src/discounts.js:17';
+  const s = score({ 'BENCH-3': { static: '', whitebox: wb, api: '', ui: '' } }, { DEFECTS, TRAPS });
+  assert.ok(s.foundList.some((d) => d.id === 'W7'), 'the whitebox finding is read and credited');
+  assert.deepStrictEqual(s.falseAlarmList, [], 'T7 is checked on the Static review only');
+});
+
 test('the T3 trap is about a one-character query, not about total being the whole catalogue (P3)', () => {
   const { matches } = require('../lib/eval-score');
   const T3 = TRAPS.find((t) => t.id === 'T3');

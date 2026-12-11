@@ -13,9 +13,9 @@ Review: static, checklist-based | requirements: 3 | findings: 2 | scenarios: 1 |
 R1 [rule] "at least 8 characters" (src: BENCH-1)
 
 ## Findings
-1. [Consistency] [Major] Lock duration differs
+1. [Inconsistency] [Major] Lock duration differs
 Requirement: R2
-2. [Testability] [Minor] "Secure" is not measurable
+2. [Untestable] [Minor] "Secure" is not measurable
 Requirement: R3
 
 ## Open questions
@@ -35,7 +35,7 @@ test('a well-formed report has no issues, and the pipeline reads the same verdic
 test('missing verdict or Repo/mode line, and findings the app cannot count', () => {
   assert.deepEqual(codes(GOOD.replace(/STATUS: NEEDS REWORK/, 'Verdict: needs rework')), ['static-no-verdict']);
   assert.deepEqual(codes(GOOD.replace(/^Repo\/mode:.*\n/m, '')), ['static-no-mode']);
-  const loose = GOOD.replace('1. [Consistency] [Major] Lock', '1. **Major** — Lock');
+  const loose = GOOD.replace('1. [Inconsistency] [Major] Lock', '1. **Major** — Lock');
   assert.deepEqual(codes(loose), ['static-finding-format', 'static-verdict-mismatch', 'static-count-mismatch']);
   assert.equal(pipeline.staticFindingCount(loose), 1, 'this is what the pipeline would have counted');
 });

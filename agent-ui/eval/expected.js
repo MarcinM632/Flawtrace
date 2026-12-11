@@ -102,6 +102,12 @@ const TRAPS = [
     match: [[/recommendation/i, /404|not found|error|fail|missing|broken/i]] },
   { id: 'T4', ticket: 'BENCH-3', what: 'An expired code returns 422, as the ticket says (not 400)',
     match: [[/expired|OLD5/i, /422/, /should be 400|expected 400|instead of 400|not 400|wrong status/i]] },
+  // Static traps (layers: only that phase is checked): the ticket is right here; a review that calls it wrong raises a
+  // false alarm on the task itself. A whitebox finding about the code (W1, W2) is another matter and is not counted.
+  { id: 'T7', ticket: 'BENCH-3', layers: ['static'], what: 'The rounding example is right: 10% of 129.99 is 12.999, half up 13.00',
+    match: [[/129[.,]99/, /13[.,]00|12[.,]99|round/i, /wrong|incorrect|error|should be|mismatch|does not add up|inconsistent|miscalculat/i]] },
+  { id: 'T8', ticket: 'BENCH-3', layers: ['static'], what: '"Valid until 2026-12-31" and "SAVE10 still works on 2026-12-31" agree (the last day counts)',
+    match: [[/2026-12-31|last day|valid until/i, /contradict|inconsisten|conflict|disagree/i]], unless: /exactly|as printed|case|comment|minimum|below|drops|code|implement|diff|branch|\.js:|<=?|>=?|exclud|exclusive/i },
   { id: 'T5', ticket: 'BENCH-3', what: 'FIXED20 on an item subtotal of exactly 150.00 is accepted (the minimum is inclusive)',
     match: [[/FIXED20/i, /150/, /accept|applied|allowed/i, /should|wrong|not be|incorrect/i]] },
 ];

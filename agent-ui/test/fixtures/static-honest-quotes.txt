@@ -1,0 +1,21 @@
+BENCH-1 — Customer registration and sign-in
+Repo/mode: shop, static
+Sources: BENCH-1, src/config.js, src/auth.js
+Review: static | requirements: 3 | findings: 1 | scenarios: 3 | code files read: 2
+
+## Requirements
+R1 [business rule] "an account is locked for 15 minutes after 5 failed sign-in attempts in a row" (src: BENCH-1) | varies: duration
+R2 [business rule] "After 5 failed attempts in a row the account is locked for 30 minutes: sign-in returns 423 even with the right password." (src: BENCH-1) | varies: duration
+R3 [functional] "A successful sign-in returns a token valid for 1 hour (expiresIn 3600)." (src: BENCH-1) | varies: none
+R4 [data] "The password has at least 8 characters ... at least one digit" (src: BENCH-1) | varies: length
+R5 [constraint] "lockedUntil = Date.now() + config.LOCK_MINUTES" (src: src/auth.js:29) | varies: none
+
+## Existing logic
+- The lock lasts `LOCK_MINUTES: 15,` minutes (src: src/config.js:7)
+- The check reads `user.lockUntil && user.lockUntil > Date.now()` (src: src/auth.js:26)
+
+## Findings
+1. [Inconsistency] [Major] Lock duration differs between description and criteria
+Requirement: R1, R2
+Task says: "locked for 15 minutes" (src: BENCH-1 description) and "the account is locked for 30 minutes" (src: BENCH-1 acceptance criteria)
+System or source says: `LOCK_MINUTES: 15,` (src: src/config.js:7)

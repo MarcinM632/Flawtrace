@@ -26,7 +26,13 @@ function create({ dataDir, resetHours = 6, memoryMb = 256, uid = null, log = () 
     if (starting) return starting;
     starting = (async () => {
       require('../eval/build-shop').buildApp(app); // fresh files each start: nothing a run left behind survives
-      if (uid != null) try { fs.chownSync(app, uid, uid); } catch (_) { /* not root */ }
+      if (uid != null) try {
+        fs.chownSync(app, uid, uid);
+        // The shop's user must pass through the data folder to reach its own files (as a workspace does): a data
+        // folder made with 0700 (mkdtemp, a fresh volume) otherwise stops it with "Cannot find module". 0711 lets it
+        // pass without listing what is inside.
+        if ((fs.statSync(dataDir).mode & 0o111) !== 0o111) fs.chmodSync(dataDir, 0o711);
+      } catch (_) { /* not root */ }
       port = await freePort();
       /** @type {any} */
       const opts = { cwd: app, env: { PATH: process.env.PATH || '', PORT: String(port), NODE_OPTIONS: `--max-old-space-size=${memoryMb}` }, stdio: 'ignore', windowsHide: true };

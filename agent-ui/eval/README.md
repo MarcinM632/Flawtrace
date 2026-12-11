@@ -1,6 +1,6 @@
 # Benchmark of the testing flow
 
-A small web shop with **30 seeded defects** and **6 traps** (correct behaviour that looks suspicious), three tickets and a scorer. It answers one question: how many real defects does Full tests find, and how many false alarms does it raise?
+A small web shop with **30 seeded defects** and **8 traps** (correct behaviour that looks suspicious; T7 and T8 are correct statements of a ticket, traps for the Static review), three tickets and a scorer. It answers one question: how many real defects does Full tests find, and how many false alarms does it raise?
 
 | Ticket | Feature | Phases | Seeded defects |
 | --- | --- | --- | --- |

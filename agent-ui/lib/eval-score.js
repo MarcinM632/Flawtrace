@@ -119,7 +119,7 @@ function score(reports, expected) {
     (layers.length ? found : missed).push({ id: d.id, ticket: d.ticket, what: d.what, primary: d.primary, by: layers });
   }
   for (const tr of expected.TRAPS.filter((x) => tickets.includes(x.ticket))) {
-    for (const l of LAYERS) all[tr.ticket + '|' + l].forEach((f, i) => { if (matches(tr, f)) falseAlarms.push({ id: tr.id, ticket: tr.ticket, layer: l, what: tr.what, finding: f.slice(0, 300) }); });
+    for (const l of tr.layers || LAYERS) all[tr.ticket + '|' + l].forEach((f, i) => { if (matches(tr, f)) falseAlarms.push({ id: tr.id, ticket: tr.ticket, layer: l, what: tr.what, finding: f.slice(0, 300) }); });
   }
   const extra = [];
   for (const [k, list] of Object.entries(all)) list.forEach((f, i) => {

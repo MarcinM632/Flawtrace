@@ -400,7 +400,7 @@ function indexCode(dirs) {
  * Analyses / Test design: każdy "plik:linia" w raporcie musi istnieć w pobranym kodzie (kod-po albo kod-przed),
  * a linia mieścić się w pliku. Zwraca { checked, issues } albo null, gdy nie ma pobranego kodu.
  */
-function auditEvidence(report, workDir) {
+function auditEvidence(report, workDir, { srcQuotes = false } = {}) {
   // kod-po / kod-przed pierwszego repo i kod-po-<repo> / kod-przed-<repo> każdego następnego (qa-git.sh prepare).
   let entries = []; try { entries = fs.readdirSync(workDir); } catch (_) { /* brak katalogu */ }
   const dirs = entries.filter((d) => /^kod-(po|przed)(-[\w.-]+)?$/.test(d)).map((d) => path.join(workDir, d)).filter((d) => fs.statSync(d).isDirectory());
@@ -427,31 +427,45 @@ function auditEvidence(report, workDir) {
   // quotation marks is never taken for a claim about the code. Spaces and case do not matter.
   const squash = (t) => String(t).replace(/\s+/g, ' ').trim().toLowerCase();
   const wrongQuote = [], elsewhere = [];
+  // One quote against one file:line mark: near the line, elsewhere in the file, or nowhere.
+  const checkQuote = (pm, quote) => {
+    if (!quote || !/[(){}\[\]=<>;_]/.test(quote)) return;
+    const piece = squash(quote.split(/\.\.\.|…/)[0]);
+    if (piece.length < 8) return;
+    const want = pm[1].replace(/\\/g, '/');
+    const cands = (idx.get(path.basename(want)) || []).filter((p) => !want.includes('/') || p.split(path.sep).join('/').endsWith(want));
+    let near = false, elseAt = 0, readable = false;
+    const from = +pm[2], to = pm[3] ? +pm[3] : +pm[2];
+    for (const p of cands) {
+      let ls; try { ls = fs.readFileSync(p, 'utf8').split('\n'); } catch (_) { continue; }
+      readable = true;
+      if (squash(ls.slice(Math.max(0, from - 1 - QUOTE_NEAR), to + QUOTE_NEAR).join(' ')).includes(piece)) { near = true; break; }
+      let at = ls.findIndex((l, k) => squash(ls.slice(k, k + 3).join(' ')).includes(piece));
+      while (at >= 0 && squash(ls.slice(at + 1, at + 4).join(' ')).includes(piece)) at++; // the line where it begins
+      if (at >= 0 && !elseAt) elseAt = at + 1;
+    }
+    if (!readable || near) return;
+    (elseAt ? elsewhere : wrongQuote).push(elseAt ? `${pm[0]} (found at line ${elseAt})` : pm[0]);
+  };
   for (const m of String(report).matchAll(/^Dowód:\s*(.+)$/gm)) {
     const text = m[1];
     const marks = [...text.matchAll(PROOF_RE)];
     marks.forEach((pm, i) => {
       const rest = text.slice(pm.index + pm[0].length, i + 1 < marks.length ? marks[i + 1].index : undefined);
       const qm = rest.match(/`([^`]{8,200})`|"([^"]{8,200})"|„([^”]{8,200})”/);
-      const quote = qm && (qm[1] || qm[2] || qm[3]);
-      if (!quote || !/[(){}\[\]=<>;_]/.test(quote)) return;
-      const piece = squash(quote.split(/\.\.\.|…/)[0]);
-      if (piece.length < 8) return;
-      const want = pm[1].replace(/\\/g, '/');
-      const cands = (idx.get(path.basename(want)) || []).filter((p) => !want.includes('/') || p.split(path.sep).join('/').endsWith(want));
-      let near = false, elseAt = 0, readable = false;
-      const from = +pm[2], to = pm[3] ? +pm[3] : +pm[2];
-      for (const p of cands) {
-        let ls; try { ls = fs.readFileSync(p, 'utf8').split('\n'); } catch (_) { continue; }
-        readable = true;
-        if (squash(ls.slice(Math.max(0, from - 1 - QUOTE_NEAR), to + QUOTE_NEAR).join(' ')).includes(piece)) { near = true; break; }
-        let at = ls.findIndex((l, k) => squash(ls.slice(k, k + 3).join(' ')).includes(piece));
-        while (at >= 0 && squash(ls.slice(at + 1, at + 4).join(' ')).includes(piece)) at++; // the line where it begins
-        if (at >= 0 && !elseAt) elseAt = at + 1;
-      }
-      if (!readable || near) return;
-      (elseAt ? elsewhere : wrongQuote).push(elseAt ? `${pm[0]} (found at line ${elseAt})` : pm[0]);
+      checkQuote(pm, qm && (qm[1] || qm[2] || qm[3]));
     });
+  }
+  // Static review: a line that cites exactly one file:line in "(src: ...)" and quotes code in backticks claims that
+  // the code stands there ("System or source says: `LOCK_MINUTES: 15,` (src: src/config.js:7)"). Only backticks:
+  // double quotes in that report quote the task, not the code.
+  if (srcQuotes) {
+    for (const line of String(report).split('\n')) {
+      if (/^Dowód:/.test(line) || !line.includes('`')) continue;
+      const marks = [...line.matchAll(/\(src:\s*([^)]*)\)/g)].flatMap((sm) => [...sm[1].matchAll(PROOF_RE)]);
+      if (marks.length !== 1) continue;
+      for (const q of line.matchAll(/`([^`]{8,200})`/g)) checkQuote(marks[0], q[1]);
+    }
   }
   const issues = [];
   if (wrongQuote.length) issues.push({ code: 'evidence-quote-missing', items: wrongQuote, text: `The quoted code is not in the cited file near the cited line: ${wrongQuote.join(', ')}. Quote what the line really says, or correct the reference.` });
@@ -588,13 +602,80 @@ function auditStatic(report) {
   const good = numbered.filter((l) => /^\d+\. \[[A-Za-z ]+\] \[(Critical|Major|Minor)\] /.test(l));
   const bad = numbered.filter((l) => !good.includes(l));
   if (bad.length) issues.push({ code: 'static-finding-format', items: bad.slice(0, 5), text: `${bad.length} finding title(s) are not in the form "N. [<Class>] [Critical|Major|Minor] <title>", so the app does not count them:\n  ${bad.slice(0, 5).join('\n  ')}` });
+  const odd = good.filter((l) => !STATIC_CLASSES.includes(l.match(/^\d+\. \[([A-Za-z ]+)\]/)[1]));
+  if (odd.length) issues.push({ code: 'static-finding-class', items: odd.slice(0, 5), text: `${odd.length} finding(s) use a class that is not one of ${STATIC_CLASSES.join(', ')}:\n  ${odd.slice(0, 5).join('\n  ')}` });
   const sev = good.map((l) => l.match(/\] \[(Critical|Major|Minor)\] /)[1]);
   const heavy = sev.filter((s) => s !== 'Minor').length;
   if (verdict === 'TASK OK' && heavy) issues.push({ code: 'static-verdict-mismatch', text: `The verdict is TASK OK but ${heavy} finding(s) are Major or Critical; TASK OK needs none` });
   if (verdict === 'NEEDS REWORK' && good.length && !heavy) issues.push({ code: 'static-verdict-mismatch', text: 'The verdict is NEEDS REWORK but every finding is Minor; NEEDS REWORK needs at least one Major or Critical finding' });
-  if (verdict === 'BLOCKED' && !sev.includes('Critical')) issues.push({ code: 'static-verdict-mismatch', text: 'The verdict is BLOCKED but no finding is Critical' });
+  if (verdict === 'BLOCKED' && !good.some((l) => /^\d+\. \[Impossible\] \[Critical\] /.test(l))) issues.push({ code: 'static-verdict-mismatch', text: 'The verdict is BLOCKED but no finding is [Impossible] [Critical]; BLOCKED means the task cannot be built on the current system' });
   const declared = (text.match(/^Review:.*\bfindings:\s*(\d+)/im) || [])[1];
   if (declared != null && Number(declared) !== good.length && !(Number(declared) === 0 && /^none:/im.test(sec.trim()))) issues.push({ code: 'static-count-mismatch', text: `The Review line says findings: ${declared}, but ## Findings has ${good.length}` });
+  return issues;
+}
+
+// ---------------------------------------------------------------- quotes of the sources (Static review)
+// The sources server writes what it returned to the agent into this file of the run (mcp/sources-server.js).
+const SOURCE_LOG = 'source-texts.jsonl';
+const STATIC_CLASSES = ['Impossible', 'Inconsistency', 'Logic error', 'Gap', 'Ambiguity', 'Duplicate', 'Impact', 'Interface', 'Untestable'];
+// Letters and digits only: quotes differ from the source in punctuation, quotation marks and spaces, not in words.
+const words = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Everything the agent was given or read: the task, the data files of the run, and the logged answers of the sources server. */
+function sourceTexts(workDir, input = '') {
+  const parts = [String(input || '')];
+  let logged = null;
+  try {
+    const raw = fs.readFileSync(path.join(workDir || '', SOURCE_LOG), 'utf8');
+    logged = [];
+    for (const l of raw.split('\n')) { if (!l.trim()) continue; try { const j = JSON.parse(l); logged.push(j); parts.push(String(j.text || '')); } catch (_) { /* a torn line */ } }
+  } catch (_) { /* an older run, or nothing was read */ }
+  try {
+    const dir = path.join(workDir || '', 'data');
+    for (const f of fs.readdirSync(dir)) if (/\.(md|txt|json|csv|ya?ml|feature|html?|xml)$/i.test(f)) parts.push(fs.readFileSync(path.join(dir, f), 'utf8').slice(0, 2e6));
+  } catch (_) { /* no data files */ }
+  return { text: parts.join('\n'), logged };
+}
+
+/**
+ * Static review: the words it puts in quotation marks as the task's ("R1 [...] "..." (src: PRJ-1)", "Task says: "...""),
+ * and the Confluence pages it names, must come from a text the agent really had. A quote that is not there is either a
+ * paraphrase (the method asks for the exact words, so they can be checked) or an invented requirement.
+ * A quote whose words are mostly not in the sources at all is taken for a translation of a source in another
+ * language: then only its numbers are checked. Returns [] when there is no source text to compare with.
+ */
+function auditSourceQuotes(report, workDir, input = '') {
+  const issues = [];
+  const { text, logged } = sourceTexts(workDir, input);
+  const corpus = ' ' + words(text) + ' ';
+  if (corpus.trim().length < 40) return issues;
+  const vocab = new Set(corpus.split(' ').filter((w) => w.length >= 3));
+  const numbers = new Set(corpus.split(' ').filter((w) => /^\d+$/.test(w)));
+  const notThere = [], numberNotThere = [];
+  for (const line of String(report || '').split('\n')) {
+    if (!/^(R\d+ \[|Task says:)/.test(line)) continue;
+    const src = [...line.matchAll(/\(src:\s*([^)]*)\)/g)].map((m) => m[1]).join(', ');
+    // A requirement taken from the code is checked against the code (auditEvidence), not here.
+    if (src && src.split(/[,;]/).every((r) => !r.trim() || /^[\w./-]+\.[A-Za-z]\w{0,5}:\d+(-\d+)?$/.test(r.trim()))) continue;
+    for (const qm of line.matchAll(/"([^"]{12,400})"|“([^”]{12,400})”|„([^”]{12,400})”/g)) {
+      const quote = qm[1] || qm[2] || qm[3];
+      const pieces = quote.split(/\.\.\.|…|\[\.\.\.\]/).map(words).filter((p) => p.split(' ').length >= 3);
+      if (!pieces.length || pieces.every((p) => corpus.includes(' ' + p + ' '))) continue;
+      const ws = words(quote).split(' ').filter((w) => w.length >= 3);
+      const known = ws.filter((w) => vocab.has(w)).length / Math.max(1, ws.length);
+      const short = `"${quote.length > 90 ? quote.slice(0, 87) + '...' : quote}" (${line.slice(0, line.indexOf(' ')) || 'line'})`;
+      if (known >= 0.6) { notThere.push(short); continue; }
+      const nums = (words(quote).match(/\b\d+\b/g) || []).filter((n) => !numbers.has(n));
+      if (nums.length) numberNotThere.push(`${short}: ${[...new Set(nums)].join(', ')}`);
+    }
+  }
+  if (notThere.length) issues.push({ code: 'static-quote-not-in-source', items: notThere, text: `${notThere.length} quote(s) of the task are not in the ticket, the comments or the pages read in this run: ${notThere.slice(0, 5).join('; ')}. Open the source again and copy its exact words; when the words are not there, the requirement is not in the source: remove it or make it an open question` });
+  if (numberNotThere.length) issues.push({ code: 'static-number-not-in-source', items: numberNotThere, text: `Numbers in quotes of the task appear in no source read in this run: ${numberNotThere.slice(0, 5).join('; ')}. Quote the source in its own language and with its own numbers` });
+  if (logged) {
+    const pages = ' ' + words(logged.filter((c) => /^confluence_/.test(c.tool)).map((c) => c.text).join('\n')) + ' ';
+    const cited = [...new Set([...String(report || '').matchAll(/\(src:[^)]*?\bconf:\s*([^,;)|]+)/g)].map((m) => m[1].trim()).filter(Boolean))];
+    const unread = cited.filter((t) => !pages.includes(' ' + words(t) + ' '));
+    if (unread.length) issues.push({ code: 'static-page-not-read', items: unread, text: `The report cites Confluence page(s) that were not read in this run: ${unread.slice(0, 5).map((t) => 'conf:' + t).join(', ')}. Read the page with confluence_get_page and quote it, or remove the reference` });
+  }
   return issues;
 }
 
@@ -702,6 +783,9 @@ function correctionPrompt(mode, issues) {
 
 module.exports = {
   auditStatic,
+  auditSourceQuotes,
+  SOURCE_LOG,
+  sourceTexts,
   auditDesignBugs,
   auditDesignBusiness,
   auditDesignConcrete,

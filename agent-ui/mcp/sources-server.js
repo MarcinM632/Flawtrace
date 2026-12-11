@@ -38,7 +38,21 @@ function knowledgeFiles() {
 
 const relK = (p) => path.relative(KNOWLEDGE, p).split(path.sep).join('/');
 
-serve({
+// What this server handed to the agent, kept for the app's check of the report (QA_SOURCE_LOG, one JSON line per call):
+// a quote of the ticket or a page in the report must stand in a text the agent really read. Code, endpoint lists and
+// computed test items are not source text and are not kept.
+const SOURCE_LOG = process.env.QA_SOURCE_LOG || '';
+const KEEP = new Set(['knowledge_read', 'knowledge_search', 'jira_get_issue', 'jira_search', 'confluence_search', 'confluence_get_page']);
+function logged(def) {
+  if (!SOURCE_LOG) return def;
+  return { ...def, tools: def.tools.map((t) => (!KEEP.has(t.name) ? t : { ...t, handler: async (a) => {
+    const out = await t.handler(a);
+    try { fs.appendFileSync(SOURCE_LOG, JSON.stringify({ tool: t.name, args: a, text: (typeof out === 'string' ? out : JSON.stringify(out)).slice(0, 400000) }) + '\n'); } catch (_) { /* the log never breaks a read */ }
+    return out;
+  } })) };
+}
+
+serve(logged({
   name: 'sources',
   instructions: 'Read only access to the knowledge sources: the knowledge base, Jira, Confluence, local code repositories and the API endpoint contracts. Use them to ground every rule and expected result.',
   tools: [
@@ -143,4 +157,4 @@ serve({
       },
     },
   ],
-});
+}));

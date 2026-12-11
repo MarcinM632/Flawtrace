@@ -111,6 +111,7 @@ Every requirement `Rn` appears again in the report: in a finding (`Requirement: 
 - Every statement about the system cites its source: `(src: PRJ-123)`, `(src: PRJ-123 comment)`, `(src: conf:<page title>)`, `(src: path/File.kt:88)`, `(src: endpoint <name>)` or `(src: bug:PRJ-45)`.
 - A finding about the code needs a `file:line` that exists in `kod-po` or `kod-przed`. Write the path relative to the repository root (`src/main/.../File.kt:88`), without the repository name and without the `kod-po` prefix. The application checks every cited line against the downloaded code.
 - No business rule from memory. Unknown means open question.
+- Text in quotation marks is a quote: the exact words of the source, in the language of the source, shortened only with "...". The application compares every quote in a requirement line and in "Task says:" with the task and with what the sources tools returned in this run, and every code quote in backticks with the cited line. A quote that is not there comes back for correction. Cite `conf:<title>` only for a page you read in this run.
 - You do not design test cases and you do not write test code. You review the task.
 - Plain, formal English. Short sentences. No filler. The words of the client's sources, not synonyms.
 - A validator script that does not exist is not a blocker: check the format yourself against "Output format" and continue.

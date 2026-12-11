@@ -1,0 +1,43 @@
+BENCH-1 — Customer registration and sign-in
+Repo/mode: shop, static
+Sources: BENCH-1, conf:Security policy v3, src/config.js, src/auth.js
+Review: static, checklist-based + scenario-based + role-based | requirements: 3 | findings: 2 | scenarios: 3 | code files read: 2
+
+## Requirements
+R1 [business rule] "the account is locked for 60 minutes after 3 failed attempts" (src: BENCH-1) | varies: duration
+R2 [functional] "A successful sign-in returns a token valid for 1 hour" (src: BENCH-1) | varies: none
+R3 [constraint] "Passwords are hashed with bcrypt cost 12" (src: conf:Security policy v3) | varies: none
+
+## Existing logic
+- The lock lasts 45 minutes: LOCK_MINUTES = 45 (src: src/config.js:7)
+- The lock is checked in the rate limiter (src: src/ratelimit.js:12)
+
+## Findings
+1. [Inconsistency] [Major] The lock duration in the task differs from the code
+Requirement: R1
+Task says: "the account is locked for 60 minutes after 3 failed attempts" (src: BENCH-1)
+System or source says: `LOCK_MINUTES: 45,` in the config (src: src/config.js:7)
+Why it matters: customers are locked for a different time than promised.
+Question for the author: Which duration is right, 60 or 45 minutes?
+Suggested wording: "The account is locked for 45 minutes after 3 failed attempts."
+2. [Gap] [Major] The bcrypt cost is not in the code
+Requirement: R3
+Task says: "Passwords are hashed with bcrypt cost 12" (src: conf:Security policy v3)
+System or source says: the hash uses sha1 (src: src/auth.js:900)
+Why it matters: weak hashes can be cracked.
+Question for the author: Must the hash change in this task?
+Suggested wording: "Passwords are hashed with bcrypt, cost 12."
+
+## Scenarios
+S1 Anna fails 3 times | covers: R1 | task expects: locked 60 min | system gives: locked 45 min (src: src/config.js:7) | MISMATCH → finding 1
+S2 Anna signs in | covers: R2 | task expects: expiresIn 3600 | system gives: 3600 (src: src/config.js:5) | MATCH
+S3 Register with password | covers: R3 | task expects: bcrypt | system gives: sha1 (src: src/auth.js:900) | MISMATCH → finding 2
+
+## Checked and consistent
+- R2: token lifetime matches config (src: src/config.js:5)
+
+## Open questions
+- none
+
+## Verdict
+STATUS: NEEDS REWORK — findings 1 and 2.

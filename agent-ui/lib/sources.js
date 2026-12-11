@@ -722,11 +722,13 @@ async function test() {
 const MCP_DIR = path.join(APP_DIR, 'mcp');
 
 /** MCP server entries for a run. `qa` calls the test environment, `sources` reads the knowledge sources. */
-function mcpServers({ api = false, knowledge = true, callLog = '' } = {}) {
+// sourceLog: a file where the sources server writes what it returned (ticket, comments, pages, knowledge), so the app
+// can check the quotes of a report against the real source text (lib/report-format.js auditSourceQuotes).
+function mcpServers({ api = false, knowledge = true, callLog = '', sourceLog = '' } = {}) {
   const servers = {};
   const env = { QA_DATA_DIR: DATA_DIR, QA_SOURCES_FILE: FILE, QA_SPECS_DIR: SPECS_DIR, QA_KNOWLEDGE_DIR: knowledgeDir(), QA_REPOS: JSON.stringify(repoList().map((r) => ({ name: r.name, path: r.path }))) };
   if (api) servers.qa = { command: process.execPath, args: [path.join(MCP_DIR, 'api-server.js')], env: { ...env, ...(callLog ? { QA_CALL_LOG: callLog } : {}) } };
-  if (knowledge) servers.sources = { command: process.execPath, args: [path.join(MCP_DIR, 'sources-server.js')], env };
+  if (knowledge) servers.sources = { command: process.execPath, args: [path.join(MCP_DIR, 'sources-server.js')], env: { ...env, ...(sourceLog ? { QA_SOURCE_LOG: sourceLog } : {}) } };
   return servers;
 }
 

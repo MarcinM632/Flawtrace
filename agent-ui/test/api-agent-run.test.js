@@ -102,6 +102,19 @@ test('QA MCP runs on the API loop: tools started, call logged, report extracted'
   assert.ok(run.meta.usage && run.meta.usage.input > 0);
 });
 
+test('Static (and every agent without the test API) gets the sources tools on the API loop', async () => {
+  // Before the fix these agents ran on an API key with no tool server at all: no Jira, Confluence or knowledge base.
+  requests = [];
+  const start = await post('/api/runs', { agent: 'static', ticket: 'Review the task: the account is locked after 5 failed sign-ins' });
+  assert.equal(start.status, 201, await start.clone().text());
+  const run = await finished((await start.json()).id);
+  const log = run.events.map((e) => `${e.type}:${e.text}`).join('\n');
+  assert.match(log, /Running on your own API key/, log);
+  assert.ok(requests.length >= 1, 'the model was asked');
+  const names = (requests[0].tools || []).map((t) => t.name);
+  for (const t of ['knowledge_list', 'knowledge_read', 'jira_get_issue', 'confluence_get_page']) assert.ok(names.some((n) => n.endsWith('sources__' + t)), `the model was offered ${t}: ${names.join(', ')}`);
+});
+
 test('Autotests (they run code) are refused on a hosted deployment', async () => {
   const start = await post('/api/runs', { agent: 'autotest', ticket: 'Check that the pet can be added and read back' });
   // The run must start and then be refused by the hosted guard: a test that returned early on any other status
