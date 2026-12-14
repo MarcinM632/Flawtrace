@@ -1198,6 +1198,7 @@
   <nav class="pm-tabs" id="pmTabs" role="tablist" aria-label="Metrics sections">
     <button type="button" role="tab" data-pt="overview" class="on"><span>Overview</span></button>
     <button type="button" role="tab" data-pt="improve"><span>Improve</span><i class="pm-badge" id="pmBadgeImprove" hidden></i></button>
+    <button type="button" role="tab" data-pt="build"><span>Build metric</span><i class="pm-new">AI</i></button>
     <span class="pm-tabs-sep" aria-hidden="true"></span>
     <button type="button" role="tab" data-pt="effectiveness"><span>Finding defects</span><i class="pm-badge" hidden></i></button>
     <button type="button" role="tab" data-pt="efficiency"><span>Cost and effort</span><i class="pm-badge" hidden></i></button>
@@ -1241,6 +1242,42 @@
       <div id="impDiag"></div>
       <div id="impHist"></div>
     </div>
+  </section>
+
+  <section class="pm-pane mb" data-pane="build" hidden>
+    <div class="mb-ask">
+      <h2>Ask for any chart</h2>
+      <p>Write what you want to see, in any language. The AI picks the data and the chart, Flawtrace computes it from what it recorded, and you can change every part by hand.</p>
+      <form class="mb-form" id="mbForm" autocomplete="off">
+        <textarea id="mbPrompt" rows="2" maxlength="1000" placeholder="e.g. Bugs this month in each of the four apps"></textarea>
+        <button class="btn primary" id="mbGo" type="submit">Build</button>
+      </form>
+      <div class="mb-ex" id="mbEx"></div>
+      <ol class="mb-progress" id="mbProgress" hidden>
+        <li data-k="1">Reading the question</li><li data-k="2">AI writes the chart spec</li><li data-k="3">Checking it against your data</li><li data-k="4">Drawing the chart</li>
+      </ol>
+      <p class="mb-err" id="mbErr" hidden></p>
+    </div>
+    <article class="mb-result" id="mbResult" hidden>
+      <header class="mb-rh">
+        <div><h3 id="mbTitle"></h3><p id="mbExplain"></p></div>
+        <div class="mb-ra">
+          <div class="seg mb-view" id="mbView"><button type="button" data-v="chart" class="on">Chart</button><button type="button" data-v="table">Table</button></div>
+          <button class="btn sm" id="mbSave" type="button">Save to my metrics</button>
+        </div>
+      </header>
+      <div class="mb-spec" id="mbSpec" aria-label="What the chart shows"></div>
+      <div class="mb-chart" id="mbChart"></div>
+      <p class="mb-foot" id="mbFoot"></p>
+      <form class="mb-refine" id="mbRefine" autocomplete="off">
+        <input id="mbRefineIn" maxlength="1000" placeholder="Change it: “per week”, “only critical”, “as a pie”, “compare with last month”…">
+        <button class="btn sm" type="submit">Change</button>
+      </form>
+    </article>
+    <section class="mb-mine">
+      <h3 class="imp-h">My metrics <small id="mbMineN"></small><span class="mb-live" title="Saved charts are recomputed from the current data every minute"><i></i>Live</span></h3>
+      <div class="mb-grid" id="mbMine"></div>
+    </section>
   </section>
 
   <section class="pm-pane" data-pane="group" hidden>
@@ -3220,6 +3257,7 @@
 <script src="/js/38-getstarted.js"></script>
 <script src="/js/39-integrations.js"></script>
 <script src="/js/40-process.js"></script>
+<script src="/js/41-build-metric.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

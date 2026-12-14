@@ -169,6 +169,8 @@ function processData() {
   };
 }
 const improvements = improvementsLib.create({ file: path.join(DATA_DIR, 'improvements.json'), measure: (key, period) => processMetrics.measure(processData(), key, period) });
+const metricBuilder = require('./lib/metric-builder').create({ file: path.join(DATA_DIR, 'custom-metrics.json'), data: processData,
+  complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
 const releaseWatch = require('./lib/release-watch');
 releaseWatch.start(); // co godzinę: nowe taski w bieżącym wydaniu -> auto static test + powiadomienie w UI
 const coverage = require('./lib/coverage');
@@ -467,6 +469,17 @@ const server = http.createServer(async (req, res) => {
       try {
         if (req.method === 'POST' && p === '/api/improvements') return json(res, 201, improvements.start(await body(req).catch(() => ({})) || {}, card()));
         if ((m = p.match(/^\/api\/improvements\/([a-f0-9]{12})\/decide$/)) && req.method === 'POST') return json(res, 200, improvements.decide(m[1], await body(req).catch(() => ({})) || {}));
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      return json(res, 404, { error: 'Not found' });
+    }
+    // Build metric: a question in plain words -> the AI fills in a checked chart spec -> the server computes it.
+    if (p === '/api/metric-builder' || p.startsWith('/api/metric-builder/')) {
+      try {
+        if (req.method === 'GET' && p === '/api/metric-builder') return json(res, 200, { catalog: metricBuilder.catalog(), saved: metricBuilder.list() });
+        if (req.method === 'POST' && p === '/api/metric-builder/ask') { const b = await body(req).catch(() => ({})) || {}; return json(res, 200, await metricBuilder.ask({ prompt: b.prompt, previous: b.previous })); }
+        if (req.method === 'POST' && p === '/api/metric-builder/run') { const b = await body(req).catch(() => ({})) || {}; return json(res, 200, metricBuilder.run(b.spec)); }
+        if (req.method === 'POST' && p === '/api/metric-builder/saved') return json(res, 201, metricBuilder.add(await body(req).catch(() => ({})) || {}));
+        if ((m = p.match(/^\/api\/metric-builder\/saved\/([a-f0-9]{12})$/)) && req.method === 'DELETE') return json(res, 200, metricBuilder.remove(m[1]));
       } catch (e) { return json(res, e.status || 500, { error: e.message }); }
       return json(res, 404, { error: 'Not found' });
     }

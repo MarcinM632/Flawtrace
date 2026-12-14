@@ -76,6 +76,7 @@ function pmRender(){
   document.querySelectorAll('#view-process .pm-pane').forEach(p=>p.hidden=p.dataset.pane!==(isGroup?'group':t));
   $('#pmPeriod').hidden=!(t==='overview'||isGroup);
   if(t==='improve')loadImprovements();
+  if(t==='build')mbOpen();
   if(!PM_DATA)return;
   if(t==='overview'){
     $('#pmAreas').innerHTML=PM_DATA.groups.map(pmArea).join('');

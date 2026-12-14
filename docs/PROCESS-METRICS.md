@@ -144,3 +144,29 @@ The server enforces these rules, so the cycle cannot be bent from the page or th
 Pilots are stored in `improvements.json` in the data directory. The API is `GET /api/improvements`,
 `POST /api/improvements` with `{metric, action, days}`, and `POST /api/improvements/:id/decide` with
 `{decision: keep|retry|stop, reason}`.
+
+## Build metric
+
+The **Build metric** tab answers free questions with a chart: "bugs this month in each of the four apps", "critical
+bugs per week by app", "average Full test cost per app this year". The flow:
+
+1. The question goes to the AI provider chosen in Settings, together with a catalogue of what can be counted: the
+   datasets (bug registry, confirmed defects, agent runs, Full tests, regression suite runs, Jira defects), their fields
+   and the values those fields really have (the app names, services, severities).
+2. The AI answers with a chart spec only: dataset, measure (count, sum, average, median, min, max, or the share of rows
+   matching a condition), filters, period, what to split by, a time interval and the chart type. It never writes code
+   and never reads the data itself.
+3. The server checks every part of the spec against the catalogue. An invalid spec goes back to the AI once with the
+   error; a chart type that cannot show the data is corrected and the page says so.
+4. The server computes the chart from the recorded data and the page draws it: bars, stacked bars, lines, areas, a pie,
+   a single number or a table, with a tooltip on every mark and a table view of the same numbers.
+
+The spec is shown as chips under the chart (Data, Measure, Split by, Over time, Period, Chart, filters), so every part
+can be changed by hand without asking the AI again, and a follow-up such as "per week" or "only critical" changes the
+chart on screen. Without an AI provider the same chips build the chart by hand.
+
+**My metrics** keeps up to 30 saved charts. They store the spec, not the numbers, so each one is recomputed from the
+current data whenever it is shown and every minute while the tab is open.
+
+API: `GET /api/metric-builder` (catalogue and saved charts), `POST /api/metric-builder/ask` with `{prompt, previous}`,
+`POST /api/metric-builder/run` with `{spec}`, `POST /api/metric-builder/saved`, `DELETE /api/metric-builder/saved/:id`.
