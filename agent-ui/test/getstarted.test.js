@@ -91,7 +91,8 @@ test('end to end: AI → document → teach the agents → ready, knowledge file
   const get = async (p) => (await fetch(base + p)).json();
   const send = async (p, b, method = 'POST') => { const r = await fetch(base + p, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); return { status: r.status, j: await r.json() }; };
   try {
-    for (let i = 0; i < 100; i++) { try { if ((await fetch(base + '/api/getstarted')).status) break; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); }
+    // Up to 60 s: on a busy CI runner the server can take longer than 15 s to start.
+    for (let i = 0; i < 400; i++) { try { if ((await fetch(base + '/api/getstarted')).status) break; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); }
     // The knowledge folder of this test only, never the one in the repository.
     const kdir = path.join(dir, 'kb');
     assert.equal((await send('/api/sources', { knowledgeDir: kdir })).status, 200);

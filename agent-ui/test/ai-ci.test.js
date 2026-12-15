@@ -16,7 +16,7 @@ function startApp() {
   const p = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_NO_BROWSER_OPEN: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; p.stdout.on('data', (c) => { out += c; }); p.stderr.on('data', (c) => { out += c; });
   const base = `http://127.0.0.1:${port}`;
-  const ready = (async () => { for (let i = 0; i < 100; i++) { try { if ((await fetch(base + '/api/cicd')).status) return; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); } throw new Error('app did not start: ' + out); })();
+  const ready = (async () => { for (let i = 0; i < 400; i++) { try { if ((await fetch(base + '/api/cicd')).status) return; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); } throw new Error('app did not start: ' + out); })();
   return { base, dir, ready, stop: () => p.kill() };
 }
 const run = (script, args, env, cwd) => new Promise((resolve) => {

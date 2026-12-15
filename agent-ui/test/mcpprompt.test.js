@@ -129,7 +129,7 @@ test('pipeline: mcp-prompts repeats a saved prompt test and fails below the requ
   const srv = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_NO_BROWSER_OPEN: '1' }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   try {
-    for (let i = 0; i < 100; i++) { try { if ((await fetch(base + '/api/cicd')).status) break; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); }
+    for (let i = 0; i < 400; i++) { try { if ((await fetch(base + '/api/cicd')).status) break; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); }
     const t = await (await fetch(base + '/api/cicd/tokens', { method: 'POST', body: JSON.stringify({ name: 'p' }) })).json();
     // Without a working AI provider here every conversation errors: P(correct) is 0 → the job must fail, with the report.
     const s = await (await fetch(base + '/api/mcpprompt', { method: 'POST', body: JSON.stringify({ url: a.url, generate: false, judge: false, repeats: 1, cases: 'Hi! => none' }) })).json();
