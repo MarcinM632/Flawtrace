@@ -8,6 +8,8 @@ const path = require('node:path');
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-start-'));
 fs.mkdirSync(path.join(data, 'runs', 'work'), { recursive: true });
 process.env.QA_DATA_DIR = data;
+// The synchronous start (no run limit): the throw happens inside startRun itself.
+process.env.QA_MAX_PARALLEL_RUNS = '0';
 const { startRun } = require('../lib/run-agent');
 const { runs } = require('../lib/store');
 

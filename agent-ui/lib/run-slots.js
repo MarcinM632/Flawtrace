@@ -1,9 +1,12 @@
 // Run slots seen from the workspace: before an agent run starts its `claude` process (or agent loop and browser), it
 // takes a slot. Hosted (QA_SLOT_URL set by the gateway): the gateway decides for the whole server, so many customers
-// at once queue fairly instead of exhausting memory. Local: QA_MAX_PARALLEL_RUNS (0 or unset = no limit, as before).
+// at once queue fairly instead of exhausting memory. Local: QA_MAX_PARALLEL_RUNS, 3 when unset (a run with a browser takes
+// about 0.5-1 GB); 0 = no limit.
 const SLOT_URL = process.env.QA_SLOT_URL || '';
 const TOKEN = process.env.QA_GATEWAY_TOKEN || '';
-const LOCAL_MAX = Math.max(0, Number(process.env.QA_MAX_PARALLEL_RUNS) || 0);
+const LOCAL_DEFAULT = 3;
+const LOCAL_MAX = process.env.QA_MAX_PARALLEL_RUNS == null || process.env.QA_MAX_PARALLEL_RUNS === ''
+  ? LOCAL_DEFAULT : Math.max(0, Number(process.env.QA_MAX_PARALLEL_RUNS) || 0);
 const POLL_MS = Number(process.env.QA_SLOT_POLL_MS) || 3000;
 const RENEW_MS = 30000;
 

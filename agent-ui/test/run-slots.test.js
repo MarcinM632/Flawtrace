@@ -76,7 +76,7 @@ test('workspace client: waits in the queue, reports the place, starts when a slo
   assert.equal(slots.stats().active, 0, 'everything released');
 });
 
-test('local mode: no limit by default; QA_MAX_PARALLEL_RUNS queues extra runs', async () => {
+test('local mode: 3 runs at once by default, 0 = no limit; QA_MAX_PARALLEL_RUNS queues extra runs', async () => {
   const code = `
     const s = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'run-slots'))});
     (async () => {
@@ -86,6 +86,7 @@ test('local mode: no limit by default; QA_MAX_PARALLEL_RUNS queues extra runs', 
       console.log(JSON.stringify({ unlimited: s.unlimited(), before, after: started, w }));
     })();`;
   const run = (env) => new Promise((resolve) => { const p = spawn(process.execPath, ['-e', code], { env: { ...process.env, QA_SLOT_URL: '', ...env } }); let o = ''; p.stdout.on('data', (c) => o += c); p.on('exit', () => resolve(JSON.parse(o))); });
-  assert.deepEqual(await run({ QA_MAX_PARALLEL_RUNS: '' }), { unlimited: true, before: true, after: true, w: [] });
+  assert.deepEqual(await run({ QA_MAX_PARALLEL_RUNS: '' }), { unlimited: false, before: true, after: true, w: [] }, 'two runs fit in the default of 3');
+  assert.deepEqual(await run({ QA_MAX_PARALLEL_RUNS: '0' }), { unlimited: true, before: true, after: true, w: [] });
   assert.deepEqual(await run({ QA_MAX_PARALLEL_RUNS: '1', QA_SLOT_POLL_MS: '20' }), { unlimited: false, before: false, after: true, w: ['workspace'] });
 });

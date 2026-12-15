@@ -22,7 +22,7 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 
 | Variable | Default | What it does |
 |---|---|---|
-| `QA_MAX_PARALLEL_RUNS` | no limit | Agent runs at the same time on this machine; the rest wait in a queue. Set it on a small machine (each run with a browser takes about 0.5–1 GB). |
+| `QA_MAX_PARALLEL_RUNS` | 3 | Agent runs at the same time on this machine; the rest wait in a queue and the run's log shows its place. Each run with a browser takes about 0.5–1 GB. Raise it on a large machine, `0` = no limit. Hosted, the gateway's own limits apply instead. |
 | `QA_RUN_LIMIT_MIN` | per agent: Test design 60, Pentest 60, Static/Planning/Analysis 50, Implementation 40, QA MCP/Execution 30, Autotests/UI Tests 20, Completion 15 | Hard time limit of one run, in minutes, for every agent at once. |
 | `QA_AGENT_MAX_STEPS` | 150 | Tool calls of one run of the built-in agent loop (API providers). |
 | `QA_VERIFIER_LIMIT_MIN` | 15 | Time limit of the finding verifier. |
