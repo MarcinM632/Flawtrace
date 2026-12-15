@@ -374,7 +374,7 @@ const PAGE={
   autotest:['Agents','Autotests','Write automated tests, run the Smoke and System packs, or any test in the suite.'],
   flow:['Test Flow','Test Flow','One prompt runs a ticket through planning, analysis, design, implementation, execution and completion.'],
   tfmonitor:['Metrics','Release monitoring','Release progress, status and priority per project, from Jira.'],
-  fulltest:['Test Flow','Full tests','One task from start to finish: review, whitebox, design and tests. You confirm the results before autotests and docs are written.'],
+  fulltest:['Test','Full test','One task from start to finish: review, whitebox, design and tests. You confirm the results before autotests and docs are written.'],
   runsummary:['Test Flow','Run summary','Every phase of one ticket on one page, from the latest runs.'],
   bugs:['Metrics','Bug registry','Findings in one place, and where they cluster.'],
   process:['Metrics','Process metrics','How effective, efficient and predictable the test process is, measured as in ISTQB Improving the Test Process 4.4 and Test Manager 2.6.'],
@@ -418,7 +418,7 @@ function showTab(t){
   const [crumb,title,desc]=PAGE[t];
   $('#crumb').textContent=crumb; $('#pageTitle').textContent=title; setTip($('#pageH'),esc(desc||''));
   document.title=title+' · Flawtrace';
-  try{history.replaceState(null,'',t==='runs'?location.pathname+location.search:'#'+t)}catch(e){}
+  try{history.replaceState(null,'',t==='fulltest'?location.pathname+location.search:'#'+t)}catch(e){}
   scrollTo(0,0);
   if(EST_BTN[t])showEstimate($('#'+EST_BTN[t][0]),EST_BTN[t][1]);
   if(t==='workspace')loadWorkspace();
@@ -446,7 +446,7 @@ function showTab(t){
   requestAnimationFrame(relayoutDoc);
 }
 document.querySelector('.nav').onclick=e=>{const b=e.target.closest('[data-tab]');if(b)showTab(b.dataset.tab)};
-// "More tools" folds the tabs most people rarely need. It opens by itself when one of them is shown
+// "Advanced" folds the single-agent tools and the pages most people rarely need. It opens by itself when one of them is shown
 // and shows a dot while something in it is running.
 function navMore(open,save){const m=$('#navMore'),b=$('#navMoreBtn');if(!m||!b)return;m.hidden=!open;b.setAttribute('aria-expanded',open?'true':'false');if(save)try{localStorage.setItem('qa.navMore',open?'1':'0')}catch{}}
 {const b=$('#navMoreBtn');if(b){b.onclick=()=>navMore($('#navMore').hidden,true);let o=null;try{o=localStorage.getItem('qa.navMore')}catch{}navMore(o==='1');
@@ -458,11 +458,12 @@ const showBugs=()=>showTab('bugs');
 function applyHash(){
   const [t,sub,id]=(location.hash||'').slice(1).split('/');
   if(t==='cicd'&&sub==='review'&&/^[a-f0-9]{12}$/.test(id||''))window.CI_DEEP=id;
-  if(VIEWS.includes(t)&&t!=='runs')showTab(t);
+  /* Full test is the home page: the address without a page opens it, unless the first-run setup is already shown. */
+  if(VIEWS.includes(t))showTab(t);else if($('#view-start').hidden)showTab('fulltest');
   /* First visit with nothing connected and no page in the address: start on the setup. */
   if(!t&&typeof srcFirstRun==='function')srcFirstRun();
   if(t==='autotest'&&sub)atSetSub(sub);
 }
-(function(){const [c,t,d]=PAGE.runs;$('#crumb').textContent=c;$('#pageTitle').textContent=t;setTip($('#pageH'),esc(d||''))})();
+(function(){const [c,t,d]=PAGE.fulltest;$('#crumb').textContent=c;$('#pageTitle').textContent=t;setTip($('#pageH'),esc(d||''))})();
 /* The agents' Polish layout words in English, for what a person reads (00-lang.js). */
 const enS=s=>ReportLang.status(s),enT=t=>ReportLang.english(t);

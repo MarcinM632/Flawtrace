@@ -80,10 +80,10 @@ The folder `knowledge/` already holds the test process, performance testing and 
 ## 4. Check
 
 1. Click **Test connections** on the Sources page. Every row must be green.
-2. Open **QA MCP** and run a short read-only process, for example: `List the first page of <a resource> and check that the answer is HTTP 200.`
+2. Open **Advanced → QA MCP** in the menu and run a short read-only process, for example: `List the first page of <a resource> and check that the answer is HTTP 200.`
 3. The report must name the endpoint it called and the call number, for example `[c1]`.
 
-When this works, run a real task through Test Flow: open **1. Planning**, paste a ticket key and switch the mode to **Auto** to run all phases one after another.
+When this works, run a real task: open **Full test** (the home page), paste a ticket key and press **Run full test**. Review, whitebox, test design and the API and UI tests run in order; you confirm the results, then autotests and documentation are written. The single agents and the seven-phase Test Flow are under **Advanced** in the menu.
 
 ## 5. More documentation
 
