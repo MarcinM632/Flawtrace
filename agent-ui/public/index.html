@@ -698,7 +698,17 @@
       <div class="panel-h"><h2 class="step-h"><span class="step-n" data-step="4">4</span>Code repositories</h2><span class="meta-r" id="srcRepoMeta"></span></div>
       <div class="panel-b">
         <p class="help">The agents check in the code what exists, what changed and which rules apply.</p>
-        <p class="help">the clone address from the repository page, or a local folder. Private repositories need git access on this computer, so check first that git clone works in a terminal.</p>
+        <p class="help">The clone address from the repository page, or a local folder. A private repository needs a token: connect the GitHub or GitLab account it belongs to, or give the repository its own token.</p>
+        <div class="git-acct">
+          <div class="git-acct-h"><b class="tip-anchor">Git account</b><span class="help">One read-only token for every repository on that server. GitHub: a fine-grained token with read access to Contents and Metadata, or a classic token with the repo scope. GitLab: a personal or group access token with read_api and read_repository. The token is stored encrypted and never shown again.</span></div>
+          <div class="row3">
+            <div class="field"><label for="srcGitProv">Service</label><select id="srcGitProv"><option value="">Not connected</option><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></div>
+            <div class="field"><label for="srcGitUrl">Server <span class="opt">only for Enterprise or self-hosted</span></label><input id="srcGitUrl" placeholder="https://gitlab.example.com" autocomplete="off"></div>
+            <div class="field"><label for="srcGitToken">Token</label><input id="srcGitToken" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="src-acts"><button type="button" class="btn sm" id="srcGitList">Choose repositories</button><span class="err" id="srcGitErr"></span></div>
+          <div id="srcGitRepos" hidden></div>
+        </div>
         <div id="srcRepos" class="src-rows"></div>
         <div class="src-acts"><button type="button" class="btn sm" id="srcRepoAdd">Add repository</button></div>
         <div class="src-save"><button type="button" class="btn" id="srcRepoSave">Save and sync</button><span class="err" id="srcRepoErr"></span></div>

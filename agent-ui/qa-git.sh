@@ -83,7 +83,9 @@ prepare() {
     mkdir -p "$QA_ROOT"
     git clone --no-checkout "git@$GIT_HOST:$(group_for "$repo")/$repo.git" "$dir" >&2
   fi
-  git -C "$dir" fetch origin --prune >&2
+  # A private repository is fetched by the app, with its token, right before the run (sources.refreshRepos): here a
+  # failed fetch only means the copy on disk is used.
+  git -C "$dir" fetch origin --prune >&2 || echo "qa-git: could not fetch $repo here; using the copy the app updated before the run" >&2
 
   local base=develop
   git -C "$dir" show-ref --verify --quiet "refs/remotes/origin/$base" || base=main

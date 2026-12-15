@@ -66,6 +66,7 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 | `JIRA_COMMENTS_HOURS` | 12 | Refresh of Jira comments. |
 | `TEST_RELEASE_HOURS` | 24 | Refresh of the release under test. |
 | `WORKSPACE_SYNC_MINUTES` | 15 | Pull of the connected repositories. |
+| `QA_REPO_REFRESH` | on | `0` turns off the fetch of the connected repositories right before an agent reads code (at most once in 2 minutes). Private repositories are fetched only there, with their token. |
 | `RELEASE_WATCH_MINUTES` | 60 | Release monitoring checks. |
 | `COVERAGE_WATCH_MINUTES` | 30 | Coverage monitoring checks. |
 | `DEFECT_LIFECYCLE_HOURS` | 24 | Refresh of the defect lifecycle figures. |
@@ -81,3 +82,14 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 | `QA_GUARD_TEST_PUBLIC` | none | Public hosts agents may test (comma separated). |
 | `QA_DEMO_URL` | none | Shared demo shop used by the sample data. |
 | `QA_OSV` | on | `0` turns off the dependency vulnerability lookup of repository scans. |
+
+## Sources from the environment
+
+These win over the values saved on the Sources page, so a hosted deployment can keep tokens out of the data folder.
+
+| Variable | What it sets |
+|---|---|
+| `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN` | Jira. |
+| `CONFLUENCE_URL` | Confluence (it uses the Jira login unless its own is saved). |
+| `API_BASE_URL`, `API_AUTH_VALUE` | The test environment API. |
+| `GIT_PROVIDER`, `GIT_URL`, `GIT_TOKEN` | The Git account: `github` or `gitlab`, the server for Enterprise or self-hosted (empty for github.com and gitlab.com), and a read-only token. Its token is used for every repository on that server that has no token of its own. |

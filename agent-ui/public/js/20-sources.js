@@ -54,6 +54,7 @@ async function loadSources(){
   $('#srcKbDir').value=d.knowledgeDir||'';$('#srcKbDir').placeholder=d.knowledgeDefault||'knowledge';
   SRC.specs=(d.api.specs||[]).map(s=>({...s}));
   SRC.repos=(d.repos||[]).map(r=>({...r}));
+  const g=d.git||{};$('#srcGitProv').value=g.provider||'';$('#srcGitUrl').value=g.url||'';$('#srcGitToken').value=g.token||'';srcGitShow();
   renderSources();
   api('/api/sources/knowledge').then(k=>{
     $('#srcKbMeta').textContent=k.files.length+' documents';
@@ -89,12 +90,38 @@ srcRowsInput($('#srcRepos'),()=>SRC.repos);
 $('#srcSpecAdd').onclick=()=>{SRC.specs.push({name:'',url:''});renderSources();const r=$('#srcSpecs').lastElementChild;if(r)r.querySelector('[data-k="url"]').focus()};
 $('#srcRepoAdd').onclick=()=>{SRC.repos.push({name:'',url:'',branch:''});renderSources();const r=$('#srcRepos').lastElementChild;if(r)r.querySelector('[data-k="url"]').focus()};
 
+/* The Git account: one token for the private repositories of GitHub or GitLab, and a list to add them from. */
+function srcGitShow(){const on=!!$('#srcGitProv').value;$('#srcGitUrl').closest('.field').hidden=!on;$('#srcGitToken').closest('.field').hidden=!on;$('#srcGitList').hidden=!on;if(!on){$('#srcGitRepos').hidden=true;$('#srcGitErr').textContent=''}}
+$('#srcGitProv').onchange=srcGitShow;
+const SRC_GIT={list:[],q:''};
+function srcGitRender(){
+  const box=$('#srcGitRepos'),have=new Set(SRC.repos.map(r=>r.url));
+  const q=SRC_GIT.q.toLowerCase(),list=SRC_GIT.list.filter(r=>!q||r.name.toLowerCase().includes(q));
+  const rows=list.slice(0,80).map(r=>`<li><span class="git-n">${esc(r.name)}</span>${r.private?'<span class="git-p">private</span>':''}<span class="git-d">${r.updated?esc(new Date(r.updated).toLocaleDateString()):''}</span>${have.has(r.url)?'<span class="git-added">Added</span>':`<button type="button" class="btn sm" data-gitadd="${esc(r.url)}">Add</button>`}</li>`).join('');
+  box.innerHTML=`<div class="git-filter"><input id="srcGitQ" placeholder="Filter ${SRC_GIT.list.length} repositories" value="${esc(SRC_GIT.q)}" autocomplete="off"></div><ul class="git-list">${rows||'<li class="muted-note">No repository matches.</li>'}</ul>${list.length>80?`<div class="muted-note">${list.length-80} more: filter by name.</div>`:''}`;
+  box.hidden=false;
+  const f=$('#srcGitQ');f.oninput=()=>{SRC_GIT.q=f.value;const at=f.selectionStart;srcGitRender();const g=$('#srcGitQ');g.focus();g.setSelectionRange(at,at)};
+}
+$('#srcGitRepos').addEventListener('click',e=>{
+  const b=e.target.closest('[data-gitadd]');if(!b)return;
+  const r=SRC_GIT.list.find(x=>x.url===b.dataset.gitadd);if(!r)return;
+  SRC.repos.push({name:r.name.split('/').pop(),url:r.url,branch:''});renderSources();srcGitRender();
+  $('#srcRepoErr').textContent='';toast('Added '+r.name+'. Save and sync to fetch it.');
+});
+$('#srcGitList').onclick=async()=>{
+  const b=$('#srcGitList'),err=$('#srcGitErr');err.textContent='';b.disabled=true;
+  try{await srcSave();const r=await api('/api/sources/git/repos');SRC_GIT.list=r.repos||[];srcGitRender()}
+  catch(e){err.textContent=e.message}
+  finally{b.disabled=false}
+};
+
 function srcForm(){
   return {
     jira:{url:$('#srcJiraUrl').value,email:$('#srcJiraEmail').value,token:$('#srcJiraToken').value,projects:$('#srcJiraProj').value},
     confluence:{url:$('#srcConfUrl').value,email:$('#srcConfEmail').value,token:$('#srcConfToken').value,spaces:$('#srcConfSpaces').value,publishSpace:$('#srcConfPubSpace').value,publishParent:$('#srcConfPubParent').value},
     api:{baseUrl:$('#srcBase').value,authHeader:$('#srcAuthH').value||'Authorization',authValue:$('#srcAuthV').value,readOnly:$('#srcRO').checked,specs:SRC.specs},
     repos:SRC.repos,
+    git:{provider:$('#srcGitProv').value,url:$('#srcGitUrl').value,token:$('#srcGitToken').value},
     knowledgeDir:$('#srcKbDir').value,
   };
 }

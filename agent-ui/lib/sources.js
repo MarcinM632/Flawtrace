@@ -15,11 +15,13 @@ const SPECS_DIR = path.join(DATA_DIR, 'specs');
 const REPOS_DIR = path.join(DATA_DIR, 'repos');
 const DEFAULT_KNOWLEDGE = path.join(ROOT, 'knowledge');
 const MASK = '********';
-const SECRETS = [['jira', 'token'], ['confluence', 'token'], ['api', 'authValue']];
+const SECRETS = [['jira', 'token'], ['confluence', 'token'], ['api', 'authValue'], ['git', 'token']];
 
 const EMPTY = () => ({
   jira: { url: '', email: '', token: '', projects: '' },
   confluence: { url: '', email: '', token: '', spaces: '', publishSpace: '', publishParent: '' },
+  // A GitHub or GitLab account: one read token for the private repositories on that host, and the list to pick from.
+  git: { provider: '', url: '', token: '' },
   repos: [],
   knowledgeDir: '',
   api: { baseUrl: '', authHeader: 'Authorization', authValue: '', specs: [], readOnly: false },
@@ -41,6 +43,9 @@ function read() {
   if (env.CONFLUENCE_URL) c.confluence.url = env.CONFLUENCE_URL;
   if (env.API_BASE_URL) c.api.baseUrl = env.API_BASE_URL;
   if (env.API_AUTH_VALUE) c.api.authValue = env.API_AUTH_VALUE;
+  if (env.GIT_PROVIDER) c.git.provider = env.GIT_PROVIDER;
+  if (env.GIT_URL) c.git.url = env.GIT_URL;
+  if (env.GIT_TOKEN) c.git.token = env.GIT_TOKEN;
   return c;
 }
 
@@ -55,7 +60,7 @@ function view() {
 function save(patch) {
   const cur = read();
   const next = EMPTY();
-  for (const k of ['jira', 'confluence', 'api']) next[k] = { ...cur[k], ...(patch[k] || {}) };
+  for (const k of ['jira', 'confluence', 'api', 'git']) next[k] = { ...cur[k], ...(patch[k] || {}) };
   // A masked or missing secret means "keep the stored one".
   for (const [a, b] of SECRETS) if (!patch[a] || patch[a][b] === MASK || patch[a][b] === undefined) next[a][b] = cur[a][b];
   next.repos = Array.isArray(patch.repos) ? patch.repos.map(cleanRepo).filter(Boolean) : cur.repos;
@@ -99,6 +104,11 @@ function save(patch) {
     if (w.key && !String(next.confluence.spaces || '').trim()) next.confluence.spaces = w.key;
   }
   next.api.readOnly = !!next.api.readOnly;
+  next.git.provider = ['github', 'gitlab'].includes(next.git.provider) ? next.git.provider : '';
+  next.git.url = String(next.git.url || '').trim().replace(/\/+$/, '');
+  if (next.git.url && !/^https?:\/\/[^\s@/]+(\/[^\s@]*)?$/i.test(next.git.url)) throw new Error('The Git server address must look like https://gitlab.example.com, with no login in it.');
+  if (HOSTED && next.git.url && !/^https:/i.test(next.git.url)) throw new Error('Only https:// Git servers are supported in Flawtrace Cloud.');
+  if (!next.git.provider) next.git = { provider: '', url: '', token: '' };
   const disk = secrets.mapFields(next, SECRETS, secrets.seal);
   disk.repos = next.repos.map((r) => (r.token ? { ...r, token: secrets.seal(r.token) } : r));
   require('./safe-write').safeWrite(FILE, JSON.stringify(disk, null, 2), { mode: 0o600 });
@@ -109,7 +119,7 @@ const safeName = (s) => String(s || '').trim().replace(/[^\w.-]+/g, '-').replace
 function cleanRepo(r) {
   if (!r || !String(r.url || '').trim()) return null;
   const url = String(r.url).trim();
-  if (HOSTED && !/^https:\/\/[^\s@]+$/i.test(url)) throw new Error('Only public https:// repository addresses without a password are supported in Flawtrace Cloud.');
+  if (HOSTED && !/^https:\/\/[^\s@]+$/i.test(url)) throw new Error('Only https:// repository addresses without a login are supported in Flawtrace Cloud. A private repository needs a token: its own, or the one of the connected Git account.');
   if (url.startsWith('-')) throw new Error('The repository address is not valid.');
   const name = (safeName(r.name) || safeName(path.basename(url).replace(/\.git$/, ''))).toLowerCase();
   if (/^[a-z][\w+.-]*:\/\/[^/]*@/i.test(url)) throw new Error('Remove the login from the URL. Use the token field.');
@@ -509,6 +519,54 @@ async function confluencePublish({ title, html }) {
 const isLocal = (u) => !HOSTED && /^([A-Za-z]:[\\/]|\/|\.{1,2}[\\/])/.test(u) && fs.existsSync(path.resolve(ROOT, u));
 const repoPath = (r) => (isLocal(r.url) ? path.resolve(ROOT, r.url) : path.join(REPOS_DIR, r.name));
 
+/* ---- The Git account: GitHub (github.com or Enterprise) or GitLab (gitlab.com or self-hosted) ---- */
+
+/** The web address of the account's server: https://github.com, https://gitlab.com, or the one set. */
+function gitWeb(g) {
+  if (g.url) return g.url;
+  return g.provider === 'gitlab' ? 'https://gitlab.com' : g.provider === 'github' ? 'https://github.com' : '';
+}
+const hostOf = (u) => { try { return new URL(u).hostname.toLowerCase(); } catch (_) { return ''; } };
+/** The read token of a repository: its own, or the account's when the repository is on the account's server. */
+function repoToken(r, c = read()) {
+  if (r.token) return r.token;
+  const g = c.git || EMPTY().git;
+  return g.provider && g.token && hostOf(r.url) && hostOf(r.url) === hostOf(gitWeb(g)) ? g.token : '';
+}
+
+/**
+ * The repositories the account's token can read, newest activity first: { name, url, branch, private, updated }.
+ * GitHub: /user/repos (on Enterprise under /api/v3). GitLab: /api/v4/projects?membership=true. At most 300.
+ */
+async function gitAccountRepos(opts = {}) {
+  const g = read().git || EMPTY().git;
+  if (!g.provider) throw Object.assign(new Error('Connect a GitHub or GitLab account first.'), { status: 400 });
+  if (!g.token) throw Object.assign(new Error('Add the token of the Git account.'), { status: 400 });
+  const web = gitWeb(g);
+  const gh = g.provider === 'github';
+  const apiBase = gh ? (hostOf(web) === 'github.com' ? 'https://api.github.com' : web + '/api/v3') : web + '/api/v4';
+  if (HOSTED) await require('./net-guard').assertPublicUrl(apiBase, { schemes: ['https:'] });
+  const headers = gh ? { Authorization: 'Bearer ' + g.token, Accept: 'application/vnd.github+json', 'User-Agent': 'flawtrace' } : { 'PRIVATE-TOKEN': g.token, Accept: 'application/json' };
+  const doFetch = opts.fetchImpl || fetch;
+  const out = [];
+  for (let page = 1; page <= 3; page++) {
+    const u = gh ? `${apiBase}/user/repos?per_page=100&sort=pushed&page=${page}` : `${apiBase}/projects?membership=true&simple=true&per_page=100&order_by=last_activity_at&page=${page}`;
+    const res = await doFetch(u, { headers, signal: AbortSignal.timeout(20000) });
+    if (res.status === 401) throw Object.assign(new Error('The token is not accepted.'), { status: 400 });
+    if (res.status === 403) throw Object.assign(new Error(gh ? 'The token cannot list repositories. A fine-grained token needs read access to Contents and Metadata.' : 'The token cannot list projects. It needs the read_api and read_repository scopes.'), { status: 400 });
+    if (!res.ok) throw Object.assign(new Error(`${gh ? 'GitHub' : 'GitLab'} answered HTTP ${res.status}.`), { status: 502 });
+    const list = await res.json();
+    if (!Array.isArray(list)) break;
+    for (const x of list) {
+      out.push(gh
+        ? { name: x.full_name, url: x.clone_url, branch: x.default_branch || '', private: !!x.private, updated: x.pushed_at || '' }
+        : { name: x.path_with_namespace, url: x.http_url_to_repo, branch: x.default_branch || '', private: x.visibility !== 'public', updated: x.last_activity_at || '' });
+    }
+    if (list.length < 100) break;
+  }
+  return out.filter((x) => x.name && x.url);
+}
+
 /** Git's own config, through the environment, that sends a private repository's token as an HTTP header. */
 function authEnv(url, token) {
   if (!token) return {};
@@ -532,8 +590,9 @@ function git(args, cwd, timeout = 300000, extraEnv = {}) {
 /** Git's last line, said so that a person knows what to do (and never with the token in it). */
 function repoError(err, r) {
   let m = String(err || '').split('\n').filter(Boolean).pop() || 'git failed';
-  if (r.token) m = m.split(r.token).join('***');
-  if (/Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[13]|HTTP 40[13]/i.test(m)) return r.token ? 'Token refused.' : 'Private repository. Add a token.';
+  const tok = repoToken(r);
+  if (tok) m = m.split(tok).join('***');
+  if (/Authentication failed|could not read Username|terminal prompts disabled|returned error: 40[13]|HTTP 40[13]/i.test(m)) return tok ? 'Token refused.' : 'Private repository. Add a token, or connect the Git account it belongs to.';
   if (/not found|returned error: 404|HTTP 404/i.test(m)) return 'Repository not found.';
   if (/Remote branch .* not found/i.test(m)) return 'Branch not found.';
   if (/Could not resolve host|Failed to connect|timed out/i.test(m)) return 'Cannot reach the server.';
@@ -541,11 +600,12 @@ function repoError(err, r) {
 }
 
 function repoList() {
-  return read().repos.map((r) => {
+  const c = read();
+  return c.repos.map((r) => {
     const p = repoPath(r);
     const ready = fs.existsSync(path.join(p, '.git')) || (isLocal(r.url) && fs.existsSync(p));
     const { token, ...rest } = r;
-    return { ...rest, private: !!token, path: p.split(path.sep).join('/'), local: isLocal(r.url), ready };
+    return { ...rest, private: !!repoToken(r, c), viaAccount: !token && !!repoToken(r, c), path: p.split(path.sep).join('/'), local: isLocal(r.url), ready };
   });
 }
 
@@ -553,7 +613,9 @@ function repoList() {
 async function syncRepos() {
   fs.mkdirSync(REPOS_DIR, { recursive: true });
   const out = [];
-  for (const r of read().repos) {
+  const c = read();
+  for (const r0 of c.repos) {
+    const r = { ...r0, token: repoToken(r0, c) };
     const p = repoPath(r);
     if (isLocal(r.url)) { out.push({ name: r.name, ok: true, message: 'Local folder' }); continue; }
     let res;
@@ -577,7 +639,27 @@ async function syncRepos() {
     const head = res.code === 0 ? (await git(['-C', p, 'log', '-1', '--format=%h %s'], ROOT)).out : '';
     out.push({ name: r.name, ok: res.code === 0, message: res.code === 0 ? head : repoError(res.err, r) });
   }
+  lastSync = { at: Date.now(), results: out };
   return out;
+}
+
+/** The last sync, so that a run started right after one does not fetch again. */
+let lastSync = { at: 0, results: [] };
+let syncing = null;
+/**
+ * Brings the connected repositories up to date before an agent reads code: a private one can be fetched only here, with
+ * its token (qa-git.sh, run by the agent, holds no token). Skipped when a sync finished less than maxAgeMs ago; one at a time.
+ */
+/** True when refreshRepos would fetch: a remote repository is connected and the last sync is older than maxAgeMs. */
+function refreshDue({ maxAgeMs = 120000 } = {}) {
+  return !!syncing || (Date.now() - lastSync.at >= maxAgeMs && read().repos.some((r) => !isLocal(r.url)));
+}
+function refreshRepos({ maxAgeMs = 120000 } = {}) {
+  if (!read().repos.some((r) => !isLocal(r.url))) return Promise.resolve([]);
+  if (syncing) return syncing;
+  if (Date.now() - lastSync.at < maxAgeMs) return Promise.resolve(lastSync.results);
+  syncing = syncRepos().finally(() => { syncing = null; });
+  return syncing;
 }
 
 /* ------------------------------------------------ API specifications ------------------------------------------------ */
@@ -778,6 +860,6 @@ function brief(mode) {
 module.exports = { atlassianUrl,
   apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch,
   adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
-  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, test, uploadSpec, view,
+  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, repoToken, test, uploadSpec, view,
   SPECS_DIR, FILE,
 };

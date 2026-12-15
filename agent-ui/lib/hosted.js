@@ -49,6 +49,7 @@ async function checkSources(patch) {
   if (patch.api && patch.api.baseUrl) list.push(['The test API', patch.api.baseUrl, ['http:', 'https:']]);
   for (const s of (patch.api && patch.api.specs) || []) if (s && s.url) list.push(['A specification address', s.url, ['http:', 'https:']]);
   for (const r of patch.repos || []) if (r && r.url) list.push(['A repository address', r.url, ['https:']]);
+  if (patch.git && patch.git.url) list.push(['The Git server', patch.git.url, ['https:']]);
   for (const [what, url, schemes] of list) {
     try { await assertPublicUrl(url, { schemes }); } catch (e) { return `${what}: ${e.message}`; }
   }

@@ -255,7 +255,18 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   // Without this a run without a slot limit started synchronously, and a throw left it "running" for ever: it blocked a
   // rerun of the same ticket and kept a hosted workspace "busy", so it was never put to sleep.
   const failStart = (e) => { if (!meta.finishedAt) { meta.status = 'failed'; meta.error = 'Could not start: ' + ((e && e.message) || e); finish(r); } };
+  // Agents that read code get the connected repositories up to date first: a private one is fetched here, with its
+  // token, because the agent's qa-git.sh holds none (sources.refreshRepos; skipped when synced in the last 2 minutes).
+  const readsCode = !agent.mode || ['static', 'planning', 'analysis', 'design', 'implementation', 'completion'].includes(agent.mode);
   const begin = (jiraText, jiraErr) => {
+    if (!readsCode || process.env.QA_REPO_REFRESH === '0' || !sources.refreshDue()) return beginSlot(jiraText, jiraErr);
+    emit(r, { type: 'status', text: 'Updating the connected repositories…' });
+    sources.refreshRepos()
+      .then((results) => { const bad = (results || []).filter((x) => !x.ok); if (bad.length) emit(r, { type: 'status', text: `Could not update ${bad.map((x) => `${x.name} (${x.message})`).join(', ')}; the agent reads the copy on disk.` }); })
+      .catch(() => { /* the copy on disk is read */ })
+      .finally(() => beginSlot(jiraText, jiraErr));
+  };
+  const beginSlot = (jiraText, jiraErr) => {
     if (runSlots.unlimited()) { try { return beginEnv(jiraText, jiraErr); } catch (e) { return failStart(e); } }
     // While it waits, the run says so in its meta (lists and Full tests show "Queued" instead of a running clock).
     runSlots.acquire(id, { onWait: (w) => { meta.queued = { reason: w.reason === 'workspace' ? 'slot' : 'server', place: w.position, limit: w.limit }; emit(r, { type: 'status', text: runSlots.waitText(w) }); }, isCancelled: () => meta.status === 'cancelled' })

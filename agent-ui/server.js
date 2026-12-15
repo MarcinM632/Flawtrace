@@ -618,6 +618,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/sources/test') {
       try { return json(res, 200, await sources.test()); } catch (e) { return json(res, 500, { error: e.message }); }
     }
+    if (req.method === 'GET' && p === '/api/sources/git/repos') {
+      // The repositories the connected GitHub or GitLab account can read, to add with one click.
+      try { return json(res, 200, { repos: await sources.gitAccountRepos() }); } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+    }
     if (req.method === 'POST' && p === '/api/sources/repos/sync') {
       try { return json(res, 200, { results: await sources.syncRepos(), view: sources.view() }); } catch (e) { return json(res, 500, { error: e.message }); }
     }

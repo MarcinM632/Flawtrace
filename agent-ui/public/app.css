@@ -2573,3 +2573,16 @@ g[data-tip]:hover .mb-hit{fill:color-mix(in srgb,var(--text-primary) 4%,transpar
 .bench-p{color:var(--text-secondary);font-size:12px;font-family:var(--mono,monospace);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .bench-c{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer}
 .bench-last{display:block;margin-top:8px;font-size:12px;color:var(--text-secondary)}
+
+/* Sources: the Git account and its repository picker */
+.git-acct{border:1px solid var(--border-subtle);border-radius:10px;padding:12px 14px;margin:4px 0 14px}
+.git-acct-h{display:flex;align-items:center;gap:6px;margin-bottom:8px;font-size:13px}
+.git-acct .row3{display:grid;grid-template-columns:160px 1fr 1fr;gap:10px}
+@media (max-width:860px){.git-acct .row3{grid-template-columns:1fr}}
+.git-filter input{width:100%;margin:10px 0 6px}
+.git-list{list-style:none;margin:0;padding:0;max-height:280px;overflow:auto;border-top:1px solid var(--border-subtle)}
+.git-list li{display:flex;align-items:center;gap:10px;padding:6px 2px;border-bottom:1px solid var(--border-subtle);font-size:13px}
+.git-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:12.5px}
+.git-p{font-size:11px;color:var(--text-secondary);border:1px solid var(--border-subtle);border-radius:999px;padding:0 7px}
+.git-d{font-size:12px;color:var(--text-tertiary);width:86px;text-align:right}
+.git-added{font-size:12px;color:var(--text-secondary);width:52px;text-align:center}
