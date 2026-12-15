@@ -2601,3 +2601,9 @@ g[data-tip]:hover .mb-hit{fill:color-mix(in srgb,var(--text-primary) 4%,transpar
 .ft-origin{margin-bottom:8px}
 .linkish{background:none;border:0;padding:0;font:inherit;color:var(--accent,inherit);text-decoration:underline;cursor:pointer}
 .ft-pr{width:100%;max-width:520px;height:32px;margin-top:8px;padding:0 10px;border:1px solid var(--border-default);border-radius:var(--r-sm);background:var(--bg-field);color:var(--text-primary);font:inherit;font-size:13px}
+/* Accuracy and cost: this month's spend */
+.acc-spend{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border-default);font-size:13px;color:var(--text-secondary)}
+.acc-spend b{color:var(--text-primary);font-weight:600}
+.spend-bar{display:inline-block;width:120px;height:6px;border-radius:3px;background:var(--border-default);overflow:hidden}
+.spend-bar i{display:block;height:100%;background:var(--success,#2f9e66)}
+.spend-bar.mid i{background:var(--warning,#c98a14)}.spend-bar.lo i{background:var(--danger,#d14343)}

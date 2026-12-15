@@ -236,7 +236,7 @@ function ftRenderDetail(){
     <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':'Retry this phase'}</button>`:''}</div></div>`:'';
   const origin=v.options.rerunOf?`<div class="ft-sub ft-origin">Run again from ${esc(FT_FROM_NAME[v.options.rerunOf.from]||v.options.rerunOf.from)}. The earlier phases are kept from <button class="linkish" data-ft-go="${esc(v.options.rerunOf.id)}">the earlier test</button>.</div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(enS(v.static.verdict))}</span>`:'';
-  box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
+  box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}${v.costUsd&&(FT.defects||[]).length?' · '+ftMoney(v.costUsd/FT.defects.length)+' per confirmed defect':''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
   <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}${origin}
     <h5 class="ft-h">1 · Run ${gate}</h5>${FT_STAGES.slice(0,3).map(s=>ftStageRow(v,s)).join('')}${ftEnvRow(v)}${FT_STAGES.slice(3).map(s=>ftStageRow(v,s)).join('')}
 ${!busy&&!v.sample?ftRerunHtml(v):''}
@@ -267,7 +267,7 @@ async function loadFullTests(){await ftRefresh(true);ftPoll();ftLoadAccuracy()}
 /* Accuracy: precision from the tester's decisions (per layer, per confidence, per week) and the benchmark (lib/accuracy.js). */
 const FT_CONF_NAME={confirmed:'Repeated',likely:'Not repeated',check:'Check by hand'};
 async function ftLoadAccuracy(){
-  let a;try{a=await api('/api/accuracy')}catch(_){return}
+  let a,sp=null;try{[a,sp]=await Promise.all([api('/api/accuracy'),api('/api/spend').catch(()=>null)])}catch(_){return}
   const d=a.decisions,b=a.benchmark,box=$('#ftAcc');
   $('#ftAccPanel').hidden=false;
   const pc=x=>x==null?'–':Math.round(x*100)+'%';
@@ -279,7 +279,15 @@ async function ftLoadAccuracy(){
   box.innerHTML=d.decided?`<div class="acc-row">${kpi('All',d,'Results confirmed as defects, out of all you decided on')}${kpi('API',d.byLayer.api)}${kpi('UI',d.byLayer.ui)}<div class="acc-trend" title="Precision per week, last 8 weeks">${bars}</div></div>
     <div class="acc-foot">${conf?`<span title="Precision by the confidence the app gave the result">${esc(conf)}</span>`:''}<span>${bl}</span></div>`
     :`<div class="acc-foot"><span>No decisions yet: confirm the results of a Full test and precision shows here.</span><span>${bl}</span></div>`;
+  if(sp)box.insertAdjacentHTML('beforeend',ftSpendHtml(sp));
   ftBench();
+}
+/* This month's spend against the monthly budget, and the cost of one confirmed defect (lib/spend.js). */
+function ftSpendHtml(sp){
+  const lim=sp.limitUsd?` of ${ftMoney(sp.limitUsd)}`:'';
+  const bar=sp.limitUsd?`<span class="spend-bar ${sp.usedPct>=100?'lo':sp.usedPct>=80?'mid':'hi'}" title="${sp.usedPct}% of the monthly budget"><i style="width:${Math.min(100,sp.usedPct)}%"></i></span>`:'';
+  const per=sp.perDefectUsd!=null?`${ftMoney(sp.perDefectUsd)} per confirmed defect (${sp.defects})`:'no defect confirmed yet';
+  return `<div class="acc-spend"><span class="tip-anchor"><b>This month</b> ${ftMoney(sp.spentUsd)}${lim}</span><span class="help">Agent runs started this calendar month, ${sp.runs} so far${sp.costUnknown?`, ${sp.costUnknown} with no known cost (an agent on a subscription reports none)`:''}. ${sp.limitUsd?'When the monthly budget is used up, new runs do not start until the 1st.':'No monthly budget is set.'} Set it in Settings &gt; AI provider.</span>${bar}<span class="muted-note">${per}</span>${sp.over?'<span class="ft-warn">Budget used up: new runs will not start.</span>':''}</div>`;
 }
 /* The benchmark run from here (lib/benchmark-runner.js): the seeded shop, recall and false alarms. Local installs only. */
 const FTB={timer:0,pick:['BENCH-2'],was:false};

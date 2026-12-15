@@ -297,6 +297,9 @@ function startRun(agentKey, ticket, notes, extra = {}) {
       return finish(r);
     }
   }
+  // The monthly USD budget of the workspace (Settings > AI provider): when it is used up, a new run does not start.
+  const monthNo = require('./spend').refusal([...runs.values()].map((x) => x.meta).filter((m) => m && m.id !== id), (llmLib.current().budget || {}).monthUsd || 0);
+  if (monthNo) { meta.status = 'failed'; meta.error = monthNo; return finish(r); }
   // QA MCP, Execution, Pentest and Autotests reach the test environment through the qa MCP server (Sources > API).
   const usesApi = isQamcpLike(agent.mode) || agent.mode === 'autotest';
   const glossary = isQamcpLike(agent.mode) ? glossaryFor(ticket + '\n' + (notes || '') + '\n' + (jiraText || '')) : null;

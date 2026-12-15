@@ -9,7 +9,7 @@ function applyTheme(pref){
 themeMq.addEventListener('change',()=>{if(themePref()==='auto')applyTheme('auto')});
 
 /* ---------- settings window ---------- */
-const ST={tab:'look',info:null,test:null,llm:null,llmMsg:null,mail:null,mailMsg:null,mailList:null};
+const ST={tab:'look',info:null,test:null,llm:null,llmMsg:null,mail:null,mailMsg:null,mailList:null,spend:null};
 const stCode=(t)=>`<div class="st-code"><button type="button" class="btn sm st-copy" data-copy>Copy</button><pre>${esc(t)}</pre></div>`;
 const stStep=(n,title,body)=>`<li class="st-step"><span class="st-n">${n}</span><div><b>${title}</b>${body}</div></li>`;
 
@@ -94,14 +94,15 @@ function llmBudgetForm(v,p){
   <div class="st-form">
     <label>Per run<input id="llmRunTokens" type="number" min="0" step="100000" value="${esc(String(b.runTokens??v.defaultRunTokens??''))}" autocomplete="off"></label>
     <label>Per day, whole workspace<input id="llmDayTokens" type="number" min="0" step="1000000" value="${esc(String(b.dayTokens??0))}" autocomplete="off"></label>
+    <label>Per month, whole workspace (USD)<input id="llmMonthUsd" type="number" min="0" step="10" value="${esc(String(b.monthUsd??0))}" autocomplete="off"></label>
   </div>
-  <p class="st-hint">Now: ${fmt(b.runTokens)} per run, ${fmt(b.dayTokens)} per day.</p>`;
+  <p class="st-hint">Now: ${fmt(b.runTokens)} per run, ${fmt(b.dayTokens)} per day, ${b.monthUsd?'$'+Number(b.monthUsd).toFixed(2):'no limit'} per month.${ST.spend?` This month: $${ST.spend.spentUsd.toFixed(2)} spent on ${ST.spend.runs} run(s)${ST.spend.perDefectUsd!=null?`, $${ST.spend.perDefectUsd.toFixed(2)} per confirmed defect`:''}.`:''} When the monthly budget is used up, new runs do not start until the 1st.</p>`;
 }
-async function llmLoad(){try{ST.llm=await api('/api/llm')}catch(e){ST.llm=null;ST.llmMsg={ok:false,text:e.message}}}
+async function llmLoad(){try{ST.llm=await api('/api/llm')}catch(e){ST.llm=null;ST.llmMsg={ok:false,text:e.message}}try{ST.spend=await api('/api/spend')}catch(_){ST.spend=null}}
 const llmExtras=()=>{
   const o={};
   if($('#llmFbProv'))o.fallbacks=$('#llmFbProv').value?[{provider:$('#llmFbProv').value,model:$('#llmFbModel').value,baseUrl:$('#llmFbUrl')?$('#llmFbUrl').value:'',key:$('#llmFbKey')?$('#llmFbKey').value:''}]:[];
-  if($('#llmRunTokens'))o.budget={runTokens:$('#llmRunTokens').value,dayTokens:$('#llmDayTokens').value};
+  if($('#llmRunTokens'))o.budget={runTokens:$('#llmRunTokens').value,dayTokens:$('#llmDayTokens').value,monthUsd:$('#llmMonthUsd').value};
   return o;
 };
 const llmBody=(extra)=>({...llmExtras(),provider:$('#llmProv').value,model:$('#llmModel')?$('#llmModel').value:'',baseUrl:$('#llmUrl')?$('#llmUrl').value:'',key:$('#llmKey')?$('#llmKey').value:'',acpPreset:$('#llmAcpPreset')?$('#llmAcpPreset').value:undefined,acpCommand:$('#llmAcpCmd')?$('#llmAcpCmd').value:undefined,...extra});

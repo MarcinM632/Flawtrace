@@ -56,11 +56,14 @@ function fallbacksOf(c) {
 
 // Budżet tokenów (wejście + wyjście; odczyty z cache się nie liczą): na jeden run (agent kończy i pisze raport, gdy
 // zbliża się do limitu) i na dzień w tym workspace (nowy run nie startuje po przekroczeniu). 0 = bez limitu.
+// Do tego miesięczny budżet w USD na cały workspace (lib/spend.js): po jego wyczerpaniu nowy run nie startuje.
 const DEFAULT_RUN_TOKENS = Number(process.env.QA_AGENT_TOKEN_LIMIT) || 2000000;
 function budgetOf(c) {
   const b = c.budget || {};
   const n = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : d);
-  return { runTokens: n(b.runTokens, DEFAULT_RUN_TOKENS), dayTokens: n(b.dayTokens, Number(process.env.QA_DAY_TOKEN_LIMIT) || 0) };
+  const usd = Number(b.monthUsd);
+  return { runTokens: n(b.runTokens, DEFAULT_RUN_TOKENS), dayTokens: n(b.dayTokens, Number(process.env.QA_DAY_TOKEN_LIMIT) || 0),
+    monthUsd: Number.isFinite(usd) && usd >= 0 && b.monthUsd !== undefined ? Math.round(usd * 100) / 100 : Number(process.env.QA_MONTH_USD_LIMIT) || 0 };
 }
 
 /** The agent command for ACP: a preset, or the user's own command line (split on spaces). */
@@ -156,6 +159,11 @@ function update(b) {
     cfg.budget = { ...(cfg.budget || {}) };
     if (b.budget.runTokens !== undefined && b.budget.runTokens !== '') cfg.budget.runTokens = n(b.budget.runTokens);
     if (b.budget.dayTokens !== undefined && b.budget.dayTokens !== '') cfg.budget.dayTokens = n(b.budget.dayTokens);
+    if (b.budget.monthUsd !== undefined && b.budget.monthUsd !== '') {
+      const x = Number(b.budget.monthUsd);
+      if (!Number.isFinite(x) || x < 0 || x > 1e7) throw Object.assign(new Error('The monthly budget is an amount in USD, 0 for no limit.'), { code: 400 });
+      cfg.budget.monthUsd = Math.round(x * 100) / 100;
+    }
   }
   save(cfg);
   return view();

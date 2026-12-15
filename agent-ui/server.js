@@ -466,6 +466,10 @@ const server = http.createServer(async (req, res) => {
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/publish$/)) && req.method === 'POST') return json(res, 200, await fullTests.publish(m[1]));
       } catch (e) { return fail(e); }
     }
+    // This month's spend on agent runs against the monthly budget, and the cost of one confirmed defect (lib/spend.js).
+    if (p === '/api/spend' && req.method === 'GET') {
+      return json(res, 200, require('./lib/spend').month({ metas: [...runs.values()].map((r) => r.meta), defects: defects.all(), limitUsd: (require('./lib/llm').current().budget || {}).monthUsd || 0 }));
+    }
     // Confirmed defects: the list, filing in Jira, the retest without a model (lib/defects.js).
     if (p === '/api/defects' || p.startsWith('/api/defects/')) {
       try {
