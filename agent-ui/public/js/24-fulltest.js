@@ -118,7 +118,7 @@ function ftRenderList(){
 function ftStageRow(v,[k,name,desc,agentOf]){
   const s=v.stages[k];
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
-  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(s.note)}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
+  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(enT(s.note))}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
 }
 /* The environment check before execution: up, sign-in, API key, the expected version. */
 const FT_ENV={running:['p-running','Checking'],ok:['p-done','Ready'],failed:['p-failed','Not ready'],'deploy-wait':['p-running','Waiting for deploy'],recheck:['p-running','Checking']};
@@ -201,7 +201,7 @@ function ftRenderDetail(){
   const busy=!v.sample&&['running','paused','waiting'].includes(v.status);
   const pause=v.pause?`<div class="ft-pause"><b>${esc(FT_STAGE_OF[v.pause.stage]||'Flow')}</b>: ${esc(v.pause.reason)}
     <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':'Retry this phase'}</button>`:''}</div></div>`:'';
-  const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(v.static.verdict)}</span>`:'';
+  const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(enS(v.static.verdict))}</span>`:'';
   box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
   <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}
     <h5 class="ft-h">1 · Run ${gate}</h5>${FT_STAGES.slice(0,3).map(s=>ftStageRow(v,s)).join('')}${ftEnvRow(v)}${FT_STAGES.slice(3).map(s=>ftStageRow(v,s)).join('')}

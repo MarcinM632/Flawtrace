@@ -83,8 +83,16 @@ function parseQamcp(text, status) {
 }
 
 // ------------------------------------------------------------- Analyses ----
-const AN_FIELDS = { 'Co się dzieje': 'actual', 'Powinno być': 'expected', 'Dlaczego to groźne': 'impact', 'Ścieżka do replikacji': 'path', 'Dowód': 'proof' };
-const AN_TAIL = { 'Do sprawdzenia ręcznie': 'manual', 'Sprawdzone i czyste': 'clean', 'Integracje': 'integration', 'Poza zmianą': 'outside' };
+// Whitebox labels: English since the reports became English; the Polish ones of older reports are still read.
+const AN_FIELDS = { Actual: 'actual', Expected: 'expected', 'Why it matters': 'impact', 'Steps to reproduce': 'path', Evidence: 'proof', 'Co się dzieje': 'actual', 'Powinno być': 'expected', 'Dlaczego to groźne': 'impact', 'Ścieżka do replikacji': 'path', 'Dowód': 'proof' };
+const AN_TAIL = { 'Check by hand': 'manual', 'Checked and clean': 'clean', Integrations: 'integration', 'Outside the change': 'outside', 'Do sprawdzenia ręcznie': 'manual', 'Sprawdzone i czyste': 'clean', 'Integracje': 'integration', 'Poza zmianą': 'outside' };
+const WB_NONE = /no critical cases|brak krytycznych przypadk/i;
+const WB_PROOF = /^(?:Evidence|Dowód):/;
+const WB_WHY = /^(?:Why it matters|Dlaczego to groźne):/;
+const WB_SEVERITY = /(?:Severity|Dotkliwość):\s*(?:critical|high|medium|low|krytyczna|wysoka|średnia|niska)/;
+const WB_CONFIDENCE = /(?:Confidence|Pewność):\s*(?:confirmed|assumption|potwierdzone|założenie)/;
+/** The three lines every whitebox report ends with, in English and in the older Polish. */
+const WB_TAIL_REQUIRED = [['Integrations', 'Integracje'], ['Outside the change', 'Poza zmianą'], ['Checked and clean', 'Sprawdzone i czyste']];
 
 /** Kroki replikacji "1) ... 2) ..." w jednej linii albo w osobnych liniach. */
 function splitSteps(s) {
@@ -105,15 +113,15 @@ function parseAnalysis(text, status) {
     const t = line.trim();
     if (!t) continue;
     if (!out.ticket) { out.ticket = t; continue; }
-    if (/brak krytycznych przypadk/i.test(t) && !cur) { out.none = clean(t); continue; }
+    if (WB_NONE.test(t) && !cur) { out.none = clean(t); continue; }
     const cov = t.match(/^whitebox:\s*\d+\s*\|.*$/);
     if (cov) { out.coverage = t; tail = null; field = null; continue; }
     const c = t.match(/^(\d+)\.\s+(.*)$/);
     if (c) { cur = { n: +c[1], title: clean(c[2]) }; out.cases.push(cur); field = null; tail = null; continue; }
-    const tl = t.match(/^(Do sprawdzenia ręcznie|Sprawdzone i czyste|Integracje|Poza zmianą)\s*:\s*(.*)$/);
+    const tl = t.match(/^(Check by hand|Checked and clean|Integrations|Outside the change|Do sprawdzenia ręcznie|Sprawdzone i czyste|Integracje|Poza zmianą)\s*:\s*(.*)$/);
     if (tl) { tail = AN_TAIL[tl[1]]; out[tail] = clean(tl[2]); cur = null; field = null; continue; }
     if (tail) { out[tail] += ' ' + clean(t); continue; }
-    const f = t.match(/^(Co się dzieje|Powinno być|Dlaczego to groźne|Ścieżka do replikacji|Dowód)\s*:\s*(.*)$/);
+    const f = t.match(/^(Actual|Expected|Why it matters|Steps to reproduce|Evidence|Co się dzieje|Powinno być|Dlaczego to groźne|Ścieżka do replikacji|Dowód)\s*:\s*(.*)$/);
     if (f && cur) { field = AN_FIELDS[f[1]]; cur[field] = f[2].trim(); continue; }
     if (cur && field) cur[field] += (field === 'path' ? '\n' : ' ') + t;
   }
@@ -341,7 +349,7 @@ function auditEvidence(report, workDir, { srcQuotes = false } = {}) {
   if (!report || !dirs.length) return null;
   const refs = [];
   // Dowód w Analyses jest w linii "Dowód:", a w Test design w "(src: ...)" — tylko tam szukamy, żeby nie łapać wersji czy kwot.
-  const spots = [...String(report).matchAll(/^Dowód:\s*(.+)$/gm)].map((m) => m[1])
+  const spots = [...String(report).matchAll(/^(?:Evidence|Dowód):\s*(.+)$/gm)].map((m) => m[1])
     .concat([...String(report).matchAll(/\(src:\s*([^)]*)\)/g)].map((m) => m[1]));
   for (const s of spots) for (const m of s.matchAll(PROOF_RE)) refs.push({ ref: m[0], file: m[1], line: +m[2], to: m[3] ? +m[3] : +m[2] });
   if (!refs.length) return { checked: 0, issues: [] };
@@ -381,7 +389,7 @@ function auditEvidence(report, workDir, { srcQuotes = false } = {}) {
     if (!readable || near) return;
     (elseAt ? elsewhere : wrongQuote).push(elseAt ? `${pm[0]} (found at line ${elseAt})` : pm[0]);
   };
-  for (const m of String(report).matchAll(/^Dowód:\s*(.+)$/gm)) {
+  for (const m of String(report).matchAll(/^(?:Evidence|Dowód):\s*(.+)$/gm)) {
     const text = m[1];
     const marks = [...text.matchAll(PROOF_RE)];
     marks.forEach((pm, i) => {
@@ -395,7 +403,7 @@ function auditEvidence(report, workDir, { srcQuotes = false } = {}) {
   // double quotes in that report quote the task, not the code.
   if (srcQuotes) {
     for (const line of String(report).split('\n')) {
-      if (/^Dowód:/.test(line) || !line.includes('`')) continue;
+      if (WB_PROOF.test(line) || !line.includes('`')) continue;
       const marks = [...line.matchAll(/\(src:\s*([^)]*)\)/g)].flatMap((sm) => [...sm[1].matchAll(PROOF_RE)]);
       if (marks.length !== 1) continue;
       for (const q of line.matchAll(/`([^`]{8,200})`/g)) checkQuote(marks[0], q[1]);
@@ -629,8 +637,8 @@ function auditWhitebox(report, workDir) {
   const text = String(report || '');
   if (!text.trim()) return issues;
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
-  const TAIL = /^(Integracje|Poza zmianą|Do sprawdzenia ręcznie|Sprawdzone i czyste):/;
-  if (!/brak krytycznych przypadk/i.test(text)) {
+  const TAIL = /^(Integrations|Outside the change|Check by hand|Checked and clean|Integracje|Poza zmianą|Do sprawdzenia ręcznie|Sprawdzone i czyste):/;
+  if (!WB_NONE.test(text)) {
     const blocks = [];
     let cur = null;
     for (const l of lines) {
@@ -639,23 +647,23 @@ function auditWhitebox(report, workDir) {
       if (TAIL.test(l)) { cur = null; continue; }
       if (cur) cur.body.push(l);
     }
-    if (!blocks.length) issues.push({ code: 'whitebox-no-findings', text: 'The report has neither numbered findings nor the line "Brak krytycznych przypadków" with its reasoning' });
+    if (!blocks.length) issues.push({ code: 'whitebox-no-findings', text: 'The report has neither numbered findings nor the line "No critical cases" with its reasoning' });
     const noProof = [], noImpact = [];
     for (const b of blocks) {
-      const proof = b.body.find((l) => /^Dowód:/.test(l)) || '';
+      const proof = b.body.find((l) => WB_PROOF.test(l)) || '';
       if (!/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:\d+/.test(proof)) noProof.push(`${b.n}. ${b.title}`);
-      const why = b.body.find((l) => /^Dlaczego to groźne:/.test(l)) || '';
-      if (!/Dotkliwość:\s*(krytyczna|wysoka|średnia|niska)/.test(why) || !/Pewność:\s*(potwierdzone|założenie)/.test(why)) noImpact.push(`${b.n}. ${b.title}`);
+      const why = b.body.find((l) => WB_WHY.test(l)) || '';
+      if (!WB_SEVERITY.test(why) || !WB_CONFIDENCE.test(why)) noImpact.push(`${b.n}. ${b.title}`);
     }
-    if (noProof.length) issues.push({ code: 'whitebox-no-proof', items: noProof, text: `${noProof.length} finding(s) have no "Dowód:" line with a file:line of the downloaded code: ${noProof.slice(0, 5).join('; ')}. Prove each one in the code, or move it to "Do sprawdzenia ręcznie"` });
-    if (noImpact.length) issues.push({ code: 'whitebox-no-impact', items: noImpact, text: `${noImpact.length} finding(s) have no "Dlaczego to groźne:" line with "Dotkliwość: krytyczna|wysoka|średnia|niska" and "Pewność: potwierdzone (src: ...)|założenie: ...": ${noImpact.slice(0, 5).join('; ')}` });
+    if (noProof.length) issues.push({ code: 'whitebox-no-proof', items: noProof, text: `${noProof.length} finding(s) have no "Evidence:" line with a file:line of the downloaded code: ${noProof.slice(0, 5).join('; ')}. Prove each one in the code, or move it to "Do sprawdzenia ręcznie"` });
+    if (noImpact.length) issues.push({ code: 'whitebox-no-impact', items: noImpact, text: `${noImpact.length} finding(s) have no "Why it matters:" line with "Severity: critical|high|medium|low" and "Confidence: confirmed (src: ...)|założenie: ...": ${noImpact.slice(0, 5).join('; ')}` });
   }
-  const missingTail = ['Integracje', 'Poza zmianą', 'Sprawdzone i czyste'].filter((k) => !lines.some((l) => l.startsWith(k + ':')));
+  const missingTail = WB_TAIL_REQUIRED.filter((ks) => !lines.some((l) => ks.some((k) => l.startsWith(k + ':')))).map((ks) => ks[0]);
   if (missingTail.length) issues.push({ code: 'whitebox-missing-lines', items: missingTail, text: `The report has no line ${missingTail.map((k) => '"' + k + ':"').join(', ')}: each says what was checked (or one sentence why nothing applies)` });
   const changed = changedFiles(workDir);
   if (changed.length) {
     const unnamed = changed.filter((f) => !text.includes(path.posix.basename(f)));
-    if (unnamed.length) issues.push({ code: 'whitebox-file-unaccounted', items: unnamed, text: `${unnamed.length} of ${changed.length} changed files are not named in the report: ${unnamed.slice(0, 12).join(', ')}. Read each one in full and add it to a finding or to "Sprawdzone i czyste" with what you verified in it` });
+    if (unnamed.length) issues.push({ code: 'whitebox-file-unaccounted', items: unnamed, text: `${unnamed.length} of ${changed.length} changed files are not named in the report: ${unnamed.slice(0, 12).join(', ')}. Read each one in full and add it to a finding or to "Checked and clean" with what you verified in it` });
     const read = Number((text.match(/^whitebox:\s*(\d+)/m) || [])[1]);
     if (!Number.isFinite(read)) issues.push({ code: 'whitebox-no-header', text: 'The report has no header line "whitebox: <n files read> | diff: ... | mode: ... | repos: ... | contacts: ... | callers: ... | edge: ... | maps: ... | reqs: ..."' });
     else if (read < changed.length) issues.push({ code: 'whitebox-files-not-read', text: `The header says ${read} files read, but the diff changes ${changed.length}: read every changed file in full` });
@@ -718,7 +726,7 @@ function correctionPrompt(mode, issues) {
     : '';
   const evidence = issues.some((i) => /^evidence-/.test(i.code))
     ? 'Dla każdego błędnego dowodu otwórz plik Read/Grep i podaj prawdziwą ścieżkę i numer linii. Jeśli twierdzenia nie da się poprzeć kodem, '
-      + 'usuń je z raportu albo przenieś do "Do sprawdzenia ręcznie" / "To confirm before testing" — nie zostawiaj dowodu, którego nie ma. '
+      + 'usuń je z raportu albo przenieś do "Check by hand" / "To confirm before testing" — nie zostawiaj dowodu, którego nie ma. '
     : '';
   const bugs = issues.some((i) => /^bugs-/.test(i.code))
     ? 'Rejestr błędów to wzorzec, nie kopia: z bug-registry.md bierzesz flow testera i klasę błędu, a sprawdzenie budujesz dla testowanej funkcji '

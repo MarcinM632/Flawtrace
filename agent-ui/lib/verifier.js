@@ -180,7 +180,7 @@ const correctionText = (issues) => 'Zasady korekty (weryfikator): '
   + 'każdy oczekiwany wynik ma źródło, które potrafisz wskazać; nazwy i terminy bierz dosłownie z źródeł klienta, bez synonimów i własnych słów; '
   + 'zdania są krótkie, jedna informacja w jednym zdaniu; zamiast "chyba / powinno / prawdopodobnie" podaj fakt ze źródła albo przenieś to do pytań otwartych. '
   + 'znalezisko obalone przez kod albo źródło (guard, walidator, constraint, ustawienie) usuń albo zawęź do przypadku, który nadal zachodzi; skutek lub dotkliwość bez podstawy w źródłach zapisz węziej; cytat ma być w wskazanej linii. '
-  + 'Czego nie umiesz oprzeć na źródle, usuń albo przenieś do "Do sprawdzenia ręcznie". '
+  + 'Czego nie umiesz oprzeć na źródle, usuń albo przenieś do "Check by hand". '
   + 'Nie dodawaj nowych treści poza poprawkami.';
 
 module.exports = { correctionText, enabled, longSentences, parseVerdict, profileFor, systemText, toIssues, verifyReport };

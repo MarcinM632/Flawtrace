@@ -13,7 +13,7 @@ need '^## Risks' 'missing section "## Risks"'
 need '\[product\]' 'no product risk'
 need '^## Entry criteria' 'missing section "## Entry criteria"'
 need '^## Exit criteria' 'missing section "## Exit criteria"'
-need 'STATUS: (GOTOWY DO FAZY 2|WYMAGA POPRAWY)' 'missing verdict "STATUS: GOTOWY DO FAZY 2" or "STATUS: WYMAGA POPRAWY"'
+need 'STATUS: (READY FOR PHASE 2|NEEDS REWORK|GOTOWY DO FAZY 2|WYMAGA POPRAWY)' 'missing verdict "STATUS: READY FOR PHASE 2" or "STATUS: NEEDS REWORK"'
 grep -E '^- \[(product|project)\]' "$f" | grep -vq 'src:' && problems+=("a risk without (src: ...)")
 sec() { awk -v s="$1" 'index($0, "## " s) == 1 {on=1; next} /^## /{on=0} on' "$f"; }
 lvl() { case "$1" in low) echo 1;; medium) echo 2;; high) echo 3;; *) echo 0;; esac; }
@@ -57,15 +57,15 @@ none=0; printf '%s' "$imp" | grep -Eiq ': *none\b' && none=1
 if [ "$none" -eq 0 ] && ! grep -Eiq '^Repo/mode:.*no repository' "$f"; then
   printf '%s' "$imp" | grep -Eq '[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:[0-9]+' || problems+=('impossible assumptions are listed without file:line')
 fi
-# verdict follows from the rules; WYMAGA needs blockers
-if grep -Eq 'STATUS: GOTOWY DO FAZY 2' "$f"; then
-  [ "$hh" -eq 0 ] || problems+=("verdict GOTOWY DO FAZY 2, but a product risk is high likelihood and high impact")
-  [ "$none" -eq 1 ] || problems+=("verdict GOTOWY DO FAZY 2, but impossible or contradictory assumptions are listed")
+# verdict follows from the rules; NEEDS REWORK needs blockers (the Polish verdicts of older plans are still read)
+if grep -Eq 'STATUS: (READY FOR PHASE 2|GOTOWY DO FAZY 2)' "$f"; then
+  [ "$hh" -eq 0 ] || problems+=("verdict READY FOR PHASE 2, but a product risk is high likelihood and high impact")
+  [ "$none" -eq 1 ] || problems+=("verdict READY FOR PHASE 2, but impossible or contradictory assumptions are listed")
 fi
-if grep -Eq 'STATUS: WYMAGA POPRAWY' "$f"; then
-  vline=$(grep -E 'STATUS: WYMAGA POPRAWY' "$f" | head -1)
-  printf '%s' "$vline" | grep -Eq '\b[PJ][0-9]+\b|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:[0-9]+|assumption' || problems+=('verdict WYMAGA POPRAWY must name the risk ids or the assumption (file:line) in its reason')
-  grep -Eq '^- B[0-9]+ ' "$f" || problems+=('verdict WYMAGA POPRAWY needs "Blockers:" lines "- B1 <what must change> (risk P2) | ask: <question>"')
+if grep -Eq 'STATUS: (NEEDS REWORK|WYMAGA POPRAWY)' "$f"; then
+  vline=$(grep -E 'STATUS: (NEEDS REWORK|WYMAGA POPRAWY)' "$f" | head -1)
+  printf '%s' "$vline" | grep -Eq '\b[PJ][0-9]+\b|[A-Za-z0-9_./-]+\.[A-Za-z0-9]+:[0-9]+|assumption' || problems+=('verdict NEEDS REWORK must name the risk ids or the assumption (file:line) in its reason')
+  grep -Eq '^- B[0-9]+ ' "$f" || problems+=('verdict NEEDS REWORK needs "Blockers:" lines "- B1 <what must change> (risk P2) | ask: <question>"')
   grep -E '^- B[0-9]+ ' "$f" | grep -vq 'ask:' && problems+=('a blocker has no "ask: <question>"')
 fi
 chars=$(wc -c < "$f")

@@ -20,6 +20,6 @@ Impossible or contradictory assumptions: none
 - No open defect of severity Critical — measure: 0 Critical defects in Jira for DEMO-101 (src: how-we-test.md)
 
 ## Verdict
-STATUS: WYMAGA POPRAWY — risk P1 must be decided before the build
+STATUS: NEEDS REWORK — risk P1 must be decided before the build
 Blockers:
 - B1 confirm whether the limit is inclusive (risk P1) | ask: Is the fifth order the last one allowed?

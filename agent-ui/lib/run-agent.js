@@ -788,7 +788,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     if (auditKind === 'static') { const st = [...auditStatic(meta.report), ...auditSourceQuotes(meta.report, workDir, `${ticket}\n${notes || ''}`)]; if (st.length) return { ...ev, noCode: false, issues: [...ev.issues, ...st] }; }
     // Analyses (whitebox): what the validator demands, checked by the app (the agent may skip the script or change the
     // report after it), and the rules quoted in "Powinno być:" against the task and what the sources returned.
-    if (auditKind === 'qa') { const wb = [...auditWhitebox(meta.report, workDir), ...auditSourceQuotes(meta.report, workDir, `${ticket}\n${notes || ''}`, { lines: /^Powinno być:/, prefix: 'whitebox' })]; if (wb.length) return { ...ev, noCode: false, issues: [...ev.issues, ...wb] }; }
+    if (auditKind === 'qa') { const wb = [...auditWhitebox(meta.report, workDir), ...auditSourceQuotes(meta.report, workDir, `${ticket}\n${notes || ''}`, { lines: /^(?:Expected|Powinno być):/, prefix: 'whitebox' })]; if (wb.length) return { ...ev, noCode: false, issues: [...ev.issues, ...wb] }; }
     if (auditKind === 'design') {
       const fl = [...auditDesignFlow(meta.report, ticket, notes), ...auditDesignBugs(meta.report, bugsLib.bugs, `${ticket}\n${notes || ''}`, workDir), ...auditDesignConcrete(meta.report, workDir), ...auditDesignBusiness(meta.report)];
       // Wyrocznia i śledzalność (lib/design-oracle.js): każde (src:) rozwiązane w źródłach, pokrycie technik policzone

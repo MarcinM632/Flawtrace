@@ -7,3 +7,4 @@ interface Window { [key: string]: any }
 // Set on window by 00-tips.js and called by name from the other scripts.
 declare var setTip: (el: any, html: string) => void;
 declare var tipify: (root?: any) => void;
+declare var ReportLang: { status: (s: any) => string; english: (t: any) => string };

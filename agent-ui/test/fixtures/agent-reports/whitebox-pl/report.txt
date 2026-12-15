@@ -1,0 +1,18 @@
+BENCH-3
+whitebox: 7 | diff: 120 | mode: whitebox | repos: 1 | contacts: 2 | callers: 3 | edge: 1 | maps: 1 | reqs: 4/6
+1. The percentage discount includes the shipping
+Co się dzieje: SAVE10 on a 120.00 cart with 15.00 shipping takes 13.00: the base is `(subtotal + shipping)` (src: src/discounts.js:16).
+Powinno być: "The discount is taken off the item subtotal only, never off the shipping." (src: BENCH-3)
+Dlaczego to groźne: Wyzwalacz: any percent code; Skutek: discount too high; Dotyczy: every customer; Wykrywalność: cicha; Dotkliwość: wysoka; Pewność: potwierdzone (src: BENCH-3)
+Ścieżka do replikacji: 1) sign in 2) add 120.00 of items 3) apply SAVE10, discount is 13.00 instead of 12.00
+Dowód: src/discounts.js:16 `Math.floor((subtotal + shipping) * def.value / 100)`
+2. Free shipping threshold moved from 200 to 300
+Co się dzieje: The threshold is now `FREE_SHIPPING_FROM: 300,` (src: src/config.js:4).
+Powinno być: "Shipping is 15.00 and is free from an item subtotal of 200.00 (the free-shipping rule does not change with this ticket)" (src: BENCH-3)
+Dlaczego to groźne: Wyzwalacz: cart of 220.00; Skutek: shipping charged; Dotyczy: customers; Wykrywalność: głośna; Dotkliwość: średnia; Pewność: potwierdzone (src: BENCH-3)
+Ścieżka do replikacji: 1) cart 220.00 2) shipping 15.00 is charged
+Dowód: src/config.js:4 `FREE_SHIPPING_FROM: 300,`
+Integracje: server.js:46 → cart.applyCode: route unchanged (src: server.js:46) ; public/app.js → POST /api/cart/discount: same fields as openapi.json
+Poza zmianą: callers of amountOf: 1 (src/cart.js:14), FREE_SHIPPING_FROM used in cart.js only
+Do sprawdzenia ręcznie: none
+Sprawdzone i czyste: discounts.js: codes table matches the ticket ; cart.js: applyCode returns 404 on unknown code

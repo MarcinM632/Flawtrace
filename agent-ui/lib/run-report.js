@@ -9,12 +9,12 @@ const trim = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); 
 // Pierwsza linia WYNIK:/WYNIK z raportu (jeśli jest) — ludzkie podsumowanie jednym zdaniem.
 function resultLine(report) {
   const m = String(report || '').match(/^\s*\**(?:WYNIK|RESULT|SUMMARY)\**\s*:\s*(.+)$/im);
-  return m ? trim(m[1], 300) : '';
+  return m ? trim(require('./report-lang').english(m[1]), 300) : '';
 }
 function statusMark(meta) {
   const s = (meta.reportStatus || '').toUpperCase().replace(/^STATUS:\s*/, '').split(/\s/)[0] || meta.status || '';
-  for (const [k, e] of Object.entries(STATUS_EMOJI)) if (s === k.toUpperCase() || meta.status === k) return `${e} ${meta.reportStatus ? meta.reportStatus.replace(/^STATUS:\s*/i, '') : meta.status}`;
-  return meta.reportStatus || meta.status || 'unknown';
+  for (const [k, e] of Object.entries(STATUS_EMOJI)) if (s === k.toUpperCase() || meta.status === k) return `${e} ${meta.reportStatus ? require('./report-lang').status(meta.reportStatus.replace(/^STATUS:\s*/i, '')) : meta.status}`;
+  return require('./report-lang').status(meta.reportStatus || meta.status || 'unknown');
 }
 
 // Linie faktów liczonych przez aplikację (pentest: pokrycie API, skan kodu, skan transportu).

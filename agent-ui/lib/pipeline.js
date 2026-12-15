@@ -32,9 +32,9 @@ function sections(text) {
 }
 
 /** The verdicts of the agents that may run the review phase, on one scale (Planning writes its own words). */
-const VERDICTS = { 'TASK OK': 'TASK OK', 'NEEDS REWORK': 'NEEDS REWORK', BLOCKED: 'BLOCKED', 'GOTOWY DO FAZY 2': 'TASK OK', 'WYMAGA POPRAWY': 'NEEDS REWORK' };
+const VERDICTS = { 'TASK OK': 'TASK OK', 'NEEDS REWORK': 'NEEDS REWORK', BLOCKED: 'BLOCKED', 'READY FOR PHASE 2': 'TASK OK', 'GOTOWY DO FAZY 2': 'TASK OK', 'WYMAGA POPRAWY': 'NEEDS REWORK' };
 /** TASK OK | NEEDS REWORK | BLOCKED, or '' when the report has no verdict. */
-const staticVerdict = (report) => VERDICTS[(String(report || '').match(/STATUS:\s*(TASK OK|NEEDS REWORK|BLOCKED|GOTOWY DO FAZY 2|WYMAGA POPRAWY)/) || [])[1]] || '';
+const staticVerdict = (report) => VERDICTS[(String(report || '').match(/STATUS:\s*(TASK OK|NEEDS REWORK|BLOCKED|READY FOR PHASE 2|GOTOWY DO FAZY 2|WYMAGA POPRAWY)/) || [])[1]] || '';
 /** True when the review found the change of the task in the code: the Repo/mode line of Static and Planning, or the
  *  head line of a whitebox agent (mode: whitebox). */
 const codeChangeFound = (report) => /^Repo\/mode:.*whitebox/im.test(String(report || '')) || /^whitebox:.*\|\s*mode:\s*whitebox/im.test(String(report || ''));
@@ -507,7 +507,9 @@ function create(deps) {
     }
     if (wm && wm.report) { const v = parseAnalysis(wm.report, ''); info.whitebox = v.cases.length ? v.cases.map((x) => `${x.title}${x.proof ? ' (' + x.proof + ')' : ''}`) : [v.none || 'No findings.']; }
     if (dm && dm.report) info.design = String(dm.report).split('\n').filter((l) => /^## \d+\./.test(l)).map((l) => l.replace(/^## \d+\.\s*/, ''));
-    const model = docModel(c, info);
+    // The agents' layout words in English (STATUS: SUKCES → PASSED), as everywhere a person reads them.
+    const L = require('./report-lang');
+    const model = docModel(c, info).map((x) => ({ ...x, paras: x.paras.map(L.english), bullets: x.bullets.map(L.english), table: x.table && x.table.map(([a, b]) => [a, L.english(String(b))]) }));
     const title = `Full test: ${clip(c.ticket, 120)}`;
     const target = deps.sources ? deps.sources.confluencePublishTarget() : { ready: false, reason: 'Confluence is not available.' };
     return { title, markdown: docMarkdown(title, model), html: docHtml(model), publish: { ready: target.ready, reason: target.reason, space: target.space || '' }, published: c.docs };

@@ -36,4 +36,4 @@ Every `MISMATCH` and `MISSING` row is a candidate finding for step 7 of CLAUDE.m
 
 ## Rules
 - A mapping is checked at both ends with `file:line`. A guess from the name is not a check.
-- A consumer you could not read goes to "Do sprawdzenia ręcznie" with the reason, never to `OK`.
+- A consumer you could not read goes to "Check by hand" with the reason, never to `OK`.

@@ -10,13 +10,13 @@ The first line of your input is `REPORT TYPE: <kind>`. The checks of the main in
 How to spend effort: first the claims that a reader would act on (a defect to fix, a test to run, a verdict, a number), then the rest.
 
 ## kind: qa
-A whitebox report: numbered findings of the code, each with `Co się dzieje`, `Powinno być`, `Dlaczego to groźne`, `Ścieżka do replikacji`, `Dowód`, plus the tails `Integracje`, `Poza zmianą`, `Do sprawdzenia ręcznie`, `Sprawdzone i czyste`.
-- Every `Dowód` goes through `quote-vs-line-check`.
+A whitebox report: numbered findings of the code, each with `Actual`, `Expected`, `Why it matters`, `Steps to reproduce`, `Evidence`, plus the tails `Integrations`, `Outside the change`, `Check by hand`, `Checked and clean`.
+- Every `Evidence` goes through `quote-vs-line-check`.
 - Every finding goes through `finding-adversary`, most severe first. This is the check that matters most here.
-- `Powinno być` must come from a source (ticket, page, code of the same product), not from taste.
-- The structured `Dlaczego to groźne` (Wyzwalacz, Skutek, Dotyczy, Wykrywalność, Dotkliwość, Pewność): `Pewność: potwierdzone` needs a `src`; an assumption must be marked as one.
+- `Expected` must come from a source (ticket, page, code of the same product), not from taste.
+- The structured `Why it matters` (Trigger, Effect, Affects, Detectability, Severity, Confidence): `Confidence: confirmed` needs a `src`; an assumption must be marked as one.
 - The header counts (`edge`, `maps`, `reqs`) must equal the entries of the report. A count that does not match is `contradiction`.
-- `Sprawdzone i czyste` names areas that were really read; a clean area the report never opened is `unsupported`.
+- `Checked and clean` names areas that were really read; a clean area the report never opened is `unsupported`.
 
 ## kind: design
 A test design: sections of business situations, checks `step => expected result (src: ...)`.

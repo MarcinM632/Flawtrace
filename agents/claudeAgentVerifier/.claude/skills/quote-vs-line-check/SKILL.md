@@ -5,7 +5,7 @@ description: Checks that a quoted piece of evidence is really written at the cit
 
 # Quote against line
 
-The application already checks that a cited file exists and that the line number is inside it. It also checks that a quote written in the `Dowód:` line stands near the cited line. You check the rest: that the cited place shows what the report claims it shows.
+The application already checks that a cited file exists and that the line number is inside it. It also checks that a quote written in the `Evidence:` line stands near the cited line. You check the rest: that the cited place shows what the report claims it shows.
 
 ## For code: `path:line` with a quote or a claim
 1. Open the cited file at the cited line. Code of the changed state is in the `kod-po` folders of the working folder and the connected repositories; the state before the change is in `kod-przed`. Use the state the claim is about: a present behaviour is read in the code after the change, a removed behaviour in the code before it.

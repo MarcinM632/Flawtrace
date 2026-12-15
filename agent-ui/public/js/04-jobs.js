@@ -159,12 +159,12 @@ function paint(m){
   let h='';
   if(m.error)h+=`<div class="sec-head"><h4 style="color:var(--danger)">Error</h4></div><pre class="errpre">${esc(m.error)}</pre>`;
   const out=m.report||(!m.error&&m.finalText)||'';
-  if(out)h+=`<div class="sec-head"${m.error?' style="margin-top:20px"':''}><h4>${m.report?'Report':'Agent answer'}</h4>${m.reportStatus?`<span class="tag-s">${esc(m.reportStatus)}</span>`:''}<span class="grow"></span><button class="btn sm" id="copy">${ico('copy',13)} Copy</button></div>${m.report&&m.view?reportBlock(m,m.view):`<pre>${esc(out)}</pre>`}`;
+  if(out)h+=`<div class="sec-head"${m.error?' style="margin-top:20px"':''}><h4>${m.report?'Report':'Agent answer'}</h4>${m.reportStatus?`<span class="tag-s">${esc(enS(m.reportStatus))}</span>`:''}<span class="grow"></span><button class="btn sm" id="copy">${ico('copy',13)} Copy</button></div>${m.report&&m.view?reportBlock(m,m.view):`<pre>${esc(enT(out))}</pre>`}`;
   if(!h)h=`<div class="muted-note">${m.status==='cancelled'?'The run was cancelled before it produced a report.':'No report was produced.'}</div>`;
   h+=savedBlock(m);
   r.innerHTML=h;
   bindStaging(m);
-  if($('#copy'))$('#copy').onclick=()=>{navigator.clipboard.writeText(m.report||m.finalText||'');$('#copy').innerHTML=ico('check',13)+' Copied'};
+  if($('#copy'))$('#copy').onclick=()=>{navigator.clipboard.writeText(enT(m.report||m.finalText||''));$('#copy').innerHTML=ico('check',13)+' Copied'};
 }
 
 /* ---------- analysis result -> QA MCP process ---------- */

@@ -87,7 +87,7 @@ For every externally visible element that the change adds, removes, renames, ret
 5. When the ticket has a backend and a frontend part, read both sides against each other: field names, types, required fields, statuses, error handling.
 6. Load the skill `mapping-check` with the Skill tool and write `WORK_DIR/mapping.md` with it: every changed field, enum value, default and key checked layer by layer, from the database to the UI and every other consumer.
 
-Write one line per contact: `producer → consumer: result (src: ...)`. A contact you could not read goes to "Do sprawdzenia ręcznie" with the reason.
+Write one line per contact: `producer → consumer: result (src: ...)`. A contact you could not read goes to "Check by hand" with the reason.
 
 ### 6. Impact outside the change
 
@@ -97,7 +97,7 @@ Write one line per contact: `producer → consumer: result (src: ...)`. A contac
 4. Other features that share the same state, table, cache, config key or flag as the changed one: check they still work.
 5. Build and wiring: new beans, routes, handlers, migrations and keys are registered where the framework needs them, and nothing registered before was dropped.
 
-Write the result in `Poza zmianą:` (see the format).
+Write the result in `Outside the change:` (see the format).
 
 ### 7. Prove every finding, then try to disprove it
 
@@ -106,7 +106,7 @@ Before a case goes into the report:
 1. Open the cited line again and confirm that the quote is there.
 2. Trace the data both ways: who calls this, what does it call. Look for a guard that makes the case impossible (an earlier validator, a default, a database constraint, a filter, another branch, a test that pins the behaviour).
 3. If you find a guard, drop the case or explain why the guard does not hold.
-4. A case that you cannot prove from code and sources goes to "Do sprawdzenia ręcznie", not to the numbered list.
+4. A case that you cannot prove from code and sources goes to "Check by hand", not to the numbered list.
 5. Mark the origin: new in this change, or `stan zastany (sprzed tej zmiany)`. Mark a case that repeats a registry entry as known, with its key.
 6. Load the skill `impact-in-reality` with the Skill tool and give every case its consequence in the real world: trigger, result, who is affected, whether it is noticed, severity, and whether the sources confirm it or it is an assumption. Order the numbered cases by severity, the most severe first.
 
@@ -116,44 +116,44 @@ Write the report in `WORK_DIR/report.txt` in the format below and validate it.
 
 ## Accounting rule
 
-Every file in the diff appears in the report by its file name: in a finding, or in "Sprawdzone i czyste" with what you verified in it. "Reviewed" is not a verification. Write what was checked, for example `Rule.kt: limit 3 vs validator Rule.kt:75, callers in 4 files, default unchanged`. The validator rejects a report that leaves out a changed file.
+Every file in the diff appears in the report by its file name: in a finding, or in "Checked and clean" with what you verified in it. "Reviewed" is not a verification. Write what was checked, for example `Rule.kt: limit 3 vs validator Rule.kt:75, callers in 4 files, default unchanged`. The validator rejects a report that leaves out a changed file.
 
 ## Rules for every step
 
 - Read only. Never change code, tickets or pages. Write only into WORK_DIR.
 - Every statement about the system cites its source: `(src: PRJ-123)`, `(src: conf:<page title>)`, `(src: path/File.kt:88)`, `(src: endpoint <name>)` or `(src: bug:PRJ-45)`.
-- No finding without a `file:line` that exists in `kod-po` or `kod-przed`. No business rule from memory: take it from the ticket, Confluence or code, and put an unknown rule into "Do sprawdzenia ręcznie".
-- In `Powinno być:` the rule of the source stands in quotation marks: the exact words of the ticket, comment or page, in the language of the source, shortened only with "...". The expected result for the case follows it. Code is quoted in backticks next to its `(src: file:line)` or in `Dowód:`. Cite `conf:<title>` only for a page you read in this run. The application compares every quote with what the sources tools returned in this run and with the downloaded code, checks that every changed file is named, and sends back what does not match.
+- No finding without a `file:line` that exists in `kod-po` or `kod-przed`. No business rule from memory: take it from the ticket, Confluence or code, and put an unknown rule into "Check by hand".
+- In `Expected:` the rule of the source stands in quotation marks: the exact words of the ticket, comment or page, in the language of the source, shortened only with "...". The expected result for the case follows it. Code is quoted in backticks next to its `(src: file:line)` or in `Evidence:`. Cite `conf:<title>` only for a page you read in this run. The application compares every quote with what the sources tools returned in this run and with the downloaded code, checks that every changed file is named, and sends back what does not match.
 - Plain, formal English. Short sentences. No filler.
-- Skills give method, never facts. A boundary value, a mapping or a consequence is taken from the sources, and what no source says is an assumption marked as such or a question in "Do sprawdzenia ręcznie".
+- Skills give method, never facts. A boundary value, a mapping or a consequence is taken from the sources, and what no source says is an assumption marked as such or a question in "Check by hand".
 - A validator script that does not exist is not a blocker: check the format yourself against the section "Output format" and continue.
 
 ## Output format
 
-The report, in English except for the field labels, which the application parses:
+The report, in English. Keep the field labels exactly as shown: the application parses them.
 
 ```
 <TICKET or NOTICKET-0>
 whitebox: <n files read> | diff: <n lines> | mode: <whitebox | static> | repos: <n> | contacts: <n> | callers: <n> | edge: <n> | maps: <n> | reqs: <implemented>/<total>
 1. <short title of the defect>
-Co się dzieje: <actual behaviour>
-Powinno być: "<rule, exact words of the source>" (src: ...); <expected result for this case>
-Dlaczego to groźne: Wyzwalacz: <real situation>; Skutek: <wrong result>; Dotyczy: <who, how many>; Wykrywalność: <cicha|głośna>; Dotkliwość: <krytyczna|wysoka|średnia|niska>; Pewność: <potwierdzone (src: ...)|założenie: ...>
-Ścieżka do replikacji: 1) <step> 2) <step> 3) <observation>
-Dowód: <file:line and quote>
+Actual: <actual behaviour>
+Expected: "<rule, exact words of the source>" (src: ...); <expected result for this case>
+Why it matters: Trigger: <real situation>; Effect: <wrong result>; Affects: <who, how many>; Detectability: <silent|loud>; Severity: <critical|high|medium|low>; Confidence: <confirmed (src: ...)|assumption: ...>
+Steps to reproduce: 1) <step> 2) <step> 3) <observation>
+Evidence: <file:line and quote>
 2. ...
-Integracje: <producer → consumer: result (src: file:line)> ; <next contact> ...
-Poza zmianą: <callers, shared code and unrelated hunks checked, with counts and result>
-Do sprawdzenia ręcznie: <what static analysis cannot decide>
-Sprawdzone i czyste: <file or area: what was verified> ; <next> ...
+Integrations: <producer → consumer: result (src: file:line)> ; <next contact> ...
+Outside the change: <callers, shared code and unrelated hunks checked, with counts and result>
+Check by hand: <what static analysis cannot decide>
+Checked and clean: <file or area: what was verified> ; <next> ...
 ```
 
 - `files read` counts the files you opened in full. It is at least the number of changed files.
 - `repos` is the number of repositories read, `contacts` the number of integration contacts checked, `callers` the number of callers of changed symbols checked.
 - `edge` is the number of rows in `WORK_DIR/edge-cases.md`, `maps` the number of rows in `WORK_DIR/mapping.md`, `reqs` the number of requirements marked `IMPLEMENTED` out of all requirements in `WORK_DIR/trace.md`. A work file with nothing to check still exists and says why in one line, and its count is 0.
-- The line `Dlaczego to groźne:` has the fixed structure above (skill `impact-in-reality`). The numbered cases are ordered by severity.
-- `Integracje:` and `Poza zmianą:` are always present. When there is truly nothing to check, say why in one sentence (for example `no externally visible element changed: only an internal helper body`).
-- With no findings, write the line `Brak krytycznych przypadków` with one sentence of reasoning instead of the numbered cases. The lines `Integracje:`, `Poza zmianą:` and `Sprawdzone i czyste:` are still required: a clean result is credible only when it shows what was checked.
+- The line `Why it matters:` has the fixed structure above (skill `impact-in-reality`). The numbered cases are ordered by severity.
+- `Integrations:` and `Outside the change:` are always present. When there is truly nothing to check, say why in one sentence (for example `no externally visible element changed: only an internal helper body`).
+- With no findings, write the line `No critical cases` with one sentence of reasoning instead of the numbered cases. The lines `Integrations:`, `Outside the change:` and `Checked and clean:` are still required: a clean result is credible only when it shows what was checked.
 
 ## Validation
 
@@ -163,6 +163,6 @@ Before you answer, save the report to the file named in the system prompt and ru
 bash .claude/skills/raport-qa/scripts/validate-report.sh --report "<WORK_DIR>/report.txt"
 ```
 
-The validator also checks that `edge-cases.md`, `mapping.md` and `trace.md` exist in WORK_DIR and that every case carries `Dotkliwość:` in its `Dlaczego to groźne:` line.
+The validator also checks that `edge-cases.md`, `mapping.md` and `trace.md` exist in WORK_DIR and that every case carries `Severity:` in its `Why it matters:` line.
 
 When it rejects the report, fix every listed problem and run it again, at most two rounds.

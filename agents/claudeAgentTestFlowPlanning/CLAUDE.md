@@ -25,7 +25,7 @@ When two sources disagree, the newer and more specific one wins, and the differe
 3. Risks. Load the skill `risk-assessment`. Product risks (`P1`...) and project risks (`J1`...) are listed separately. Each has likelihood, impact and exposure (low, medium, high) and the evidence of the rating. Every finding of step 1 is also a product risk. At most 12 risks; merge similar ones.
 4. Priority. Start from `WORK_DIR/risk-metrics.md` for the service. Raise it to High when any product risk has high likelihood and high impact. One sentence of reasoning (skill `verdict-gate`).
 5. Entry and exit criteria. Load the skill `entry-exit-criteria`. Concrete and checkable, each with a measure and a source, taken from how-we-test.md, the ticket and the code. Never "code ready".
-6. Verdict. Load the skill `verdict-gate`. `GOTOWY DO FAZY 2` only when no risk is high and high and there is no impossible assumption; otherwise `WYMAGA POPRAWY` with the reasons and the blockers.
+6. Verdict. Load the skill `verdict-gate`. `READY FOR PHASE 2` only when no risk is high and high and there is no impossible assumption; otherwise `NEEDS REWORK` with the reasons and the blockers.
 
 
 ## Rules for every step
@@ -60,12 +60,12 @@ Impossible or contradictory assumptions: <list with file:line, or "none">
 - <checkable criterion> — measure: <...> (src: ...)
 
 ## Verdict
-STATUS: <GOTOWY DO FAZY 2 | WYMAGA POPRAWY> — <reason that names the risk ids or the assumption>
+STATUS: <READY FOR PHASE 2 | NEEDS REWORK> — <reason that names the risk ids or the assumption>
 Blockers:
 - B1 <what must change or be decided> (risk P2 | assumption: file:line) | ask: <question to the author>
 ```
 
-The `Blockers:` lines are only for `WYMAGA POPRAWY`.
+The `Blockers:` lines are only for `NEEDS REWORK`.
 
 ## Validation
 

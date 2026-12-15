@@ -14,7 +14,7 @@ A source check tells you that a reference exists. It does not tell you that the 
 4. **A rule in configuration.** A feature flag that is off, a default value, an environment setting, a setting of the test environment or its test data that changes the outcome.
 5. **The source says this is intended.** The ticket, a comment, a Confluence page or the knowledge base describes the behaviour as the decision. A behaviour the specification describes is not a defect. If the report calls it one, it contradicts the source.
 6. **Already handled elsewhere.** The code, a test in the repo or the bug registry shows that the case is covered or the defect is already reported and fixed. Check the status as the registry writes it.
-7. **The consequence follows.** Take the claim "Skutek", "impact" or the "Dlaczego to groźne" statement and walk it step by step from the trigger to the harm named. If a step is missing or needs a second condition the report did not state, the consequence is overstated.
+7. **The consequence follows.** Take the claim "Effect", "impact" or the "Why it matters" statement and walk it step by step from the trigger to the harm named. If a step is missing or needs a second condition the report did not state, the consequence is overstated.
 8. **Severity and detectability.** A severity or detectability the report gives (critical, high; silent, loud) needs a stated reason in a source: money, data loss, legal duty, access across a boundary; and whether any log, alert or validation would show it. A rating with no support is overstated.
 
 ## How to report

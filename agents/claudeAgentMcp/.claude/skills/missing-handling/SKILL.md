@@ -13,7 +13,7 @@ A diff can be correct line by line and still miss part of the task. This skill c
    - `IMPLEMENTED` (the whole path entry → output exists and does what the requirement says),
    - `PARTIAL` (say which part is missing),
    - `NOT IMPLEMENTED`,
-   - `CANNOT TELL` (the source is unclear; it becomes a question in "Do sprawdzenia ręcznie").
+   - `CANNOT TELL` (the source is unclear; it becomes a question in "Check by hand").
 3. **Unrequested changes.** List code in the diff that no requirement explains. Each is a risk (see step 6 of CLAUDE.md).
 4. **Every place that must know the new thing.** For each new or changed enum value, type, status, role, flag, event, endpoint or column, list all the places that branch on this kind of thing: `switch` and `when`, if-chains, maps and registries, database constraints, validators, permission checks, UI lists and labels, documentation of the API. Mark the places that do not handle the new value or have no default branch.
 5. **Failure and absence.** For every input and every external call in the changed code, answer: what happens on failure, timeout, empty result, denied access, duplicate, partial success? A path with no answer is `UNHANDLED`.

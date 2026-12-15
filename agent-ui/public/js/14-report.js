@@ -2,7 +2,7 @@
 /* The server parses the report (lib/report-format.js) and sends it as `view`; null means the raw text is shown.
    Cards follow the Autotests case card: what happened, step by step, expected vs actual. */
 const RV_VERDICT={SUKCES:'p-done','RAPORT OK':'p-done','PROJEKT OK':'p-done',BŁĄD:'p-failed',NIEWERYFIKOWALNE:'p-running',PRZERWANO:'p-cancelled'};
-function rvPill(v){if(!v)return '';const k=Object.keys(RV_VERDICT).find(x=>String(v).toUpperCase().includes(x));return `<span class="pill ${RV_VERDICT[k]||'p-cancelled'}"><span class="d"></span>${esc(v)}</span>`}
+function rvPill(v){if(!v)return '';const k=Object.keys(RV_VERDICT).find(x=>String(v).toUpperCase().includes(x));return `<span class="pill ${RV_VERDICT[k]||'p-cancelled'}"><span class="d"></span>${esc(enS(v))}</span>`}
 function rvSteps(steps){
   if(!steps||!steps.length)return '';
   return '<ol class="fc-steps">'+steps.map(s=>'<li'+(s.bad?' class="bad"':s.obs?' class="obs"':'')+'>'+(s.bad?'<b>Here it went wrong:</b> ':s.obs?'<b>Here you see it:</b> ':'')+esc(s.text)+'</li>').join('')+'</ol>';
@@ -14,9 +14,9 @@ function rvCmp(exp,act,expLabel,actLabel){
 const RV_SCOPE={ZROBIONO:'ok',POMINIĘTO:'warn','NIE DA SIĘ PRZEZ MCP':'muted'};
 function rvQamcp(v){
   let h=`<div class="rv-head">${rvPill(v.verdict)}<p>${esc(v.summary||'')}</p></div>`;
-  if(v.scope.length)h+='<div class="rv-sec"><h5>What was asked</h5><ul class="rv-scope">'+v.scope.map(s=>`<li class="${RV_SCOPE[s.tag]||'muted'}"><span class="rv-tag">${esc(s.tag)}</span><span>${esc(s.text)}</span></li>`).join('')+'</ul></div>';
+  if(v.scope.length)h+='<div class="rv-sec"><h5>What was asked</h5><ul class="rv-scope">'+v.scope.map(s=>`<li class="${RV_SCOPE[s.tag]||'muted'}"><span class="rv-tag">${esc(enS(s.tag))}</span><span>${esc(s.text)}</span></li>`).join('')+'</ul></div>';
   if(v.steps.length)h+=`<div class="rv-sec"><h5>${v.format==='legacy'?'Replication':'What was done'}</h5>${rvSteps(v.steps)}</div>`;
-  if(v.errors.length)h+='<div class="rv-sec"><h5>Errors</h5>'+v.errors.map((e,i)=>'<div class="fc"><div class="fc-h"><span class="fc-t2">'+esc(e.title||('Error '+(i+1)))+'</span>'+(e.kind?`<span class="rv-kind">${esc(e.kind)}</span>`:'')+'</div>'
+  if(v.errors.length)h+='<div class="rv-sec"><h5>Errors</h5>'+v.errors.map((e,i)=>'<div class="fc"><div class="fc-h"><span class="fc-t2">'+esc(e.title||('Error '+(i+1)))+'</span>'+(e.kind?`<span class="rv-kind">${esc(enS(e.kind))}</span>`:'')+'</div>'
     +'<div class="rv-chips">'+(e.step?`<span>step ${esc(e.step)}</span>`:'')+(e.endpoint?`<span class="mono">${esc(e.endpoint)}</span>`:'')+(!e.endpoint&&e.where?`<span>${esc(e.where)}</span>`:'')+'</div>'
     +rvCmp(e.expected,e.actual,'Expected','Got')+(e.gate?`<div class="rv-line"><b>Defect check:</b> ${esc(e.gate)}</div>`:'')+'</div>').join('')+'</div>';
   if(v.skipped)h+=`<div class="rv-line"><b>Skipped:</b> ${esc(v.skipped)}</div>`;
@@ -25,10 +25,10 @@ function rvQamcp(v){
 }
 function rvAnalysis(v){
   let h=`<div class="rv-head">${rvPill(v.verdict)}<p><span class="mono">${esc(v.ticket)}</span>${v.cases.length?` · ${v.cases.length} finding${v.cases.length>1?'s':''}`:''}</p></div>`;
-  if(v.none)h+=`<div class="muted-note">${esc(v.none)}</div>`;
+  if(v.none)h+=`<div class="muted-note">${esc(enT(v.none))}</div>`;
   h+=v.cases.map(c=>'<div class="fc"><div class="fc-h"><span class="fc-t2"><span class="rv-n">'+c.n+'</span>'+esc(c.title)+'</span></div>'
     +rvCmp(c.expected,c.actual,'Should be',c.expected?'Happens':'What happens')
-    +(c.impact?`<div class="rv-line"><b>Why it matters:</b> ${esc(c.impact)}</div>`:'')
+    +(c.impact?`<div class="rv-line"><b>Why it matters:</b> ${esc(enT(c.impact))}</div>`:'')
     +(c.steps.length?'<h6 class="rv-h6">How to reproduce</h6>'+rvSteps(c.steps):'')
     +(c.proof?`<div class="rv-proof"><span>Evidence</span><code>${esc(c.proof)}</code></div>`:'')+'</div>').join('');
   if(v.integration)h+=`<div class="rv-line"><b>Integrations checked:</b> ${esc(v.integration)}</div>`;
@@ -133,5 +133,5 @@ function traceCsv(btn){
 function reportBlock(m,v){
   const body=v.kind==='qamcp'?rvQamcp(v):v.kind==='analysis'?rvAnalysis(v):rvDesign(v);
   if(m.traceability&&m.traceability.rows){window.__traceRuns=window.__traceRuns||{};window.__traceRuns[m.id||'']=m.traceability;}
-  return rvAudit(m)+rvCoverage(m)+rvTechniques(m)+rvTrace(m)+rvRepoScan(m)+rvTransport(m)+'<div class="rv">'+body+'</div><details class="rv-raw"><summary>Raw report text</summary><pre>'+esc(m.report||'')+'</pre></details>';
+  return rvAudit(m)+rvCoverage(m)+rvTechniques(m)+rvTrace(m)+rvRepoScan(m)+rvTransport(m)+'<div class="rv">'+body+'</div><details class="rv-raw"><summary>Raw report text</summary><pre>'+esc(enT(m.report||''))+'</pre></details>';
 }

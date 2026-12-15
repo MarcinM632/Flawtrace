@@ -64,8 +64,8 @@ function rsPhaseCard(p){
         ${p.durationMs!=null?`<span class="rs-dur">${rsDuration(p.durationMs)}</span>`:''}
       </div>
       ${missing?'<p class="hint">This phase was never run for this ticket.</p>':`
-      <p class="rs-verdict">${esc(p.verdict)}</p>
-      ${p.excerpt?`<p class="rs-excerpt">${esc(p.excerpt)}${p.excerpt.length>=220?'…':''}</p>`:''}
+      <p class="rs-verdict">${esc(enS(p.verdict))}</p>
+      ${p.excerpt?`<p class="rs-excerpt">${esc(enT(p.excerpt))}${p.excerpt.length>=220?'…':''}</p>`:''}
       ${p.auditBad?`<div class="rs-audit-bad">${ico('x',12)} Report check found ${p.auditIssues} unresolved problem${p.auditIssues>1?'s':''}.</div>`:(p.status==='done'?`<div class="rs-audit-ok">${ico('check',12)} Report check passed.</div>`:'')}
       ${p.stale?'<p class="hint">This is the latest attempt, which did not finish.</p>':''}
       <button class="linkbtn" data-rs-open="${esc(p.key)}" data-rs-id="${esc(p.id)}">Open full report →</button>`}

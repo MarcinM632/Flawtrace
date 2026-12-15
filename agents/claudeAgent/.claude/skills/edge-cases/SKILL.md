@@ -8,7 +8,7 @@ description: Boundary values and edge cases for every changed condition, field, 
 A diff is usually correct for the normal value and wrong at the border. This skill makes the border explicit, runs each border value through the real code and compares the result with what the sources require.
 
 ## Where the limits come from
-Only from sources: the ticket and its comments, the newest Confluence page, the knowledge base (`product/`), validators, schema constraints, constants and configuration in the code, the API contract. A limit that no source states is not invented. It goes to "Do sprawdzenia ręcznie" as a question: "what must happen at <value>?".
+Only from sources: the ticket and its comments, the newest Confluence page, the knowledge base (`product/`), validators, schema constraints, constants and configuration in the code, the API contract. A limit that no source states is not invented. It goes to "Check by hand" as a question: "what must happen at <value>?".
 
 ## Procedure
 1. **Inventory.** For every changed hunk list each input it reads: variable, field, parameter, column, config key, enum, time value. One row each. Note the source of its limits, or `no source`.
@@ -28,7 +28,7 @@ Only from sources: the ticket and its comments, the newest Confluence page, the 
 3. **Operators against wording.** For every comparison read the source sentence and decide whether the border is inside or outside: "up to", "at least", "more than", "from … to … inclusive", "within 30 days". Compare it with `>`, `>=`, `<`, `<=` in the code. This is the most common single defect.
 4. **Several conditions.** When a decision has two or more conditions, build the small decision table of their combinations. Do not test each condition alone only.
 5. **Trace.** Walk each value through the changed code and through what it calls, with `file:line` at the decisive step. Record the result: `OK` (matches the source), `DIFFERS` (code gives another result than the source), `UNDEFINED` (nothing handles it: exception, null dereference, silent truncation, wrong default).
-6. **Candidates.** Every `DIFFERS` and `UNDEFINED` row is a candidate finding. It goes through step 7 of CLAUDE.md (try to disprove it). A row where the source gives no expected result goes to "Do sprawdzenia ręcznie".
+6. **Candidates.** Every `DIFFERS` and `UNDEFINED` row is a candidate finding. It goes through step 7 of CLAUDE.md (try to disprove it). A row where the source gives no expected result goes to "Check by hand".
 
 ## Output: WORK_DIR/edge-cases.md
 One table, one row per value tried:

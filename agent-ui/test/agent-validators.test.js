@@ -12,11 +12,13 @@ const AGENTS = path.join(__dirname, '..', '..', 'agents');
 const FIX = path.join(__dirname, 'fixtures', 'agent-reports');
 const CASES = [
   ['Planning', 'claudeAgentTestFlowPlanning/.claude/skills/test-planning/scripts/validate-plan.sh', '--plan', 'plan.txt', 'PLAN OK', /^## Entry criteria[\s\S]*?(?=^## Exit)/m],
+  ['Planning (older Polish verdict)', 'claudeAgentTestFlowPlanning/.claude/skills/test-planning/scripts/validate-plan.sh', '--plan', 'plan-pl.txt', 'PLAN OK', /^## Entry criteria[\s\S]*?(?=^## Exit)/m],
   ['Analysis', 'claudeAgentTestFlowAnalysis/.claude/skills/test-strategy/scripts/validate-strategy.sh', '--report', 'analysis.txt', 'ANALIZA OK', /^Totals:.*$/m],
   ['Test design', 'claudeAgentTestDesign/.claude/skills/test-design/scripts/validate-design.sh', '--design', 'design.txt', 'PROJEKT OK', /^Bug patterns:.*$/m],
   ['Implementation', 'claudeAgentTestFlowImplementation/.claude/skills/test-implementation/scripts/validate-implementation.sh', '--report', 'implementation/implementation.txt', 'IMPLEMENTACJA OK', /^## Traceability[\s\S]*/m],
   ['Completion', 'claudeAgentTestFlowCompletion/.claude/skills/test-completion/scripts/validate-completion.sh', '--report', 'completion.txt', 'WYJAŚNIONO OK', /^Dlaczego tak:.*$/m],
-  ...['claudeAgent', 'claudeAgentB', 'claudeAgentMcp'].map((a) => [`Whitebox (${a})`, a + '/.claude/skills/raport-qa/scripts/validate-report.sh', '--report', 'whitebox/report.txt', 'RAPORT OK', /^Integracje:.*$/m]),
+  ...['claudeAgent', 'claudeAgentB', 'claudeAgentMcp'].map((a) => [`Whitebox (${a})`, a + '/.claude/skills/raport-qa/scripts/validate-report.sh', '--report', 'whitebox/report.txt', 'RAPORT OK', /^Integrations:.*$/m]),
+  ['Whitebox (older Polish labels)', 'claudeAgent/.claude/skills/raport-qa/scripts/validate-report.sh', '--report', 'whitebox-pl/report.txt', 'RAPORT OK', /^Integracje:.*$/m],
 ];
 
 /** The fixture in its own folder (validators read work files next to the report), optionally changed. */
