@@ -167,6 +167,9 @@ function docHtml(model) {
 
 const STAGE_KEYS = ['static', 'whitebox', 'design', 'api', 'ui'];
 const newStage = (status = 'pending', note = '') => ({ status, note, runId: null, startedAt: 0, finishedAt: 0, costUsd: 0 });
+/** Running a test again from a phase: the phases kept from the earlier test. */
+const RERUN_KEEP = { static: [], whitebox: ['static'], design: ['static', 'whitebox'], execute: ['static', 'whitebox', 'design'] };
+const PHASE_NAME = { static: 'Static review', whitebox: 'Whitebox', design: 'Test design' };
 
 /**
  * deps: { dir, runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun, uiTest, sources, parseAnalysis, parseDesign, parseReport, cancelRun, envCheck?, envRecheckMs?, now? }
@@ -206,6 +209,7 @@ function create(deps) {
   /** The agent that runs a phase of a case: the one chosen for it (by hand or by its address), else the default. */
   const agentFor = (c, k) => ((c.options && c.options.agents) || {})[k] || (k === 'whitebox' ? c.options.family : PHASES[k].def);
   const agentLabel = (k) => (AGENTS[k] && AGENTS[k].label) || k;
+  const newId = () => new Date(now()).toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '-' + crypto.randomBytes(2).toString('hex');
 
   /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', agents: { phase: agent }, api, ui, url, budgetUsd, username, password, commit, expectVersion, waitDeployMin } */
   function createCase(task, details, opts = {}) {
@@ -228,7 +232,7 @@ function create(deps) {
     const pick = (k) => agents[k] || (k === 'whitebox' ? family : PHASES[k].def);
     if (want.static && !available(pick('static'))) throw Object.assign(new Error(`Static cannot run: ${agentLabel(pick('static'))} is not available. Check the agents folder.`), { status: 409 });
     if (want.design && !available(pick('design'))) throw Object.assign(new Error(`Test design cannot run: ${agentLabel(pick('design'))} is not available. Check the agents folder.`), { status: 409 });
-    const id = new Date(now()).toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '-' + crypto.randomBytes(2).toString('hex');
+    const id = newId();
     const short = raw.length > 300 ? raw.slice(0, 299) + '…' : raw;
     const longText = [raw.length > 300 ? raw : '', String(details || '').trim()].filter(Boolean).join('\n\n');
     const c = {
@@ -236,22 +240,61 @@ function create(deps) {
       options: { whitebox: want.whitebox ? 'auto' : 'skip', family, api: want.api, ui: want.ui, static: want.static, design: want.design, url, ...(Object.keys(agents).length ? { agents } : {}), ...(route ? { route: route.address } : {}), budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0),
         ...(String(opts.commit || '').trim() ? { commit: String(opts.commit).trim().slice(0, 40) } : {}), ...(String(opts.expectVersion || '').trim() ? { expectVersion: String(opts.expectVersion).trim().slice(0, 80) } : {}),
         ...(Number(opts.waitDeployMin) > 0 ? { waitDeployMin: Math.min(120, Number(opts.waitDeployMin)) } : {}) },
-      stages: { static: newStage(), whitebox: newStage(), design: newStage(), api: newStage(), ui: newStage() },
+      stages: null,
       ack: { static: false, budget: 0, env: false }, costUsd: 0, env: null,
       confirm: { status: 'pending', items: [], note: '', auto: false },
       autotests: {}, docs: null,
     };
-    // Tracks that cannot run are known now: say so, so the user sees the plan before anything is spent.
-    if (!c.options.api) c.stages.api = newStage('skipped', 'switched off');
-    else if (!available(pick('api'))) c.stages.api = newStage('skipped', 'no test environment connected under Sources');
-    if (!c.options.ui) c.stages.ui = newStage('skipped', 'switched off');
-    else if (!url) c.stages.ui = newStage('skipped', 'no page address given');
-    else if (!available(pick('ui'))) c.stages.ui = newStage('skipped', `${agentLabel(pick('ui'))} is not available`);
-    if (c.options.whitebox === 'skip') c.stages.whitebox = newStage('skipped', 'switched off');
-    if (!want.static) c.stages.static = newStage('skipped', 'not selected');
-    if (!want.design) c.stages.design = newStage('skipped', 'not selected');
+    c.stages = planStages(c);
     if (url && (opts.username || opts.password)) creds.set(id, { username: String(opts.username || '').slice(0, 200), password: String(opts.password || '').slice(0, 200) });
     cases.set(id, c); save(c);
+    advance(c);
+    return view(c);
+  }
+
+  /** The stages of a new case: tracks that cannot run are known at once, so the user sees the plan before anything is spent. */
+  function planStages(c) {
+    const o = c.options, st = { static: newStage(), whitebox: newStage(), design: newStage(), api: newStage(), ui: newStage() };
+    if (!o.api) st.api = newStage('skipped', 'switched off');
+    else if (!available(agentFor(c, 'api'))) st.api = newStage('skipped', 'no test environment connected under Sources');
+    if (!o.ui) st.ui = newStage('skipped', 'switched off');
+    else if (!o.url) st.ui = newStage('skipped', 'no page address given');
+    else if (!available(agentFor(c, 'ui'))) st.ui = newStage('skipped', `${agentLabel(agentFor(c, 'ui'))} is not available`);
+    if (o.whitebox === 'skip') st.whitebox = newStage('skipped', 'switched off');
+    if (o.static === false) st.static = newStage('skipped', 'not selected');
+    if (o.design === false) st.design = newStage('skipped', 'not selected');
+    return st;
+  }
+
+  /**
+   * Runs a finished (or stopped) test again from one phase, as a new case: the phases before it keep the results of the
+   * earlier test (no model call, no cost counted again), the phase and all after it run anew. from: static | whitebox |
+   * design | execute. The new case compares with the earlier one like any later run of the same ticket.
+   */
+  function rerun(id, from, b = {}) {
+    const o = get(id);
+    if (o.sample) throw Object.assign(new Error('This is sample data: there is nothing to run again. Run a Full test of your own product.'), { status: 409 });
+    if (!RERUN_KEEP[from]) throw Object.assign(new Error('Choose the phase to run again from: static, whitebox, design or execute.'), { status: 400 });
+    if (o.status === 'running') throw Object.assign(new Error('This test is still running. Stop it first, or wait until it ends.'), { status: 409 });
+    const keep = RERUN_KEEP[from];
+    for (const k of keep) {
+      const s = o.stages[k];
+      if (k !== 'whitebox' && !['done', 'skipped'].includes(s.status)) throw Object.assign(new Error(`${PHASE_NAME[k]} did not finish in that test, so there is nothing to build on: run again from ${PHASE_NAME[k]}.`), { status: 409 });
+      if (s.status === 'done' && !runMeta(s.runId)) throw Object.assign(new Error(`The ${PHASE_NAME[k]} run of that test is no longer kept: run again from ${PHASE_NAME[k]}.`), { status: 409 });
+    }
+    const c = {
+      id: newId(), ticket: o.ticket, taskText: o.taskText || '', createdAt: now(), updatedAt: now(), status: 'running', pause: null,
+      options: { ...o.options, rerunOf: { id: o.id, from } }, stages: null,
+      ack: { static: keep.includes('static') && !!(o.ack && o.ack.static), budget: 0, env: false }, costUsd: 0, env: null,
+      confirm: { status: 'pending', items: [], note: '', auto: false }, autotests: {}, docs: null,
+    };
+    c.stages = planStages(c);
+    // A kept phase keeps its run; one that never ran in the earlier test (pending, running) runs now.
+    for (const k of keep) if (!['pending', 'running'].includes(o.stages[k].status)) c.stages[k] = { ...o.stages[k], reused: o.id };
+    if (keep.includes('static') && o.static) c.static = { ...o.static };
+    const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : creds.get(o.id);
+    if (login) creds.set(c.id, login);
+    cases.set(c.id, c); save(c);
     advance(c);
     return view(c);
   }
@@ -287,7 +330,7 @@ function create(deps) {
           }
         }
       }
-      cost += s.costUsd || 0;
+      if (!s.reused) cost += s.costUsd || 0; // a phase kept from an earlier test was paid for there
     }
     c.costUsd = cost;
   }
@@ -581,7 +624,7 @@ function create(deps) {
   function start(intervalMs = 3000) { load(); if (!timer) { timer = setInterval(tick, intervalMs); if (timer.unref) timer.unref(); } tick(); }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
-  return { createCase, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
+  return { createCase, rerun, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
 }
 
 module.exports = { create, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };

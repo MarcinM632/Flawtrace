@@ -105,7 +105,10 @@ const defects = require('./lib/defects').create({ azure: () => tmStore.get('azur
   envCheck: (x) => require('./lib/env-check').check(x),
   appUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
 });
-if (process.env.QA_DEFECT_RETEST !== '0') { let ticking = false; setInterval(() => { if (ticking) return; ticking = true; defects.tick().catch(() => {}).finally(() => { ticking = false; }); }, 20000).unref(); }
+let defectsTicking = false;
+/** One pass over the queued retests; a pass already running is not doubled. */
+const defectsTick = () => { if (defectsTicking) return; defectsTicking = true; defects.tick().catch(() => {}).finally(() => { defectsTicking = false; }); };
+if (process.env.QA_DEFECT_RETEST !== '0') setInterval(defectsTick, 20000).unref();
 const agentRoutes = require('./lib/agent-routes').create({ file: path.join(DATA_DIR, 'agent-routes.json'), AGENTS });
 const benchmark = require('./lib/benchmark-runner').create({ app: __dirname, dataDir: DATA_DIR });
 // Notifications to the tester: the page, a team chat, e-mail in Flawtrace Cloud (lib/notify.js).
@@ -453,6 +456,7 @@ const server = http.createServer(async (req, res) => {
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));
+        if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/rerun$/)) && req.method === 'POST') { const b = await body(req).catch(() => ({})); return json(res, 200, fullTests.rerun(m[1], String(b.from || ''), b)); }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/autotests$/)) && req.method === 'POST') { const b = await body(req).catch(() => ({})); return json(res, 200, await fullTests.autotests(m[1], b.layer, String(b.comment || '').slice(0, 1000))); }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/docs$/)) && req.method === 'GET') return json(res, 200, fullTests.docsDraft(m[1]));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/publish$/)) && req.method === 'POST') return json(res, 200, await fullTests.publish(m[1]));
@@ -465,6 +469,13 @@ const server = http.createServer(async (req, res) => {
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/file$/)) && req.method === 'POST') return json(res, 200, await defects.file(m[1]));
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/azure$/)) && req.method === 'POST') return json(res, 200, await defects.fileAzure(m[1]));
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/linear$/)) && req.method === 'POST') return json(res, 200, await defects.fileLinear(m[1]));
+        // Every open defect of one Full test, replayed one after another (the button above the list of that test).
+        if ((m = p.match(/^\/api\/defects\/case\/([\w-]+)\/retest$/)) && req.method === 'POST') {
+          const b = await body(req).catch(() => ({}));
+          const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : null;
+          const r = defects.retestCase(m[1], { login }); defectsTick();
+          return json(res, 200, r);
+        }
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/retest$/)) && req.method === 'POST') {
           const b = await body(req).catch(() => ({}));
           const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : null;

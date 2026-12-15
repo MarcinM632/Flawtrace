@@ -118,7 +118,7 @@ function ftRenderList(){
 function ftStageRow(v,[k,name,desc,agentOf]){
   const s=v.stages[k];
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
-  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(enT(s.note))}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
+  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.reused?'<div class="ft-sub">Kept from the earlier test: not run again, and its cost is not counted here.</div>':''}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(enT(s.note))}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
 }
 /* The environment check before execution: up, sign-in, API key, the expected version. */
 const FT_ENV={running:['p-running','Checking'],ok:['p-done','Ready'],failed:['p-failed','Not ready'],'deploy-wait':['p-running','Waiting for deploy'],recheck:['p-running','Checking']};
@@ -160,7 +160,9 @@ function ftConfirmHtml(v){
 const FT_DSTATE={open:['Open',''],retesting:['Retesting…',''],reproduces:['Still reproduces','warn'],fixed:['No longer reproduces','ok']};
 function ftDefectsHtml(){
   const ds=FT.defects||[];if(!ds.length)return '';
-  return '<div class="ft-sub">Confirmed defects. A retest replays the steps of the run without a model (API calls over HTTP, browser actions in a fresh browser) and looks for the same faulty behaviour. It also runs by itself when the Jira issue moves to a done status, or when a push names the issue and its commit is deployed.</div>'
+  const can=ds.some(d=>d.state!=='fixed'&&!d.retestable&&d.state!=='retesting'&&!d.pending);
+  return `<div class="ft-actions"><button class="btn sm" data-ft-act="retest-all" ${can?'':'disabled'} title="${can?'':'Nothing to retest: each defect is fixed, queued, or cannot be replayed without a model.'}">Retest open defects</button></div>`
+    +'<div class="ft-sub">Confirmed defects. A retest replays the steps of the run without a model (API calls over HTTP, browser actions in a fresh browser) and looks for the same faulty behaviour. It also runs by itself when the Jira issue moves to a done status, or when a push names the issue and its commit is deployed.</div>'
     +ds.map(d=>{const [st,cl]=FT_DSTATE[d.state]||[d.state,''];const last=d.retests[0];
       return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="chk ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}${d.azure?` <a href="${esc(d.azure.url)}" target="_blank" rel="noopener">Azure #${esc(d.azure.id)}</a>`:''}${d.linear?` <a href="${esc(d.linear.url)}" target="_blank" rel="noopener">${esc(d.linear.id)}</a>`:''}</div>
         <b>${esc(d.title)}</b>${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
@@ -195,16 +197,29 @@ function ftDocsHtml(v){
     ${target.ready?'':`<div class="ft-sub">${esc(target.reason||'')} <a href="#sources" data-tab-link="sources">Open Sources</a></div>`}
     ${d?`<details class="rv-raw" open><summary>Preview</summary><pre>${esc(d.markdown)}</pre></details>`:''}`;
 }
+/* Run again from a phase (lib/pipeline.js rerun): a new test that keeps the phases before it and runs the rest anew. */
+const FT_FROM_NAME={static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution'};
+const FT_FROM_KEEP={static:[],whitebox:['static'],design:['static','whitebox'],execute:['static','whitebox','design']};
+function ftRerunHtml(v){
+  const ok=f=>FT_FROM_KEEP[f].every(k=>k==='whitebox'||['done','skipped'].includes(v.stages[k].status));
+  const froms=Object.keys(FT_FROM_NAME).filter(ok);
+  const def=froms.includes('execute')?'execute':froms[froms.length-1];
+  return `<div class="ft-rerun"><span class="tip-anchor">Run again from</span><span class="help">A new test of the same task. The phases before the one you choose keep their results from this test, with no model call and no cost; the chosen phase and all after it run anew. Use it after a fix is deployed, or when one phase went wrong. The new test is compared with this one.</span>
+    <select id="ftFrom" aria-label="Phase to run again from">${Object.keys(FT_FROM_NAME).map(f=>`<option value="${f}" ${f===def?'selected':''} ${froms.includes(f)?'':'disabled'}>${FT_FROM_NAME[f]}</option>`).join('')}</select>
+    <button class="btn sm" data-ft-act="rerun">Run again</button></div>`;
+}
 function ftRenderDetail(){
   const v=FT.view,box=$('#ftDetail');
   if(!v){box.innerHTML=emptyBox('inbox','No full test selected','Run one above, or pick one from the history.');return}
   const busy=!v.sample&&['running','paused','waiting'].includes(v.status);
   const pause=v.pause?`<div class="ft-pause"><b>${esc(FT_STAGE_OF[v.pause.stage]||'Flow')}</b>: ${esc(v.pause.reason)}
     <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':'Retry this phase'}</button>`:''}</div></div>`:'';
+  const origin=v.options.rerunOf?`<div class="ft-sub ft-origin">Run again from ${esc(FT_FROM_NAME[v.options.rerunOf.from]||v.options.rerunOf.from)}. The earlier phases are kept from <button class="linkish" data-ft-go="${esc(v.options.rerunOf.id)}">the earlier test</button>.</div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(enS(v.static.verdict))}</span>`:'';
   box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
-  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}
+  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}${origin}
     <h5 class="ft-h">1 · Run ${gate}</h5>${FT_STAGES.slice(0,3).map(s=>ftStageRow(v,s)).join('')}${ftEnvRow(v)}${FT_STAGES.slice(3).map(s=>ftStageRow(v,s)).join('')}
+${!busy&&!v.sample?ftRerunHtml(v):''}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}
     <h5 class="ft-h">3 · Autotests</h5>${ftAutotestsHtml(v)}
     <h5 class="ft-h">4 · Documentation</h5>${ftDocsHtml(v)}</div>`;
@@ -286,6 +301,13 @@ async function ftAct(a,body){
     if(a==='publish'){
       if(!confirm('Publish this documentation to Confluence space '+((FT.conf&&FT.conf.space)||'')+'? An existing page with the same title is updated.'))return;
       const r=await post('/api/fulltest/'+id+'/publish',{});toast('Published: '+r.url);
+    }else if(a==='rerun'){
+      const from=($('#ftFrom')||{}).value||'execute';
+      const n=await post('/api/fulltest/'+id+'/rerun',{from});
+      FT.sel=n.id;FT.decisions={};FT.docs=null;FT.sig='';toast('Running again from '+FT_FROM_NAME[from]+'.');
+    }else if(a==='retest-all'){
+      const r=await post('/api/defects/case/'+id+'/retest',{});
+      toast(r.queued+' defect(s) queued for a retest'+(r.left?', '+r.left+' left out':'')+'.');
     }else if(a==='confirm'){
       await post('/api/fulltest/'+id+'/confirm',{decisions:FT.decisions,note:($('#ftNote')||{}).value||''});FT.decisions={};
     }else await post('/api/fulltest/'+id+'/'+a,body||{});
@@ -391,6 +413,8 @@ $('#ftPresets').onclick=e=>{const b=e.target.closest('[data-preset]');if(!b)retu
 $('#ftList').onclick=e=>{const it=e.target.closest('[data-ft]');if(it){FT.sel=it.dataset.ft;FT.decisions={};FT.docs=null;FT.sig='';ftRefresh(true)}};
 $('#ftDetail').onclick=async e=>{
   if(e.target.closest('[data-ft-sample-del]')){try{await api('/api/demo/sample',{method:'DELETE'});FT.sel=null;FT.view=null;FT.sig='';await ftRefresh(true);if(typeof DEMO!=='undefined'&&DEMO){DEMO={...DEMO,sample:false};demoRender()}toast('Sample removed.')}catch(err){toast(err.message,'bad')}return}
+  const go=e.target.closest('[data-ft-go]');
+  if(go){FT.sel=go.dataset.ftGo;FT.decisions={};FT.docs=null;FT.sig='';await ftRefresh(true);return}
   const o=e.target.closest('[data-ft-open]');
   if(o){const a=o.dataset.ftAgent;showTab(a==='static'||a==='core'||a==='svc'||a==='mcp'?'runs':TAB_OF(a));try{await open(o.dataset.ftOpen)}catch(_){}return}
   const az=e.target.closest('[data-df-azure]');

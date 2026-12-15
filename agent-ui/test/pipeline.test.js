@@ -251,3 +251,34 @@ test('a status change of a case is told once to onStatus (notifications); loadin
   again.start(60000); again.tick();
   assert.deepEqual(seen, ['running>paused']);
 });
+
+test('run again from a phase: the earlier phases keep their runs and cost nothing; the chosen phase and those after it run anew', () => {
+  const t = rig();
+  const v = t.P.createCase('DEMO-101', 'details', {});
+  t.finish('r1', STATIC_CODE, 'STATIC OK', 0.4); t.P.tick();
+  const wb = lastOf(t, 'core'); t.finish(wb.id, WHITEBOX, 'RAPORT OK', 0.5); t.P.tick();
+  const ds = lastOf(t, 'design'); t.finish(ds.id, DESIGN, 'DESIGN OK', 0.3); t.P.tick();
+  const api = lastOf(t, 'execution'); t.finish(api.id, API_FAIL, 'BŁĄD', 0.2); t.P.tick();
+  assert.equal(t.P.view(t.P.get(v.id)).status, 'waiting');
+
+  const before = t.started.length;
+  const n = t.P.rerun(v.id, 'execute');
+  assert.notEqual(n.id, v.id, 'a new test, the earlier one stays as it was');
+  assert.equal(t.started.length, before + 1, 'only the execution runs again');
+  assert.equal(t.started[t.started.length - 1].agent, 'execution');
+  assert.equal(n.stages.design.runId, ds.id); assert.equal(n.stages.design.reused, v.id); assert.equal(n.stages.static.reused, v.id);
+  assert.equal(n.costUsd, 0, 'the kept phases were paid for in the earlier test');
+  assert.deepEqual(n.options.rerunOf, { id: v.id, from: 'execute' });
+  assert.equal(t.P.view(t.P.get(v.id)).status, 'waiting');
+
+  assert.throws(() => t.P.rerun(n.id, 'design'), /still running/);
+  t.P.act(n.id, 'stop');
+  const w = t.P.rerun(n.id, 'whitebox');
+  assert.equal(t.started[t.started.length - 1].agent, 'core', 'whitebox runs again, from the kept static review');
+  assert.equal(w.stages.static.runId, 'r1'); assert.equal(w.stages.design.status, 'pending');
+  assert.throws(() => t.P.rerun(v.id, 'nope'), /Choose the phase/);
+
+  const x = t.P.createCase('DEMO-102', '', {}); t.P.act(x.id, 'stop');
+  assert.throws(() => t.P.rerun(x.id, 'design'), /Static review did not finish/);
+  assert.equal(t.P.rerun(x.id, 'static').stages.static.status, 'running');
+});

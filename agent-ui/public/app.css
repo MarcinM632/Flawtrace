@@ -2594,3 +2594,9 @@ g[data-tip]:hover .mb-hit{fill:color-mix(in srgb,var(--text-primary) 4%,transpar
 .st-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .st-acts .ok-t{color:var(--success);font-size:12.5px}
 .st-acts .bad-t{color:var(--danger);font-size:12.5px}
+
+/* Full test: run again from a phase */
+.ft-rerun{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 4px;padding:10px 12px;border:1px solid var(--border-default);border-radius:var(--r-sm);font-size:13px;color:var(--text-secondary)}
+.ft-rerun select{height:30px;padding:0 8px;border:1px solid var(--border-default);border-radius:var(--r-sm);background:var(--bg-field);color:var(--text-primary);font:inherit}
+.ft-origin{margin-bottom:8px}
+.linkish{background:none;border:0;padding:0;font:inherit;color:var(--accent,inherit);text-decoration:underline;cursor:pointer}

@@ -274,6 +274,23 @@ function create(deps) {
     return view(d);
   }
 
+  /**
+   * Retests the confirmed defects of one Full test, one after another, without a model: each is queued as pending and
+   * tick() replays them. Fixed ones, those already retesting and those that cannot be replayed are left out.
+   */
+  function retestCase(caseId, { login = null } = {}) {
+    const all = list.filter((d) => d.caseId === caseId);
+    if (!all.length) throw Object.assign(new Error('This test has no confirmed defects.'), { status: 404 });
+    const ds = all.filter((d) => d.state !== 'fixed' && !retestable(d) && !busy.has(d.id) && d.state !== 'retesting' && !d.pending);
+    if (!ds.length) throw Object.assign(new Error('Nothing to retest: each defect of this test is fixed, already queued or being retested, or cannot be replayed without a model.'), { status: 409 });
+    for (const d of ds) {
+      if (login && (login.username || login.password)) creds.set(d.id, login);
+      d.pending = { reason: 'retest of this test\'s defects', commit: '', since: now(), nextAt: 0 };
+    }
+    save();
+    return { queued: ds.length, left: all.length - ds.length };
+  }
+
   /** A push that names the issue (or the defect id) in a commit message: retest once its commit is deployed. */
   function onPush(e) {
     const text = (e.commits || []).map((c) => c.message || '').join('\n');
@@ -318,7 +335,7 @@ function create(deps) {
 
   const listView = (filter = {}) => list.filter((d) => !filter.caseId || d.caseId === filter.caseId).sort((a, b) => b.createdAt - a.createdAt).map(view);
 
-  return { fromCase, file, fileAzure, fileLinear, retest, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
+  return { fromCase, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
 }
 
 module.exports = { create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };

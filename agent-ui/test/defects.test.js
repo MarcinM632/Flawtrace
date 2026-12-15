@@ -258,3 +258,15 @@ test('a defect goes to Linear as an issue once, with its steps; without the sett
   const d2 = none.fromCase(apiCase())[0];
   await assert.rejects(none.fileLinear(d2.id), /Linear is not set up/);
 });
+
+test('retest of one test: its open defects are queued for the replay; nothing twice; a test without defects says so', () => {
+  const s = store({ runMeta: () => ({ id: 'run-ui', confirm: { fails: [] } }), uiSteps: () => null });
+  const c = apiCase(); c.id = 'case6';
+  c.confirm.items.push({ id: 'ui:a1', layer: 'ui', title: 'Wrong total', text: 'x', decision: 'defect' });
+  s.fromCase(c);
+  const r = s.retestCase('case6');
+  assert.deepEqual(r, { queued: 1, left: 1 }, 'the UI defect has no recorded actions to replay');
+  assert.match(s.list({ caseId: 'case6' }).find((d) => d.layer === 'api').pending.reason, /this test/);
+  assert.throws(() => s.retestCase('case6'), /Nothing to retest/);
+  assert.throws(() => s.retestCase('no-such-case'), /no confirmed defects/);
+});
