@@ -150,7 +150,7 @@ function stHelp(){
 
 function stRender(){
   document.querySelectorAll('.st-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.st===ST.tab));
-  $('#stBody').innerHTML=ST.tab==='look'?stLook():ST.tab==='ai'?stAi():ST.tab==='mail'?stMail():ST.tab==='connect'?stConnect():stHelp();
+  $('#stBody').innerHTML=ST.tab==='look'?stLook():ST.tab==='ai'?stAi():ST.tab==='notify'?stNotify():ST.tab==='mail'?stMail():ST.tab==='connect'?stConnect():stHelp();
 }
 async function openSettings(tab){
   ST.tab=tab||ST.tab;$('#settingsModal').hidden=false;document.body.classList.add('modal-open');stRender();
@@ -165,7 +165,7 @@ $('#settingsBtn').onclick=()=>openSettings('look');
 $('#stClose').onclick=closeSettings;
 $('#settingsModal').addEventListener('mousedown',e=>{if(e.target===$('#settingsModal'))closeSettings()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#settingsModal').hidden){e.stopPropagation();closeSettings()}},true);
-document.querySelector('.st-tabs').addEventListener('click',async e=>{const b=e.target.closest('button[data-st]');if(!b)return;ST.tab=b.dataset.st;if(ST.tab==='ai'){ST.llmMsg=null;await llmLoad()}if(ST.tab==='mail'){ST.mailMsg=null;ST.mailList=null;await mailLoad()}stRender()});
+document.querySelector('.st-tabs').addEventListener('click',async e=>{const b=e.target.closest('button[data-st]');if(!b)return;ST.tab=b.dataset.st;if(ST.tab==='ai'){ST.llmMsg=null;await llmLoad()}if(ST.tab==='mail'){ST.mailMsg=null;ST.mailList=null;await mailLoad()}if(ST.tab==='notify'){NT.msg=null;await ntLoad()}stRender()});
 async function copyText(t,btn){
   const o=btn.textContent;
   try{await navigator.clipboard.writeText(t);btn.textContent='Copied'}catch(_){btn.textContent='Select and copy by hand'}

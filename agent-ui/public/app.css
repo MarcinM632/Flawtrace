@@ -2129,7 +2129,7 @@ ul.lint .tg{margin-right:4px}
 @media (max-width:760px){.tour-items{grid-template-columns:1fr}.tour{padding:22px 18px 18px}.tour h2{font-size:23px}}
 
 .st-form{display:flex;flex-direction:column;gap:12px;margin:14px 0}
-.st-form label{text-align:left;display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:500;color:var(--text-primary)}
+.st-form label{text-align:left;display:flex;flex-direction:column;align-items:stretch;gap:5px;font-size:13px;font-weight:500;color:var(--text-primary)}
 .st-form input,.st-form select{height:38px;padding:0 10px;border:1px solid var(--border-default);border-radius:var(--r-sm);background:var(--bg-field);color:var(--text-primary);font:inherit;font-weight:400}
 .st-table{width:100%;border-collapse:collapse;font-size:12.5px;margin:10px 0}.st-table th,.st-table td{text-align:left;padding:5px 6px;border-bottom:1px solid var(--border-default);vertical-align:top}.st-form small{font-weight:400}
 .st-hint{font-size:12.5px;color:var(--text-secondary);font-weight:400}
@@ -2586,3 +2586,11 @@ g[data-tip]:hover .mb-hit{fill:color-mix(in srgb,var(--text-primary) 4%,transpar
 .git-p{font-size:11px;color:var(--text-secondary);border:1px solid var(--border-subtle);border-radius:999px;padding:0 7px}
 .git-d{font-size:12px;color:var(--text-tertiary);width:86px;text-align:right}
 .git-added{font-size:12px;color:var(--text-secondary);width:52px;text-align:center}
+/* Settings > Notifications */
+.st-checks{display:flex;flex-direction:column;gap:8px;margin:8px 0 6px}
+.st-check{display:flex;align-items:center;gap:8px;font-size:13.5px;cursor:pointer}
+.st-check small{color:var(--text-tertiary);font-size:12px}
+.st-form label small{font-weight:400;color:var(--text-tertiary);font-size:12px}
+.st-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.st-acts .ok-t{color:var(--success);font-size:12.5px}
+.st-acts .bad-t{color:var(--danger);font-size:12.5px}

@@ -238,3 +238,16 @@ test('a stage whose run waits for a slot shows it as queued, and stops when the 
   delete t.runs.get('r1').meta.queued;
   t.P.tick(); assert.equal(t.P.view(t.P.get(id)).stages.static.queued, undefined);
 });
+
+test('a status change of a case is told once to onStatus (notifications); loading from disk says nothing', () => {
+  const t = rig();
+  const seen = [];
+  t.deps.onStatus = (c, prev) => seen.push(`${prev}>${c.status}`);
+  t.P.createCase('DEMO-9', '', { ui: false });
+  t.P.tick();
+  t.finish('r1', '', 'x', 0, 'failed'); t.P.tick(); t.P.tick();
+  assert.deepEqual(seen, ['running>paused']);
+  const again = pl.create({ ...t.deps, onStatus: () => seen.push('restart') });
+  again.start(60000); again.tick();
+  assert.deepEqual(seen, ['running>paused']);
+});

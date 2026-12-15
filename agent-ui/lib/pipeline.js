@@ -183,15 +183,21 @@ function create(deps) {
   const file = (id) => path.join(dir, id + '.json');
   // A running case is advanced every few seconds; it is written to disk only when something in it changed.
   const written = new Map(); // caseId -> the JSON last written, without updatedAt
+  // The status each case had when last saved: a change (waiting, paused, done, failed) is told to deps.onStatus, which
+  // notifies the tester (lib/notify.js). A case read from disk starts with its stored status, so a restart says nothing.
+  const statusSeen = new Map();
   const save = (c) => {
     const { updatedAt, ...rest } = c; const body = JSON.stringify(rest);
     if (written.get(c.id) === body) return;
+    const prev = statusSeen.get(c.id);
+    statusSeen.set(c.id, c.status);
+    if (prev !== undefined && prev !== c.status && deps.onStatus) { try { Promise.resolve(deps.onStatus(c, prev)).catch(() => { /* never blocks the case */ }); } catch (_) { /* never blocks the case */ } }
     c.updatedAt = now();
     try { require('./safe-write').safeWrite(file(c.id), JSON.stringify(c)); written.set(c.id, body); } catch (_) { /* the case stays in memory */ }
   };
   function load() {
     let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (_) { return; }
-    for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } if (c.env && c.env.status === 'running') c.env = { ...c.env, status: 'recheck', nextAt: 0 }; cases.set(c.id, c); } } catch (_) { /* skip a damaged file */ } }
+    for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } if (c.env && c.env.status === 'running') c.env = { ...c.env, status: 'recheck', nextAt: 0 }; cases.set(c.id, c); statusSeen.set(c.id, c.status); } } catch (_) { /* skip a damaged file */ } }
   }
 
   const runMeta = (id) => { const r = id && runs.get(id); return r ? r.meta : null; };

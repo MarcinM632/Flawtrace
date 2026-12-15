@@ -137,6 +137,16 @@ test('sign-up, confirmation, the product behind the gateway, cross-site writes r
   assert.equal(evil.status, 403);
   const own = await req(APPH, 'POST', '/api/sources', { cookie, body: { jira: { url: 'https://ann.atlassian.net', token: 'ann-token' } }, headers: { origin: `http://${APPH()}` } });
   assert.equal(own.status, 200, own.text);
+  // Notifications by e-mail: the workspace holds no mail key, the gateway sends, and only to members of the workspace.
+  const origin = { origin: `http://${APPH()}` };
+  assert.equal((await req(APPH, 'GET', '/api/notify', { cookie })).json.emailAvailable, true);
+  const ns = await req(APPH, 'POST', '/api/notify', { cookie, body: { emails: [email, 'stranger@x.test'] }, headers: origin });
+  assert.equal(ns.status, 200, ns.text);
+  const nt = await req(APPH, 'POST', '/api/notify/test', { cookie, body: {}, headers: origin });
+  assert.equal(nt.json.email, 'sent', nt.text);
+  for (let i = 0; i < 40 && !out.includes(`[mail to ${email}] Flawtrace: test notification`); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(out.includes(`[mail to ${email}] Flawtrace: test notification`), 'the member gets the mail');
+  assert.ok(!out.includes('[mail to stranger@x.test]'), 'an address outside the workspace gets nothing');
   const hosted = await req(APPH, 'GET', '/api/llm', { cookie }); assert.equal(hosted.json.hosted, true);
   assert.equal((await req(APPH, 'POST', '/api/admin/restart', { cookie, body: {}, headers: { origin: `http://${APPH()}` } })).status, 403, 'blocked paths stay blocked behind the gateway');
 });

@@ -526,6 +526,8 @@ async function start() {
     resolve(server);
   })));
 }
+/** Notification mails a workspace asked for this hour, per member: { hour, n }. */
+const mailCount = new Map();
 // ---------- internal: workspace processes ask for run slots (loopback only, never on the public port) ----------
 const internal = http.createServer(async (req, res) => {
   try {
@@ -537,6 +539,17 @@ const internal = http.createServer(async (req, res) => {
     if (b.op === 'renew') return json(res, 200, { lost: slots.renew(orgId, (b.runs || []).map(String).slice(0, 50)) });
     if (b.op === 'oob-issue') { try { return json(res, 200, { base: `${cfg.appUrl}/_gw/oob/`, tokens: oob.issue(orgId, b.count) }); } catch (e) { return json(res, e.status || 400, { error: e.message }); } }
     if (b.op === 'oob-hits') return json(res, 200, { hits: oob.hits(orgId, b.tokens) });
+    if (b.op === 'mail') {
+      // A workspace's notification (lib/notify.js): sent only to members of that workspace, at most 30 a member an hour.
+      const members = new Set((await db.all('select email from users where org_id = ?', orgId)).map((u) => String(u.email || '').toLowerCase()));
+      const to = [...new Set((Array.isArray(b.to) ? b.to : []).map((x) => String(x || '').trim().toLowerCase()))].filter((x) => members.has(x)).slice(0, 10);
+      const hour = Math.floor(Date.now() / 3600000);
+      const ok = to.filter((x) => { const k = orgId + '|' + x; const c = mailCount.get(k); const n = c && c.hour === hour ? c.n + 1 : 1; mailCount.set(k, { hour, n }); return n <= 30; });
+      const link = typeof b.link === 'string' && b.link.startsWith(cfg.appUrl + '/') ? { label: 'Open in Flawtrace', url: b.link } : undefined;
+      const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 6).map((l) => String(l).slice(0, 600));
+      for (const x of ok) await mailer.send(x, String(b.subject || 'Flawtrace').slice(0, 140), lines, link);
+      return json(res, 200, { sent: ok.length, refused: (Array.isArray(b.to) ? b.to.length : 0) - ok.length });
+    }
     if (!id) return json(res, 400, { error: 'run' });
     if (b.op === 'release') { slots.release(orgId, id); return json(res, 200, { ok: true }); }
     return json(res, 200, slots.acquire(orgId, id));

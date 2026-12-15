@@ -108,8 +108,11 @@ const defects = require('./lib/defects').create({ azure: () => tmStore.get('azur
 if (process.env.QA_DEFECT_RETEST !== '0') { let ticking = false; setInterval(() => { if (ticking) return; ticking = true; defects.tick().catch(() => {}).finally(() => { ticking = false; }); }, 20000).unref(); }
 const agentRoutes = require('./lib/agent-routes').create({ file: path.join(DATA_DIR, 'agent-routes.json'), AGENTS });
 const benchmark = require('./lib/benchmark-runner').create({ app: __dirname, dataDir: DATA_DIR });
+// Notifications to the tester: the page, a team chat, e-mail in Flawtrace Cloud (lib/notify.js).
+const notify = require('./lib/notify').create({ dataDir: DATA_DIR, publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || '').replace(/\/+$/, '') });
 const fullTests = require('./lib/pipeline').create({
   callsOf, routes: agentRoutes,
+  onStatus: (c, prev) => notify.fromCase(c, prev),
   onConfirmed: (c, login) => defects.fromCase(c, login),
   lessons: { record: (x) => lessonsLib.record(sources.knowledgeDir(), x) },
   dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib, onUiAccepted: (meta) => { try { return require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), meta); } catch (_) { return false; } },
@@ -846,6 +849,16 @@ const server = http.createServer(async (req, res) => {
       // How often the agents are right: the tester's decisions on Full test results, and the benchmark history.
       const acc = require('./lib/accuracy');
       return json(res, 200, { decisions: acc.fromDecisions([...fullTests.cases.values()].filter((c) => !c.sample)), benchmark: acc.benchmark(path.join(__dirname, 'eval')) });
+    }
+    if (p === '/api/notify' || p.startsWith('/api/notify/')) {
+      // Notifications: settings, the page's feed, a test message (lib/notify.js).
+      try {
+        if (req.method === 'GET' && p === '/api/notify') return json(res, 200, notify.view());
+        if (req.method === 'POST' && p === '/api/notify') return json(res, 200, await notify.saveChecked(await body(req).catch(() => ({})) || {}));
+        if (req.method === 'GET' && p === '/api/notify/feed') return json(res, 200, notify.list(url.searchParams.get('since')));
+        if (req.method === 'POST' && p === '/api/notify/test') return json(res, 200, await notify.test());
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      return json(res, 404, { error: 'not found' });
     }
     if (p === '/api/benchmark' || p.startsWith('/api/benchmark/')) {
       // The benchmark run from the Accuracy panel (lib/benchmark-runner.js). Denied in the hosted version (lib/hosted.js).
