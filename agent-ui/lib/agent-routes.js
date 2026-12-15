@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const PHASES = {
   static: { label: 'Static review', def: 'static', allowed: ['static', 'planning', 'analysis', 'core', 'svc', 'mcp'] },
   whitebox: { label: 'Whitebox', def: null, allowed: ['core', 'svc', 'mcp', 'analysis'] }, // default: the code family of the test
-  design: { label: 'Test design', def: 'design', allowed: ['design', 'implementation', 'analysis'] },
+  design: { label: 'Test design', def: 'design', allowed: ['design', 'implementation'] },
   api: { label: 'API execution', def: 'execution', allowed: ['execution', 'qamcp', 'pentest'] },
   ui: { label: 'UI execution', def: 'uitest', allowed: ['uitest'] },
 };
@@ -50,7 +50,9 @@ function create({ file, AGENTS, now = () => Date.now() }) {
     const tmp = file + '.' + process.pid + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(rules, null, 1)); fs.renameSync(tmp, file);
   };
-  const view = (r) => ({ ...r, address: shown(r) });
+  // A rule saved before an agent was taken off a phase keeps working: that phase falls back to its default agent.
+  const fit = (agents) => Object.fromEntries(Object.entries(agents || {}).filter(([ph, k]) => PHASES[ph] && PHASES[ph].allowed.includes(k)));
+  const view = (r) => ({ ...r, agents: fit(r.agents), address: shown(r) });
 
   /** The rule for an address: same host, and the rule's path is the start of the address's path; longest path wins. */
   function resolve(addr) {

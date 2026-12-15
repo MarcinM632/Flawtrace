@@ -1,0 +1,83 @@
+# Configuration reference
+
+Settings of the app process (`agent-ui/server.js`) read from the environment. Every one has a working default, so a
+local install needs none of them. The hosted deployment (gateway, billing, mail) is configured in `.env.example` and
+`docs/CLOUD.md`. This page lists the rest.
+
+## Paths and agents
+
+| Variable | Default | What it does |
+|---|---|---|
+| `QA_AGENTS_ROOT` | `agents/` of the repository | Folder with the agent folders (`claudeAgent*`, `_shared`). |
+| `QA_AUTOTEST_REPO` | `autotests/` of the repository | Repository the Autotests agent writes to and the regression suite runs from. |
+| `QA_SOURCES_FILE` | `DATA_DIR/sources.json` | File with the connected sources (Jira, Confluence, repositories, test environment). |
+| `QA_CLAUDE_CMD` | `claude` on the PATH | Script that starts the Claude CLI, when it is not on the PATH. |
+| `QA_LLM` | `claude-cli` (hosted: `anthropic`) | AI provider used when none is chosen in Settings: `claude-cli`, `acp`, `anthropic`, `openai`, `gemini`, `openai-compatible`. |
+| `QA_LLM_MODEL` | the provider's default | Model used when none is chosen in Settings. |
+| `JIRA_BUG_MODEL` | the main model | Model for turning Jira bugs into registry entries. |
+| `QA_ORG_ID` | `local` | Workspace id written to records (set by the gateway when hosted). |
+| `QA_UMASK` | process default | File mode mask for data files, e.g. `077`. |
+
+## Run limits
+
+| Variable | Default | What it does |
+|---|---|---|
+| `QA_MAX_PARALLEL_RUNS` | no limit | Agent runs at the same time on this machine; the rest wait in a queue. Set it on a small machine (each run with a browser takes about 0.5–1 GB). |
+| `QA_RUN_LIMIT_MIN` | per agent: Test design 60, Pentest 60, Static/Planning/Analysis 50, Implementation 40, QA MCP/Execution 30, Autotests/UI Tests 20, Completion 15 | Hard time limit of one run, in minutes, for every agent at once. |
+| `QA_AGENT_MAX_STEPS` | 150 | Tool calls of one run of the built-in agent loop (API providers). |
+| `QA_VERIFIER_LIMIT_MIN` | 15 | Time limit of the finding verifier. |
+| `MCP_TOOL_TIMEOUT` | 30 min | Time limit of one MCP tool call. |
+| `QA_SLOT_POLL_MS` | 3000 | How often a waiting run asks for a slot (hosted). |
+| `QA_ENV_LOCK` | on | `0` lets two API runs work on the same test environment at once. |
+
+## UI Tests
+
+| Variable | Default | What it does |
+|---|---|---|
+| `QA_UI_MAX_STEPS` | 80 | Browser actions of one UI run. |
+| `QA_UI_MAX_READS` | 2 × steps | Page reads of one UI run. |
+| `QA_UI_MAX_SHOTS` | see `lib/ui-budget.js` | Screenshots of one UI run. |
+| `QA_UI_SPLIT` | on | `0` sends a long design to one UI agent (cut at 8000 characters) instead of splitting it into parts. |
+| `QA_UI_SPLIT_CHARS`, `QA_UI_SPLIT_ITEMS` | 3000, 14 | A design longer than this is split. |
+| `QA_UI_MAX_PARTS` | 4 | Most parts a design is split into. |
+| `QA_UI_MAP_PAGES`, `QA_UI_MAP_TTL_MIN` | 15, 1440 | Pages in the site map made before a run, and how long it is reused. |
+| `QA_UI_MEMORY` | on | `0` turns off the locators remembered from earlier runs. |
+| `QA_UI_VERIFY` | on | `0` turns off the second model that checks each UI finding against the scenario before the tester sees it. |
+| `QA_UI_REPLAY` | 60 | Screenshots taken after each action for the replay of a run, outside the agent's budget (`0` = none). |
+| `QA_UI_TEST_MIN` | 10 | Time limit of a generated Playwright test run. |
+| `QA_UI_MUTANTS` | 12 | Mutants per UI mutation check. |
+| `UITEST_BROWSERS`, `UITEST_DEVICE` | Chromium, desktop | Browsers and devices of generated UI tests. |
+| `QA_BROWSER_ARGS` | none | Extra Chromium arguments, space separated. |
+
+## Autotests and the regression suite
+
+| Variable | Default | What it does |
+|---|---|---|
+| `QA_PYTEST_MIN` | 15 | Time limit of a pytest run. |
+| `QA_API_MUTANTS` | 20 | Mutants per API mutation check. |
+| `QA_AUTOTEST_SLOW_S` | 20 | A test slower than this is reported as slow. |
+| `QA_SUITE_RERUN` | on | `0` turns off the rerun of failed tests that tells flaky from failing. |
+
+## Background refresh
+
+| Variable | Default | What it does |
+|---|---|---|
+| `JIRA_SYNC_MINUTES` | 60 | Bug registry sync with Jira. |
+| `JIRA_COMMENTS_HOURS` | 12 | Refresh of Jira comments. |
+| `TEST_RELEASE_HOURS` | 24 | Refresh of the release under test. |
+| `WORKSPACE_SYNC_MINUTES` | 15 | Pull of the connected repositories. |
+| `RELEASE_WATCH_MINUTES` | 60 | Release monitoring checks. |
+| `COVERAGE_WATCH_MINUTES` | 30 | Coverage monitoring checks. |
+| `DEFECT_LIFECYCLE_HOURS` | 24 | Refresh of the defect lifecycle figures. |
+
+## Network and access
+
+| Variable | Default | What it does |
+|---|---|---|
+| `QA_ALLOWED_HOSTS` | the bind address | Extra host names the app answers on (comma separated), when it is behind a proxy. |
+| `QA_APP_URL` | `QA_PUBLIC_URL`, else `http://localhost:PORT` | Address used in links the app sends out. |
+| `QA_API_KEY` | a key generated into `DATA_DIR` | Key of the integration API (`/api/v1`). |
+| `QA_GUARD_ALLOW_LOOPBACK` | off | Tests only: `1` lets the address checks accept `127.0.0.1`. Never set it in a deployment. |
+| `QA_GUARD_TEST_PUBLIC` | none | Public hosts agents may test (comma separated). |
+| `QA_DEMO_URL` | none | Shared demo shop used by the sample data. |
+| `QA_OSV` | on | `0` turns off the dependency vulnerability lookup of repository scans. |

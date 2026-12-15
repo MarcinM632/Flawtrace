@@ -1223,8 +1223,12 @@ function pushToNext(id, { auto } = {}) {
   if ([...runs.values()].some((r) => r.meta.status === 'running' && r.meta.agent === nextKey && r.meta.ticket === src.meta.ticket)) {
     const e = /** @type {any} */ (new Error(`${nextAgent.label} is already running for this ticket`)); e.status = 409; throw e;
   }
-  const notes = `=== Phase report: ${src.meta.label} ===\n${report}`.slice(0, 8000);
-  const next = startRun(nextKey, src.meta.ticket, notes, { source: auto ? 'flow-auto' : 'flow-manual' });
+  // A long report goes whole as a file (inlined into the prompt up to 40 000 characters) instead of being cut at
+  // 8000, where the last points of a long design or procedure were lost without a note.
+  const whole = report.length > 7800;
+  const notes = `=== Phase report: ${src.meta.label} ===\n${whole ? `The full report is in the attached file phase-report-${src.meta.agent}.md.` : report}`;
+  const next = startRun(nextKey, src.meta.ticket, notes, { source: auto ? 'flow-auto' : 'flow-manual',
+    ...(whole ? { dataFiles: [{ name: `phase-report-${src.meta.agent}.md`, buffer: Buffer.from(report, 'utf8'), binary: false }] } : {}) });
   src.meta.pushedTo = next.id;
   persist(src);
   return next;

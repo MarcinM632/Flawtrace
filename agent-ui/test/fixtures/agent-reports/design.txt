@@ -1,0 +1,21 @@
+DEMO-101 — Limit of open orders per customer
+Scope: order creation on the test environment, API and checkout page
+Business cases: BC1 customer at the limit places one more order→§1 | BC2 cancelled orders free a place→§2
+Bug patterns: DEMO-88 cancelled orders counted as open → §2
+Sources: DEMO-101, Confluence "Order rules", LimitService.kt
+
+## 1. Customer at the limit places one more order [Boundary Value Analysis]
+- With 4 open orders, POST /orders with SKU-1 => accepted, the customer has 5 open orders (src: DEMO-101; ci: BVA:4|5)
+- With 5 open orders, POST /orders with SKU-1 => rejected with "Limit of open orders reached", still 5 open (src: DEMO-101; ci: BVA:5|6)
+Not covered: nothing
+
+## 2. Cancelled orders free a place [none]
+- With 5 open orders, cancel one, then POST /orders => accepted, 5 open orders again (src: bug:DEMO-88)
+Not covered: nothing
+
+## Summary
+§1 | Boundary Value Analysis | 2 | P1
+§2 | none | 1 | P1
+
+## To confirm
+- Whether orders in status PAYMENT_PENDING count as open: no source says it

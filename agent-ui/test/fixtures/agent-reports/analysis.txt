@@ -1,0 +1,44 @@
+DEMO-101 — Limit of open orders per customer
+Sources: DEMO-101, Confluence "Order rules", LimitService.kt, how-we-test.md
+
+## Strategy
+Risk based: the limit decides whether real orders are accepted (src: DEMO-101)
+
+## Test conditions
+- TC1 [high] (R1) A customer may have at most five open orders (src: DEMO-101)
+- TC2 [medium] (R2) A cancelled order is not open (src: conf:Order rules)
+
+## Technique selection
+- TC1 | boundary | Boundary Value Analysis | strong | items: 4, 5, 6 | the limit is a number with an edge (src: DEMO-101)
+- TC2 | state | State Transition Testing | standard | items: OPEN→CANCELLED | the rule depends on the order status (src: conf:Order rules)
+
+## Coverage
+Existing: test_order_limit_basic
+Gap after the change: the value 5 and cancelled orders
+
+## Impact of the change
+- shop: OrderController calls LimitService.check (src: OrderController.kt:88)
+
+## Check of assumptions
+- The limit counts orders of one customer only (src: LimitService.kt:41)
+
+## Coverage matrix
+- TC1 [high] (R1) | items: 3 | existing: 1 | to execute: 2 | 4, 5, 6
+- TC2 [medium] (R2) | items: 1 | existing: 0 | to execute: 1 | OPEN→CANCELLED
+Totals: items 4 | existing 1 | to execute 3 | high 3 | medium 1 | low 0
+
+## Done criteria
+Source of thresholds: how-we-test.md
+- High items: 3 of 3 executed (100%)
+- Medium items: 1 of 1 executed (100%)
+- Low items: 0 of 0 executed (100%)
+- Every condition: at least one executed item
+- Requirements: 2 of 2 acceptance criteria with at least one passed item (100%)
+- Impact: 1 of 1 confirmed uses checked (100%)
+- Regression: test_order_limit_basic
+- Defects: no open defect of severity Critical or Major (src: how-we-test.md)
+- Overall: 4 of 4 items (100%), for information; the task counts as checked only when every line above is met
+
+## Scope for test design
+1. [high] Order at and over the limit (TC1)
+2. [medium] Cancelled orders free a place (TC2)

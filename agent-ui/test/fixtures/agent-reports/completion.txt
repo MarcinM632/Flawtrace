@@ -1,0 +1,17 @@
+DEMO-101 — Limit of open orders per customer
+
+Co to jest:
+A customer can have at most five open orders at a time (src: DEMO-101).
+
+Dlaczego tak:
+Unpaid orders block stock for other customers. The limit keeps stock free (src: conf:Order rules).
+
+Jak to działa w praktyce:
+A customer with five open orders tries to place a sixth one and sees "Limit of open orders reached" (src: endpoint create_order).
+
+Stan testów: 3 of 3 procedure steps passed, 0 defects open (src: execution run 20261201-cd34)
+
+Znane defekty tego obszaru:
+- DEMO-88: The limit counted cancelled orders as open (src: bug:DEMO-88). [high; confirmed]
+
+Źródła: Jira (description + 4 comments) + phase reports used

@@ -195,3 +195,36 @@ test('phase selection: design without a static review still gets the task; nothi
   assert.throws(() => t.P.createCase('DEMO-9', '', { stages: { static: false, whitebox: false, design: false, api: false, ui: false } }), /at least one/);
   assert.ok(v.id);
 });
+
+test('handoff: another agent in the review phase still gates and feeds the design; a long design reaches the API track whole', () => {
+  const t = rig({ avail: { planning: true, analysis: true } });
+  const PLAN = 'NOTICKET-0 — limit\nRepo/mode: shop (whitebox: branch feature/x)\n\n## Risks\n- [product] P1 limit off by one | likelihood: high\n\n## Verdict\nSTATUS: WYMAGA POPRAWY — P1\n\n## Validation\nvalidator ok\n';
+  t.P.createCase('DEMO-7', '', { agents: { static: 'planning', whitebox: 'analysis' } });
+  assert.equal(t.started[0].agent, 'planning');
+  t.finish('r1', PLAN, 'x'); t.P.tick();
+  const c = t.P.get(t.P.list()[0].id);
+  assert.equal(c.static.verdict, 'NEEDS REWORK'); assert.equal(c.static.findings, 1); assert.equal(c.static.codeChange, true);
+  const wb = lastOf(t, 'analysis'); assert.ok(wb, 'the chosen agent runs the whitebox phase');
+  assert.match(dataText(wb, 'static-review.md'), /P1 limit off by one/);
+  assert.doesNotMatch(dataText(wb, 'static-review.md'), /validator ok/);
+  t.finish(wb.id, 'NOTICKET-0\n\n## Strategy\nRisk based: the limit rule', 'x'); t.P.tick();
+  const ds = lastOf(t, 'design');
+  assert.match(dataText(ds, 'whitebox-findings.md'), /Risk based: the limit rule/);
+  const LONG = DESIGN + Array.from({ length: 250 }, (_, i) => `## ${i + 3}. Case ${i + 3}\n- Step => result ${i + 3} (src: DEMO-7)\n`).join('');
+  t.finish(ds.id, LONG, 'PROJEKT OK'); t.P.tick();
+  const api = lastOf(t, 'execution');
+  assert.match(api.ticket, /attached file test-design\.md/);
+  assert.match(dataText(api, 'test-design.md'), /Case 252/);
+});
+
+test('the case file is written only when the case changed', () => {
+  const t = rig();
+  t.P.createCase('DEMO-8', '', {});
+  const id = t.P.list()[0].id; const f = path.join(t.deps.dir, id + '.json');
+  const before = fs.statSync(f).mtimeMs; const at = t.P.get(id).updatedAt;
+  for (let i = 0; i < 5; i++) t.P.tick();
+  assert.equal(t.P.get(id).updatedAt, at); assert.equal(fs.statSync(f).mtimeMs, before);
+  t.finish('r1', STATIC, 'x'); t.P.tick();
+  assert.notEqual(fs.readFileSync(f, 'utf8'), '');
+  assert.match(fs.readFileSync(f, 'utf8'), /"static":\{"verdict"/);
+});

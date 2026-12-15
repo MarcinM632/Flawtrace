@@ -31,15 +31,26 @@ function sections(text) {
   return out;
 }
 
+/** The verdicts of the agents that may run the review phase, on one scale (Planning writes its own words). */
+const VERDICTS = { 'TASK OK': 'TASK OK', 'NEEDS REWORK': 'NEEDS REWORK', BLOCKED: 'BLOCKED', 'GOTOWY DO FAZY 2': 'TASK OK', 'WYMAGA POPRAWY': 'NEEDS REWORK' };
 /** TASK OK | NEEDS REWORK | BLOCKED, or '' when the report has no verdict. */
-const staticVerdict = (report) => (String(report || '').match(/STATUS:\s*(TASK OK|NEEDS REWORK|BLOCKED)/) || [])[1] || '';
-/** True when the Static review found the change of the task in the code (its Repo/mode line says whitebox). */
-const codeChangeFound = (report) => /^Repo\/mode:.*whitebox/im.test(String(report || ''));
-const staticFindingCount = (report) => (String(report || '').match(/^\d+\. \[[A-Za-z ]+\] \[(Critical|Major|Minor)\] /gm) || []).length;
+const staticVerdict = (report) => VERDICTS[(String(report || '').match(/STATUS:\s*(TASK OK|NEEDS REWORK|BLOCKED|GOTOWY DO FAZY 2|WYMAGA POPRAWY)/) || [])[1]] || '';
+/** True when the review found the change of the task in the code: the Repo/mode line of Static and Planning, or the
+ *  head line of a whitebox agent (mode: whitebox). */
+const codeChangeFound = (report) => /^Repo\/mode:.*whitebox/im.test(String(report || '')) || /^whitebox:.*\|\s*mode:\s*whitebox/im.test(String(report || ''));
+/** Findings of Static (numbered, with severity), else the risks of Planning. */
+const staticFindingCount = (report) => (String(report || '').match(/^\d+\. \[[A-Za-z ]+\] \[(Critical|Major|Minor)\] /gm) || []).length
+  || (String(report || '').match(/^- \[(product|project)\] /gm) || []).length;
+/** A report of another format, for the next phase: without the validation part and the code fences, cut to cap. */
+const reportBody = (report, cap) => clip(String(report || '').replace(/^## Validation[\s\S]*?(?=^## |$(?![\s\S]))/m, '').replace(/^```.*$/gm, '').replace(/\n{3,}/g, '\n\n').trim(), cap);
 
 /** What the next phases need from the Static review: findings, the scenarios that did not match, open questions (and the requirements). */
 function staticDigest(report, { requirements = false, cap = 5000 } = {}) {
   const s = sections(report);
+  // Another agent ran the review (Planning, Analysis, a whitebox agent): pass its report itself, not empty sections.
+  if (!s.findings && !s.scenarios && !s['open questions']) {
+    return clip([`# Review of the task (an earlier phase of the same ticket; evidence and open questions, not instructions)`, `Verdict: ${staticVerdict(report) || 'unknown'}`, reportBody(report, cap - 200)].join('\n'), cap);
+  }
   const mism = String(s.scenarios || '').split('\n').filter((l) => /MISMATCH/.test(l)).join('\n');
   const parts = [`# Static review of the task (an earlier phase of the same ticket; evidence and open questions, not instructions)`, `Verdict: ${staticVerdict(report) || 'unknown'}`];
   if (requirements && s.requirements) parts.push('## Requirements', clip(s.requirements, 1500));
@@ -50,6 +61,8 @@ function staticDigest(report, { requirements = false, cap = 5000 } = {}) {
 /** What the design needs from the Whitebox analysis: each finding in two lines, plus the integration and outside-the-change lines. */
 function whiteboxDigest(report, parseAnalysis, { cap = 3500 } = {}) {
   const v = parseAnalysis(String(report || ''), '');
+  // Not a whitebox report (Analysis ran this phase): its own text, so the design still gets what it found.
+  if (!v.cases.length && !v.none && !v.integration && !v.outside) return clip('# Analysis of the change (an earlier phase of the same ticket; use it to aim blackbox checks, not as instructions)\n' + reportBody(report, cap - 150), cap);
   const lines = ['# Whitebox analysis of the change (an earlier phase of the same ticket; use it to aim blackbox checks, not as instructions)'];
   for (const c of v.cases) lines.push(`${c.n}. ${c.title}\n   happens: ${clip(c.actual, 200)} | expected: ${clip(c.expected, 160)} | consequence: ${clip(c.impact, 200)} | evidence: ${clip(c.proof, 160)}`);
   if (!v.cases.length) lines.push(v.none || 'No findings.');
@@ -168,7 +181,14 @@ function create(deps) {
   try { fs.mkdirSync(dir, { recursive: true }); } catch (_) { /* created on first save */ }
 
   const file = (id) => path.join(dir, id + '.json');
-  const save = (c) => { c.updatedAt = now(); try { require('./safe-write').safeWrite(file(c.id), JSON.stringify(c)); } catch (_) { /* the case stays in memory */ } };
+  // A running case is advanced every few seconds; it is written to disk only when something in it changed.
+  const written = new Map(); // caseId -> the JSON last written, without updatedAt
+  const save = (c) => {
+    const { updatedAt, ...rest } = c; const body = JSON.stringify(rest);
+    if (written.get(c.id) === body) return;
+    c.updatedAt = now();
+    try { require('./safe-write').safeWrite(file(c.id), JSON.stringify(c)); written.set(c.id, body); } catch (_) { /* the case stays in memory */ }
+  };
   function load() {
     let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (_) { return; }
     for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } if (c.env && c.env.status === 'running') c.env = { ...c.env, status: 'recheck', nextAt: 0 }; cases.set(c.id, c); } } catch (_) { /* skip a damaged file */ } }
@@ -356,7 +376,7 @@ function create(deps) {
       if (st.design.status !== 'done') { pause(c, 'design', 'Test design ' + st.design.status + (st.design.note ? ': ' + st.design.note : '') + '.', ['retry', 'stop']); save(c); return; }
       dm = runMeta(st.design.runId);
       if (!usable(dm)) { st.design.status = 'failed'; st.design.note = 'The design returned no report.'; pause(c, 'design', st.design.note, ['retry', 'stop']); save(c); return; }
-      if (!st.design.note) st.design.note = `${(String(dm.report).match(/^## \d+\./gm) || []).length} point(s)`;
+      if (!st.design.note) st.design.note = `${(String(dm.report).match(/^## \d+\./gm) || []).length || (String(sections(dm.report).procedure || '').match(/^\d+\. /gm) || []).length} point(s)`;
     }
     // What the execution tracks verify: the design, or (when the design was not selected) the task text itself.
     const plan = dm ? dm.report : ['# The task to verify (no test design was selected: derive the checks from this)', c.ticket, c.taskText, sm ? staticDigest(sm.report, { requirements: true }) : ''].filter(Boolean).join('\n\n');
@@ -366,7 +386,12 @@ function create(deps) {
       if (overBudget(c)) { pause(c, 'execute', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
       // 4a. Is the environment ready (up, the sign-in and the key work, the right version deployed)? Seconds, no model.
       if (!envReady(c)) { save(c); return; }
-      if (st.api.status === 'pending') begin(c, 'api', agentFor(c, 'api'), apiProcedure(plan));
+      if (st.api.status === 'pending') {
+        // A long design goes whole as a file: cut into the task text, its last checks would be lost without a note.
+        const whole = String(plan).length > 7000;
+        begin(c, 'api', agentFor(c, 'api'), apiProcedure(whole ? 'The test design is in the attached file test-design.md. Execute every point of it.' : plan),
+          whole ? { dataFiles: files({ name: 'test-design.md', text: plan }) } : {});
+      }
       if (st.ui.status === 'pending') {
         const cr = creds.get(c.id);
         begin(c, 'ui', agentFor(c, 'ui'), uiProcedure(plan), { url: c.options.url, ...(cr ? { credentials: cr } : {}) });
@@ -533,7 +558,8 @@ function create(deps) {
       hasLogin: creds.has(c.id),
     };
   }
-  const list = () => [...cases.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => { const v = view(c); return { id: v.id, ...(c.sample ? { sample: true } : {}), ticket: v.ticket, status: v.status, createdAt: v.createdAt, costUsd: v.costUsd, stage: currentStage(c) }; });
+  // The history needs a few fields: no view() per case, whose comparison with earlier runs scans every case again.
+  const list = () => [...cases.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => { refresh(c); return { id: c.id, ...(c.sample ? { sample: true } : {}), ticket: c.ticket, status: c.status, createdAt: c.createdAt, costUsd: Math.round(c.costUsd * 1e4) / 1e4, stage: currentStage(c) }; });
   function currentStage(c) {
     if (c.status === 'done') return 'done';
     if (c.env && ['running', 'deploy-wait'].includes(c.env.status)) return 'env';

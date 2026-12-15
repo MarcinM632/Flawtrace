@@ -36,7 +36,7 @@ test('rules: saved, matched by host and path (most specific wins), checked, kept
 
 test('a Full test runs each phase with the agent chosen for it or saved for its address', () => {
   const routes = ar.create({ file: tmp(), AGENTS });
-  routes.save({ address: 'shop.example.com', agents: { static: 'planning', design: 'analysis', api: 'pentest' } });
+  routes.save({ address: 'shop.example.com', agents: { static: 'planning', design: 'implementation', api: 'pentest' } });
   const started = []; const runs = new Map(); let n = 0;
   const P = pl.create({
     dir: fs.mkdtempSync(path.join(os.tmpdir(), 'qa-pl-')), runs, AGENTS, agentAvailable: () => true, routes,
@@ -44,7 +44,7 @@ test('a Full test runs each phase with the agent chosen for it or saved for its 
     parseAnalysis: () => ({ cases: [] }), parseDesign: () => ({}), parseReport: () => ({}), uiTest: {},
   });
   const a = P.createCase('SHOP-1 Cart', '', { stages: { static: true, design: true, api: true, ui: false, whitebox: false }, url: 'https://shop.example.com/cart' });
-  assert.deepEqual(a.options.agents, { static: 'planning', design: 'analysis', api: 'pentest' });
+  assert.deepEqual(a.options.agents, { static: 'planning', design: 'implementation', api: 'pentest' });
   assert.equal(a.options.route, 'shop.example.com');
   assert.equal(started[0], 'planning'); // the static phase started with the agent saved for the address
   const b = P.createCase('SHOP-2 Pay', '', { stages: { static: true }, url: 'https://shop.example.com/', agents: { static: 'core' } });
@@ -54,4 +54,12 @@ test('a Full test runs each phase with the agent chosen for it or saved for its 
   const c = P.createCase('OPS-1 Y', '', { stages: { static: true } });
   assert.equal(c.options.agents, undefined); assert.equal(started[2], 'static');
   P.stop && P.stop();
+});
+
+test('a stored rule with an agent no longer allowed for a phase still resolves, without that phase', () => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qa-ar-')), 'agent-routes.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'a1', host: 'shop.example.com', path: '', name: '', agents: { design: 'analysis', api: 'pentest' } }]));
+  const r = require('../lib/agent-routes').create({ file, AGENTS: Object.fromEntries(['design', 'analysis', 'pentest', 'execution'].map((k) => [k, { label: k }])) });
+  assert.deepEqual(r.resolve('https://shop.example.com/x').agents, { api: 'pentest' });
 });

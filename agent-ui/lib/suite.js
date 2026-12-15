@@ -81,7 +81,8 @@ function listSuiteUncached() {
         tests.push({ id: line.trim(), file, name: rest.split('::').pop().replace(/\[.*$/, ''), param: br ? br[1] : '', markers: marks[file][fnName] || [] });
       }
       suiteListCache = tests;
-      resolve({ tests, error: code !== 0 && !tests.length ? out.trim().slice(-1200) : (code !== 0 && code !== 5 ? 'Some files could not be collected:\n' + out.trim().slice(-900) : null) });
+      // Exit code 5 is "no tests collected": an empty repository, not an error (and so it is cached like any list).
+      resolve({ tests, error: code === 5 && !tests.length ? null : code !== 0 && !tests.length ? out.trim().slice(-1200) : (code !== 0 && code !== 5 ? 'Some files could not be collected:\n' + out.trim().slice(-900) : null) });
     });
   });
 }

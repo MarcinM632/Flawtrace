@@ -9,7 +9,7 @@ The technique decides which defects a test can find. A wrong technique gives cov
 
 You do not design test cases here. You decide, for every condition, which technique it needs, how strong it is, and what its coverage items are: the things that must each be exercised once. Test design (phase 4) turns the items into cases with steps and data.
 
-Sources: `knowledge/test-techniques.md` (team reference), `../_shared/istqb-library/` and the ISTQB syllabus terms below. A limit, a rule or a state that a technique needs must come from a source. What no source states is never invented (see "When the source is missing").
+Sources: `test-techniques.md` in the knowledge base (team reference, read with `mcp__sources__knowledge_read`), `../_shared/istqb-library/` and the ISTQB syllabus terms below. A limit, a rule or a state that a technique needs must come from a source. What no source states is never invented (see "When the source is missing").
 
 ## Step 1. Classify each condition by what varies
 

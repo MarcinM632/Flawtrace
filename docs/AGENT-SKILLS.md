@@ -83,7 +83,7 @@ Ograniczenie: mutacja odpowiedzi nie zastąpi mutowania logiki serwera. Nie zmie
 
 Formularz Full test ma pole **Agents**: dla każdej wybranej fazy lista agentów, którzy mogą ją wykonać
 (Static review: Static, Planning, Analysis lub agent aplikacji; Whitebox: agent aplikacji lub Analysis;
-Test design: Test design, Implementation, Analysis; API: Execution, QA MCP, Pentest; UI: UI Tests).
+Test design: Test design, Implementation; API: Execution, QA MCP, Pentest; UI: UI Tests).
 
 Panel **Agents by address** zapamiętuje ten wybór dla adresu aplikacji (np. `shop.example.com/checkout`).
 Gdy w polu „Application address” wpiszesz adres, Full test bierze regułę o tym samym hoście i najdłuższym pasującym
@@ -93,3 +93,13 @@ zapisuje bieżący wybór jako regułę.
 
 Reguły leżą w `DATA_DIR/agent-routes.json` (do 100). API: `GET /api/agent-routes[?url=]`, `POST /api/agent-routes`
 z `{address, name, agents}`, `PUT` i `DELETE /api/agent-routes/:id`; `POST /api/fulltest` przyjmuje też `agents`.
+
+Fazę może wykonać agent o innym formacie raportu niż domyślny. Werdykt Planning („GOTOWY DO FAZY 2” / „WYMAGA POPRAWY”)
+liczy się jak TASK OK / NEEDS REWORK, jego ryzyka jak ustalenia, a linia `Repo/mode` (albo nagłówek `mode: whitebox`
+agenta whitebox) decyduje o fazie Whitebox. Gdy raport nie ma sekcji, których oczekuje następna faza, dostaje ona cały
+raport (bez części walidacji), a nie puste streszczenie. Długi test design trafia do toru API w całości jako plik
+`test-design.md`, a w Test Flow „Push to next phase” przekazuje długi raport jako `phase-report-<faza>.md`, zamiast
+ucinać go na 8000 znakach.
+
+Walidatory raportów każdego agenta są sprawdzane w `agent-ui/test/agent-validators.test.js` na raportach napisanych
+dokładnie według szablonu z CLAUDE.md (`test/fixtures/agent-reports`).

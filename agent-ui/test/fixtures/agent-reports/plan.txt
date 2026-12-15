@@ -1,0 +1,25 @@
+DEMO-101 — Limit of open orders per customer
+Repo/mode: shop (whitebox: branch feature/DEMO-101)
+Priority: High — a wrong limit blocks or lets through real orders (src: risk-metrics.md)
+Sources: DEMO-101, Confluence "Order rules", LimitService.kt
+
+## Static and white box check
+Checked: the limit rule against LimitService.kt:41 and OrderController.kt:88
+Impossible or contradictory assumptions: none
+
+## Risks
+- [product] P1 the limit check uses > instead of >= → a sixth order is accepted | likelihood: high | impact: high | exposure: high (src: LimitService.kt:41)
+- [project] J1 no test data with five open orders → the boundary cannot be checked | likelihood: medium | impact: medium | exposure: medium (src: how-we-test.md)
+
+## Entry criteria
+- The build of feature/DEMO-101 is deployed on the test environment — measure: version endpoint shows the branch commit (src: how-we-test.md)
+- A customer with five open orders exists — measure: 1 account with 5 orders in status OPEN (src: test-process.md)
+
+## Exit criteria
+- Every product risk has a passed check — measure: 0 open checks for P1 (src: test-process.md)
+- No open defect of severity Critical — measure: 0 Critical defects in Jira for DEMO-101 (src: how-we-test.md)
+
+## Verdict
+STATUS: WYMAGA POPRAWY — risk P1 must be decided before the build
+Blockers:
+- B1 confirm whether the limit is inclusive (risk P1) | ask: Is the fifth order the last one allowed?

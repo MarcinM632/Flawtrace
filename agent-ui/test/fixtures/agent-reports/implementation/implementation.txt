@@ -1,0 +1,24 @@
+DEMO-101 — Limit of open orders per customer
+Sources: design run 20261201-ab12, DEMO-101, Confluence "Order rules"
+
+## Setup
+1. POST /customers with name "autotest-limit-01" => customer created, id stored as C1
+
+## Procedure
+1. [HIGH] POST /orders for C1 four times with item SKU-1 => four orders in status OPEN, GET /customers/C1/orders shows 4 (§1.1)
+2. [CRITICAL] POST /orders for C1 with item SKU-1 => order accepted as the fifth, the list shows 5 OPEN (§1.1)
+3. [CRITICAL] POST /orders for C1 with item SKU-1 => rejected with message "Limit of open orders reached", the list still shows 5 (§1.2)
+
+## Cleanup
+1. DELETE /customers/C1 => the customer and its orders are gone
+
+## Priorities
+CRITICAL: 2, 3 | HIGH: 1 | MEDIUM: none | LOW: none — the boundary is risk P1
+
+## Estimate
+Total: 9 min | CRITICAL 6 | HIGH 3 | MEDIUM 0 | LOW 0
+
+## Traceability
+- Step 1 → §1.1 → P1
+- Step 2 → §1.1 → P1
+- Step 3 → §1.2 → P1
