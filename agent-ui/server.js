@@ -907,7 +907,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/runs') {
       // Lista na liście wystarczy kilka pól; raport, tekst końcowy i poczekalnia testów są w /api/runs/:id. Pełne meta: ?full=1.
       const full = url.searchParams.get('full') === '1';
-      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.queued ? { queued: m.queued } : {}) });
+      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.source ? { source: String(m.source).slice(0, 80) } : {}), ...(m.queued ? { queued: m.queued } : {}) });
       return jsonEtag(req, res, [...runs.values()].map((r) => (full ? r.meta : slim(r.meta))).sort((a, b) => b.startedAt - a.startedAt));
     }
     if (req.method === 'POST' && p === '/api/runs') {

@@ -1225,6 +1225,9 @@ const FLOW_NEXT = { planning: 'analysis', analysis: 'design', design: 'implement
  * endpoint, same idempotency guard (meta.pushedTo), so a push can only ever happen once per run
  * regardless of which path triggered it.
  */
+/** A run of a Test Flow chain: started by hand (no source) or pushed on from an earlier phase of the chain. */
+const isFlowRun = (m) => !m.source || m.source === 'flow-auto' || m.source === 'flow-manual';
+
 /** @param {any} id @param {any} [o1] */
 function pushToNext(id, { auto } = {}) {
   const src = runs.get(id);
@@ -1233,6 +1236,10 @@ function pushToNext(id, { auto } = {}) {
   if (!nextKey) { const e = /** @type {any} */ (new Error('This phase has no next phase to push to')); e.status = 400; throw e; }
   if (src.meta.status !== 'done') { const e = /** @type {any} */ (new Error('Wait until the run has finished')); e.status = 409; throw e; }
   if (src.meta.pushedTo) { const e = /** @type {any} */ (new Error('Already pushed to the next phase')); e.status = 409; e.pushedTo = src.meta.pushedTo; throw e; }
+  // The automatic hand-over is for Test Flow chains only. A run that a Full test, CI or another flow started shares the
+  // agent names with the chain, but the flow that started it decides what comes next: pushed on, it would start the
+  // later phases (and pay for them) that nobody asked for.
+  if (auto && !isFlowRun(src.meta)) { const e = /** @type {any} */ (new Error('This run belongs to another flow, not to a Test Flow chain, so it is not pushed on by itself.')); e.status = 409; throw e; }
   const report = String(src.meta.report || '').trim();
   if (report.length < 20 || /PRZERWANO/i.test(src.meta.reportStatus || '')) { const e = /** @type {any} */ (new Error('This run produced no usable report to push forward')); e.status = 400; throw e; }
   const nextAgent = AGENTS[nextKey];

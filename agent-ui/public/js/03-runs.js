@@ -41,6 +41,8 @@ async function autoPushCheck(list){
       continue;
     }
     if(r.status!=='done'||r.pushedTo||!FLOW_NEXT[r.agent]||flowPushing.has(r.id)||flowFailed.has(r.id))continue;
+    /* Only the runs of a Test Flow chain move on by themselves: a Full test or CI run decides its own next step. */
+    if(r.source&&r.source!=='flow-auto'&&r.source!=='flow-manual')continue;
     if(!r.finishedAt||r.finishedAt<flowAutoSince)continue;
     flowPushing.add(r.id);
     /* Only jump the view to the new phase if the tester is actually looking at the run that just

@@ -74,10 +74,19 @@ const JIRA_TOOLS = [
   'mcp__claude_ai_Atlassian_MCP__getAccessibleAtlassianResources',
 ];
 
+/**
+ * Jira through the Atlassian connector of Claude Code instead of the REST API: only when switched on with
+ * QA_JIRA_VIA_CLAUDE=1, never in the cloud. Without that, opening a page would start a paid model call every hour
+ * that, with no connector on the machine, brings nothing back.
+ */
+const jiraViaClaude = () => process.env.QA_JIRA_VIA_CLAUDE === '1' && !require('./hosted').HOSTED;
+const JIRA_NOT_CONNECTED = 'Jira is not connected. Add its address, e-mail and API token under Sources.';
+
 /** Jeden tylko-odczytowy przebieg `claude -p` z narzędziami Jiry; zwraca tablicę JSON z odpowiedzi (raw: sam tekst). */
 function jiraAsk(prompt, timeoutMs, model = MODEL, raw = false) {
   // Na hostingu nie ma Claude Code (zasada trybu hosted): Jira tylko przez REST z tokenem, bez cichego uruchamiania CLI.
   if (require('./hosted').HOSTED) return Promise.reject(new Error('Jira przez Claude Code jest wyłączona na tym wdrożeniu — podłącz Jirę adresem i tokenem w Sources.'));
+  if (!jiraViaClaude()) return Promise.reject(new Error(JIRA_NOT_CONNECTED));
   return new Promise((resolve, reject) => {
     const dir = path.join(RUNS_DIR, 'work'); fs.mkdirSync(dir, { recursive: true });
     const args = ['-p', '--model', model, '--output-format', 'json', '--tools', 'ToolSearch', '--permission-mode', 'dontAsk',
@@ -296,6 +305,8 @@ function mergeJiraCommentBugs(list) {
 /** `full`: pełna reinicjalizacja — ignoruje znaczniki ostatniego importu i pobiera wszystko od początku (deduplikacja nadal chroni przed dublami, nic nie jest kasowane). */
 function jiraSync(force, full) {
   if (jira.state === 'running') return;
+  // No Jira to read: nothing is started and nothing is reported, the registry holds the bugs added by hand.
+  if (!src().jiraRest() && !jiraViaClaude()) { jira.error = ''; return; }
   if (!force && Date.now() - jira.lastTry < JIRA_SYNC_EVERY) return;
   jira.state = 'running'; jira.lastTry = Date.now(); jira.error = ''; jira.lastCost = 0;
   // Pierwszy import bierze wszystko; kolejne tylko ostatnie dni (z zapasem), resztę i tak odsiewa deduplikacja.
@@ -325,6 +336,7 @@ module.exports = {
   SEVERITIES,
   jira,
   jiraAsk,
+  jiraViaClaude,
   jiraIssueText,
   issueTextCached,
   jiraRetry,

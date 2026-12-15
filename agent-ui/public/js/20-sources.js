@@ -18,7 +18,7 @@ function updateSetupBanner(){
   b.hidden=!s||s.api||hidden||onSources||onQuick||onStart||(typeof GS!=='undefined'&&GS.st&&GS.st.ready);
 }
 // Dopóki konfiguracja nie jest skończona, nowy użytkownik zaczyna od strony Get started (5 minut, krok po kroku).
-function srcFirstRun(){fetch('/api/getstarted').then(r=>r.json()).then(g=>{if(g&&g.steps&&!g.ready&&!(location.hash||'').slice(1))showTab('start')}).catch(()=>{})}
+function srcFirstRun(){const n=NAV_N;fetch('/api/getstarted').then(r=>r.json()).then(g=>{if(g&&g.steps&&!g.ready&&!(location.hash||'').slice(1)&&NAV_N===n)showTab('start')}).catch(()=>{})}
 // 01-core.js ładuje się przed tym plikiem i nie widzi jeszcze srcFirstRun — wywołanie startowe jest tutaj.
 if(!(location.hash||'').slice(1))srcFirstRun();
 srcStatus.then(updateSetupBanner);

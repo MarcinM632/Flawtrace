@@ -408,7 +408,10 @@ async function showEstimate(btn,agent,qs=''){
   el.title=!v||!v.text?'':v.basis==='own'?`From your last ${v.runs||''} finished runs. The figure in brackets is a bad case (80th percentile).`:'Not enough runs of this kind yet: a rough figure from your other runs.';
 }
 const EST_BTN={qamcp:['qGo','qamcp'],uitest:['uGo','uitest'],pentest:['ptGo','pentest'],autotest:['aGo','autotest']};
+/* Counts page changes: an answer that comes late (the first-run check) moves nobody who has already moved on. */
+let NAV_N=0;
 function showTab(t){
+  NAV_N++;
   { const b=document.querySelector(`.nav [data-tab="${t}"]`); if(b&&b.closest('#navMore')&&$('#navMore').hidden)navMore(true); if(b&&innerWidth<=860)b.scrollIntoView({block:'nearest',inline:'center'}); }
   document.querySelectorAll('.nav [data-tab]').forEach(x=>{
     const on=x.dataset.tab===(t==='runsummary'?'flow':t); x.classList.toggle('on',on);

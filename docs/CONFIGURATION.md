@@ -66,6 +66,7 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 | `JIRA_COMMENTS_HOURS` | 12 | Refresh of Jira comments. |
 | `TEST_RELEASE_HOURS` | 24 | Refresh of the release under test. |
 | `WORKSPACE_SYNC_MINUTES` | 15 | Pull of the connected repositories. |
+| `QA_JIRA_VIA_CLAUDE` | off | `1` reads Jira through the Atlassian connector of Claude Code on this machine when Jira is not connected under Sources. Off by default: each read is a paid model call, and without the connector it brings nothing back. Never in the cloud. |
 | `QA_REPO_REFRESH` | on | `0` turns off the fetch of the connected repositories right before an agent reads code (at most once in 2 minutes). Private repositories are fetched only there, with their token. |
 | `RELEASE_WATCH_MINUTES` | 60 | Release monitoring checks. |
 | `COVERAGE_WATCH_MINUTES` | 30 | Coverage monitoring checks. |
