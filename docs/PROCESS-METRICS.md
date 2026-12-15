@@ -107,11 +107,10 @@ The Metrics page has tabs, so each view answers one question:
 | Overview | One tile per area with a bar of its metrics' health (on target, worth watching, needs work, not enough data), the weakest metric, and a link to Improve when something needs work. |
 | Improve | The improvement cycle described below. Its badge counts the pilots running, red when one is ready to check. |
 | Finding defects, Cost and effort, Speed, Predictability, Product and tests | The metric cards of one area (ITP 4.4.2 to 4.4.6). The badge counts the metrics that need work or are worth watching. |
-| About the metrics | How to read a card, where the numbers come from, and what cannot be measured yet. |
 
-Every card says in one plain sentence what the number tells the team, shows its state, the change against the period
-before, the target and whether higher or lower is better. The formula and the syllabus section are behind
-"How it is computed". The period selector applies to the overview and the area tabs; the Improve tab always diagnoses
+Every card shows its state, the change against the period before, the target and whether higher or lower is better.
+What the number means, its formula and the syllabus section are in the card's "?" tooltip. Metrics that cannot be
+measured yet are listed under "Not measured yet" at the bottom of the overview. The period selector applies to the overview and the area tabs; the Improve tab always diagnoses
 the last 90 days.
 
 ## Improvement cycle
@@ -159,7 +158,9 @@ bugs per week by app", "average Full test cost per app this year". The flow:
 3. The server checks every part of the spec against the catalogue. An invalid spec goes back to the AI once with the
    error; a chart type that cannot show the data is corrected and the page says so.
 4. The server computes the chart from the recorded data and the page draws it: bars, stacked bars, lines, areas, a pie,
-   a single number or a table, with a tooltip on every mark and a table view of the same numbers.
+   a single number or a table, with a tooltip on every mark and a table view of the same numbers. Every chart has a
+   titled value axis with round ticks ("Number of bugs", "% of runs", "Average cost in USD"), a titled category or time
+   axis (Application, Week, Month) and, when the chart is split, a legend titled with the split field.
 
 The spec is shown as chips under the chart (Data, Measure, Split by, Over time, Period, Chart, filters), so every part
 can be changed by hand without asking the AI again, and a follow-up such as "per week" or "only critical" changes the

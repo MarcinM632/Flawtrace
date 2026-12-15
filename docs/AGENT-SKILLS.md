@@ -78,3 +78,18 @@ Jak działa:
 Mutacje dotyczą odpowiedzi API, więc metoda działa z każdym stosem (Playwright, Cypress, pytest, REST Assured) i nie wymaga przebudowy aplikacji. Testy UI też: mutowane są odpowiedzi JSON, które frontend pobiera z tego samego adresu.
 
 Ograniczenie: mutacja odpowiedzi nie zastąpi mutowania logiki serwera. Nie zmierzy, czy testy wykryją błąd w obliczeniu, którego wynik nie wraca w odpowiedzi.
+
+## Agenci według adresu (Full tests)
+
+Formularz Full test ma pole **Agents**: dla każdej wybranej fazy lista agentów, którzy mogą ją wykonać
+(Static review: Static, Planning, Analysis lub agent aplikacji; Whitebox: agent aplikacji lub Analysis;
+Test design: Test design, Implementation, Analysis; API: Execution, QA MCP, Pentest; UI: UI Tests).
+
+Panel **Agents by address** zapamiętuje ten wybór dla adresu aplikacji (np. `shop.example.com/checkout`).
+Gdy w polu „Application address” wpiszesz adres, Full test bierze regułę o tym samym hoście i najdłuższym pasującym
+prefiksie ścieżki (`/checkout` pasuje do `/checkout/pay`, nie do `/checkouts`), a pod polem widać, która reguła
+zadziałała. Faza bez wpisu w regule używa agenta domyślnego. Zaznaczenie „Remember these agents for this address” przy starcie
+zapisuje bieżący wybór jako regułę.
+
+Reguły leżą w `DATA_DIR/agent-routes.json` (do 100). API: `GET /api/agent-routes[?url=]`, `POST /api/agent-routes`
+z `{address, name, agents}`, `PUT` i `DELETE /api/agent-routes/:id`; `POST /api/fulltest` przyjmuje też `agents`.

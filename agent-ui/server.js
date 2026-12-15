@@ -106,8 +106,9 @@ const defects = require('./lib/defects').create({ azure: () => tmStore.get('azur
   appUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
 });
 if (process.env.QA_DEFECT_RETEST !== '0') { let ticking = false; setInterval(() => { if (ticking) return; ticking = true; defects.tick().catch(() => {}).finally(() => { ticking = false; }); }, 20000).unref(); }
+const agentRoutes = require('./lib/agent-routes').create({ file: path.join(DATA_DIR, 'agent-routes.json'), AGENTS });
 const fullTests = require('./lib/pipeline').create({
-  callsOf,
+  callsOf, routes: agentRoutes,
   onConfirmed: (c, login) => defects.fromCase(c, login),
   lessons: { record: (x) => lessonsLib.record(sources.knowledgeDir(), x) },
   dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib, onUiAccepted: (meta) => { try { return require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), meta); } catch (_) { return false; } },
@@ -418,6 +419,21 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return json(res, 502, { error: e.message }); }
     }
     // Full tests: the whole flow of one task (Static -> Whitebox -> Design -> QA MCP + UI Tests -> confirm -> autotests -> docs).
+    // Agents by address: which agent runs each Full test phase for an application address (lib/agent-routes.js).
+    if (p === '/api/agent-routes' || p.startsWith('/api/agent-routes/')) {
+      try {
+        if (req.method === 'GET' && p === '/api/agent-routes') {
+          const phases = Object.fromEntries(Object.entries(agentRoutes.PHASES).map(([k, ph]) => [k, { label: ph.label, def: ph.def,
+            agents: ph.allowed.filter((a) => AGENTS[a]).map((a) => ({ key: a, label: AGENTS[a].label, available: agentAvailable(AGENTS[a]) })) }]));
+          const q = new URL(req.url, 'http://x').searchParams.get('url');
+          return json(res, 200, { rules: agentRoutes.list(), phases, match: q ? agentRoutes.resolve(q) : null });
+        }
+        if (req.method === 'POST' && p === '/api/agent-routes') return json(res, 201, agentRoutes.save(await body(req).catch(() => ({})) || {}));
+        if ((m = p.match(/^\/api\/agent-routes\/([a-f0-9]{12})$/)) && req.method === 'PUT') return json(res, 200, agentRoutes.save({ ...(await body(req).catch(() => ({})) || {}), id: m[1] }));
+        if ((m = p.match(/^\/api\/agent-routes\/([a-f0-9]{12})$/)) && req.method === 'DELETE') return json(res, 200, agentRoutes.remove(m[1]));
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      return json(res, 404, { error: 'Not found' });
+    }
     if (p === '/api/fulltest' || p.startsWith('/api/fulltest/')) {
       const fail = (e) => json(res, e.status || 500, { error: String((e && e.message) || e) });
       try {
@@ -429,7 +445,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'POST' && p === '/api/fulltest') {
           const b = await body(req, 2 * 1024 * 1024);
-          return json(res, 201, fullTests.createCase(b.task, b.details, { whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion }));
+          return json(res, 201, fullTests.createCase(b.task, b.details, { whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));

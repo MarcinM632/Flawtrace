@@ -26,6 +26,7 @@ const num = (v) => (Number.isFinite(v) ? v : null);
  */
 const DATASETS = {
   bugs: {
+    noun: 'bugs',
     label: 'Bugs in the bug registry',
     about: 'Every finding in the bug registry: found by Flawtrace agents, imported from Jira issues or Jira comments.',
     time: 'created',
@@ -41,6 +42,7 @@ const DATASETS = {
     }),
   },
   defects: {
+    noun: 'confirmed defects',
     label: 'Confirmed defects',
     about: 'Results of Full tests the tester confirmed as defects, with their retests after a fix.',
     time: 'created',
@@ -60,6 +62,7 @@ const DATASETS = {
     },
   },
   runs: {
+    noun: 'runs',
     label: 'Agent runs',
     about: 'Every run of an agent: static review, API and UI tests, pentest, autotests and the rest.',
     time: 'started',
@@ -72,6 +75,7 @@ const DATASETS = {
     })),
   },
   fulltests: {
+    noun: 'Full tests',
     label: 'Full tests',
     about: 'Full tests of a ticket: static review, whitebox, test design, API and UI execution, confirmed by the tester.',
     time: 'started',
@@ -89,6 +93,7 @@ const DATASETS = {
     }),
   },
   suite: {
+    noun: 'suite runs',
     label: 'Regression suite runs',
     about: 'Runs of the regression test suite (Test suite), with the result of every test.',
     time: 'started',
@@ -101,6 +106,7 @@ const DATASETS = {
     }),
   },
   jira_defects: {
+    noun: 'Jira defects',
     label: 'Defects in Jira',
     about: 'Bug issues in Jira with their creation and resolution, for opened-versus-closed and resolution time.',
     time: 'created',
@@ -269,7 +275,9 @@ function run(raw, input, now = Date.now()) {
       notes.push(`Only the ${cap - 1} largest are named; the rest are under "Other".`);
     }
   }
-  const out = { spec, notes, title: spec.title || autoTitle(spec, per), period: { from: per.from, to: per.to, label: per.label }, unit: unitOf(ds, m), n: rows.length, generatedAt: now };
+  const yName = m.op === 'count' ? `Number of ${ds.noun}` : m.op === 'share' ? `% of ${ds.noun}` : `${{ sum: 'Total', avg: 'Average', median: 'Median', min: 'Lowest', max: 'Highest' }[m.op]} ${String(ds.nums[m.field]).replace(/^./, (c) => c.toLowerCase())}`;
+  const axis = { value: yName, category: spec.interval ? { day: 'Day', week: 'Week', month: 'Month' }[spec.interval] : spec.groupBy ? ds.dims[spec.groupBy] : '', series: spec.interval && spec.groupBy ? ds.dims[spec.groupBy] : '' };
+  const out = { spec, notes, axis, title: spec.title || autoTitle(spec, per), period: { from: per.from, to: per.to, label: per.label }, unit: unitOf(ds, m), n: rows.length, generatedAt: now };
   if (spec.interval) {
     const first = per.from ? per.from : rows.length ? Math.min(...rows.map((r) => r[ds.time])) : now;
     const keys = [];

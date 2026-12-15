@@ -137,7 +137,7 @@
       <p class="setup-kicker">Setup</p>
       <h2 id="setupTitle">Connect what the agents learn from</h2>
       <ol class="setup-steps" id="setupSteps"></ol>
-      <p class="setup-note">Nothing here is mandatory. You can close this window at any time and reopen it on Sources. The API is needed only to run tests; with the API alone, the agents learn the application from its endpoints.</p>
+      <p class="help">Nothing here is mandatory. You can close this window at any time and reopen it on Sources. The API is needed only to run tests; with the API alone, the agents learn the application from its endpoints.</p>
     </aside>
     <div class="setup-main">
       <div class="setup-head"><span class="setup-count" id="setupCount"></span><span class="setup-head-acts"><button type="button" class="btn sm" id="setupGuide"><svg width="13" height="13"><use href="#i-book"/></svg>Full guide</button><button type="button" class="btn icon sm" id="setupClose" title="Close setup — you can reopen it any time on Sources" aria-label="Close setup"><svg width="12" height="12"><use href="#i-x"/></svg></button></span></div>
@@ -445,20 +445,31 @@
           <div class="hint" id="ftPlan"></div>
         </div>
         <div class="field">
+          <label for="ftUrl">Application address <span class="opt">optional</span></label>
+          <p class="help">The address of the application under test. It picks the agents saved for this address, and the UI phase opens it.</p>
+          <input id="ftUrl" placeholder="https://test.example.com/login" autocomplete="off">
+          <div class="ft-route" id="ftRoute" hidden></div>
+        </div>
+        <div class="field">
           <label>Phases</label>
           <div class="ft-picks" id="ftPicks" role="group" aria-label="Phases to run"></div>
           <div class="ft-presets" id="ftPresets"></div>
+        </div>
+        <div class="field">
+          <label>Agents</label>
+          <p class="help">Which agent runs each selected phase. Agents saved for the application address are filled in; change any of them for this test.</p>
+          <div class="ft-agents" id="ftAgents"></div>
+          <label class="ft-remember" id="ftRememberBox" hidden><input type="checkbox" id="ftRemember"> <span id="ftRememberTx">Remember these agents for this address</span></label>
         </div>
         <details class="ft-opts">
           <summary>Options</summary>
           <div class="field"><label for="ftDetails">More about the task <span class="opt">optional</span></label><textarea id="ftDetails" rows="3" placeholder="Anything the agents should know that is not in the ticket."></textarea></div>
           <div class="ft-grid">
-            <div class="field"><label for="ftFam">Code family</label><select id="ftFam"></select></div>
+            <input type="hidden" id="ftFam" value="core">
             <div class="field"><label for="ftBudget">Budget, USD <span class="opt">0 = none</span></label><input id="ftBudget" type="number" min="0" step="0.5" value="0"></div>
           </div>
           <div class="field"><label for="ftVersion">Expected version <span class="opt">optional: a commit or version the environment must report before execution</span></label><input id="ftVersion" placeholder="e.g. 3f2a9c1 or 2.14.0" autocomplete="off"></div>
           <div id="ftUiBox" hidden>
-            <div class="field"><label for="ftUrl">Page address</label><input id="ftUrl" placeholder="https://test.example.com/login" autocomplete="off"></div>
             <div class="ft-grid">
               <div class="field"><label for="ftUser">User name <span class="opt">optional</span></label><input id="ftUser" autocomplete="off"></div>
               <div class="field"><label for="ftPass">Password <span class="opt">optional, kept only in memory</span></label><input id="ftPass" type="password" autocomplete="new-password"></div>
@@ -473,6 +484,19 @@
     <section class="panel" id="ftAccPanel" hidden>
       <div class="panel-h"><h2>Accuracy</h2><p class="help">How often a reported result was a real defect, from your own decisions when you confirm results. Recall (how many real defects were found) is known only on the benchmark shop: npm run eval in agent-ui.</p></div>
       <div class="panel-b" id="ftAcc"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-h"><h2>Agents by address</h2><p class="help">Assign an agent to each phase for an application address. A Full test of that address, or of a page under it, runs with these agents. The most specific address wins.</p><button type="button" class="btn sm" id="arAdd">Add address</button></div>
+      <div class="panel-b">
+        <form class="ar-form" id="arForm" hidden autocomplete="off">
+          <div class="field"><label for="arAddr">Address</label><input id="arAddr" placeholder="shop.example.com or https://shop.example.com/admin"></div>
+          <div class="field"><label for="arName">Name <span class="opt">optional</span></label><input id="arName" placeholder="Shop, test environment" maxlength="80"></div>
+          <div class="ar-phases" id="arPhases"></div>
+          <div class="ar-act"><button type="button" class="btn sm" id="arCancel">Cancel</button><button type="submit" class="btn sm primary" id="arSave">Save</button></div>
+          <div class="err" id="arErr"></div>
+        </form>
+        <div class="ar-list" id="arList"></div>
+      </div>
     </section>
     <section class="panel">
       <div class="panel-h"><h2>History</h2><span class="meta-r" id="ftListCount"></span></div>
@@ -953,9 +977,8 @@
     <div class="cx-page" data-p="1">
       <div class="cx-field"><span class="cx-lbl">Where is the code?</span>
         <div class="seg cx-seg" id="cxProv"><button type="button" data-v="github" class="on">GitHub</button><button type="button" data-v="gitlab">GitLab</button></div></div>
-      <div class="cx-field"><span class="cx-lbl">Repository</span>
-        <input id="cxRepo" list="cxRepoList" placeholder="owner/name, for example acme/shop-api" autocomplete="off"><datalist id="cxRepoList"></datalist>
-        <small class="cx-hint" id="cxRepoHint">The name or the address of the repository.</small></div>
+      <div class="cx-field"><span class="cx-lbl tip-anchor">Repository</span><span class="help">The name or the address of the repository.</span>
+        <input id="cxRepo" list="cxRepoList" placeholder="owner/name, for example acme/shop-api" autocomplete="off"><datalist id="cxRepoList"></datalist></div>
       <div class="cx-field"><span class="cx-lbl">Which branches?</span>
         <div class="cx-radios">
           <label class="cx-radio"><input type="radio" name="cxBr" value="all" checked> All branches</label>
@@ -1069,7 +1092,7 @@
   <section class="panel cx">
     <h3 class="qt-h">Settings</h3>
     <details class="cx-more"><summary>Send generated tests to a repository as a pull request</summary>
-      <p class="cx-hint">A new branch with one commit in the folder you choose, and a pull/merge request. Nothing on an existing branch changes.</p>
+      <p class="help">A new branch with one commit in the folder you choose, and a pull/merge request. Nothing on an existing branch changes.</p>
       <form id="ciPub" class="cx-grid" autocomplete="off">
         <div class="cx-field"><span class="cx-lbl">Where</span><select id="ciPubProv"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></div>
         <div class="cx-field"><span class="cx-lbl">Repository</span><input id="ciPubRepo" placeholder="owner/name"></div>
@@ -1084,13 +1107,13 @@
       <div id="ciLast"></div>
     </details>
     <details class="cx-more"><summary>CI tokens <span id="ciToksN"></span></summary>
-      <p class="cx-hint">A pipeline file uses a token to reach Flawtrace. Each token is shown once; revoke one to cut a pipeline off.</p>
+      <p class="help">A pipeline file uses a token to reach Flawtrace. Each token is shown once; revoke one to cut a pipeline off.</p>
       <div id="ciToks" class="ci-toks"></div>
       <div class="cx-inline"><input id="ciTokName" placeholder="Name, for example GitHub shop-api" maxlength="60"><button class="btn sm" id="ciTokGo" type="button">Create token</button></div>
       <div id="ciTokNew" hidden></div>
     </details>
     <details class="cx-more" id="ciAiBox"><summary>AI use of change reviews <span id="ciAiUsed" class="cx-dim"></span></summary>
-      <p class="cx-hint">Change reviews count towards the workspace's daily token budget (Settings › AI provider). Past a limit here, a review runs only the automatic checks (secrets, vulnerable dependencies) and says so on the pull request.</p>
+      <p class="help">Change reviews count towards the workspace's daily token budget (Settings › AI provider). Past a limit here, a review runs only the automatic checks (secrets, vulnerable dependencies) and says so on the pull request.</p>
       <form id="ciAi" class="cx-grid" autocomplete="off">
         <div class="cx-field"><span class="cx-lbl">Model for reviews</span><input id="ciAiModel" placeholder="the model set in Settings › AI provider"></div>
         <div class="cx-field"><span class="cx-lbl">Tokens per review at most</span><input id="ciAiMax" type="number" min="5000" step="1000"></div>
@@ -1099,12 +1122,12 @@
       </form>
     </details>
     <details class="cx-more" id="ciOtherBox"><summary>Other CI systems: Jenkins, Bitbucket, Azure DevOps</summary>
-      <p class="cx-hint">The same change review in another CI. The findings appear as one comment on the pull request, kept up to date (Bitbucket and Azure Repos, and Jenkins building a GitHub or Bitbucket pull request, with the token the file names), in the CI's test results (<code>test-results/flawtrace-review.xml</code>), in the job log and in <code>flawtrace-review.md</code>. Comments on single lines are for GitHub and GitLab only. Create a CI token above and store it as the secret the file names.</p>
+      <p class="help">The same change review in another CI. The findings appear as one comment on the pull request, kept up to date (Bitbucket and Azure Repos, and Jenkins building a GitHub or Bitbucket pull request, with the token the file names), in the CI's test results (<code>test-results/flawtrace-review.xml</code>), in the job log and in <code>flawtrace-review.md</code>. Comments on single lines are for GitHub and GitLab only. Create a CI token above and store it as the secret the file names.</p>
       <div class="cx-inline"><select id="ciOtherProv"><option value="jenkins">Jenkins</option><option value="bitbucket">Bitbucket Pipelines</option><option value="azure">Azure Pipelines</option></select><code id="ciOtherPath"></code><button class="btn sm" type="button" id="ciOtherCopy">Copy</button></div>
       <pre id="ciOther" class="ci-pre"></pre>
     </details>
     <details class="cx-more"><summary>Webhook secret</summary>
-      <p class="cx-hint">The same secret is used by every webhook. A new secret stops the old webhooks until you paste it there.</p>
+      <p class="help">The same secret is used by every webhook. A new secret stops the old webhooks until you paste it there.</p>
       <div class="cx-inline"><input class="mono" readonly id="ciHookSecret" type="password"><button class="btn sm" type="button" id="ciHookShow">Show</button><button class="btn sm" type="button" data-copy-from="ciHookSecret">Copy</button><button class="btn sm" type="button" id="ciHookNew">New secret</button></div>
     </details>
   </section>
@@ -1198,15 +1221,13 @@
   <nav class="pm-tabs" id="pmTabs" role="tablist" aria-label="Metrics sections">
     <button type="button" role="tab" data-pt="overview" class="on"><span>Overview</span></button>
     <button type="button" role="tab" data-pt="improve"><span>Improve</span><i class="pm-badge" id="pmBadgeImprove" hidden></i></button>
-    <button type="button" role="tab" data-pt="build"><span>Build metric</span><i class="pm-new">AI</i></button>
+    <button type="button" role="tab" data-pt="build"><span>Build metric</span></button>
     <span class="pm-tabs-sep" aria-hidden="true"></span>
     <button type="button" role="tab" data-pt="effectiveness"><span>Finding defects</span><i class="pm-badge" hidden></i></button>
     <button type="button" role="tab" data-pt="efficiency"><span>Cost and effort</span><i class="pm-badge" hidden></i></button>
     <button type="button" role="tab" data-pt="leadtime"><span>Speed</span><i class="pm-badge" hidden></i></button>
     <button type="button" role="tab" data-pt="predictability"><span>Predictability</span><i class="pm-badge" hidden></i></button>
     <button type="button" role="tab" data-pt="quality"><span>Product and tests</span><i class="pm-badge" hidden></i></button>
-    <span class="pm-tabs-sep" aria-hidden="true"></span>
-    <button type="button" role="tab" data-pt="about"><span>About the metrics</span></button>
   </nav>
 
   <div class="pm-period" id="pmPeriod">
@@ -1219,26 +1240,27 @@
 
   <section class="pm-pane" data-pane="overview">
     <div class="pm-hero">
-      <div><h2>How healthy is your test process?</h2><p>Five areas, each answering one question. Click an area to see its metrics.</p></div>
+      <div><h2>How healthy is your test process?</h2><p class="help">Five areas of the test process (ISTQB Improving the Test Process 4.4, Test Manager 2.6). Each tile shows how its metrics stand against their targets; open a tile to see them. Every value comes from what Flawtrace recorded: runs, Full tests, the bug registry, retests, suite runs and Jira. A metric needs at least 5 observations before it gets a colour.</p></div>
       <div class="pm-legend" aria-label="Colours">
         <span><i class="lg good"></i>On target</span><span><i class="lg watch"></i>Worth watching</span><span><i class="lg problem"></i>Needs work</span><span><i class="lg unknown"></i>Not enough data</span>
       </div>
     </div>
     <div class="pm-areas" id="pmAreas"></div>
     <div class="pm-next" id="pmNext"></div>
+    <details class="pm-gapsbox"><summary>Not measured yet</summary><p class="help">Metrics from the syllabi that need data Flawtrace does not record yet.</p><ul class="pm-gaps" id="pmGaps"></ul></details>
   </section>
 
   <section class="pm-pane panel imp" data-pane="improve" hidden>
     <div class="panel-h"><h2>Improve the process</h2></div>
     <div class="panel-b">
       <ol class="imp-steps" id="impSteps">
-        <li data-s="1"><b>1</b><span><strong>Measure</strong><small>Flawtrace finds the weak spots</small></span></li>
-        <li data-s="2"><b>2</b><span><strong>Choose</strong><small>pick one ready action</small></span></li>
-        <li data-s="3"><b>3</b><span><strong>Try</strong><small>run it for 2–8 weeks</small></span></li>
-        <li data-s="4"><b>4</b><span><strong>Check</strong><small>keep it or try another</small></span></li>
+        <li data-s="1"><b>1</b><span><strong class="tip-anchor">Measure</strong><span class="help">Flawtrace finds the metrics that miss their target.</span></span></li>
+        <li data-s="2"><b>2</b><span><strong class="tip-anchor">Choose</strong><span class="help">Pick one ready action for a weak metric.</span></span></li>
+        <li data-s="3"><b>3</b><span><strong class="tip-anchor">Try</strong><span class="help">Run the action as a pilot for 2 to 8 weeks. The value at the start is kept as the baseline.</span></span></li>
+        <li data-s="4"><b>4</b><span><strong class="tip-anchor">Check</strong><span class="help">Flawtrace measures again and judges the pilot. Keep the action, try another one, or stop.</span></span></li>
       </ol>
       <div id="impActive"></div>
-      <h3 class="imp-h">What to improve now <small>based on the last 90 days</small></h3>
+      <h3 class="imp-h">What to improve now</h3><p class="help">Metrics that miss their target in the last 90 days, the worst first.</p>
       <div id="impDiag"></div>
       <div id="impHist"></div>
     </div>
@@ -1247,7 +1269,7 @@
   <section class="pm-pane mb" data-pane="build" hidden>
     <div class="mb-ask">
       <h2>Ask for any chart</h2>
-      <p>Write what you want to see, in any language. The AI picks the data and the chart, Flawtrace computes it from what it recorded, and you can change every part by hand.</p>
+      <p class="help">Write what you want to see, in any language. The AI picks the data and the chart type; the numbers are computed from what Flawtrace recorded. Every part of the chart can be changed by hand below it.</p>
       <form class="mb-form" id="mbForm" autocomplete="off">
         <textarea id="mbPrompt" rows="2" maxlength="1000" placeholder="e.g. Bugs this month in each of the four apps"></textarea>
         <button class="btn primary" id="mbGo" type="submit">Build</button>
@@ -1260,7 +1282,7 @@
     </div>
     <article class="mb-result" id="mbResult" hidden>
       <header class="mb-rh">
-        <div><h3 id="mbTitle"></h3><p id="mbExplain"></p></div>
+        <div><h3 id="mbTitle"></h3></div>
         <div class="mb-ra">
           <div class="seg mb-view" id="mbView"><button type="button" data-v="chart" class="on">Chart</button><button type="button" data-v="table">Table</button></div>
           <button class="btn sm" id="mbSave" type="button">Save to my metrics</button>
@@ -1275,7 +1297,7 @@
       </form>
     </article>
     <section class="mb-mine">
-      <h3 class="imp-h">My metrics <small id="mbMineN"></small><span class="mb-live" title="Saved charts are recomputed from the current data every minute"><i></i>Live</span></h3>
+      <h3 class="imp-h">My metrics <small id="mbMineN"></small><span class="mb-live"><i></i>Live</span></h3><p class="help">Saved charts keep the question, not the numbers: they are recomputed from the current data, every minute while this tab is open.</p>
       <div class="mb-grid" id="mbMine"></div>
     </section>
   </section>
@@ -1285,37 +1307,6 @@
     <div class="pm-grid" id="pmGrid"></div>
   </section>
 
-  <section class="pm-pane" data-pane="about" hidden>
-    <section class="panel">
-      <div class="panel-h"><h2>How to read a metric card</h2></div>
-      <div class="panel-b pm-read">
-        <article class="pm-card hl-watch pm-sample" aria-hidden="true">
-          <div class="pm-head"><span class="pm-state watch">Worth watching</span><span class="pm-ref">TM 2.6</span></div>
-          <h3>Test suite pass rate</h3>
-          <p class="pm-plain">How many tests of the regression suite pass.</p>
-          <div class="pm-val"><b>88%</b><span class="pm-delta ok">▲ +6 pts</span></div>
-          <div class="pm-meta"><span>before 82%</span><span>target 95%</span><span>higher is better</span></div>
-          <p class="pm-detail">3 run(s) <span class="pm-n">n=42</span></p>
-        </article>
-        <ol class="pm-explain">
-          <li><b>Colour and label</b>: how the value stands against its target. A metric needs at least 5 observations before it gets a colour.</li>
-          <li><b>One sentence</b>: what the number tells you, in plain words.</li>
-          <li><b>Big number</b>: the value for the chosen period. The arrow compares it with the period of the same length before; green means it got better, red that it got worse.</li>
-          <li><b>Target and direction</b>: the level to aim for, and whether higher or lower is better.</li>
-          <li><b>n</b>: how many observations the value rests on. A percentage over 3 items is a hint, not a trend.</li>
-          <li><b>How it is computed</b> (on each card): the exact formula and the syllabus section (ITP: Improving the Test Process; TM: Test Manager).</li>
-        </ol>
-      </div>
-    </section>
-    <section class="panel">
-      <div class="panel-h"><h2>Where the numbers come from</h2></div>
-      <div class="panel-b"><p class="pm-plain pm-src">Every value is computed from what Flawtrace recorded: runs, Full tests and the tester's decisions, the bug registry, the retests of confirmed defects, Test suite runs and the Jira defect lifecycle. Nothing is typed in or estimated. A metric without enough data says why instead of showing a number. The set follows the ISTQB syllabi <b>Improving the Test Process</b> (Expert Level, 4.4) and <b>Test Manager</b> (Advanced Level, 2.6 and 4.4). Metrics about people are left out on purpose: judging people by these numbers makes them change the numbers rather than the work.</p></div>
-    </section>
-    <section class="panel">
-      <div class="panel-h"><h2>Not measurable from this data</h2></div>
-      <div class="panel-b"><p class="pm-plain pm-src">What the syllabi also measure, and what would have to be recorded first.</p><ul class="pm-gaps" id="pmGaps"></ul></div>
-    </section>
-  </section>
  </div>
 </main>
 <main id="view-risk" class="wide" hidden>

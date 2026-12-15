@@ -21,7 +21,7 @@ function pmDelta(m){
 }
 const PM_STATE={good:'On target',watch:'Worth watching',problem:'Needs work',unknown:'Not enough data'};
 const PM_GROUPS=['effectiveness','efficiency','leadtime','predictability','quality'];
-let PM_DATA=null, PM_TAB=(()=>{try{return sessionStorage.getItem('pm-tab')||'overview'}catch(_){return 'overview'}})();
+let PM_DATA=null, PM_TAB=(()=>{try{const t=sessionStorage.getItem('pm-tab')||'overview';return t==='about'?'overview':t}catch(_){return 'overview'}})();
 const pmLevel=m=>m.value==null?'none':((m.health&&m.health.level)||'unknown');
 function pmCard(m){
   const has=m.value!=null, lv=pmLevel(m), h=m.health||{};
@@ -33,13 +33,11 @@ function pmCard(m){
   meta.push(m.better==='up'?'higher is better':m.better==='down'?'lower is better':'for orientation');
   return `<article class="pm-card hl-${lv==='none'?'unknown':lv}${has?'':' pm-empty'}" id="pm-${esc(m.key)}">
     <div class="pm-head"><span class="pm-state ${lv}">${has?esc(PM_STATE[lv]||''):'No data yet'}</span><span class="pm-ref">${esc(m.ref)}</span></div>
-    <h3>${esc(m.label)}</h3>
-    ${m.plain?`<p class="pm-plain">${esc(m.plain)}</p>`:''}
+    <h3>${esc(m.label)}</h3><p class="help">${esc(m.plain||'')}${m.plain?'<br><br>':''}<b>How it is computed:</b> ${esc(m.formula)}.${m.note?' '+esc(m.note):''}</p>
     ${has?`<div class="pm-val"><b>${esc(pmFmt(m.value,m.unit))}</b>${pmDelta(m)}</div>
       <div class="pm-meta">${meta.map(x=>`<span>${x}</span>`).join('')}</div>
       <p class="pm-detail">${esc(m.detail||'')}${m.n?` <span class="pm-n">n=${m.n}</span>`:''}</p>${bd}`
       :`<p class="pm-reason">${esc(m.reason||'No data.')}</p>`}
-    <details class="pm-how"><summary>How it is computed</summary><p>${esc(m.formula)}.</p>${m.note?`<p>${esc(m.note)}</p>`:''}</details>
   </article>`;
 }
 function pmCounts(g){
@@ -53,9 +51,8 @@ function pmArea(g){
   const worst=g.metrics.find(m=>pmLevel(m)==='problem')||g.metrics.find(m=>pmLevel(m)==='watch');
   const state=c.problem?'problem':c.watch?'watch':c.good?'good':'unknown';
   const say=c.problem?`${c.problem} need${c.problem>1?'':'s'} work`:c.watch?`${c.watch} worth watching`:c.good?`${c.good} on target`:'Not enough data yet';
-  return `<button type="button" class="pm-area a-${state}" data-goto="${esc(g.key)}">
+  return `<button type="button" class="pm-area a-${state}" data-goto="${esc(g.key)}" title="${esc(g.question)}">
     <span class="pm-area-t">${esc(g.short)}</span>
-    <span class="pm-area-q">${esc(g.question)}</span>
     <span class="pm-stack">${seg('problem')}${seg('watch')}${seg('good')}${seg('unknown')}${seg('none')}</span>
     <span class="pm-area-s"><b class="${state}">${esc(say)}</b><small>${c.unknown+c.none?`${c.unknown+c.none} of ${tot} need more data`:`all ${tot} measured`}</small></span>
     ${worst?`<span class="pm-area-w">Weakest: ${esc(worst.label)} <b>${esc(pmFmt(worst.value,worst.unit))}</b></span>`:''}
@@ -81,16 +78,16 @@ function pmRender(){
   if(t==='overview'){
     $('#pmAreas').innerHTML=PM_DATA.groups.map(pmArea).join('');
     const bad=PM_DATA.groups.flatMap(g=>g.metrics).filter(m=>pmLevel(m)==='problem').length;
-    $('#pmNext').innerHTML=bad?`<div class="pm-cta"><div><b>${bad} metric${bad>1?'s need':' needs'} work.</b><span>The Improve tab suggests ready actions and checks whether they helped.</span></div><button class="btn primary" data-goto="improve">Start improving</button></div>`:'';
+    $('#pmNext').innerHTML=bad?`<div class="pm-cta"><div><b>${bad} metric${bad>1?'s need':' needs'} work.</b></div><button class="btn primary" data-goto="improve">Start improving</button></div>`:'';
   }
   if(isGroup){
     const g=PM_DATA.groups.find(x=>x.key===t);
     const c=pmCounts(g);
-    $('#pmGHead').innerHTML=`<div><h2>${esc(g.short)} <span class="pm-ref">${esc(g.title)} · ${esc(g.ref)}</span></h2><p>${esc(g.question)}</p></div>
+    $('#pmGHead').innerHTML=`<div><h2>${esc(g.short)} <span class="pm-ref">${esc(g.title)} · ${esc(g.ref)}</span></h2><p class="help">${esc(g.question)}</p></div>
       <div class="pm-gsum">${['problem','watch','good','unknown'].filter(k=>c[k]).map(k=>`<span class="pm-state ${k}">${c[k]} ${esc(PM_STATE[k].toLowerCase())}</span>`).join('')}${c.none?`<span class="pm-state none">${c.none} without data</span>`:''}</div>`;
     $('#pmGrid').innerHTML=g.metrics.map(pmCard).join('');
   }
-  if(t==='about')$('#pmGaps').innerHTML=PM_DATA.gaps.map(g=>`<li><b>${esc(g.label)}</b> <span class="pm-ref">${esc(g.ref)}</span><br><span class="muted-note">Needs ${esc(g.needs)}</span></li>`).join('');
+  if(t==='overview')$('#pmGaps').innerHTML=PM_DATA.gaps.map(g=>`<li><b>${esc(g.label)}</b> <span class="pm-ref">${esc(g.ref)}</span> <span class="muted-note">needs ${esc(g.needs)}</span></li>`).join('');
 }
 function pmShowTab(t){
   PM_TAB=t;try{sessionStorage.setItem('pm-tab',t)}catch(_){}
@@ -169,7 +166,7 @@ function impActiveCard(r){
     </div>
     <div class="imp-time"><div class="imp-track"><i style="width:${prog}%"></i></div><span>${esc(dayFmt(r.startedAt))} – check ${esc(dayFmt(r.checkAt))}</span></div>
     <p class="imp-verdict">${esc(v.text)}</p>
-    <details class="imp-todo"${judged?'':' open'}><summary>What to do</summary><ol>${(r.steps||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ol><p class="muted-note">${esc(r.why)}</p></details>
+    <details class="imp-todo"${judged?'':' open'}><summary>What to do</summary><p class="help">${esc(r.why)}</p><ol>${(r.steps||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ol></details>
     <div class="imp-act">
       ${canKeep?`<button class="btn primary sm" data-dec="keep" data-id="${r.id}">Keep it as our standard</button>`:''}
       ${judged?`<button class="btn sm" data-dec="retry" data-id="${r.id}" data-metric="${esc(r.metric)}">Try another action</button>`:''}
@@ -212,10 +209,10 @@ function impOpen(metric){
     const tgt=d.target!=null?pmFmt(d.target,d.unit):`${d.better==='up'?'20% higher':'20% lower'} than now`;
     $('#impMBody').innerHTML=`<p class="imp-m-sub">Now <b>${esc(pmFmt(d.value,d.unit))}</b>, target <b>${esc(tgt)}</b>.</p>
       <p class="imp-m-label">1. Pick one action</p>
-      <div class="imp-opts" role="radiogroup">${d.actions.map(a=>`<label class="imp-opt${a.key===action?' on':''}"><input type="radio" name="impA" value="${esc(a.key)}"${a.key===action?' checked':''}><span><b>${esc(a.title)}</b><small>${esc(a.why)}</small></span></label>`).join('')}</div>
+      <div class="imp-opts" role="radiogroup">${d.actions.map(a=>`<label class="imp-opt${a.key===action?' on':''}"><input type="radio" name="impA" value="${esc(a.key)}"${a.key===action?' checked':''}><span><b class="tip-anchor">${esc(a.title)}</b></span><span class="help">${esc(a.why)}</span></label>`).join('')}</div>
       <p class="imp-m-label">2. How long to try it</p>
       <div class="seg" id="impDays">${IMP.limits.days.map(n=>`<button type="button" data-n="${n}" class="${n===days?'on':''}">${n} days</button>`).join('')}</div>
-      <div class="imp-m-sum">${action?`Flawtrace freezes today's value as the baseline and measures <b>${esc(d.label.toLowerCase())}</b> again on <b>${esc(dayFmt(Date.now()+days*864e5))}</b>. It needs at least ${IMP.limits.minN} observations to judge; until then it waits.`:'Pick an action to see the plan.'}</div>`;
+      ${action?`<div class="imp-m-sum">Check on <b>${esc(dayFmt(Date.now()+days*864e5))}</b> · needs ${IMP.limits.minN} observations</div>`:''}`;
     $('#impMBody').querySelectorAll('input[name=impA]').forEach(i=>i.onchange=()=>{action=i.value;body()});
     $('#impDays').querySelectorAll('button').forEach(b=>b.onclick=()=>{days=+b.dataset.n;body()});
     $('#impMGo').disabled=!action;
@@ -233,7 +230,7 @@ function impOpen(metric){
 function impStopOpen(id){
   let reason='';
   $('#impMKicker').textContent='Stop the improvement';$('#impMTitle').textContent='Why are you stopping it?';
-  $('#impMBody').innerHTML=`<div class="imp-opts" role="radiogroup">${IMP.limits.stopReasons.map(r=>`<label class="imp-opt"><input type="radio" name="impR" value="${esc(r)}"><span><b>${esc(r)}</b></span></label>`).join('')}</div><p class="muted-note">The reason goes into the learning log, so the next team does not try the same thing blind.</p>`;
+  $('#impMBody').innerHTML=`<div class="imp-opts" role="radiogroup">${IMP.limits.stopReasons.map(r=>`<label class="imp-opt"><input type="radio" name="impR" value="${esc(r)}"><span><b>${esc(r)}</b></span></label>`).join('')}</div>`;
   $('#impMBody').querySelectorAll('input[name=impR]').forEach(i=>i.onchange=()=>{reason=i.value;$('#impMBody').querySelectorAll('.imp-opt').forEach(l=>l.classList.toggle('on',l.contains(i)));$('#impMGo').disabled=false});
   $('#impMGo').textContent='Stop it';$('#impMGo').disabled=true;
   $('#impMGo').onclick=()=>impDecide(id,'stop',reason);

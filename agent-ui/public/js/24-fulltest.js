@@ -1,12 +1,13 @@
 // QA Agents UI: Full tests. Klasyczny skrypt: wszystkie pliki z js/ dzielą jeden zakres globalny i ładują się po kolei (kolejność jest istotna).
 /* ---------- Full tests: the whole flow of one task, from 0 to 100% (server side: lib/pipeline.js) ---------- */
+const ftAg=(v,k,d)=>(v.options&&v.options.agents&&v.options.agents[k])||d;
 /** @type {any[]} */
 const FT_STAGES=[
-  ['static','Static review','Is the task consistent, possible and complete?',()=> 'static'],
-  ['whitebox','Whitebox','The change in the code, its integrations and what it breaks',v=>v.options.family],
-  ['design','Test design','Blackbox checks, aimed by the two phases above',()=> 'design'],
-  ['api','QA MCP (API)','Runs the checks that endpoints can verify',()=> 'execution'],
-  ['ui','UI Tests','Runs the checks that are visible on the page',()=> 'uitest'],
+  ['static','Static review','Is the task consistent, possible and complete?',v=>ftAg(v,'static','static')],
+  ['whitebox','Whitebox','The change in the code, its integrations and what it breaks',v=>ftAg(v,'whitebox',v.options.family)],
+  ['design','Test design','Blackbox checks, aimed by the two phases above',v=>ftAg(v,'design','design')],
+  ['api','QA MCP (API)','Runs the checks that endpoints can verify',v=>ftAg(v,'api','execution')],
+  ['ui','UI Tests','Runs the checks that are visible on the page',v=>ftAg(v,'ui','uitest')],
 ];
 const FT_PILL={running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
 const FT_STAGE_OF={env:'Environment check',static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
@@ -38,11 +39,7 @@ function ftRenderForm(){
   if(!FT.pick)FT.pick=ftSel();
   FT.pick=FT.pick.filter(k=>!ftBlocked(k));
   const on=new Set(FT.pick);
-  const fam=$('#ftFam');
-  const labels={core:'App A',svc:'App B',mcp:'App C'};
-  const cur=fam.value||'core';
-  fam.innerHTML=['core','svc','mcp'].map(k=>`<option value="${k}"${ag.whitebox.includes(k)?'':' disabled'}>${labels[k]}${ag.whitebox.includes(k)?'':' (not available)'}</option>`).join('');
-  fam.value=cur;
+  void ag;
   /* The picker: one card per phase, any subset. A phase that cannot run says why and stays off. */
   $('#ftPicks').innerHTML=FT_STAGES.map(([k,name,desc])=>{
     const bl=ftBlocked(k),sel=on.has(k)&&!bl;
@@ -52,6 +49,7 @@ function ftRenderForm(){
   }).join('');
   $('#ftPresets').innerHTML='<span class="muted-note">Presets</span>'+FT_PRESETS.map(([id,label,keys])=>`<button type="button" class="chip${keys.filter(k=>!ftBlocked(k)).length===FT.pick.length&&keys.filter(k=>!ftBlocked(k)).every(k=>on.has(k))?' on':''}" data-preset="${id}">${label}</button>`).join('');
   $('#ftUiBox').hidden=!on.has('ui');
+  arFormAgents();
   const names=Object.fromEntries(FT_STAGES.map(s=>[s[0],s[1]]));
   const plan=FT_STAGES.map(s=>s[0]).filter(k=>on.has(k)).map(k=>names[k]+(k==='ui'&&!$('#ftUrl').value.trim()?' (needs a page address)':''));
   $('#ftPlan').textContent=plan.length?'':'Pick at least one phase.';
@@ -76,8 +74,10 @@ async function ftStart(){
   FT.readySig=null;
   try{
     ftSaveOpts();
-    const v=await post('/api/fulltest',{task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,stages,url:$('#ftUrl').value,username:$('#ftUser').value,password:$('#ftPass').value,budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value});
+    const agents=arChosen();if(['core','svc','mcp'].includes(agents.whitebox))$('#ftFam').value=agents.whitebox;
+    const v=await post('/api/fulltest',{task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,agents,stages,url:$('#ftUrl').value,username:$('#ftUser').value,password:$('#ftPass').value,budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value});
     $('#ftTask').value='';$('#ftDetails').value='';$('#ftPass').value='';
+    if($('#ftRemember').checked&&!$('#ftRememberBox').hidden)arRemember(agents);
     FT.sel=v.id;FT.decisions={};FT.docs=null;await ftRefresh(true);
   }catch(e){$('#ftErr').textContent=e.message}
   ftRenderForm();
@@ -118,7 +118,7 @@ function ftRenderList(){
 function ftStageRow(v,[k,name,desc,agentOf]){
   const s=v.stages[k];
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
-  return `<div class="ft-row"><div class="ft-main"><b>${name}</b> ${ftPill(s.status)}<div class="ft-sub">${esc(s.note||desc)}</div></div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
+  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.status)}${s.note?`<div class="ft-sub">${esc(s.note)}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
 }
 /* The environment check before execution: up, sign-in, API key, the expected version. */
 const FT_ENV={running:['p-running','Checking'],ok:['p-done','Ready'],failed:['p-failed','Not ready'],'deploy-wait':['p-running','Waiting for deploy'],recheck:['p-running','Checking']};
@@ -188,7 +188,7 @@ function ftDocsHtml(v){
   const d=FT.docs;
   const target=FT.conf||{};
   const pub=v.docs?`<div class="ft-sub">Published: <a href="${esc(v.docs.url)}" target="_blank" rel="noopener">${esc(v.docs.url)}</a></div>`:'';
-  return `<div class="ft-sub">Built from the results of this flow, with no model call, so it costs nothing. Publishing is always your click.</div>${pub}
+  return `<span class="help">Built from this flow's results. No model call, no cost. Nothing is published until you click.</span>${pub}
     <div class="ft-actions"><button class="btn sm" data-ft-act="docs">${d?'Refresh preview':'Preview'}</button>
     <button class="btn sm" data-ft-act="download" ${d?'':'disabled'}>Download .md</button>
     <button class="btn sm" data-ft-act="publish" ${target.ready&&v.stages.design.status==='done'?'':'disabled'} title="${esc(target.ready?'':target.reason||'')}">Publish to Confluence</button></div>
@@ -203,7 +203,7 @@ function ftRenderDetail(){
     <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':'Retry this phase'}</button>`:''}</div></div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(v.static.verdict)}</span>`:'';
   box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
-  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b>Sample data.</b> Written by hand from the demo shop\'s known defects, not recorded from a live run, and no AI was called. Decide on the results to see how confirmation works: a sample never feeds the lessons, the defects or the accuracy figures. <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}
+  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}
     <h5 class="ft-h">1 · Run ${gate}</h5>${FT_STAGES.slice(0,3).map(s=>ftStageRow(v,s)).join('')}${ftEnvRow(v)}${FT_STAGES.slice(3).map(s=>ftStageRow(v,s)).join('')}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}
     <h5 class="ft-h">3 · Autotests</h5>${ftAutotestsHtml(v)}
@@ -264,10 +264,99 @@ async function ftAct(a,body){
   await ftRefresh(true);
 }
 
+/* ---- agents by address: which agent runs each phase, for an application address (lib/agent-routes.js) ---- */
+let AR={phases:null,rules:[],match:null,sel:{},edit:null,seq:0};
+const arLabel=k=>{for(const ph of Object.values(AR.phases||{})){const a=ph.agents.find(x=>x.key===k);if(a)return a.label}return k};
+/* The default agent of a phase: whitebox uses the first available app agent, the rest their own. */
+function arDefault(k){
+  const ph=AR.phases&&AR.phases[k];if(!ph)return '';
+  if(ph.def)return ph.def;
+  const a=ph.agents.find(x=>x.available)||ph.agents[0];return a?a.key:'';
+}
+/* What this test will use: the choice made here, else the address's saved agent, else the default. */
+const arPick=k=>AR.sel[k]||(AR.match&&AR.match.agents[k])||arDefault(k);
+function arChosen(){const o={};for(const k of (FT.pick||[]))if(AR.phases&&AR.phases[k])o[k]=arPick(k);return o}
+function arSelect(k,val,attr){
+  const ph=AR.phases[k];
+  return `<select ${attr} aria-label="${esc(ph.label)} agent"${ph.agents.length<2?' disabled':''}>${ph.agents.map(a=>`<option value="${esc(a.key)}"${a.key===val?' selected':''}${a.available?'':' disabled'}>${esc(a.label)}${a.available?'':' (not available)'}</option>`).join('')}</select>`;
+}
+/* The agent row of the form, one select per selected phase. */
+function arFormAgents(){
+  const box=$('#ftAgents');if(!box)return;
+  if(!AR.phases){box.innerHTML='';return}
+  const keys=(FT.pick||[]).filter(k=>AR.phases[k]);
+  box.innerHTML=keys.length?keys.map(k=>{const v=arPick(k),saved=AR.match&&AR.match.agents[k];
+    return `<label class="ft-ag${saved&&saved===v?' saved':''}"><span>${esc(AR.phases[k].label)}</span>${arSelect(k,v,`data-ar-phase="${k}"`)}</label>`}).join(''):'<span class="muted-note">Select a phase first.</span>';
+  const url=$('#ftUrl').value.trim();
+  const route=$('#ftRoute');
+  route.hidden=!AR.match;
+  if(AR.match)route.innerHTML=`<span class="ft-route-chip">Saved agents for <b>${esc(AR.match.name||AR.match.address)}</b></span>`;
+  const chosen=arChosen(),differs=!AR.match||keys.some(k=>(AR.match.agents[k]||arDefault(k))!==chosen[k]);
+  let host='';try{host=new URL(/^https?:\/\//i.test(url)?url:'https://'+url).host}catch(_){}
+  $('#ftRememberBox').hidden=!url||!host||!differs||!keys.length;
+  $('#ftRememberTx').textContent=AR.match?`Update the agents saved for ${AR.match.address}`:`Remember these agents for ${host}`;
+}
+async function arLoad(){
+  try{const r=await api('/api/agent-routes');AR.phases=r.phases;AR.rules=r.rules;arRenderList();arFormAgents()}catch(_){/* the form works with the defaults */}
+}
+let AR_T=0;
+function arLookup(){
+  clearTimeout(AR_T);const url=$('#ftUrl').value.trim(),seq=++AR.seq;
+  AR_T=setTimeout(async()=>{
+    let m=null;if(url){try{m=(await api('/api/agent-routes?url='+encodeURIComponent(url))).match}catch(_){}}
+    if(seq!==AR.seq)return;
+    const was=AR.match&&AR.match.id;AR.match=m;if((m&&m.id)!==was)AR.sel={};arFormAgents();
+  },250);
+}
+async function arRemember(agents){
+  const url=$('#ftUrl').value.trim();
+  try{
+    if(AR.match)await api('/api/agent-routes/'+AR.match.id,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({address:AR.match.address,name:AR.match.name,agents:{...AR.match.agents,...agents}})});
+    else{let u;try{u=new URL(/^https?:\/\//i.test(url)?url:'https://'+url)}catch(_){return}await api('/api/agent-routes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({address:u.host,agents})})}
+    $('#ftRemember').checked=false;await arLoad();arLookup();toast('Agents saved for this address.');
+  }catch(e){toast(e.message,'err')}
+}
+/* The list of saved addresses, and the form to add or change one. */
+function arRenderList(){
+  const list=$('#arList');if(!list)return;
+  list.innerHTML=AR.rules.length?AR.rules.map(r=>`<div class="ar-row">
+      <div class="ar-addr"><b>${esc(r.name||r.address)}</b>${r.name?`<small>${esc(r.address)}</small>`:''}</div>
+      <div class="ar-chips">${Object.entries(r.agents).map(([k,a])=>`<span class="ar-chip"><small>${esc((AR.phases[k]||{}).label||k)}</small>${esc(arLabel(a))}</span>`).join('')}</div>
+      <div class="ar-btns"><button type="button" class="btn sm" data-ar-edit="${r.id}">Change</button><button type="button" class="btn sm" data-ar-del="${r.id}" aria-label="Remove">Remove</button></div>
+    </div>`).join(''):'<div class="muted-note">No address has its own agents yet. Every Full test uses the default agents.</div>';
+}
+function arOpenForm(r){
+  AR.edit=r||null;
+  $('#arForm').hidden=false;$('#arErr').textContent='';
+  $('#arAddr').value=r?r.address:($('#ftUrl').value.trim()||'');$('#arName').value=r?r.name||'':'';
+  $('#arPhases').innerHTML=Object.entries(AR.phases).map(([k,ph])=>`<label class="ft-ag"><span>${esc(ph.label)}</span><select data-ar-f="${k}" aria-label="${esc(ph.label)} agent"><option value="">Default (${esc(arLabel(arDefault(k)))})</option>${ph.agents.map(a=>`<option value="${esc(a.key)}"${r&&r.agents[k]===a.key?' selected':''}>${esc(a.label)}${a.available?'':' (not available)'}</option>`).join('')}</select></label>`).join('');
+  $('#arAddr').focus();
+}
+$('#arAdd').onclick=()=>{if(AR.phases)arOpenForm(null)};
+$('#arCancel').onclick=()=>{$('#arForm').hidden=true;AR.edit=null};
+$('#arForm').onsubmit=async e=>{
+  e.preventDefault();$('#arErr').textContent='';
+  const agents={};document.querySelectorAll('#arPhases [data-ar-f]').forEach(s=>{if(s.value)agents[s.dataset.arF]=s.value});
+  const b={address:$('#arAddr').value,name:$('#arName').value,agents};
+  try{
+    if(AR.edit)await api('/api/agent-routes/'+AR.edit.id,{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+    else await api('/api/agent-routes',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+    $('#arForm').hidden=true;AR.edit=null;await arLoad();arLookup();toast('Saved.');
+  }catch(x){$('#arErr').textContent=x.message}
+};
+$('#arList').onclick=async e=>{
+  const ed=e.target.closest('[data-ar-edit]');if(ed){arOpenForm(AR.rules.find(r=>r.id===ed.dataset.arEdit));return}
+  const del=e.target.closest('[data-ar-del]');if(!del)return;
+  const r=AR.rules.find(x=>x.id===del.dataset.arDel);
+  if(!confirm(`Remove the agents saved for ${r?r.address:'this address'}? Its Full tests go back to the default agents.`))return;
+  try{await api('/api/agent-routes/'+del.dataset.arDel,{method:'DELETE'});await arLoad();arLookup()}catch(x){toast(x.message,'err')}
+};
+$('#ftAgents').addEventListener('change',e=>{const s=e.target.closest('[data-ar-phase]');if(!s)return;AR.sel[s.dataset.arPhase]=s.value;arFormAgents()});
+
 /* ---- events ---- */
 $('#ftGo').onclick=ftStart;
 $('#ftTask').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();ftStart()}});
-['ftUrl','ftFam'].forEach(k=>{$('#'+k).addEventListener('input',ftRenderForm)});
+$('#ftUrl').addEventListener('input',()=>{ftRenderForm();arLookup()});
 $('#ftPicks').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b||b.disabled)return;const k=b.dataset.pick,s=new Set(FT.pick||[]);s.has(k)?s.delete(k):s.add(k);ftSetSel(FT_STAGES.map(x=>x[0]).filter(x=>s.has(x)))};
 $('#ftPresets').onclick=e=>{const b=e.target.closest('[data-preset]');if(!b)return;const pr=FT_PRESETS.find(x=>x[0]===b.dataset.preset);if(pr)ftSetSel(pr[2].filter(k=>!ftBlocked(k)))};
 $('#ftList').onclick=e=>{const it=e.target.closest('[data-ft]');if(it){FT.sel=it.dataset.ft;FT.decisions={};FT.docs=null;FT.sig='';ftRefresh(true)}};
@@ -296,4 +385,4 @@ $('#ftDetail').onclick=async e=>{
   const a=e.target.closest('[data-ft-act]');
   if(a){a.disabled=true;await ftAct(a.dataset.ftAct);a.disabled=false}
 };
-ftRestore();ftRenderForm();
+ftRestore();ftRenderForm();arLoad().then(arLookup);

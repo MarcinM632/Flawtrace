@@ -21,6 +21,9 @@ function mbNice(max){
   return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p;
 }
 const mbCol=i=>`var(--mb-${(i%8)+1})`;
+const mbTickUnit=u=>u==='count'?'count':u==='USD'?'USD':u==='%'?'%':'';
+/* Axis titles: the measure on the value axis, the grouping or the time step on the other. */
+const mbAx=r=>r.axis||{value:'',category:'',series:''};
 
 /* ----- the chart, in SVG; every mark has a tooltip, the table view shows the same numbers ----- */
 function mbTip(e,html){const t=$('#mbTip');t.innerHTML=html;t.hidden=false;const r=t.getBoundingClientRect();let x=e.clientX+14,y=e.clientY+14;if(x+r.width>innerWidth-8)x=e.clientX-r.width-14;if(y+r.height>innerHeight-8)y=e.clientY-r.height-14;t.style.left=x+'px';t.style.top=y+'px'}
@@ -43,25 +46,32 @@ function mbBind(host,r){
 }
 function mbLegend(r){
   if(r.series.length<2)return '';
-  return `<div class="mb-legend">${r.series.map((s,k)=>`<span><i style="background:${mbCol(k)}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+  const t=mbAx(r).series;
+  return `<div class="mb-legend" role="list" aria-label="Legend">${t?`<b>${esc(t)}</b>`:''}${r.series.map((s,k)=>`<span role="listitem"><i style="background:${mbCol(k)}"></i>${esc(s.name)}</span>`).join('')}</div>`;
 }
 function mbTable(r){
   if(r.kind==='number')return `<table class="mb-table"><tr><th>${esc(r.title)}</th><td>${esc(mbFmt(r.total,r.unit))}</td></tr></table>`;
-  return `<div class="mb-tscroll"><table class="mb-table"><thead><tr><th>${r.kind==='time'?'Period':'Value'}</th>${r.series.map(s=>`<th>${esc(s.name)}</th>`).join('')}</tr></thead>
+  return `<div class="mb-tscroll"><table class="mb-table"><thead><tr><th>${esc(mbAx(r).category||(r.kind==='time'?'Period':''))}</th>${r.series.map(s=>`<th>${esc(r.series.length>1?s.name:(mbAx(r).value||s.name))}</th>`).join('')}</tr></thead>
     <tbody>${r.labels.map((l,i)=>`<tr><th>${esc(l)}</th>${r.series.map(s=>`<td>${esc(mbFmt(s.values[i],r.unit))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 /* Horizontal bars for categories: the labels stay readable however long they are. */
 function mbHBars(r,W){
   W=Math.max(260,W||640);
-  const vals=r.series[0].values,max=mbNice(Math.max(0,...vals.map(v=>v||0))),rowH=W<420?24:30,lw=Math.min(170,Math.round(W*.3)),pw=W-lw-64;
-  const H=vals.length*rowH+8;
-  const bars=vals.map((v,i)=>{const w=Math.max(v?3:0,(v||0)/max*pw),y=i*rowH+6;
-    return `<g data-tip="<b>${esc(esc(r.labels[i]))}</b><br>${esc(mbFmt(v,r.unit))}">
+  const ax=mbAx(r),vals=r.series[0].values,top=Math.max(0,...vals.map(v=>v||0));
+  let tick=mbNice((top||1)/4);if(r.unit==='count')tick=Math.max(1,Math.ceil(tick));
+  const max=Math.max(tick,Math.ceil(top/tick)*tick);
+  const rowH=W<420?24:30,lw=Math.min(170,Math.round(W*.3)),pw=W-lw-64,T=ax.category?22:6,B=44;
+  const H=T+vals.length*rowH+B,base=T+vals.length*rowH+2,X=v=>lw+(v/max)*pw;
+  const tv=[];for(let v=0;v<=max+1e-9;v+=tick)tv.push(v);
+  const grid=tv.map(v=>`<line class="mb-grid-l" x1="${X(v)}" x2="${X(v)}" y1="${T}" y2="${base}"></line><text class="mb-ax" x="${X(v)}" y="${base+16}" text-anchor="middle">${esc(mbFmt(v,mbTickUnit(r.unit)))}</text>`).join('');
+  const bars=vals.map((v,i)=>{const w=Math.max(v?3:0,(v||0)/max*pw),y=T+i*rowH+6;
+    return `<g data-tip="<b>${esc(esc(r.labels[i]))}</b><br>${esc(esc(ax.value))}: ${esc(mbFmt(v,r.unit))}">
       <text class="mb-lab" x="${lw-10}" y="${y+13}" text-anchor="end">${esc(r.labels[i].length>Math.floor(lw/7)?r.labels[i].slice(0,Math.floor(lw/7)-1)+'…':r.labels[i])}</text>
       <rect class="mb-hit" x="0" y="${y-3}" width="${W}" height="${rowH}"></rect>
       <path class="mb-bar mb-grow-x" style="animation-delay:${i*40}ms" fill="${mbCol(0)}" d="${w?`M${lw},${y} h${w-4} a4,4 0 0 1 4,4 v10 a4,4 0 0 1 -4,4 h-${w-4} z`:''}"></path>
       <text class="mb-val" x="${lw+w+8}" y="${y+13}">${esc(mbFmt(v,r.unit))}</text></g>`}).join('');
-  return `<svg class="mb-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(r.title)}">${bars}</svg>`;
+  const titles=`${ax.category?`<text class="mb-axt" x="${lw-10}" y="12" text-anchor="end">${esc(ax.category)}</text>`:''}<text class="mb-axt" x="${lw+pw/2}" y="${H-6}" text-anchor="middle">${esc(ax.value)}</text>`;
+  return `<svg class="mb-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(r.title)}">${grid}<line class="mb-base" x1="${lw}" x2="${lw}" y1="${T}" y2="${base}"></line><line class="mb-base" x1="${lw}" x2="${lw+pw}" y1="${base}" y2="${base}"></line>${bars}${titles}</svg>`;
 }
 function mbPie(r){
   const vals=r.series[0].values.map(v=>Math.max(0,v||0)),sum=vals.reduce((a,b)=>a+b,0)||1,R=90,ri=56,cx=110,cy=110;
@@ -70,18 +80,20 @@ function mbPie(r){
     const d=v>=sum?`M${cx-R},${cy}a${R},${R} 0 1 0 ${2*R},0a${R},${R} 0 1 0 -${2*R},0M${cx-ri},${cy}a${ri},${ri} 0 1 1 ${2*ri},0a${ri},${ri} 0 1 1 -${2*ri},0`
       :`M${p(a0,R)}A${R},${R} 0 ${large} 1 ${p(a1,R)}L${p(a1,ri)}A${ri},${ri} 0 ${large} 0 ${p(a0,ri)}Z`;
     a0=a1;return v?`<path class="mb-slice" style="animation-delay:${i*60}ms" fill="${mbCol(i)}" d="${d}" data-tip="<b>${esc(esc(r.labels[i]))}</b><br>${esc(mbFmt(v,r.unit))} · ${(v/sum*100).toFixed(0)}%"></path>`:''}).join('');
-  const list=r.labels.map((l,i)=>`<li><i style="background:${mbCol(i)}"></i><span>${esc(l)}</span><b>${esc(mbFmt(vals[i],r.unit))}</b><small>${(vals[i]/sum*100).toFixed(0)}%</small></li>`).join('');
+  const ax=mbAx(r);
+  const head=`<li class="mb-phead"><span></span><span>${esc(ax.category||'')}</span><b>${esc(ax.value||'')}</b><small>Share</small></li>`;
+  const list=head+r.labels.map((l,i)=>`<li><i style="background:${mbCol(i)}"></i><span>${esc(l)}</span><b>${esc(mbFmt(vals[i],r.unit))}</b><small>${(vals[i]/sum*100).toFixed(0)}%</small></li>`).join('');
   return `<div class="mb-pie"><svg viewBox="0 0 220 220" role="img" aria-label="${esc(r.title)}">${arcs}<text x="110" y="106" text-anchor="middle" class="mb-pie-n">${esc(mbFmt(r.total,r.unit))}</text><text x="110" y="126" text-anchor="middle" class="mb-lab">total</text></svg><ul class="mb-plist">${list}</ul></div>`;
 }
 /* Time: vertical bars (stacked, grouped or single) or lines; one shared y axis starting at zero. */
 function mbTime(r,chart,W){
-  W=Math.max(280,W||680);const H=W<480?200:300,L=48,Rr=chart==='line'||chart==='area'?(r.series.length<=4&&r.series.length>1?110:16):16,T=12,B=40,pw=W-L-Rr,ph=H-T-B,n=r.labels.length;
+  W=Math.max(280,W||680);const ax=mbAx(r);const H=W<480?220:320,L=62,Rr=chart==='line'||chart==='area'?(r.series.length<=4&&r.series.length>1?110:16):16,T=12,B=52,pw=W-L-Rr,ph=H-T-B,n=r.labels.length;
   const stacked=chart==='stacked';
   const tops=r.labels.map((_,i)=>stacked?r.series.reduce((a,s)=>a+(s.values[i]||0),0):Math.max(0,...r.series.map(s=>s.values[i]||0)));
   const top=Math.max(0,...tops);let tick=mbNice((top||1)/4);if(r.unit==='count')tick=Math.max(1,Math.ceil(tick));
   const max=Math.max(tick,Math.ceil(top/tick)*tick),y=v=>T+ph-(v/max)*ph,step=pw/n,xc=i=>L+step*i+step/2;
   const tv=[];for(let v=0;v<=max+1e-9;v+=tick)tv.push(v);
-  const ticks=tv.map(v=>`<line class="mb-grid-l" x1="${L}" x2="${W-Rr}" y1="${y(v)}" y2="${y(v)}"></line><text class="mb-ax" x="${L-8}" y="${y(v)+4}" text-anchor="end">${esc(mbFmt(v,r.unit==='count'?'count':r.unit==='USD'?'USD':r.unit==='%'?'%':''))}</text>`).join('');
+  const ticks=tv.map(v=>`<line class="mb-grid-l" x1="${L}" x2="${W-Rr}" y1="${y(v)}" y2="${y(v)}"></line><text class="mb-ax" x="${L-8}" y="${y(v)+4}" text-anchor="end">${esc(mbFmt(v,mbTickUnit(r.unit)))}</text>`).join('');
   const every=Math.ceil(n/Math.floor(pw/70));
   const xl=r.labels.map((l,i)=>i%every?'':`<text class="mb-ax" x="${xc(i)}" y="${H-B+18}" text-anchor="middle">${esc(l.replace('Week of ',''))}</text>`).join('');
   let marks='';
@@ -116,7 +128,8 @@ function mbTime(r,chart,W){
       return `<g data-tip="${tip}"><rect class="mb-hit" x="${xc(i)-step/2}" y="${T}" width="${step}" height="${ph}"></rect>${bars}</g>`;
     }).join('');
   }
-  return `<svg class="mb-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(r.title)}">${ticks}<line class="mb-base" x1="${L}" x2="${W-Rr}" y1="${y(0)}" y2="${y(0)}"></line>${marks}${xl}</svg>`;
+  const titles=`<text class="mb-axt" transform="translate(14 ${T+ph/2}) rotate(-90)" text-anchor="middle">${esc(ax.value)}</text><text class="mb-axt" x="${L+pw/2}" y="${H-6}" text-anchor="middle">${esc(ax.category)}</text>`;
+  return `<svg class="mb-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(r.title)}">${ticks}<line class="mb-base" x1="${L}" x2="${L}" y1="${T}" y2="${y(0)}"></line><line class="mb-base" x1="${L}" x2="${W-Rr}" y1="${y(0)}" y2="${y(0)}"></line>${marks}${xl}${titles}</svg>`;
 }
 function mbChartHtml(r,view,W){
   if(r.error)return `<p class="mb-err">${esc(r.error)}</p>`;
@@ -172,11 +185,11 @@ function mbShow(){
   const r=MB.result;
   $('#mbResult').hidden=false;
   $('#mbTitle').textContent=r.title;
-  $('#mbExplain').textContent=MB.explain||'';$('#mbExplain').hidden=!MB.explain;
+  setTip($('#mbTitle'),[MB.prompt?'<b>Asked:</b> '+esc(MB.prompt):'',esc(MB.explain||'')].filter(Boolean).join('<br>'));
   $('#mbSpec').innerHTML=mbSpecHtml();mbFillVals();
   const host=$('#mbChart');host.innerHTML=mbChartHtml(r,MB.view,host.clientWidth);mbBind(host,r);
-  const notes=(r.notes||[]).join(' ');
-  $('#mbFoot').textContent=`${r.n} record(s) · ${r.period.label}${r.kind!=='number'&&r.total!=null&&['count','sum'].includes(r.spec.measure.op)?` · total ${mbFmt(r.total,r.unit)}`:''}${notes?' · '+notes:''}`;
+  $('#mbFoot').innerHTML=`<span class="tip-anchor">${r.n} record(s) · ${esc(r.period.label)}${r.kind!=='number'&&r.total!=null&&['count','sum'].includes(r.spec.measure.op)?` · total ${esc(mbFmt(r.total,r.unit))}`:''}</span>`;
+  setTip($('#mbFoot .tip-anchor'),(r.notes||[]).map(esc).join('<br>'));
 }
 
 /* ----- asking the AI, with the steps shown as they happen ----- */
@@ -198,7 +211,7 @@ async function mbAsk(prompt,previous){
     $('#mbResult').scrollIntoView({behavior:'smooth',block:'nearest'});
   }catch(e){
     clearTimeout(t1);mbSteps(0);
-    $('#mbErr').innerHTML=esc(e.message)+(/provider|API key|model|Settings/i.test(e.message)?' <a href="#" data-mbsettings>Open AI settings</a>':'')+'<br><span>You can still build the chart by hand: pick the parts below.</span>';$('#mbErr').hidden=false;
+    $('#mbErr').innerHTML=esc(e.message)+(/provider|API key|model|Settings/i.test(e.message)?' <a href="#" data-mbsettings>Open AI settings</a>':'')+'';$('#mbErr').hidden=false;
     if(!MB.result){if(!MB.cat)await mbCatalog();mbRun({dataset:'bugs',groupBy:'app',period:{preset:'this_month'},chart:'bar'})}
   }finally{MB.busy=false;$('#mbGo').disabled=false}
 }
@@ -212,7 +225,7 @@ function mbMine(list){
       <div class="mb-mini"></div>
       <footer><span>${r&&!r.error?`${r.n} record(s) · ${esc(r.period.label)}`:''}</span><button type="button" class="btn sm" data-open="${s.id}">Open</button></footer>
     </article>`}).join('')
-    :`<div class="mb-none">Charts you save appear here and stay up to date with your data.</div>`;
+    :`<div class="mb-none">No saved charts yet.</div>`;
   MB.saved=list;
   document.querySelectorAll('#mbMine .mb-mini').forEach((h,i)=>{const r=list[i].result;if(!r)return;h.innerHTML=mbChartHtml(r,'chart',h.clientWidth);mbBind(h,r)});
 }
