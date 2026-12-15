@@ -2566,3 +2566,10 @@ g[data-tip]:hover .mb-hit{fill:color-mix(in srgb,var(--text-primary) 4%,transpar
 .pm-gapsbox summary{cursor:pointer;font-weight:600;color:var(--text-secondary)}
 .pm-gapsbox .pm-gaps{margin-top:8px}
 .imp-steps strong .tip,.mb-foot .tip{vertical-align:middle}
+
+.bench{margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle)}
+.bench-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:13px}
+.bench-t{font-weight:600}
+.bench-p{color:var(--text-secondary);font-size:12px;font-family:var(--mono,monospace);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.bench-c{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;cursor:pointer}
+.bench-last{display:block;margin-top:8px;font-size:12px;color:var(--text-secondary)}

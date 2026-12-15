@@ -15,6 +15,10 @@ A small web shop with **30 seeded defects** and **8 traps** (correct behaviour t
 
 ## Run it
 
+From the app: Full test, Accuracy panel, Run benchmark (local installs only; it asks before it spends tokens and shows the progress). The result lands in `history.jsonl` like a run from the command line.
+
+From the command line:
+
 ```
 npm run eval -- --dry              # check the setup only, no tokens
 npm run eval                       # all three tickets, one after another (real agents, real tokens)

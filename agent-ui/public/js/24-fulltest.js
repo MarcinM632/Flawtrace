@@ -243,6 +243,35 @@ async function ftLoadAccuracy(){
   box.innerHTML=d.decided?`<div class="acc-row">${kpi('All',d,'Results confirmed as defects, out of all you decided on')}${kpi('API',d.byLayer.api)}${kpi('UI',d.byLayer.ui)}<div class="acc-trend" title="Precision per week, last 8 weeks">${bars}</div></div>
     <div class="acc-foot">${conf?`<span title="Precision by the confidence the app gave the result">${esc(conf)}</span>`:''}<span>${bl}</span></div>`
     :`<div class="acc-foot"><span>No decisions yet: confirm the results of a Full test and precision shows here.</span><span>${bl}</span></div>`;
+  ftBench();
+}
+/* The benchmark run from here (lib/benchmark-runner.js): the seeded shop, recall and false alarms. Local installs only. */
+const FTB={timer:0,pick:['BENCH-2'],was:false};
+async function ftBench(){
+  clearTimeout(FTB.timer);
+  let el=$('#ftBench');
+  let st;try{st=await api('/api/benchmark')}catch(_){if(el)el.hidden=true;return}
+  if(!el){el=document.createElement('div');el.id='ftBench';el.className='bench';$('#ftAcc').appendChild(el)}
+  el.hidden=false;
+  const r=st.run;
+  if(st.running){
+    FTB.was=true;
+    el.innerHTML=`<div class="bench-row">${pill('running','Running')}<span class="bench-t">${esc(r.tickets.join(', '))}</span><span class="bench-p" title="${esc(r.progress||'')}">${esc(r.progress||'Starting the shop and a second Flawtrace')}</span><button type="button" class="btn sm" id="ftBenchStop">Stop</button></div>`;
+    $('#ftBenchStop').onclick=async()=>{try{await post('/api/benchmark/stop',{})}catch(e){toast(e.message,'err')}ftBench()};
+    FTB.timer=setTimeout(()=>{if(!$('#view-fulltest').hidden)ftBench()},5000);
+    return;
+  }
+  if(FTB.was){FTB.was=false;ftLoadAccuracy();return}
+  const last=r&&!r.ok?`<span class="bench-last">${r.stopped?'Last run stopped':r.lost?'Last run was interrupted when the app stopped':'Last run failed'}${r.progress?': '+esc(r.progress):''}</span>`:'';
+  const box=t=>`<label class="bench-c"><input type="checkbox" value="${t}" ${FTB.pick.includes(t)?'checked':''}> ${t}</label>`;
+  el.innerHTML=`<div class="bench-row"><span class="bench-t tip-anchor">Benchmark</span><span class="help">Runs the chosen tickets against the shop in agent-ui/eval, which has 30 seeded defects and 8 traps, and scores what the agents report. It uses your AI account: about $${st.perTicketUsd} per ticket at most. BENCH-2 alone takes about 20 minutes.</span>${st.tickets.map(box).join('')}<button type="button" class="btn sm" id="ftBenchGo">Run benchmark</button></div>${last}`;
+  el.querySelectorAll('.bench-c input').forEach(i=>i.onchange=()=>{FTB.pick=[...el.querySelectorAll('.bench-c input:checked')].map(x=>x.value)});
+  $('#ftBenchGo').onclick=async()=>{
+    const t=FTB.pick;if(!t.length)return toast('Choose at least one ticket','err');
+    if(!confirm(`Run the benchmark (${t.join(', ')}) on this machine? It uses your AI account, up to about $${t.length*st.perTicketUsd}.`))return;
+    try{await post('/api/benchmark/run',{tickets:t,budget:st.perTicketUsd})}catch(e){return toast(e.message,'err')}
+    ftBench();
+  };
 }
 function ftPoll(){
   clearTimeout(FT.timer);

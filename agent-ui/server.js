@@ -107,6 +107,7 @@ const defects = require('./lib/defects').create({ azure: () => tmStore.get('azur
 });
 if (process.env.QA_DEFECT_RETEST !== '0') { let ticking = false; setInterval(() => { if (ticking) return; ticking = true; defects.tick().catch(() => {}).finally(() => { ticking = false; }); }, 20000).unref(); }
 const agentRoutes = require('./lib/agent-routes').create({ file: path.join(DATA_DIR, 'agent-routes.json'), AGENTS });
+const benchmark = require('./lib/benchmark-runner').create({ app: __dirname, dataDir: DATA_DIR });
 const fullTests = require('./lib/pipeline').create({
   callsOf, routes: agentRoutes,
   onConfirmed: (c, login) => defects.fromCase(c, login),
@@ -841,6 +842,15 @@ const server = http.createServer(async (req, res) => {
       // How often the agents are right: the tester's decisions on Full test results, and the benchmark history.
       const acc = require('./lib/accuracy');
       return json(res, 200, { decisions: acc.fromDecisions([...fullTests.cases.values()].filter((c) => !c.sample)), benchmark: acc.benchmark(path.join(__dirname, 'eval')) });
+    }
+    if (p === '/api/benchmark' || p.startsWith('/api/benchmark/')) {
+      // The benchmark run from the Accuracy panel (lib/benchmark-runner.js). Denied in the hosted version (lib/hosted.js).
+      try {
+        if (req.method === 'GET' && p === '/api/benchmark') return json(res, 200, { ...benchmark.state(), history: require('./lib/accuracy').benchmark(path.join(__dirname, 'eval')) });
+        if (req.method === 'POST' && p === '/api/benchmark/run') return json(res, 202, benchmark.start(await body(req).catch(() => ({})) || {}));
+        if (req.method === 'POST' && p === '/api/benchmark/stop') return json(res, 200, benchmark.stop());
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
+      return json(res, 404, { error: 'not found' });
     }
     if (req.method === 'GET' && p === '/api/estimate') {
       // Time and cost before a run starts, from this install's own finished runs.
