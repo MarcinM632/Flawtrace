@@ -257,8 +257,10 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   const failStart = (e) => { if (!meta.finishedAt) { meta.status = 'failed'; meta.error = 'Could not start: ' + ((e && e.message) || e); finish(r); } };
   const begin = (jiraText, jiraErr) => {
     if (runSlots.unlimited()) { try { return beginEnv(jiraText, jiraErr); } catch (e) { return failStart(e); } }
-    runSlots.acquire(id, { onWait: (w) => emit(r, { type: 'status', text: runSlots.waitText(w) }), isCancelled: () => meta.status === 'cancelled' })
+    // While it waits, the run says so in its meta (lists and Full tests show "Queued" instead of a running clock).
+    runSlots.acquire(id, { onWait: (w) => { meta.queued = { reason: w.reason === 'workspace' ? 'slot' : 'server', place: w.position, limit: w.limit }; emit(r, { type: 'status', text: runSlots.waitText(w) }); }, isCancelled: () => meta.status === 'cancelled' })
       .then((release) => {
+        delete meta.queued;
         r.slotRelease = release;
         if (r.meta.finishedAt) { if (release) release(); r.slotRelease = null; return; }
         try { beginEnv(jiraText, jiraErr); } catch (e) { failStart(e); }
@@ -267,8 +269,8 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   };
   const beginEnv = (jiraText, jiraErr) => {
     if (!isQamcpLike(agent.mode) || process.env.QA_ENV_LOCK === '0') return beginNow(jiraText, jiraErr);
-    envLock.acquire(`QA MCP run ${id}`, (h) => emit(r, { type: 'status', text: `Waiting for the environment: ${h.label} is using it…` }))
-      .then((release) => { r.envRelease = release; beginNow(jiraText, jiraErr); })
+    envLock.acquire(`QA MCP run ${id}`, (h) => { meta.queued = { reason: 'environment', by: String(h.label || '').slice(0, 120) }; emit(r, { type: 'status', text: `Waiting for the environment: ${h.label} is using it…` }); })
+      .then((release) => { delete meta.queued; r.envRelease = release; beginNow(jiraText, jiraErr); })
       .catch(failStart);
   };
   const beginNow = (jiraText, jiraErr) => {
@@ -1133,6 +1135,7 @@ async function verifyUi(r) {
 }
 
 function finish(r) {
+  if (r.meta) delete r.meta.queued;
   if (r.secretsFile) { try { fs.rmSync(r.secretsFile, { force: true }); } catch (_) { /* best effort */ } r.secretsFile = null; }
   if (r.storageFile) { try { fs.rmSync(r.storageFile, { force: true }); } catch (_) { /* best effort */ } r.storageFile = null; } // UI Tests session cookies
   if (r.mailFile) { try { fs.rmSync(r.mailFile, { force: true }); } catch (_) { /* best effort */ } r.mailFile = null; } // the test inbox login

@@ -13,6 +13,8 @@ const fmtSecs=s=>s>=3600?Math.floor(s/3600)+'h '+String(Math.floor(s%3600/60)).p
   :Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';
 const dur=m=>fmtSecs(secs(m));
 const pill=(cls,txt)=>`<span class="pill p-${cls}"><span class="d"></span>${txt}</span>`;
+/* A run waiting for a slot or for the test environment (meta.queued, lib/run-agent.js). */
+const queuedText=q=>!q?'':q.reason==='environment'?'Waiting for the test environment'+(q.by?': '+q.by+' is using it':''):q.reason==='server'?`Place ${q.place} in the server queue`:`Place ${q.place} in the queue · ${q.limit} agent${q.limit===1?'':'s'} at a time`;
 async function api(p,o){const r=await fetch(p,o);const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 const post=(p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
 

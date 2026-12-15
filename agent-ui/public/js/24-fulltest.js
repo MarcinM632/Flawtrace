@@ -9,7 +9,7 @@ const FT_STAGES=[
   ['api','QA MCP (API)','Runs the checks that endpoints can verify',v=>ftAg(v,'api','execution')],
   ['ui','UI Tests','Runs the checks that are visible on the page',v=>ftAg(v,'ui','uitest')],
 ];
-const FT_PILL={running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
+const FT_PILL={queued:['p-queued','Queued'],running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
 const FT_STAGE_OF={env:'Environment check',static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
 let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null,defects:[],jira:false};
 const ftPill=s=>{const [c,l]=FT_PILL[s]||FT_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
@@ -118,14 +118,14 @@ function ftRenderList(){
 function ftStageRow(v,[k,name,desc,agentOf]){
   const s=v.stages[k];
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
-  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.status)}${s.note?`<div class="ft-sub">${esc(s.note)}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
+  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(s.note)}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
 }
 /* The environment check before execution: up, sign-in, API key, the expected version. */
 const FT_ENV={running:['p-running','Checking'],ok:['p-done','Ready'],failed:['p-failed','Not ready'],'deploy-wait':['p-running','Waiting for deploy'],recheck:['p-running','Checking']};
 function ftEnvRow(v){
   const e=v.env;
   const exp=v.options.commit?'commit '+v.options.commit.slice(0,7):v.options.expectVersion?'version '+v.options.expectVersion:'';
-  if(!e)return (v.stages.api.status==='pending'||v.stages.ui.status==='pending')?`<div class="ft-row"><div class="ft-main"><b>Environment check</b> ${ftPill('pending')}<div class="ft-sub">Before execution: the environment answers, the sign-in and the API key work${exp?', '+esc(exp)+' is deployed':''}. Seconds, no model.</div></div></div>`:'';
+  if(!e)return (v.stages.api.status==='pending'||v.stages.ui.status==='pending')?`<div class="ft-row"><div class="ft-main"><b class="tip-anchor">Environment check</b><span class="help">Before execution: the environment answers, the sign-in and the API key work${exp?', '+esc(exp)+' is deployed':''}. No model call.</span> ${ftPill('pending')}</div></div>`:'';
   const [c,l]=FT_ENV[e.status]||FT_ENV.running;
   const wait=e.status==='deploy-wait'&&e.until?` Checking again every 30 s until ${new Date(e.until).toLocaleTimeString()}.`:'';
   const lines=(e.checks||[]).map(x=>`<li>${x.ok?(x.warn?'⚠':'✓'):'✗'} <b>${esc(x.name)}</b>: ${esc(x.detail)}</li>`).join('');

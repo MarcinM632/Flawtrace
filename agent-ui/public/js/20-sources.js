@@ -29,7 +29,7 @@ function kbBadge(st){return st==='ready'?'ok':st==='running'||st==='queued'?'war
 function renderKb(d){
   const box=$('#srcKbServices'); if(!box) return;
   const svc=(d&&d.services)||[];
-  if(!svc.length){box.innerHTML='<div class="muted-note">No sources connected yet. Connect Jira, Confluence, a repository or an API spec above and the knowledge base builds itself.</div>';return;}
+  if(!svc.length){box.innerHTML='<div class="muted-note">No sources connected yet.</div>';return;}
   box.innerHTML=svc.map(s=>{
     const c=Object.entries(s.counts||{}).filter(([,v])=>v).map(([k,v])=>`${k} ${v}`).join(', ');
     const label={ready:'ready',running:'building…',queued:'queued',error:'error','not-built':'not built yet'}[s.status]||s.status;
@@ -77,7 +77,7 @@ function renderSources(){
   $('#srcSpecs').innerHTML=SRC.specs.length?SRC.specs.map((x,i)=>`<div class="src-row" data-i="${i}"><input data-k="name" value="${esc(x.name||'')}" placeholder="Name" aria-label="Name"><input data-k="url" value="${esc(x.url||'')}" placeholder="https://test.example.com/v3/api-docs" aria-label="Address of the OpenAPI or Swagger JSON"><button type="button" class="btn icon" data-del title="Remove"><svg width="13" height="13"><use href="#i-x"/></svg></button></div>`).join('')
     :'<div class="muted-note">No specification yet. Add the address of an OpenAPI or Swagger JSON document, or of a Swagger UI page.</div>';
   $('#srcRepos').innerHTML=SRC.repos.length?SRC.repos.map((x,i)=>`<div class="src-row repo" data-i="${i}"><input data-k="name" value="${esc(x.name||'')}" placeholder="Name" aria-label="Name"><input data-k="url" value="${esc(x.url||'')}" placeholder="https://git.example.com/team/service.git or a local folder" aria-label="Clone address or local folder"><input data-k="branch" value="${esc(x.branch||'')}" placeholder="Branch" aria-label="Branch"><button type="button" class="btn icon" data-del title="Remove"><svg width="13" height="13"><use href="#i-x"/></svg></button></div>`).join('')
-    :'<div class="muted-note">No repository yet. The agents read the code to check what really exists and what changed.</div>';
+    :'<div class="muted-note">No repository yet.</div>';
 }
 
 function srcRowsInput(box,list){

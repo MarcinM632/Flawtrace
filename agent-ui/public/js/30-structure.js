@@ -105,7 +105,7 @@ function showSkill(key) {
     `<p class="st-p">Skill <code>${esc(s.name)}</code> in group <b>${esc(s.group)}</b>. ${scopeChip(s.scope)}</p>` +
     (s.description ? `<p class="st-p">${esc(s.description)}</p>` : '') +
     `<p class="st-p"><code>${esc(s.path)}</code></p>` +
-    `<div class="muted-note">Skills ship with the app and define what an agent can do. Edit the knowledge files to change how the agents behave on your product.</div>`
+    `<span class="help">Skills ship with the app and define what an agent can do. Edit the knowledge files to change how the agents behave on your product.</span>`
   );
 }
 

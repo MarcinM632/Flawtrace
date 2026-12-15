@@ -60,7 +60,9 @@ STAN KOŃCOWY: nothing left behind.
 
 let prompt = '';
 process.stdin.on('data', (c) => { prompt += c; });
-process.stdin.on('end', () => {
+process.stdin.on('end', () => setTimeout(answer, Number(process.env.FAKE_CLAUDE_DELAY_MS) || 0));
+// FAKE_CLAUDE_DELAY_MS keeps a run busy for a while, so a test can see runs wait in the queue.
+function answer() {
   if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ args: process.argv.slice(2), prompt }) + '\n');
   // A correction turn (--resume <session>) belongs to the phase of that session; a first turn is told by its prompt.
   const argv = process.argv.slice(2);
@@ -75,4 +77,4 @@ process.stdin.on('end', () => {
   out({ type: 'system', subtype: 'init', session_id: 'fake-' + kind });
   out({ type: 'assistant', session_id: 'fake-' + kind, message: { content: [{ type: 'text', text }] } });
   out({ type: 'result', session_id: 'fake-' + kind, result: text, total_cost_usd: 0.01, num_turns: 1, usage: { input_tokens: 10, output_tokens: 10 } });
-});
+}

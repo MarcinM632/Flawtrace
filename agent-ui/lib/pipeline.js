@@ -272,6 +272,8 @@ function create(deps) {
           s.costUsd = m.costUsd || 0;
           if (m.costUnknown) s.costUnknown = true;
           if (m.partial) s.partial = m.partial;
+          // Waiting for a run slot or for the test environment: the stage shows it instead of a running clock.
+          if (s.status === 'running' && m.status === 'running' && m.queued) s.queued = m.queued; else delete s.queued;
           if (s.status === 'running' && m.status !== 'running') {
             s.finishedAt = m.finishedAt || now();
             s.status = m.status === 'done' ? 'done' : m.status === 'cancelled' ? 'cancelled' : 'failed';

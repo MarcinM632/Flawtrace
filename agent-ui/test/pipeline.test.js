@@ -228,3 +228,13 @@ test('the case file is written only when the case changed', () => {
   assert.notEqual(fs.readFileSync(f, 'utf8'), '');
   assert.match(fs.readFileSync(f, 'utf8'), /"static":\{"verdict"/);
 });
+
+test('a stage whose run waits for a slot shows it as queued, and stops when the run starts', () => {
+  const t = rig();
+  t.P.createCase('DEMO-9', '', {});
+  const id = t.P.list()[0].id;
+  t.runs.get('r1').meta.queued = { reason: 'slot', place: 2, limit: 3 };
+  t.P.tick(); assert.deepEqual(t.P.view(t.P.get(id)).stages.static.queued, { reason: 'slot', place: 2, limit: 3 });
+  delete t.runs.get('r1').meta.queued;
+  t.P.tick(); assert.equal(t.P.view(t.P.get(id)).stages.static.queued, undefined);
+});

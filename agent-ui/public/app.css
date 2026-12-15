@@ -273,6 +273,7 @@ select option{background:var(--bg-surface);color:var(--text-primary)}
 .pill .d{width:6px;height:6px;border-radius:var(--r-pill);background:currentColor;flex:none}
 .p-running{color:var(--warning);background:var(--warning-bg);border-color:var(--warning-border)}
 .p-running .d{animation:blink 1.4s ease-in-out infinite}
+.p-queued{color:var(--text-secondary);background:var(--bg-component);border-color:var(--border-default)}
 .p-done{color:var(--success);background:var(--success-bg);border-color:var(--success-border)}
 .p-failed{color:var(--danger);background:var(--danger-bg);border-color:var(--danger-border)}
 .p-cancelled{color:var(--text-secondary);background:var(--bg-component);border-color:var(--border-default)}
@@ -2276,8 +2277,6 @@ ul.lint .tg{margin-right:4px}
 .pm-bd li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;color:var(--text-secondary)}
 .pm-bd li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pm-bd li b{font-weight:600;color:var(--text-primary);font-variant-numeric:tabular-nums}
-.pm-how summary{cursor:pointer;font-size:11.5px;color:var(--text-tertiary)}
-.pm-how p{margin:4px 0 0;font-size:12px;line-height:1.45;color:var(--text-secondary)}
 .pm-gaps{margin:0;padding-left:18px;font-size:12.5px;line-height:1.5}.pm-gaps li{margin-bottom:6px}
 
 /* ---------- Process metrics: the improvement cycle ---------- */
@@ -2392,7 +2391,6 @@ ul.lint .tg{margin-right:4px}
 .pm-area:hover{border-color:var(--border-default);box-shadow:var(--shadow-md,0 4px 14px rgba(0,0,0,.06));transform:translateY(-1px)}
 .pm-area:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .pm-area-t{font-size:16px;font-weight:650;color:var(--text-primary)}
-.pm-area-q{font-size:12.5px;line-height:1.4;color:var(--text-secondary);min-height:35px}
 .pm-stack{display:flex;gap:2px;height:8px;border-radius:var(--r-pill);overflow:hidden;background:var(--bg-component)}
 .pm-stack i{display:block;min-width:6px}
 .pm-area-s{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12.5px}
@@ -2415,17 +2413,9 @@ ul.lint .tg{margin-right:4px}
 .pm-state.problem{background:var(--danger-bg);color:var(--danger)}
 .pm-state.none{background:var(--bg-subtle);color:var(--text-tertiary)}
 .pm-head{align-items:center}
-.pm-plain{margin:0;font-size:12.5px;line-height:1.45;color:var(--text-secondary)}
 .pm-meta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--text-tertiary)}
-.pm-card .pm-how{margin-top:auto}
 .pm-card{transition:box-shadow .3s}
 .pm-card.pm-flash{box-shadow:0 0 0 3px var(--accent)}
-.pm-read{display:grid;grid-template-columns:minmax(240px,300px) 1fr;gap:20px;align-items:start}
-.pm-sample{pointer-events:none}
-.pm-explain{margin:0;padding-left:20px;font-size:13px;line-height:1.55}
-.pm-explain li{margin-bottom:6px}
-@media (max-width:760px){.pm-read{grid-template-columns:1fr}}
-.pm-src{font-size:13px;line-height:1.6;margin-bottom:10px}
 
 /* ---------- Metrics: Build metric (AI chart builder) ---------- */
 #view-process{--mb-1:#257de0;--mb-2:#f47230;--mb-3:#00b894;--mb-4:#f2a600;--mb-5:#ee7fac;--mb-6:#008a17;--mb-7:#6a4ce2;--mb-8:#ec4647}

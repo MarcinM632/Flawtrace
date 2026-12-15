@@ -135,8 +135,8 @@ $('#aStack').onclick=e=>{const b=e.target.closest('button[data-k]');if(b&&b.data
 
 const runItem=r=>`
     <div class="item ${current&&current.id===r.id?'on':''}" data-id="${r.id}" title="${esc(String(r.ticket).slice(0,300))}">
-      <div class="it-main"><b>${esc(String(r.ticket).slice(0,80))}</b><small><span class="ag">${esc(r.label)}</span><span>·</span><span>${fmt(r.startedAt)}</span><span>·</span><span>${dur(r)}</span></small></div>
-      ${pill(r.status,STAT[r.status])}
+      <div class="it-main"><b>${esc(String(r.ticket).slice(0,80))}</b><small><span class="ag">${esc(r.label)}</span><span>·</span><span>${fmt(r.startedAt)}</span><span>·</span><span>${r.queued?'queued':dur(r)}</span></small></div>
+      ${r.queued?`<span title="${esc(queuedText(r.queued))}">${pill('queued','Queued')}</span>`:pill(r.status,STAT[r.status])}
     </div>`;
 
 let runsSig='';
@@ -148,7 +148,7 @@ async function refreshAll(){
   /* Bez zmian w danych i bez trwających runów nie przebudowujemy list (koniec migotania i utraty hovera). */
   const sig=JSON.stringify(next);
   if(sig===runsSig){
-    if(next.some(r=>r.status==='running'))next.forEach(r=>{if(r.status!=='running')return;const it=document.querySelector('.item[data-id="'+r.id+'"] small span:last-child');if(it)it.textContent=dur(r)});
+    if(next.some(r=>r.status==='running'))next.forEach(r=>{if(r.status!=='running'||r.queued)return;const it=document.querySelector('.item[data-id="'+r.id+'"] small span:last-child');if(it)it.textContent=dur(r)});
     return;
   }
   runsSig=sig;RUNS=next;renderPipe();
