@@ -11,7 +11,7 @@ const FT_STAGES=[
 ];
 const FT_PILL={queued:['p-queued','Queued'],running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
 const FT_STAGE_OF={env:'Environment check',static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
-let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null,defects:[],jira:false};
+let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null,defects:[],jira:false,share:null,shareMsg:null,prDraft:''};
 const ftPill=s=>{const [c,l]=FT_PILL[s]||FT_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
 const ftMoney=n=>n?'$'+Number(n).toFixed(2):'$0';
 
@@ -208,6 +208,26 @@ function ftRerunHtml(v){
     <select id="ftFrom" aria-label="Phase to run again from">${Object.keys(FT_FROM_NAME).map(f=>`<option value="${f}" ${f===def?'selected':''} ${froms.includes(f)?'':'disabled'}>${FT_FROM_NAME[f]}</option>`).join('')}</select>
     <button class="btn sm" data-ft-act="rerun">Run again</button></div>`;
 }
+/* Share the result: a comment on the Jira issue of the ticket and on the pull / merge request (lib/case-share.js). */
+async function ftShareLoad(){
+  const v=FT.view;FT.share=null;
+  if(!v||v.sample||v.status==='running')return;
+  try{FT.share=await api('/api/fulltest/'+v.id+'/share')}catch(_){FT.share=null}
+}
+function ftShareHtml(v){
+  const s=FT.share;
+  if(v.sample)return '<div class="ft-sub">Sample data has no result to post.</div>';
+  if(v.status==='running'||!s)return '<div class="ft-sub">Available when the test ends.</div>';
+  const at=t=>new Date(t).toLocaleString();
+  const j=s.posted.jira,pr=s.posted.pr,r=FT.shareMsg||{};
+  return `<span class="help">The verdict, the phases, the confirmed defects and a link back, written from the data with no model call. Nothing is posted until you click.</span>
+    <div class="ft-row"><div class="ft-main"><b>Jira issue</b>${s.jira.key?` <span class="muted-note">${esc(s.jira.key)}</span>`:''}<div class="ft-sub">${j?`Posted ${esc(at(j.at))}${j.url?` · <a href="${esc(j.url)}" target="_blank" rel="noopener">open</a>`:''}. Posting again adds a new comment.`:esc(s.jira.reason||'A comment on the issue of this ticket.')}</div>${r.jira&&!r.jira.ok?`<div class="ft-warn">${esc(r.jira.error)}</div>`:''}</div>
+      <div class="ft-side"><button class="btn sm" data-ft-act="share-jira" ${s.jira.ready?'':'disabled'}>${j?'Post again':'Post to Jira'}</button></div></div>
+    <div class="ft-row"><div class="ft-main"><b>Pull request</b><div class="ft-sub">${pr?`Posted ${esc(at(pr.at))}${pr.commentUrl?` · <a href="${esc(pr.commentUrl)}" target="_blank" rel="noopener">open</a>`:''}. Posting again updates the same comment.`:'GitHub pull request or GitLab merge request. The token of the Git account under Sources is used.'}</div>
+      <input id="ftPrUrl" class="ft-pr" type="url" placeholder="https://github.com/owner/repo/pull/12" value="${esc(FT.prDraft||s.prUrl||'')}" aria-label="Pull request address">${r.pr&&!r.pr.ok?`<div class="ft-warn">${esc(r.pr.error)}</div>`:''}</div>
+      <div class="ft-side"><button class="btn sm" data-ft-act="share-pr">${pr?'Update comment':'Post to PR'}</button></div></div>
+    <details class="rv-raw"><summary>Preview of the comment</summary><pre>${esc(s.preview)}</pre></details>`;
+}
 function ftRenderDetail(){
   const v=FT.view,box=$('#ftDetail');
   if(!v){box.innerHTML=emptyBox('inbox','No full test selected','Run one above, or pick one from the history.');return}
@@ -222,7 +242,8 @@ function ftRenderDetail(){
 ${!busy&&!v.sample?ftRerunHtml(v):''}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}
     <h5 class="ft-h">3 · Autotests</h5>${ftAutotestsHtml(v)}
-    <h5 class="ft-h">4 · Documentation</h5>${ftDocsHtml(v)}</div>`;
+    <h5 class="ft-h">4 · Documentation</h5>${ftDocsHtml(v)}
+    <h5 class="ft-h">5 · Share the result</h5>${ftShareHtml(v)}</div>`;
 }
 
 /* ---- data ---- */
@@ -235,8 +256,8 @@ async function ftRefresh(force){
     try{
       const v=await api('/api/fulltest/'+FT.sel);
       const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status,v.env&&v.env.status,v.env&&v.env.at]);
-      FT.view=v;await ftDefects();
-      const dsig=JSON.stringify((FT.defects||[]).map(d=>[d.state,d.jira&&d.jira.key,d.jira&&d.jira.status,d.retests.length,!!d.pending]));
+      FT.view=v;await ftDefects();await ftShareLoad();
+      const dsig=JSON.stringify([(FT.defects||[]).map(d=>[d.state,d.jira&&d.jira.key,d.jira&&d.jira.status,d.retests.length,!!d.pending]),FT.share&&FT.share.posted]);
       if(force||sig+dsig!==FT.sig){FT.sig=sig+dsig;ftRenderDetail()}
     }catch(e){FT.view=null;ftRenderDetail()}
   }else ftRenderDetail();
@@ -308,6 +329,13 @@ async function ftAct(a,body){
     }else if(a==='retest-all'){
       const r=await post('/api/defects/case/'+id+'/retest',{});
       toast(r.queued+' defect(s) queued for a retest'+(r.left?', '+r.left+' left out':'')+'.');
+    }else if(a==='share-jira'||a==='share-pr'){
+      const jira=a==='share-jira',pr=jira?'':(($('#ftPrUrl')||{}).value||'').trim();
+      if(!jira&&!pr){toast('Paste the address of the pull request first.','err');return}
+      if(!jira)FT.prDraft=pr;
+      const r=await post('/api/fulltest/'+id+'/share',jira?{jira:true}:{pr});
+      FT.shareMsg=r;const one=r.jira||r.pr;
+      if(one&&one.ok)toast(jira?'Posted to '+one.key+'.':(one.edited?'The comment on the pull request was updated.':'Posted to the pull request.'));
     }else if(a==='confirm'){
       await post('/api/fulltest/'+id+'/confirm',{decisions:FT.decisions,note:($('#ftNote')||{}).value||''});FT.decisions={};
     }else await post('/api/fulltest/'+id+'/'+a,body||{});
@@ -410,7 +438,7 @@ $('#ftTask').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.me
 $('#ftUrl').addEventListener('input',()=>{ftRenderForm();arLookup()});
 $('#ftPicks').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b||b.disabled)return;const k=b.dataset.pick,s=new Set(FT.pick||[]);s.has(k)?s.delete(k):s.add(k);ftSetSel(FT_STAGES.map(x=>x[0]).filter(x=>s.has(x)))};
 $('#ftPresets').onclick=e=>{const b=e.target.closest('[data-preset]');if(!b)return;const pr=FT_PRESETS.find(x=>x[0]===b.dataset.preset);if(pr)ftSetSel(pr[2].filter(k=>!ftBlocked(k)))};
-$('#ftList').onclick=e=>{const it=e.target.closest('[data-ft]');if(it){FT.sel=it.dataset.ft;FT.decisions={};FT.docs=null;FT.sig='';ftRefresh(true)}};
+$('#ftList').onclick=e=>{const it=e.target.closest('[data-ft]');if(it){FT.sel=it.dataset.ft;FT.shareMsg=null;FT.prDraft='';FT.decisions={};FT.docs=null;FT.sig='';ftRefresh(true)}};
 $('#ftDetail').onclick=async e=>{
   if(e.target.closest('[data-ft-sample-del]')){try{await api('/api/demo/sample',{method:'DELETE'});FT.sel=null;FT.view=null;FT.sig='';await ftRefresh(true);if(typeof DEMO!=='undefined'&&DEMO){DEMO={...DEMO,sample:false};demoRender()}toast('Sample removed.')}catch(err){toast(err.message,'bad')}return}
   const go=e.target.closest('[data-ft-go]');

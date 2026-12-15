@@ -267,6 +267,8 @@ function ciPublicUrl(req) {
 }
 // Tabela tras: kolejne obszary przenoszone z łańcucha `if` poniżej do routes/*.js (lib/router.js).
 const router = require('./lib/router').createRouter();
+// The result of a Full test as a comment on its Jira issue and on the pull / merge request (lib/case-share.js).
+const caseShare = require('./lib/case-share').create({ dataDir: DATA_DIR, fullTests, defects, sources, publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || '').replace(/\/+$/, '') });
 const sample = require('./lib/sample-case').create({ fullTests, dir: path.join(DATA_DIR, 'fulltests') });
 require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLimit, ciPublicUrl, demo, mcpPrompt, mcpTest, pushChecks, quickTest, runs, sample });
 // Test mail inbox: the built-in SMTP receiver starts when it is chosen in Settings (never in the hosted version).
@@ -452,10 +454,12 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'POST' && p === '/api/fulltest') {
           const b = await body(req, 2 * 1024 * 1024);
-          return json(res, 201, fullTests.createCase(b.task, b.details, { whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
+          return json(res, 201, fullTests.createCase(b.task, b.details, { whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion, prUrl: b.prUrl, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));
+        if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/share$/)) && req.method === 'GET') return json(res, 200, caseShare.view(m[1]));
+        if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/share$/)) && req.method === 'POST') { const b = await body(req).catch(() => ({})); return json(res, 200, await caseShare.share(m[1], { jira: !!b.jira, pr: String(b.pr || '').trim().slice(0, 500) })); }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/rerun$/)) && req.method === 'POST') { const b = await body(req).catch(() => ({})); return json(res, 200, fullTests.rerun(m[1], String(b.from || ''), b)); }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/autotests$/)) && req.method === 'POST') { const b = await body(req).catch(() => ({})); return json(res, 200, await fullTests.autotests(m[1], b.layer, String(b.comment || '').slice(0, 1000))); }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/docs$/)) && req.method === 'GET') return json(res, 200, fullTests.docsDraft(m[1]));

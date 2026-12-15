@@ -535,6 +535,19 @@ function repoToken(r, c = read()) {
 }
 
 /**
+ * A token for a repository address (to comment on its pull requests): the token of that repository under Sources,
+ * else the Git account's token when it is on the same host. Empty when none.
+ */
+function gitTokenFor(url, c = read()) {
+  const norm = (u) => { try { const x = new URL(String(u)); return (x.hostname + x.pathname).toLowerCase().replace(/\.git$/, '').replace(/\/+$/, ''); } catch (_) { return ''; } };
+  const want = norm(url);
+  const r = want && (c.repos || []).find((x) => x.token && norm(x.url) === want);
+  if (r) return r.token;
+  const g = c.git || EMPTY().git;
+  return g.provider && g.token && hostOf(url) && hostOf(url) === hostOf(gitWeb(g)) ? g.token : '';
+}
+
+/**
  * The repositories the account's token can read, newest activity first: { name, url, branch, private, updated }.
  * GitHub: /user/repos (on Enterprise under /api/v3). GitLab: /api/v4/projects?membership=true. At most 300.
  */
@@ -860,6 +873,6 @@ function brief(mode) {
 module.exports = { atlassianUrl,
   apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch,
   adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
-  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, repoToken, test, uploadSpec, view,
+  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, gitTokenFor, repoToken, test, uploadSpec, view,
   SPECS_DIR, FILE,
 };
