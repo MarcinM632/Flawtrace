@@ -446,7 +446,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/fulltest' || p.startsWith('/api/fulltest/')) {
       const fail = (e) => json(res, e.status || 500, { error: String((e && e.message) || e) });
       try {
-        if (req.method === 'GET' && p === '/api/fulltest') return json(res, 200, { cases: fullTests.list(), confluence: sources.confluencePublishTarget(), agents: { whitebox: ['core', 'svc', 'mcp'].filter((k) => agentAvailable(AGENTS[k])), api: agentAvailable(AGENTS.execution), ui: agentAvailable(AGENTS.uitest) } });
+        if (req.method === 'GET' && p === '/api/fulltest') return json(res, 200, { cases: fullTests.list(), confluence: sources.confluencePublishTarget(), agents: { whitebox: ['core', 'svc', 'mcp'].filter((k) => agentAvailable(AGENTS[k])), api: agentAvailable(AGENTS.execution), ui: agentAvailable(AGENTS.uitest), analysis: !!AGENTS.analysis && agentAvailable(AGENTS.analysis) } });
         // Is the task ready to be tested? Plain rules, no model, nothing spent (lib/readiness.js).
         if (req.method === 'POST' && p === '/api/fulltest/readiness') {
           const b = await body(req, 2 * 1024 * 1024);

@@ -58,12 +58,13 @@ function staticDigest(report, { requirements = false, cap = 5000 } = {}) {
   return clip(parts.join('\n'), cap);
 }
 
-/** What the design needs from the Whitebox analysis: each finding in two lines, plus the integration and outside-the-change lines. */
-/** The Test analysis report for the design: strategy, test conditions with priority, coverage and the scope to design. */
-function analysisDigest(report, { cap = 6000 } = {}) {
+/** The Test analysis report for the design: strategy, test conditions with priority, coverage and the scope to design.
+    Nearly whole: its coverage matrix and the scope for the design come last, and a data file may hold 40 000 characters. */
+function analysisDigest(report, { cap = 30000 } = {}) {
   return '# Test analysis (data from the Analysis agent of this test)\n\nAim the design at the test conditions and priorities below; the coverage matrix says what each check must cover. Where the design and this analysis disagree, say which one you followed and why.\n\n' + reportBody(report, cap);
 }
 
+/** What the design needs from the Whitebox analysis: each finding in two lines, plus the integration and outside-the-change lines. */
 function whiteboxDigest(report, parseAnalysis, { cap = 3500 } = {}) {
   const v = parseAnalysis(String(report || ''), '');
   // Not a whitebox report (Analysis ran this phase): its own text, so the design still gets what it found.
@@ -135,10 +136,11 @@ function docModel(c, info) {
   const add = (h, paras = [], bullets = [], table) => d.push({ h, paras: paras.filter(Boolean), bullets: bullets.filter(Boolean), table });
   const st = c.stages;
   add('Summary', [`Full test of ${c.ticket}, started ${new Date(c.createdAt).toISOString().slice(0, 16).replace('T', ' ')}.`], [],
-    [['Static review', st.static.note || st.static.status], ['Whitebox', st.whitebox.note || st.whitebox.status], ['Test design', st.design.note || st.design.status], ['API execution (QA MCP)', st.api.note || st.api.status], ['UI execution', st.ui.note || st.ui.status]]);
+    [['Static review', st.static.note || st.static.status], ['Whitebox', st.whitebox.note || st.whitebox.status], ...(st.analysis && st.analysis.status !== 'skipped' ? [['Test analysis', st.analysis.note || st.analysis.status]] : []), ['Test design', st.design.note || st.design.status], ['API execution (QA MCP)', st.api.note || st.api.status], ['UI execution', st.ui.note || st.ui.status]]);
   if (info.static) add('Task review (static testing)', [`Verdict: ${info.static.verdict || 'unknown'}.`], info.static.findings, null);
   if (info.static && info.static.open.length) add('Open questions to the author of the task', [], info.static.open);
   if (info.whitebox) add('Whitebox analysis of the change', [], info.whitebox);
+  if (info.analysis) add('Test analysis', ['Strategy, test conditions and coverage that aimed the design:'], info.analysis);
   if (info.design) add('Test design', ['Points of the blackbox design that was executed:'], info.design);
   if (c.confirm.status === 'done') {
     const defects = c.confirm.items.filter((i) => i.decision === 'defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}${i.detail ? ' (' + i.detail + ')' : ''}`);
@@ -220,11 +222,11 @@ function create(deps) {
   const agentLabel = (k) => (AGENTS[k] && AGENTS[k].label) || k;
   const newId = () => new Date(now()).toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '-' + crypto.randomBytes(2).toString('hex');
 
-  /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', agents: { phase: agent }, api, ui, url, budgetUsd, username, password, commit, expectVersion, waitDeployMin, prUrl } */
+  /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', agents: { phase: agent }, analysis, api, ui, url, budgetUsd, username, password, commit, expectVersion, waitDeployMin, prUrl } */
   function createCase(task, details, opts = {}) {
     const raw = String(task || '').trim();
     if (raw.length < 3) throw Object.assign(new Error('Enter a ticket key or a task description (at least 3 characters).'), { status: 400 });
-    // Which phases to run. `opts.stages` is { static, whitebox, design, api, ui } of booleans; the older flat options still work.
+    // Which phases to run. `opts.stages` is { static, whitebox, analysis, design, api, ui } of booleans; the older flat options still work.
     const want = { static: true, whitebox: opts.whitebox !== 'skip', analysis: !!opts.analysis, design: true, api: opts.api !== false, ui: !!opts.ui };
     if (opts.stages && typeof opts.stages === 'object') for (const k of STAGE_KEYS) if (opts.stages[k] !== undefined) want[k] = !!opts.stages[k];
     if (!STAGE_KEYS.some((k) => want[k])) throw Object.assign(new Error('Choose at least one phase to run.'), { status: 400 });
@@ -280,7 +282,7 @@ function create(deps) {
   /**
    * Runs a finished (or stopped) test again from one phase, as a new case: the phases before it keep the results of the
    * earlier test (no model call, no cost counted again), the phase and all after it run anew. from: static | whitebox |
-   * design | execute. The new case compares with the earlier one like any later run of the same ticket.
+   * analysis | design | execute. From Test analysis runs it even when the earlier test had not selected it. The new case compares with the earlier one like any later run of the same ticket.
    */
   function rerun(id, from, b = {}) {
     const o = get(id);
@@ -295,7 +297,7 @@ function create(deps) {
     }
     const c = {
       id: newId(), ticket: o.ticket, taskText: o.taskText || '', createdAt: now(), updatedAt: now(), status: 'running', pause: null,
-      options: { ...o.options, rerunOf: { id: o.id, from } }, stages: null,
+      options: { ...o.options, ...(from === 'analysis' ? { analysis: true } : {}), rerunOf: { id: o.id, from } }, stages: null,
       ack: { static: keep.includes('static') && !!(o.ack && o.ack.static), budget: 0, env: false }, costUsd: 0, env: null,
       confirm: { status: 'pending', items: [], note: '', auto: false }, autotests: {}, docs: null,
     };
@@ -582,6 +584,8 @@ function create(deps) {
       info.static = { verdict: staticVerdict(sm.report), findings: (s.findings || '').split('\n').filter((l) => /^\d+\. \[/.test(l)).map((l) => l.replace(/^\d+\.\s*/, '')), open: (s['open questions'] || '').split('\n').filter((l) => /^- /.test(l)).map((l) => l.slice(2)) };
     }
     if (wm && wm.report) { const v = parseAnalysis(wm.report, ''); info.whitebox = v.cases.length ? v.cases.map((x) => `${x.title}${x.proof ? ' (' + x.proof + ')' : ''}`) : [v.none || 'No findings.']; }
+    const anm = c.stages.analysis && runMeta(c.stages.analysis.runId);
+    if (anm && anm.report) info.analysis = String(anm.report).split('\n').map((l) => l.trim()).filter((l) => /^(TC\d+|STRATEG|Strategy|COVERAGE|Coverage)/i.test(l)).slice(0, 40);
     if (dm && dm.report) info.design = String(dm.report).split('\n').filter((l) => /^## \d+\./.test(l)).map((l) => l.replace(/^## \d+\.\s*/, ''));
     // The agents' layout words in English (STATUS: SUKCES → PASSED), as everywhere a person reads them.
     const L = require('./report-lang');

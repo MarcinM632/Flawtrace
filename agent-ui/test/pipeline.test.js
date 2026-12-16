@@ -327,3 +327,15 @@ test('a case saved before Test analysis existed loads with it as "not selected"'
   assert.equal(P2.view(P2.get(v.id)).stages.analysis.status, 'skipped');
   assert.doesNotThrow(() => P2.list());
 });
+
+test('run again from Test analysis runs it even when the earlier test had not selected it', () => {
+  const t = rig({ avail: { analysis: true } });
+  const v = t.P.createCase('DEMO-104', '', { stages: { static: true, whitebox: false, design: true, api: false } });
+  t.finish('r1', STATIC, 'STATIC OK'); t.P.tick();
+  t.finish(lastOf(t, 'design').id, DESIGN, 'PROJEKT OK'); t.P.tick();
+  assert.equal(t.P.view(t.P.get(v.id)).status, 'done');
+  const n = t.P.rerun(v.id, 'analysis');
+  assert.equal(n.stages.static.reused, v.id);
+  assert.ok(lastOf(t, 'analysis'), 'the analysis runs');
+  assert.match(pl.analysisDigest('x'.repeat(20000) + 'COVERAGE MATRIX'), /COVERAGE MATRIX/, 'the end of a long analysis reaches the design');
+});

@@ -3,7 +3,7 @@ title: 'Full test absorbs Test Flow: an optional Test analysis phase, Test Flow 
 type: feature
 ticket: ''
 created: '2026-12-16'
-status: in-progress
+status: built
 baseline_revision: 'dd29ffa'
 route: oneshot
 route_source: pinned
@@ -37,3 +37,17 @@ Pinned to oneshot: about 120 lines across `lib/pipeline.js`, `lib/agent-routes.j
 - `node --test --import ./test/hermetic.js test/pipeline.test.js` -- expected: pass, including a new analysis test
 - typecheck -- expected: no output
 - `npm test` -- expected: no new failures
+
+## Review Triage Log
+
+Quick review: 9 findings. 8 patched, 1 deferred.
+- **high, patched:** the Test Flow button still rendered, because `.nav button{display:flex}` overrides `[hidden]`. Added `.nav button[hidden]{display:none}`, checked in the browser.
+- **medium, patched:** the settings text said old Test Flow runs open from Runs, which is wrong (`TAB_OF` sends them to the flow view). Added an "Earlier Test Flow runs" link under the Full test history, shown only when such runs exist, and corrected the text.
+- **medium, patched:** the analysis was cut to 6000 characters, and the coverage matrix comes last. The cap is now 30 000, with a test.
+- **medium, patched:** the documentation left out Test analysis. It now appears in the summary table and as its own section.
+- **medium, patched:** "Push to Test design" on a run of a Full test started a paid run outside it. The server refuses a push of any `fulltest:` run, automatic or by hand, and the button is hidden. The e2e test covers both.
+- **low, patched:** the Test analysis card had no availability check. The server reports `agents.analysis`, and the card is disabled with the reason.
+- **low, patched:** the process-metrics breakdown left out analysis. Added.
+- **low, patched:** the JSDoc order and stale comments in `lib/pipeline.js`. Fixed.
+- **low, patched:** "Run again from Test analysis" on a test without it skipped the phase silently. Running again from it now selects it, with a test.
+- **deferred:** CI push rules cannot select Test analysis (`lib/push-checks.js` `STAGES`). This is a new option, not a bug, so it was left for later.

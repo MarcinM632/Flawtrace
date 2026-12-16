@@ -75,10 +75,12 @@ test('Full tests: static -> design -> API and UI together -> confirmation -> les
   assert.ok(st.design.startedAt >= st.static.finishedAt, 'design after static');
   assert.ok(st.api.startedAt >= st.design.finishedAt && st.ui.startedAt >= st.design.finishedAt, 'tracks after design');
   assert.ok(Math.abs(st.api.startedAt - st.ui.startedAt) < 2000, 'the two tracks run together');
-  // The automatic hand-over of Test Flow never moves a Full test's run on: the Full test decides the next step.
-  const pushed = await call('POST', `/api/runs/${st.design.runId}/push`, { auto: true });
-  assert.equal(pushed.status, 409, JSON.stringify(pushed.data));
-  assert.match(pushed.data.error, /not to a Test Flow chain/);
+  // Test Flow's hand-over, automatic or by hand, never moves a Full test's run on: the Full test decides the next step.
+  for (const body of [{ auto: true }, {}]) {
+    const pushed = await call('POST', `/api/runs/${st.design.runId}/push`, body);
+    assert.equal(pushed.status, 409, JSON.stringify(pushed.data));
+    assert.match(pushed.data.error, /phase of a Full test/);
+  }
   const listed = (await call('GET', '/api/runs')).data.find((r) => r.id === st.design.runId);
   assert.equal(listed.source, 'fulltest:' + id, 'the run list says where a run comes from, so the browser skips it too');
 

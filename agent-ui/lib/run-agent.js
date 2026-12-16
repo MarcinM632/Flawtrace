@@ -1241,6 +1241,7 @@ function pushToNext(id, { auto } = {}) {
   // The automatic hand-over is for Test Flow chains only. A run that a Full test, CI or another flow started shares the
   // agent names with the chain, but the flow that started it decides what comes next: pushed on, it would start the
   // later phases (and pay for them) that nobody asked for.
+  if (/^fulltest:/.test(src.meta.source || '')) { const e = /** @type {any} */ (new Error('This run is a phase of a Full test, which decides its next phase itself. Run again from a phase in the Full test instead.')); e.status = 409; throw e; }
   if (auto && !isFlowRun(src.meta)) { const e = /** @type {any} */ (new Error('This run belongs to another flow, not to a Test Flow chain, so it is not pushed on by itself.')); e.status = 409; throw e; }
   const report = String(src.meta.report || '').trim();
   if (report.length < 20 || /PRZERWANO/i.test(src.meta.reportStatus || '')) { const e = /** @type {any} */ (new Error('This run produced no usable report to push forward')); e.status = 400; throw e; }

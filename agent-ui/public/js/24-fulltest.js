@@ -30,6 +30,7 @@ function ftBlocked(k){
   if(k==='api'&&!ag.api)return 'No test environment connected under Sources';
   if(k==='whitebox'&&!ag.whitebox.length)return 'The Analyses agent is not available';
   if(k==='ui'&&!ag.ui)return 'UI Tests is not available';
+  if(k==='analysis'&&ag.analysis===false)return 'The Analysis agent is not available';
   return '';
 }
 const FT_NEEDS={whitebox:'Runs only when the change is already in the code',ui:'Needs a page address'};
@@ -113,6 +114,9 @@ function ftRenderList(){
     <div class="top"><span class="tk">${esc(String(c.ticket).slice(0,70))}</span>${c.sample?'<span class="ft-tag">Sample</span>':''}${ftPill(c.status)}</div>
     <small>${esc(FT_STAGE_OF[c.stage]||'')}${c.stage?' · ':''}${new Date(c.createdAt).toLocaleString()} · ${ftMoney(c.costUsd)}</small></div>`).join('')
     :'<div class="list-empty">No full tests yet. Run the first one above.</div>';
+  /* Test Flow is inside Full test now; the runs of its earlier chains stay readable from here. */
+  const oldFlow=RUNS.some(r=>TAB_OF(r.agent)==='flow'&&!/^fulltest:|^ci/.test(r.source||''));
+  if(oldFlow)$('#ftList').insertAdjacentHTML('beforeend','<div class="muted-note ft-oldflow"><a href="#flow" data-tab-link="flow">Earlier Test Flow runs</a></div>');
 }
 
 /* ---- detail ---- */

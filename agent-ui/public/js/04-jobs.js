@@ -123,7 +123,7 @@ function paint(m){
     +(m.costUsd?mi('Cost','$'+m.costUsd.toFixed(2)):m.costUnknown?mi('Cost','unknown'):'')
     +(m.usage?mi('Tokens',fmtTok(m.usage),null,'input + cache written / cache read / output · '+m.usage.turns+' turns'):'');
   $('#actions').innerHTML=(m.status==='running'?`<button class="btn danger" id="cancel">${ico('x')} Cancel run</button>`:'')
-    +(FLOW_NEXT[m.agent]&&m.status==='done'&&!m.pushedTo?`<button class="btn" id="pushNext" title="Starts ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]])} with this report as its input">${ico('play')} Push to ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]])}</button>`:'')
+    +(FLOW_NEXT[m.agent]&&m.status==='done'&&!m.pushedTo&&!/^fulltest:/.test(m.source||'')?`<button class="btn" id="pushNext" title="Starts ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]])} with this report as its input">${ico('play')} Push to ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]])}</button>`:'')
     +(m.pushedTo?`<button class="btn" id="pushedTag" title="Open the run this was pushed to">${ico('check')} Pushed to ${esc(FLOW_LABEL[FLOW_NEXT[m.agent]]||'the next phase')}</button>`:'')
     +(m.agent==='completion'&&m.status==='done'?`<button class="btn" id="toSummary" title="All Test Flow phases of this ticket on one page">${ico('chart',13)} Open Run Summary</button>`:'')
     +(canReplicate(m)?`<button class="btn" id="toQa" title="Turn this result into a process and run it in QA MCP">${ico('term')} Replicate in QA MCP</button>`:'')

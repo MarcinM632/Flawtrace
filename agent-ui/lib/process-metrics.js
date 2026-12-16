@@ -215,7 +215,7 @@ const METRICS = [
       if (!cs.length) return none('No Full test was confirmed in this period.');
       const stage = (k) => median(cs.map((c) => c.stages && c.stages[k] && c.stages[k].finishedAt && c.stages[k].startedAt ? c.stages[k].finishedAt - c.stages[k].startedAt : null).filter((x) => x != null));
       const run = median(cs.map((c) => Math.max(0, ...Object.values(c.stages || {}).map((s) => s.finishedAt || 0)) - c.createdAt).filter((x) => x > 0));
-      const breakdown = ['static', 'whitebox', 'design', 'api', 'ui'].map((k) => ({ label: k, value: stage(k), unit: 'min' })).filter((b) => b.value != null).map((b) => ({ ...b, value: b.value / 60000 }));
+      const breakdown = ['static', 'whitebox', 'analysis', 'design', 'api', 'ui'].map((k) => ({ label: k, value: stage(k), unit: 'min' })).filter((b) => b.value != null).map((b) => ({ ...b, value: b.value / 60000 }));
       const total = median(cs.map((c) => c.confirm.at - c.createdAt));
       return { value: total / HOUR, n: cs.length, detail: run ? `agents ${(run / HOUR).toFixed(1)} h, the rest is waiting for the tester's decision` : '', breakdown };
     },
