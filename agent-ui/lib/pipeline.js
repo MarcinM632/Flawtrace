@@ -59,6 +59,11 @@ function staticDigest(report, { requirements = false, cap = 5000 } = {}) {
 }
 
 /** What the design needs from the Whitebox analysis: each finding in two lines, plus the integration and outside-the-change lines. */
+/** The Test analysis report for the design: strategy, test conditions with priority, coverage and the scope to design. */
+function analysisDigest(report, { cap = 6000 } = {}) {
+  return '# Test analysis (data from the Analysis agent of this test)\n\nAim the design at the test conditions and priorities below; the coverage matrix says what each check must cover. Where the design and this analysis disagree, say which one you followed and why.\n\n' + reportBody(report, cap);
+}
+
 function whiteboxDigest(report, parseAnalysis, { cap = 3500 } = {}) {
   const v = parseAnalysis(String(report || ''), '');
   // Not a whitebox report (Analysis ran this phase): its own text, so the design still gets what it found.
@@ -165,11 +170,15 @@ function docHtml(model) {
 
 /* ------------------------------------------------------------ the engine ------------------------------------------------------------ */
 
-const STAGE_KEYS = ['static', 'whitebox', 'design', 'api', 'ui'];
+const STAGE_KEYS = ['static', 'whitebox', 'analysis', 'design', 'api', 'ui'];
 const newStage = (status = 'pending', note = '') => ({ status, note, runId: null, startedAt: 0, finishedAt: 0, costUsd: 0 });
 /** Running a test again from a phase: the phases kept from the earlier test. */
-const RERUN_KEEP = { static: [], whitebox: ['static'], design: ['static', 'whitebox'], execute: ['static', 'whitebox', 'design'] };
-const PHASE_NAME = { static: 'Static review', whitebox: 'Whitebox', design: 'Test design' };
+const RERUN_KEEP = { static: [], whitebox: ['static'], analysis: ['static', 'whitebox'], design: ['static', 'whitebox', 'analysis'], execute: ['static', 'whitebox', 'analysis', 'design'] };
+const PHASE_NAME = { static: 'Static review', whitebox: 'Whitebox', analysis: 'Test analysis', design: 'Test design' };
+/** Phases that may fail without stopping the test: the design goes on without them. */
+const OPTIONAL = new Set(['whitebox', 'analysis']);
+/** A case saved before a phase existed reads that phase as not selected. */
+const withAllStages = (c) => { if (c && c.stages) for (const k of STAGE_KEYS) if (!c.stages[k]) c.stages[k] = newStage('skipped', 'not selected'); return c; };
 
 /**
  * deps: { dir, runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun, uiTest, sources, parseAnalysis, parseDesign, parseReport, cancelRun, envCheck?, envRecheckMs?, now? }
@@ -200,7 +209,7 @@ function create(deps) {
   };
   function load() {
     let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (_) { return; }
-    for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } if (c.env && c.env.status === 'running') c.env = { ...c.env, status: 'recheck', nextAt: 0 }; cases.set(c.id, c); statusSeen.set(c.id, c.status); } } catch (_) { /* skip a damaged file */ } }
+    for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { withAllStages(c); for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } if (c.env && c.env.status === 'running') c.env = { ...c.env, status: 'recheck', nextAt: 0 }; cases.set(c.id, c); statusSeen.set(c.id, c.status); } } catch (_) { /* skip a damaged file */ } }
   }
 
   const runMeta = (id) => { const r = id && runs.get(id); return r ? r.meta : null; };
@@ -216,7 +225,7 @@ function create(deps) {
     const raw = String(task || '').trim();
     if (raw.length < 3) throw Object.assign(new Error('Enter a ticket key or a task description (at least 3 characters).'), { status: 400 });
     // Which phases to run. `opts.stages` is { static, whitebox, design, api, ui } of booleans; the older flat options still work.
-    const want = { static: true, whitebox: opts.whitebox !== 'skip', design: true, api: opts.api !== false, ui: !!opts.ui };
+    const want = { static: true, whitebox: opts.whitebox !== 'skip', analysis: !!opts.analysis, design: true, api: opts.api !== false, ui: !!opts.ui };
     if (opts.stages && typeof opts.stages === 'object') for (const k of STAGE_KEYS) if (opts.stages[k] !== undefined) want[k] = !!opts.stages[k];
     if (!STAGE_KEYS.some((k) => want[k])) throw Object.assign(new Error('Choose at least one phase to run.'), { status: 400 });
     const family = ['core', 'svc', 'mcp'].includes(opts.family) ? opts.family : 'core';
@@ -237,7 +246,7 @@ function create(deps) {
     const longText = [raw.length > 300 ? raw : '', String(details || '').trim()].filter(Boolean).join('\n\n');
     const c = {
       id, ticket: short, taskText: longText, createdAt: now(), updatedAt: now(), status: 'running', pause: null,
-      options: { whitebox: want.whitebox ? 'auto' : 'skip', family, api: want.api, ui: want.ui, static: want.static, design: want.design, url, ...(Object.keys(agents).length ? { agents } : {}), ...(route ? { route: route.address } : {}), budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0),
+      options: { whitebox: want.whitebox ? 'auto' : 'skip', family, analysis: want.analysis, api: want.api, ui: want.ui, static: want.static, design: want.design, url, ...(Object.keys(agents).length ? { agents } : {}), ...(route ? { route: route.address } : {}), budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0),
         ...(String(opts.commit || '').trim() ? { commit: String(opts.commit).trim().slice(0, 40) } : {}), ...(String(opts.expectVersion || '').trim() ? { expectVersion: String(opts.expectVersion).trim().slice(0, 80) } : {}),
         ...(Number(opts.waitDeployMin) > 0 ? { waitDeployMin: Math.min(120, Number(opts.waitDeployMin)) } : {}),
         ...(/^https:\/\/\S+$/.test(String(opts.prUrl || '').trim()) ? { prUrl: String(opts.prUrl).trim().slice(0, 500) } : {}) },
@@ -255,7 +264,8 @@ function create(deps) {
 
   /** The stages of a new case: tracks that cannot run are known at once, so the user sees the plan before anything is spent. */
   function planStages(c) {
-    const o = c.options, st = { static: newStage(), whitebox: newStage(), design: newStage(), api: newStage(), ui: newStage() };
+    const o = c.options, st = { static: newStage(), whitebox: newStage(), analysis: newStage(), design: newStage(), api: newStage(), ui: newStage() };
+    if (!o.analysis) st.analysis = newStage('skipped', 'not selected');
     if (!o.api) st.api = newStage('skipped', 'switched off');
     else if (!available(agentFor(c, 'api'))) st.api = newStage('skipped', 'no test environment connected under Sources');
     if (!o.ui) st.ui = newStage('skipped', 'switched off');
@@ -275,12 +285,12 @@ function create(deps) {
   function rerun(id, from, b = {}) {
     const o = get(id);
     if (o.sample) throw Object.assign(new Error('This is sample data: there is nothing to run again. Run a Full test of your own product.'), { status: 409 });
-    if (!RERUN_KEEP[from]) throw Object.assign(new Error('Choose the phase to run again from: static, whitebox, design or execute.'), { status: 400 });
+    if (!RERUN_KEEP[from]) throw Object.assign(new Error('Choose the phase to run again from: static, whitebox, analysis, design or execute.'), { status: 400 });
     if (o.status === 'running') throw Object.assign(new Error('This test is still running. Stop it first, or wait until it ends.'), { status: 409 });
     const keep = RERUN_KEEP[from];
     for (const k of keep) {
       const s = o.stages[k];
-      if (k !== 'whitebox' && !['done', 'skipped'].includes(s.status)) throw Object.assign(new Error(`${PHASE_NAME[k]} did not finish in that test, so there is nothing to build on: run again from ${PHASE_NAME[k]}.`), { status: 409 });
+      if (!OPTIONAL.has(k) && !['done', 'skipped'].includes(s.status)) throw Object.assign(new Error(`${PHASE_NAME[k]} did not finish in that test, so there is nothing to build on: run again from ${PHASE_NAME[k]}.`), { status: 409 });
       if (s.status === 'done' && !runMeta(s.runId)) throw Object.assign(new Error(`The ${PHASE_NAME[k]} run of that test is no longer kept: run again from ${PHASE_NAME[k]}.`), { status: 409 });
     }
     const c = {
@@ -412,16 +422,32 @@ function create(deps) {
     }
     if (st.whitebox.status === 'running') { save(c); return; }
     if ((st.whitebox.status === 'failed' || st.whitebox.status === 'cancelled') && !/design goes on/.test(st.whitebox.note)) st.whitebox.note = (st.whitebox.note || 'did not finish') + '; the design goes on without it';
+    const wm = runMeta(st.whitebox.runId);
+
+    // 2b. Test analysis (optional, what Test Flow's Analysis phase did): strategy, test conditions with priority and the
+    // coverage matrix, from the review and the whitebox findings. It aims the design; when it fails, the design goes on.
+    if (st.analysis.status === 'pending') {
+      if (!available(agentFor(c, 'analysis'))) { st.analysis.status = 'skipped'; st.analysis.note = agentLabel(agentFor(c, 'analysis')) + ' is not available'; }
+      else if (overBudget(c)) { pause(c, 'analysis', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
+      else begin(c, 'analysis', agentFor(c, 'analysis'), c.ticket, { dataFiles: files(
+        sm ? { name: 'static-review.md', text: staticDigest(sm.report, { requirements: true }) } : null,
+        wm && usable(wm) ? { name: 'whitebox-findings.md', text: whiteboxDigest(wm.report, parseAnalysis) } : null,
+        taskFile(c)) });
+    }
+    if (st.analysis.status === 'running') { save(c); return; }
+    if ((st.analysis.status === 'failed' || st.analysis.status === 'cancelled') && !/design goes on/.test(st.analysis.note)) st.analysis.note = (st.analysis.note || 'did not finish') + '; the design goes on without it';
+    const anm = st.analysis.status === 'done' ? runMeta(st.analysis.runId) : null;
+    if (anm && !usable(anm) && !/design goes on/.test(st.analysis.note)) st.analysis.note = 'no usable report; the design goes on without it';
 
     // 3. Test design (blackbox), fed by both digests. Optional: without it the execution tracks work from the task itself.
     let dm = null;
     if (st.design.status !== 'skipped') {
       if (st.design.status === 'pending') {
         if (overBudget(c)) { pause(c, 'design', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
-        const wm = runMeta(st.whitebox.runId);
         begin(c, 'design', agentFor(c, 'design'), c.ticket, { dataFiles: files(
           sm ? { name: 'static-review.md', text: staticDigest(sm.report, { requirements: true }) } : null,
           wm && usable(wm) ? { name: 'whitebox-findings.md', text: whiteboxDigest(wm.report, parseAnalysis) } : null,
+          anm && usable(anm) ? { name: 'test-analysis.md', text: analysisDigest(anm.report) } : null,
           taskFile(c)) });
       }
       if (st.design.status === 'running') { save(c); return; }
@@ -628,4 +654,4 @@ function create(deps) {
   return { createCase, rerun, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
 }
 
-module.exports = { create, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };
+module.exports = { create, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };

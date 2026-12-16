@@ -7,7 +7,7 @@ const L = require('./report-lang');
 
 const clip = (s, n) => { const t = String(s || ''); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
-const PHASES = [['static', 'Static review'], ['whitebox', 'Whitebox'], ['design', 'Test design'], ['api', 'API track'], ['ui', 'UI track']];
+const PHASES = [['static', 'Static review'], ['whitebox', 'Whitebox'], ['analysis', 'Test analysis'], ['design', 'Test design'], ['api', 'API track'], ['ui', 'UI track']];
 const JIRA_KEY = /^\s*([A-Z][A-Z0-9_]+-\d+)\b/;
 
 /**

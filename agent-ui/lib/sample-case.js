@@ -53,6 +53,7 @@ function caseRecord(now) {
     stages: {
       static: stage('done', 'CHANGES NEEDED, 2 finding(s): the default sort contradicts itself (popularity vs. A to Z); "should feel instant" has no measurable limit', 0),
       whitebox: stage('skipped', 'switched off', 0),
+      analysis: stage('skipped', 'not selected', 0),
       design: stage('done', '14 test cases: search, letter case, page size limits, total, sorting, prices, empty result, pager', 1),
       api: stage('done', '22 calls, 4 failed', 2),
       ui: stage('done', '9 steps in the browser, 2 failed', 3),

@@ -453,7 +453,7 @@ document.querySelector('.nav').onclick=e=>{const b=e.target.closest('[data-tab]'
 // and shows a dot while something in it is running.
 function navMore(open,save){const m=$('#navMore'),b=$('#navMoreBtn');if(!m||!b)return;m.hidden=!open;b.setAttribute('aria-expanded',open?'true':'false');if(save)try{localStorage.setItem('qa.navMore',open?'1':'0')}catch{}}
 {const b=$('#navMoreBtn');if(b){b.onclick=()=>navMore($('#navMore').hidden,true);let o=null;try{o=localStorage.getItem('qa.navMore')}catch{}navMore(o==='1');
-  const dot=()=>{const live=[...document.querySelectorAll('#navMore .live')].some(x=>!x.hidden);$('#navMoreDot').hidden=!live||!$('#navMore').hidden};
+  const dot=()=>{const live=[...document.querySelectorAll('#navMore button:not([hidden]) .live')].some(x=>!x.hidden);$('#navMoreDot').hidden=!live||!$('#navMore').hidden};
   new MutationObserver(dot).observe($('#navMore'),{subtree:true,attributes:true,attributeFilter:['hidden']});new MutationObserver(dot).observe(b,{attributes:true,attributeFilter:['aria-expanded']});}}
 const showBugs=()=>showTab('bugs');
 /* deep link: #doc / #risk / #bugs / #qamcp … opens that page — applied from init(),

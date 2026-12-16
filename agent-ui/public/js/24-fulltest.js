@@ -5,12 +5,13 @@ const ftAg=(v,k,d)=>(v.options&&v.options.agents&&v.options.agents[k])||d;
 const FT_STAGES=[
   ['static','Static review','Is the task consistent, possible and complete?',v=>ftAg(v,'static','static')],
   ['whitebox','Whitebox','The change in the code, its integrations and what it breaks',v=>ftAg(v,'whitebox',v.options.family)],
-  ['design','Test design','Blackbox checks, aimed by the two phases above',v=>ftAg(v,'design','design')],
+  ['analysis','Test analysis','Strategy, test conditions with priority and the coverage matrix that aim the design (what Test Flow\'s Analysis did)',v=>ftAg(v,'analysis','analysis')],
+  ['design','Test design','Blackbox checks, aimed by the phases above',v=>ftAg(v,'design','design')],
   ['api','QA MCP (API)','Runs the checks that endpoints can verify',v=>ftAg(v,'api','execution')],
   ['ui','UI Tests','Runs the checks that are visible on the page',v=>ftAg(v,'ui','uitest')],
 ];
 const FT_PILL={queued:['p-queued','Queued'],running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
-const FT_STAGE_OF={env:'Environment check',static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
+const FT_STAGE_OF={env:'Environment check',static:'Static review',whitebox:'Whitebox',analysis:'Test analysis',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
 let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null,defects:[],jira:false,share:null,shareMsg:null,prDraft:''};
 const ftPill=s=>{const [c,l]=FT_PILL[s]||FT_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
 const ftMoney=n=>n?'$'+Number(n).toFixed(2):'$0';
@@ -19,7 +20,7 @@ const ftMoney=n=>n?'$'+Number(n).toFixed(2):'$0';
 const FT_KEYS=['ftFam','ftUrl','ftBudget'];
 /* Which phases the user wants. Static and design are the base of the others, but none is forced: any subset runs. */
 /** @type {any[]} */
-const FT_PRESETS=[['all','Everything',['static','whitebox','design','api','ui']],['review','Review only',['static','whitebox']],['design','Review + design',['static','whitebox','design']],['exec','Execute only',['api','ui']]];
+const FT_PRESETS=[['all','Everything',['static','whitebox','analysis','design','api','ui']],['review','Review only',['static','whitebox']],['design','Review + design',['static','whitebox','design']],['exec','Execute only',['api','ui']]];
 const FT_DEFAULT_SEL=['static','whitebox','design','api'];
 function ftSel(){try{const a=JSON.parse(localStorage.getItem('ft.sel')||'null');if(Array.isArray(a))return a.filter(k=>FT_STAGES.some(s=>s[0]===k))}catch(_){}return FT_DEFAULT_SEL.slice()}
 function ftSetSel(a){FT.pick=a;try{localStorage.setItem('ft.sel',JSON.stringify(a))}catch(_){}ftRenderForm()}
@@ -116,7 +117,7 @@ function ftRenderList(){
 
 /* ---- detail ---- */
 function ftStageRow(v,[k,name,desc,agentOf]){
-  const s=v.stages[k];
+  const s=v.stages[k]||{status:'skipped',note:'not selected'};
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
   return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.reused?'<div class="ft-sub">Kept from the earlier test: not run again, and its cost is not counted here.</div>':''}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(enT(s.note))}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
 }
@@ -198,10 +199,10 @@ function ftDocsHtml(v){
     ${d?`<details class="rv-raw" open><summary>Preview</summary><pre>${esc(d.markdown)}</pre></details>`:''}`;
 }
 /* Run again from a phase (lib/pipeline.js rerun): a new test that keeps the phases before it and runs the rest anew. */
-const FT_FROM_NAME={static:'Static review',whitebox:'Whitebox',design:'Test design',execute:'Execution'};
-const FT_FROM_KEEP={static:[],whitebox:['static'],design:['static','whitebox'],execute:['static','whitebox','design']};
+const FT_FROM_NAME={static:'Static review',whitebox:'Whitebox',analysis:'Test analysis',design:'Test design',execute:'Execution'};
+const FT_FROM_KEEP={static:[],whitebox:['static'],analysis:['static','whitebox'],design:['static','whitebox','analysis'],execute:['static','whitebox','analysis','design']};
 function ftRerunHtml(v){
-  const ok=f=>FT_FROM_KEEP[f].every(k=>k==='whitebox'||['done','skipped'].includes(v.stages[k].status));
+  const ok=f=>FT_FROM_KEEP[f].every(k=>k==='whitebox'||k==='analysis'||!v.stages[k]||['done','skipped'].includes(v.stages[k].status));
   const froms=Object.keys(FT_FROM_NAME).filter(ok);
   const def=froms.includes('execute')?'execute':froms[froms.length-1];
   return `<div class="ft-rerun"><span class="tip-anchor">Run again from</span><span class="help">A new test of the same task. The phases before the one you choose keep their results from this test, with no model call and no cost; the chosen phase and all after it run anew. Use it after a fix is deployed, or when one phase went wrong. The new test is compared with this one.</span>
@@ -255,7 +256,7 @@ async function ftRefresh(force){
   if(FT.sel){
     try{
       const v=await api('/api/fulltest/'+FT.sel);
-      const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status,v.env&&v.env.status,v.env&&v.env.at]);
+      const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.analysis&&v.stages.analysis.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status,v.env&&v.env.status,v.env&&v.env.at]);
       FT.view=v;await ftDefects();await ftShareLoad();
       const dsig=JSON.stringify([(FT.defects||[]).map(d=>[d.state,d.jira&&d.jira.key,d.jira&&d.jira.status,d.retests.length,!!d.pending]),FT.share&&FT.share.posted]);
       if(force||sig+dsig!==FT.sig){FT.sig=sig+dsig;ftRenderDetail()}

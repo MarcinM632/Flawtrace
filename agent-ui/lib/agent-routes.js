@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const PHASES = {
   static: { label: 'Static review', def: 'static', allowed: ['static', 'planning', 'analysis', 'core', 'svc', 'mcp'] },
   whitebox: { label: 'Whitebox', def: null, allowed: ['core', 'svc', 'mcp', 'analysis'] }, // default: the code family of the test
+  analysis: { label: 'Test analysis', def: 'analysis', allowed: ['analysis', 'planning'] },
   design: { label: 'Test design', def: 'design', allowed: ['design', 'implementation'] },
   api: { label: 'API execution', def: 'execution', allowed: ['execution', 'qamcp', 'pentest'] },
   ui: { label: 'UI execution', def: 'uitest', allowed: ['uitest'] },

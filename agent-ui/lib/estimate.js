@@ -37,7 +37,7 @@ function forAgent(metas, agent, all = samples(metas)) {
  */
 function forFullTest(metas, { phases = ['static', 'design', 'api', 'ui'], family = 'core' } = {}) {
   const all = samples(metas);
-  const AG = { static: 'static', whitebox: family, design: 'design', api: 'execution', ui: 'uitest' };
+  const AG = { static: 'static', whitebox: family, analysis: 'analysis', design: 'design', api: 'execution', ui: 'uitest' };
   const parts = phases.filter((p) => AG[p]).map((p) => ({ phase: p, ...forAgent(metas, AG[p], all) }));
   if (!parts.length || parts.every((p) => p.basis === 'none')) return { basis: 'none', parts, costUsd: null, minutes: null };
   const sum = (k) => round(parts.reduce((s, p) => s + (p[k] || 0), 0), k.startsWith('cost') ? 2 : 1);

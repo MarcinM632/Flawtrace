@@ -282,3 +282,48 @@ test('run again from a phase: the earlier phases keep their runs and cost nothin
   assert.throws(() => t.P.rerun(x.id, 'design'), /Static review did not finish/);
   assert.equal(t.P.rerun(x.id, 'static').stages.static.status, 'running');
 });
+
+test('Test analysis: off by default; selected, it runs after the whitebox and its report reaches the design; when it fails, the design goes on', () => {
+  const off = rig();
+  const v0 = off.P.createCase('DEMO-101', '', {});
+  assert.equal(v0.stages.analysis.status, 'skipped'); assert.equal(v0.stages.analysis.note, 'not selected');
+
+  const t = rig({ avail: { analysis: true } });
+  const v = t.P.createCase('DEMO-101', 'details', { stages: { static: true, whitebox: true, analysis: true, design: true, api: true } });
+  assert.equal(v.stages.analysis.status, 'pending');
+  t.finish('r1', STATIC_CODE, 'STATIC OK', 0.4); t.P.tick();
+  const wb = lastOf(t, 'core'); t.finish(wb.id, WHITEBOX, 'RAPORT OK', 0.5); t.P.tick();
+  const an = lastOf(t, 'analysis'); assert.ok(an, 'the analysis runs after the whitebox');
+  assert.equal(lastOf(t, 'design'), undefined, 'the design waits for the analysis');
+  assert.match(dataText(an, 'static-review.md'), /## Requirements/);
+  assert.match(dataText(an, 'whitebox-findings.md'), /Off by one/);
+  t.finish(an.id, 'STRATEGY: risk based\nTC1 [P1] order at the limit is rejected\nCOVERAGE: TC1 covers R1', 'STATUS: SUKCES', 0.3); t.P.tick();
+  const ds = lastOf(t, 'design');
+  assert.match(dataText(ds, 'test-analysis.md'), /# Test analysis[\s\S]*TC1 \[P1\] order at the limit/);
+  assert.equal(t.P.view(t.P.get(v.id)).stages.analysis.status, 'done');
+
+  // A failed analysis does not stop the test.
+  const f = rig({ avail: { analysis: true } });
+  const w = f.P.createCase('DEMO-102', '', { stages: { static: true, whitebox: false, analysis: true, design: true, api: false } });
+  f.finish('r1', STATIC, 'STATIC OK'); f.P.tick();
+  const fa = lastOf(f, 'analysis'); f.finish(fa.id, '', 'x', 0.1, 'failed'); f.P.tick();
+  const fd = lastOf(f, 'design'); assert.ok(fd, 'the design starts without the analysis');
+  assert.equal(dataText(fd, 'test-analysis.md'), null);
+  assert.match(f.P.view(f.P.get(w.id)).stages.analysis.note, /design goes on without it/);
+
+  // Not available: skipped with the reason, the design runs.
+  const n = rig();
+  const x = n.P.createCase('DEMO-103', '', { stages: { static: true, whitebox: false, analysis: true, design: true, api: false } });
+  n.finish('r1', STATIC, 'STATIC OK'); n.P.tick();
+  assert.equal(n.P.view(n.P.get(x.id)).stages.analysis.status, 'skipped'); assert.ok(lastOf(n, 'design'));
+});
+
+test('a case saved before Test analysis existed loads with it as "not selected"', () => {
+  const t = rig();
+  const v = t.P.createCase('DEMO-101', '', {});
+  const file = path.join(t.deps.dir, v.id + '.json');
+  const c = JSON.parse(fs.readFileSync(file, 'utf8')); delete c.stages.analysis; fs.writeFileSync(file, JSON.stringify(c));
+  const P2 = pl.create({ ...t.deps }); P2.load();
+  assert.equal(P2.view(P2.get(v.id)).stages.analysis.status, 'skipped');
+  assert.doesNotThrow(() => P2.list());
+});
