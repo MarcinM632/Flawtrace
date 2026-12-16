@@ -1,7 +1,7 @@
 /* CI/CD › Repositories: one card per checked repository (a push rule), the three-step setup wizard
    (repository → what to check → connect) and the Activity list of pushes with their results. */
 let CIP_T = null;
-const CX_AGENTS = [['whitebox', 'Whitebox'], ['static', 'Static review'], ['design', 'Test design'], ['api', 'API tests'], ['ui', 'UI tests']];
+const CX_AGENTS = [['whitebox', 'Whitebox'], ['static', 'Static review'], ['analysis', 'Test analysis'], ['design', 'Test design'], ['api', 'API tests'], ['ui', 'UI tests']];
 const cxKey = (s) => {
   let v = String(s || '').trim().replace(/\.git$/, '').replace(/\/+$/, '');
   const ssh = /^(?:ssh:\/\/)?git@[^:/]+[:/](.+)$/.exec(v);

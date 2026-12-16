@@ -97,6 +97,8 @@ test('a rule must choose a check; UI needs an address; repository is normalised'
   assert.ok(!JSON.stringify(v).includes('ghp_secret1234'), 'the token never goes back to the browser');
   assert.match(v.hooks.github, /^https:\/\/flawtrace\.example\/api\/ci\/hook\/local\/github$/);
   assert.ok(v.secret.length >= 20);
+  const a = m.saveRule({ name: 'y', repo: 'acme/shop-api', branches: 'main', checks: { analysis: true, design: true } });
+  assert.equal(a.rules.find((r) => r.name === 'y').checks.analysis, true, 'a rule can select Test analysis');
 });
 
 test('a GitHub push starts the chosen agents on exactly the pushed range and reports the result on the commit', async () => {
@@ -122,7 +124,7 @@ test('a GitHub push starts the chosen agents on exactly the pushed range and rep
   // Agents: one Full test, the phases of the rule, the exact range for qa-git.sh, the ticket from the commits.
   assert.equal(h.calls.cases.length, 1);
   const c = h.calls.cases[0];
-  assert.deepEqual(c.opts.stages, { static: false, whitebox: true, design: true, api: false, ui: false });
+  assert.deepEqual(c.opts.stages, { static: false, whitebox: true, analysis: false, design: true, api: false, ui: false });
   assert.equal(c.opts.budgetUsd, 4);
   assert.match(c.ticket, /^SHOP-12: /);
   assert.ok(c.details.includes(`qa-git.sh prepare shop-api SHOP-12 "<WORK_DIR>" ${fx.before}..${fx.after}`), c.details);
@@ -221,13 +223,13 @@ test('each repository gets its own agents: a push starts only the rules of its r
   assert.equal(shop.events.length, 1);
   assert.equal(shop.event.ruleName, 'shop');
   assert.equal(shop.event.sourceRepo, 'shop-api');
-  assert.deepEqual(h.calls.cases[0].opts.stages, { static: false, whitebox: true, design: false, api: false, ui: false });
+  assert.deepEqual(h.calls.cases[0].opts.stages, { static: false, whitebox: true, analysis: false, design: false, api: false, ui: false });
   assert.ok(h.calls.cases[0].details.includes('qa-git.sh prepare shop-api'));
   const pay = await h.m.onPush({ provider: 'gitlab', repo: 'acme/pay-svc', branch: 'main', before: fx2.before, after: fx2.after, commits: [], via: 'webhook' });
   assert.equal(pay.events.length, 1);
   assert.equal(pay.event.ruleName, 'pay');
   assert.equal(pay.event.sourceRepo, 'pay-svc', 'the code comes from the clone of that repository');
-  assert.deepEqual(h.calls.cases[1].opts.stages, { static: true, whitebox: false, design: false, api: true, ui: false });
+  assert.deepEqual(h.calls.cases[1].opts.stages, { static: true, whitebox: false, analysis: false, design: false, api: true, ui: false });
   const other = await h.m.onPush({ provider: 'github', repo: 'acme/other', branch: 'main', before: fx.before, after: 'c'.repeat(40), commits: [], via: 'webhook' });
   assert.equal(other.event.status, 'no rule');
   assert.equal(h.calls.cases.length, 2);

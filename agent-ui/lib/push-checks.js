@@ -20,7 +20,7 @@ const secrets = require('./secrets');
 const ZERO = /^0+$/;
 const KEEP_EVENTS = 100;
 const MAX_RULES = 30;
-const STAGES = ['static', 'whitebox', 'design', 'api', 'ui'];
+const STAGES = ['static', 'whitebox', 'analysis', 'design', 'api', 'ui'];
 const SKIP_MARK = /\[(skip flawtrace|flawtrace skip)\]/i;
 const err = (msg, code = 400) => Object.assign(new Error(msg), { code });
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
@@ -253,7 +253,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     const tok = r.statusToken ? secrets.open(r.statusToken) : '';
     return {
       id: r.id, name: r.name, enabled: r.enabled !== false, provider: r.provider || 'any', repo: r.repo || '', branches: r.branches || '', sourceRepo: r.sourceRepo || '',
-      checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
+      checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, analysis: !!r.checks.analysis, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
       family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, budgetUsd: r.budgetUsd || 0,
       failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
       autotests: autotestsOf(r), waitFor: r.waitFor || 'review', aiTests: (r.aiTests || []).map((t) => ({ kind: t.kind, target: t.target, tokenSet: !!t.token })),
