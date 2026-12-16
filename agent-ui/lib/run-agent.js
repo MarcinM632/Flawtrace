@@ -515,7 +515,8 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       return '\n\n' + ctx.text;
     } catch (_) { return ''; }
   };
-  const sysFor = (mode) => mode === 'uitest' ? uiTest.OVERRIDE_UITEST + '\n\n' + uiTest.skillsText() : (DOMAIN_BRIEF ? sysBase(mode) + '\n\n' + DOMAIN_BRIEF : sysBase(mode))
+  const sysFor = (mode) => sysCore(mode) + require('./llm').languageDirective();
+  const sysCore = (mode) => mode === 'uitest' ? uiTest.OVERRIDE_UITEST + '\n\n' + uiTest.skillsText() : (DOMAIN_BRIEF ? sysBase(mode) + '\n\n' + DOMAIN_BRIEF : sysBase(mode))
     // Najpierw to, co jest takie samo w każdym przebiegu tego agenta (skille), potem to, co zależy od zlecenia
     // (glossary, silnik pentestu): stały początek promptu trafia w cache, więc kolejne przebiegi płacą za niego mało.
     + (qamcpSkills(mode) ? '\n\n' + qamcpSkills(mode) : '')

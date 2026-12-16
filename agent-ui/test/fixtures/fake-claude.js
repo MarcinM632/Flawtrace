@@ -63,7 +63,7 @@ process.stdin.on('data', (c) => { prompt += c; });
 process.stdin.on('end', () => setTimeout(answer, Number(process.env.FAKE_CLAUDE_DELAY_MS) || 0));
 // FAKE_CLAUDE_DELAY_MS keeps a run busy for a while, so a test can see runs wait in the queue.
 function answer() {
-  if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ args: process.argv.slice(2), prompt }) + '\n');
+  if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ args: process.argv.slice(2), prompt, system: (() => { const a = process.argv.slice(2), i = a.indexOf('--append-system-prompt-file'); try { return i >= 0 ? fs.readFileSync(a[i + 1], 'utf8') : ''; } catch (_) { return ''; } })() }) + '\n');
   // A correction turn (--resume <session>) belongs to the phase of that session; a first turn is told by its prompt.
   const argv = process.argv.slice(2);
   const resumed = argv.includes('--resume') ? String(argv[argv.indexOf('--resume') + 1] || '').replace(/^fake-/, '') : '';

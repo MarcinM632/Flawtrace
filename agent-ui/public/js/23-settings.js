@@ -68,6 +68,7 @@ function stAi(){
   ${v.agentsNote?`<div class="chk warn">${esc(v.agentsNote)}</div>`:''}
   ${p.loop?llmBackupForm(v):''}
   ${llmBudgetForm(v,p)}
+  ${llmLangForm(v)}
   <div class="st-actions"><button type="button" class="btn sm" id="llmSave">Save</button><button type="button" class="btn sm" id="llmTest">Test</button>${v.keySet?'<button type="button" class="btn sm danger" id="llmClear">Remove saved key</button>':''}<span class="st-res" id="llmRes">${m?(m.ok?`<span class="ok-t">${esc(m.text)}</span>`:`<span class="bad-t">${esc(m.text)}</span>`):''}</span></div>`;
 }
 // Zapasowy dostawca: run przechodzi na niego, gdy główny padnie (przeciążenie, limit, brak środków, zły klucz).
@@ -98,10 +99,19 @@ function llmBudgetForm(v,p){
   </div>
   <p class="st-hint">Now: ${fmt(b.runTokens)} per run, ${fmt(b.dayTokens)} per day, ${b.monthUsd?'$'+Number(b.monthUsd).toFixed(2):'no limit'} per month.${ST.spend?` This month: $${ST.spend.spentUsd.toFixed(2)} spent on ${ST.spend.runs} run(s)${ST.spend.perDefectUsd!=null?`, $${ST.spend.perDefectUsd.toFixed(2)} per confirmed defect`:''}.`:''} When the monthly budget is used up, new runs do not start until the 1st.</p>`;
 }
+// Język, w którym agenci piszą raporty. Etykiety i werdykty zostają takie, jak je czyta aplikacja.
+function llmLangForm(v){
+  const langs=v.reportLanguages||[];
+  if(!langs.length)return '';
+  return `<h3 class="st-h">Report language</h3>
+  <p class="st-hint">The language agents write their findings, explanations and test steps in. Section names and verdicts stay in English, as the app reads them; quotes keep the language of the source.</p>
+  <div class="st-form"><label>Reports in<select id="llmLang">${langs.map(l=>`<option value="${esc(l.id)}"${l.id===v.reportLanguage?' selected':''}>${esc(l.label)}</option>`).join('')}</select></label></div>`;
+}
 async function llmLoad(){try{ST.llm=await api('/api/llm')}catch(e){ST.llm=null;ST.llmMsg={ok:false,text:e.message}}try{ST.spend=await api('/api/spend')}catch(_){ST.spend=null}}
 const llmExtras=()=>{
   const o={};
   if($('#llmFbProv'))o.fallbacks=$('#llmFbProv').value?[{provider:$('#llmFbProv').value,model:$('#llmFbModel').value,baseUrl:$('#llmFbUrl')?$('#llmFbUrl').value:'',key:$('#llmFbKey')?$('#llmFbKey').value:''}]:[];
+  if($('#llmLang'))o.reportLanguage=$('#llmLang').value;
   if($('#llmRunTokens'))o.budget={runTokens:$('#llmRunTokens').value,dayTokens:$('#llmDayTokens').value,monthUsd:$('#llmMonthUsd').value};
   return o;
 };

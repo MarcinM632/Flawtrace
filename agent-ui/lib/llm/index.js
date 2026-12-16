@@ -66,6 +66,17 @@ function budgetOf(c) {
     monthUsd: Number.isFinite(usd) && usd >= 0 && b.monthUsd !== undefined ? Math.round(usd * 100) / 100 : Number(process.env.QA_MONTH_USD_LIMIT) || 0 };
 }
 
+// Język raportów agentów: prompty każą pisać po angielsku; inny język z tej listy dopisuje na końcu promptu
+// systemowego jedną dyrektywę (koniec, więc stały początek promptu dalej trafia w cache).
+const REPORT_LANGUAGES = { en: 'English', pl: 'Polish', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', pt: 'Portuguese', nl: 'Dutch', cs: 'Czech', uk: 'Ukrainian' };
+function reportLanguage() { const l = load().reportLanguage; return REPORT_LANGUAGES[l] ? l : 'en'; }
+function languageDirective() {
+  const l = reportLanguage();
+  if (l === 'en') return '';
+  const name = REPORT_LANGUAGES[l];
+  return `\n\n# Report language\nThis workspace reads its reports in ${name}. Wherever these instructions say to write in English, write the prose in ${name} instead: descriptions, explanations, reasons, steps and expected results. Keep exactly as the template gives them every section heading, label, status word, verdict line and fixed keyword (STATUS, Verdict, TASK OK, NEEDS REWORK, BLOCKED, Severity and the like), because the app parses them. Quote sources word for word in their own language. Code, identifiers, file names and test names stay in English.`;
+}
+
 /** The agent command for ACP: a preset, or the user's own command line (split on spaces). */
 function acpCommand() {
   const c = load();
@@ -108,6 +119,7 @@ function view() {
     budget: c.budget, defaultRunTokens: DEFAULT_RUN_TOKENS,
     selected: c.id, chosen: !!load().provider, model: c.model, baseUrl: c.baseUrl, keySet: !!c.key, keyHint: mask(c.key),
     hosted: hosted(), apiModes: [...API_MODES],
+    reportLanguage: reportLanguage(), reportLanguages: Object.entries(REPORT_LANGUAGES).map(([id, label]) => ({ id, label })),
     providers: Object.entries(PROVIDERS).filter(([id]) => allowedIds().includes(id)).map(([id, p]) => ({ id, label: p.label, needsKey: p.needsKey, needsModel: p.needsModel, baseUrlEditable: p.baseUrl !== false, baseUrlRequired: !!p.baseUrlRequired, agents: p.agents, loop: !!p.loop, note: p.note || '', modelHint: p.modelHint || '', defaultBaseUrl: p.baseUrl || '' })),
     acp: c.id === 'acp' ? { preset: acpCommand().preset, command: load().acpCommand || '', presets: Object.entries(ACP_PRESETS).map(([id, p]) => ({ id, label: p.label })), ported: [...ACP_MODES] } : null,
     agentsNote: c.id === 'acp' ? `Ported to your own agent so far: ${[...ACP_MODES].join(', ')}. The other agents still run on Claude Code and the run log says so.` : c.def.agents ? '' : `With this key these agents run on the built-in agent loop: ${[...API_MODES].join(', ')}. ${hosted() ? 'The other agents are not available yet.' : 'The other agents still run on Claude Code.'}`,
@@ -165,6 +177,10 @@ function update(b) {
       cfg.budget.monthUsd = Math.round(x * 100) / 100;
     }
   }
+  if (b.reportLanguage !== undefined) {
+    if (!REPORT_LANGUAGES[b.reportLanguage]) throw Object.assign(new Error('Choose a report language from the list.'), { code: 400 });
+    cfg.reportLanguage = b.reportLanguage;
+  }
   save(cfg);
   return view();
 }
@@ -214,4 +230,4 @@ async function complete(system, input, { timeoutMs = 240000, model = '', purpose
   }
 }
 
-module.exports = { PROVIDERS, acpCommand, complete, current, mask, runnerFor, update, view };
+module.exports = { PROVIDERS, REPORT_LANGUAGES, acpCommand, complete, current, languageDirective, mask, reportLanguage, runnerFor, update, view };
