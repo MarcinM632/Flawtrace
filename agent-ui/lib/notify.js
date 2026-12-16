@@ -3,7 +3,8 @@
 //  - the page: a feed the browser polls, shown as a browser notification (when allowed) and a toast;
 //  - a team chat: an https "incoming webhook" address (Slack, Microsoft Teams, Discord, Google Chat, or any JSON endpoint),
 //    formatted like the push checks' messages (push-checks.chatBody);
-//  - e-mail, in Flawtrace Cloud: sent by the gateway, and only to members of this workspace (the workspace holds no mail key).
+//  - e-mail: in Flawtrace Cloud sent by the gateway, and only to members of this workspace (the workspace holds no mail key);
+//    self-hosted, through the team's own SMTP server (lib/smtp.js), whose password is sealed like the chat address.
 // Settings in DATA_DIR/notify.json; the chat address is sealed (it is a secret: whoever has it can post to the channel).
 const fs = require('fs');
 const path = require('path');
@@ -15,9 +16,10 @@ const MASK = '********';
 const clip = (s, n) => { const t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
 /**
- * @param {{ dataDir: string, publicUrl?: () => string, fetchImpl?: any, mailUrl?: string, mailToken?: string, now?: () => number }} o
+ * @param {{ dataDir: string, publicUrl?: () => string, fetchImpl?: any, mailUrl?: string, mailToken?: string, now?: () => number, smtpSend?: (cfg: any, mail: any) => Promise<any> }} o
  */
-function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = process.env.QA_SLOT_URL || '', mailToken = process.env.QA_GATEWAY_TOKEN || '', now = Date.now }) {
+function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = process.env.QA_SLOT_URL || '', mailToken = process.env.QA_GATEWAY_TOKEN || '', now = Date.now, smtpSend = require('./smtp').send }) {
+  const hosted = () => process.env.QA_HOSTED === '1';
   const file = path.join(dataDir, 'notify.json');
   const DEF = { chatUrl: '', emails: [], on: { 'needs-you': true, done: true, failed: true } };
   const read = () => { try { const f = JSON.parse(fs.readFileSync(file, 'utf8')); return { ...DEF, ...f, on: { ...DEF.on, ...(f.on || {}) } }; } catch (_) { return { ...DEF, on: { ...DEF.on } }; } };
@@ -25,10 +27,16 @@ function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = pr
   let seq = 0;
   let lastNote = '';
 
-  /** For the page: the chat address masked, whether e-mail can be sent from here. */
+  /** The SMTP server, when this is not Flawtrace Cloud and one is set (its password opened). */
+  const smtpOf = (s) => (!hosted() && !mailUrl && s.smtp && s.smtp.host ? { ...s.smtp, pass: s.smtp.pass ? secrets.open(s.smtp.pass) : '' } : null);
+  const canMail = (s) => !!mailUrl || !!smtpOf(s);
+  /** For the page: the chat address and the SMTP password masked, whether e-mail can be sent from here. */
   function view() {
     const s = read();
-    return { chatUrl: s.chatUrl ? MASK : '', emails: s.emails, on: s.on, emailAvailable: !!mailUrl, lastNote };
+    const sm = s.smtp || null;
+    return { chatUrl: s.chatUrl ? MASK : '', emails: s.emails, on: s.on, emailAvailable: canMail(s), lastNote,
+      smtpOffered: !hosted() && !mailUrl,
+      smtp: sm && !hosted() && !mailUrl ? { host: sm.host, port: sm.port, security: sm.security, user: sm.user, from: sm.from, pass: sm.pass ? MASK : '' } : null };
   }
   /** save() after the address check that needs the network (hosted: a public https address only). */
   async function saveChecked(patch = {}) {
@@ -50,6 +58,17 @@ function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = pr
       for (const e of list) if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw Object.assign(new Error(`Not an e-mail address: ${e}`), { status: 400 });
       next.emails = [...new Set(list)].slice(0, 10);
     }
+    if (patch.smtp !== undefined && !hosted() && !mailUrl) {
+      const b = patch.smtp || {};
+      if (!String(b.host || '').trim()) next.smtp = null;
+      else {
+        let c; try { c = require('./smtp').clean({ ...b, pass: '' }); } catch (e) { throw Object.assign(new Error(e.message), { status: 400 }); }
+        const old = cur.smtp || {};
+        // The kept password goes only to the server it was given for: a new host needs it typed again.
+        const pass = b.pass === MASK ? (old.host === c.host ? old.pass || '' : '') : String(b.pass || '') ? secrets.seal(String(b.pass).slice(0, 500)) : '';
+        next.smtp = { host: c.host, port: c.port, security: c.security, user: c.user, from: c.from, pass };
+      }
+    }
     if (patch.on && typeof patch.on === 'object') for (const k of KINDS) if (patch.on[k] !== undefined) next.on[k] = !!patch.on[k];
     fs.mkdirSync(dataDir, { recursive: true });
     require('./safe-write').safeWrite(file, JSON.stringify(next, null, 1), { mode: 0o600 });
@@ -66,6 +85,12 @@ function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = pr
     if (!r.ok) throw new Error(`the chat refused it (HTTP ${r.status})`);
   }
   async function toMail(emails, ev) {
+    const sm = smtpOf(read());
+    if (sm) {
+      const r = await smtpSend(sm, { to: emails, subject: ev.title, text: [ev.text, ev.link].filter(Boolean).join('\n\n') });
+      if (r && r.refused && r.refused.length) throw new Error(`sent, but the server refused ${r.refused.join(', ')}`);
+      return;
+    }
     const r = await fetchImpl(mailUrl + '/slot', { method: 'POST', headers: { 'content-type': 'application/json', 'x-flawtrace-gateway': mailToken },
       body: JSON.stringify({ op: 'mail', to: emails, subject: ev.title, lines: [ev.text], link: ev.link }), signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error(`the mail was not sent (HTTP ${r.status})`);
@@ -85,7 +110,7 @@ function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = pr
     const errs = [];
     const chat = s.chatUrl ? secrets.open(s.chatUrl) : '';
     if (chat) await toChat(chat, e).catch((x) => errs.push('Chat: ' + clip(x && x.message, 120)));
-    if (mailUrl && s.emails.length) await toMail(s.emails, e).catch((x) => errs.push('E-mail: ' + clip(x && x.message, 120)));
+    if (canMail(s) && s.emails.length) await toMail(s.emails, e).catch((x) => errs.push('E-mail: ' + clip(x && x.message, 120)));
     lastNote = errs.join(' ');
     return e;
   }
@@ -98,11 +123,13 @@ function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = pr
   /** A test message on every channel that is set, so the addresses can be checked. */
   async function test() {
     const s = read();
-    if (!s.chatUrl && !(mailUrl && s.emails.length)) throw Object.assign(new Error('Set a chat address or an e-mail first.'), { status: 400 });
+    if (s.emails.length && !canMail(s) && !s.chatUrl) throw Object.assign(new Error('Set the e-mail server first: the addresses need it.'), { status: 400 });
+    if (!s.chatUrl && !(canMail(s) && s.emails.length)) throw Object.assign(new Error('Set a chat address or an e-mail first.'), { status: 400 });
     const e = { id: 0, at: now(), kind: 'done', title: 'Flawtrace: test notification', text: 'Notifications work. You will hear here when a Full test needs you and when it is done.', tab: 'fulltest', link: publicUrl() ? publicUrl() + '/#fulltest' : '' };
     const out = {};
+    if (s.emails.length && !canMail(s)) out.email = 'not sent: set the e-mail server first';
     if (s.chatUrl) out.chat = await toChat(secrets.open(s.chatUrl), e).then(() => 'sent', (x) => clip(x && x.message, 160));
-    if (mailUrl && s.emails.length) out.email = await toMail(s.emails, e).then(() => 'sent', (x) => clip(x && x.message, 160));
+    if (canMail(s) && s.emails.length) out.email = await toMail(s.emails, e).then(() => 'sent', (x) => clip(x && x.message, 160));
     return out;
   }
 

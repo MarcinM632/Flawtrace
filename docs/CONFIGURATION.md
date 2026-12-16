@@ -72,6 +72,15 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 | `COVERAGE_WATCH_MINUTES` | 30 | Coverage monitoring checks. |
 | `DEFECT_LIFECYCLE_HOURS` | 24 | Refresh of the defect lifecycle figures. |
 
+## Notification e-mail
+
+E-mail needs no variable. In Flawtrace Cloud, the gateway sends it, so the workspace holds no mail key. On your own machine or server, set your company's SMTP server under Settings → Notifications → E-mail server:
+- **Security.** Choose STARTTLS (587) or TLS (465), and the certificate is always checked. "None" is allowed only for a server on localhost.
+- **Fields.** Give the host, the sender, and a user name and password if the server needs a sign-in.
+- **Password.** It is sealed like the other secrets (`QA_MASTER_KEY`). It is sent only to the host it was saved for.
+
+The form is not offered when `QA_HOSTED=1` or `QA_SLOT_URL` is set.
+
 ## Network and access
 
 | Variable | Default | What it does |

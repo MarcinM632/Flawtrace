@@ -111,7 +111,7 @@ const defectsTick = () => { if (defectsTicking) return; defectsTicking = true; d
 if (process.env.QA_DEFECT_RETEST !== '0') setInterval(defectsTick, 20000).unref();
 const agentRoutes = require('./lib/agent-routes').create({ file: path.join(DATA_DIR, 'agent-routes.json'), AGENTS });
 const benchmark = require('./lib/benchmark-runner').create({ app: __dirname, dataDir: DATA_DIR });
-// Notifications to the tester: the page, a team chat, e-mail in Flawtrace Cloud (lib/notify.js).
+// Notifications to the tester: the page, a team chat, e-mail (the cloud's gateway, or the team's own SMTP server) (lib/notify.js).
 const notify = require('./lib/notify').create({ dataDir: DATA_DIR, publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || '').replace(/\/+$/, '') });
 const fullTests = require('./lib/pipeline').create({
   callsOf, routes: agentRoutes,

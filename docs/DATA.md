@@ -26,6 +26,7 @@ A short answer for security reviews and procurement. Every point names the code 
 | **Your Jira / Confluence / repository hosts** | Reads with your token; writes only when you press a button (file a bug, publish a page, comment on a pull request) | On your action |
 | **Your test environment** | The test calls themselves | During API, UI and pentest runs, only to the environment connected under Sources |
 | **TestRail, Xray, Zephyr Scale, Azure DevOps, Linear, Slack, Teams** | Test results, a bug, a notification | Only when configured under Sources, and only on your action or on the rule you set |
+| **Your e-mail server** (Settings → Notifications) | The notice that a Full test needs you or is done: its title, one line and a link | When that kind of notification is on and addresses are set; TLS with a checked certificate, without TLS only to this machine |
 | **osv.dev** | Names and versions of your dependencies, not your code | During a dependency scan |
 
 Which AI provider sees your data is up to you (`lib/llm/providers.js`):
