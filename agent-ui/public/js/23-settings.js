@@ -104,7 +104,7 @@ function llmLangForm(v){
   const langs=v.reportLanguages||[];
   if(!langs.length)return '';
   return `<h3 class="st-h">Report language</h3>
-  <p class="st-hint">The language agents write their findings, explanations and test steps in. Section names and verdicts stay in English, as the app reads them; quotes keep the language of the source.</p>
+  <p class="st-hint">The language agents write their findings, explanations and test steps in. Section names, labels and verdicts stay as the app reads them; quotes keep the language of the source; code and test names stay in English.</p>
   <div class="st-form"><label>Reports in<select id="llmLang">${langs.map(l=>`<option value="${esc(l.id)}"${l.id===v.reportLanguage?' selected':''}>${esc(l.label)}</option>`).join('')}</select></label></div>`;
 }
 async function llmLoad(){try{ST.llm=await api('/api/llm')}catch(e){ST.llm=null;ST.llmMsg={ok:false,text:e.message}}try{ST.spend=await api('/api/spend')}catch(_){ST.spend=null}}

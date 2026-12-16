@@ -765,7 +765,8 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   };
   // No way to run this agent on the chosen provider (no key, or an agent that needs a shell on a hosted deployment).
   const launchUnsupported = () => ({ spawnError: null, done: Promise.resolve({ lastText: '', finalText: runner.note, cost: null, usage: null, turns: null, timedOut: false, isError: true, stderr: runner.note, sessionId: null, code: 1 }) });
-  const launch = (promptText, extraArgs = []) => (runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs));
+  // Język raportów: dyrektywa także na końcu zlecenia, bo zlecenie (późniejsze) mówi „Cały wynik po angielsku”.
+  const launch = (promptText, extraArgs = []) => (promptText = promptText + require('./llm').languageDirective(), runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs));
 
   // Audyt raportu przez apkę (lib/report-format.js): QA MCP kontra log wywołań, Analyses / Test design kontra pobrany kod.
   // Gdy coś się nie zgadza, ta sama sesja dostaje jedną turę korekty; to, czego agent nie poprawi, zostaje w meta.audit.

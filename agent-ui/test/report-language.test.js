@@ -47,11 +47,14 @@ test('English is the default and adds nothing; the list is offered', async () =>
   const row = await runOnce('LANG-1 first task');
   assert.ok(row.system.length > 100, 'the system prompt file was read');
   assert.doesNotMatch(row.system, /# Report language/);
+  assert.doesNotMatch(row.prompt, /# Report language/);
 });
 
 test('an unknown language is refused and nothing changes', async () => {
-  const r = await call('POST', '/api/llm', { provider: 'claude-cli', reportLanguage: 'xx' });
-  assert.equal(r.status, 400);
+  for (const l of ['xx', 'constructor', '__proto__', ['pl']]) {
+    const r = await call('POST', '/api/llm', { provider: 'claude-cli', reportLanguage: l });
+    assert.equal(r.status, 400, JSON.stringify(l));
+  }
   assert.equal((await call('GET', '/api/llm')).data.reportLanguage, 'en');
 });
 
@@ -63,6 +66,7 @@ test('Polish: the run hands the agent the directive at the end of its system pro
   assert.match(row.system, /# Report language\nThis workspace reads its reports in Polish\./);
   assert.ok(row.system.trimEnd().endsWith('test names stay in English.'), 'the directive closes the system prompt');
   assert.match(row.system, /STATUS, Verdict, TASK OK/);
+  assert.ok(row.prompt.trimEnd().endsWith('test names stay in English.'), 'the task text, which says English, is followed by the directive');
   const back = await call('POST', '/api/llm', { provider: 'claude-cli', reportLanguage: 'en' });
   assert.equal(back.data.reportLanguage, 'en');
 });

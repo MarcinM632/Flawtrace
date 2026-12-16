@@ -67,14 +67,16 @@ function budgetOf(c) {
 }
 
 // Język raportów agentów: prompty każą pisać po angielsku; inny język z tej listy dopisuje na końcu promptu
-// systemowego jedną dyrektywę (koniec, więc stały początek promptu dalej trafia w cache).
-const REPORT_LANGUAGES = { en: 'English', pl: 'Polish', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', pt: 'Portuguese', nl: 'Dutch', cs: 'Czech', uk: 'Ukrainian' };
-function reportLanguage() { const l = load().reportLanguage; return REPORT_LANGUAGES[l] ? l : 'en'; }
+// systemowego i zlecenia jedną dyrektywę (koniec, więc stały początek promptu dalej trafia w cache).
+// Tylko języki, które znają parsery i audyty raportów (lib/report-format.js, public/js/00-lang.js): angielski i polski.
+const REPORT_LANGUAGES = { en: 'English', pl: 'Polish' };
+const isLanguage = (l) => typeof l === 'string' && Object.prototype.hasOwnProperty.call(REPORT_LANGUAGES, l);
+function reportLanguage() { const l = load().reportLanguage; return isLanguage(l) ? l : 'en'; }
 function languageDirective() {
   const l = reportLanguage();
   if (l === 'en') return '';
   const name = REPORT_LANGUAGES[l];
-  return `\n\n# Report language\nThis workspace reads its reports in ${name}. Wherever these instructions say to write in English, write the prose in ${name} instead: descriptions, explanations, reasons, steps and expected results. Keep exactly as the template gives them every section heading, label, status word, verdict line and fixed keyword (STATUS, Verdict, TASK OK, NEEDS REWORK, BLOCKED, Severity and the like), because the app parses them. Quote sources word for word in their own language. Code, identifiers, file names and test names stay in English.`;
+  return `\n\n# Report language\nThis workspace reads its reports in ${name}. Wherever these instructions or the task say to write in English, write the prose in ${name} instead: descriptions, explanations, reasons, steps and expected results. Keep exactly as the template gives them every section heading, label, status word, verdict line and fixed keyword (STATUS, Verdict, TASK OK, NEEDS REWORK, BLOCKED, Severity and the like), because the app parses them. Quote sources word for word in their own language. Code, identifiers, file names and test names stay in English.`;
 }
 
 /** The agent command for ACP: a preset, or the user's own command line (split on spaces). */
@@ -178,7 +180,7 @@ function update(b) {
     }
   }
   if (b.reportLanguage !== undefined) {
-    if (!REPORT_LANGUAGES[b.reportLanguage]) throw Object.assign(new Error('Choose a report language from the list.'), { code: 400 });
+    if (!isLanguage(b.reportLanguage)) throw Object.assign(new Error('Choose a report language from the list.'), { code: 400 });
     cfg.reportLanguage = b.reportLanguage;
   }
   save(cfg);
