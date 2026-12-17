@@ -330,3 +330,15 @@ test('data tag: one per run, in the prompt, and the test writer is told to make 
   assert.match(flow, /Date\.now\(\)\.toString\(36\)[\s\S]*ft3a9c1e/);
   assert.doesNotMatch(u.buildFlow({ id: '3a9c1e7f0b2d', url: 'https://t.example.com', ticket: 't', report: '[s1] PASS — no data' }, []), /fresh tag/);
 });
+
+test('siteRefused: a bot-protection page on the first step is the site refusing the browser, not a defect', () => {
+  const blocked = `[s1] FAIL — Opened https://op.gg/pl → the page did not load. It answered HTTP 403 with the title "ERROR: The request could not be satisfied" and the heading "403 ERROR".
+
+## Checks
+[a1] FAIL — The page is shown; instead the page showed the heading "The request could not be satisfied." and the text "Request blocked." (after s1)`;
+  const why = ui.siteRefused(blocked);
+  assert.match(why, /refused the test browser \(HTTP 403\)/);
+  assert.equal(ui.siteRefused(REPORT), '', 'a normal report is not a refusal');
+  // An app that worked for several steps and then quotes "Access denied" itself is tested normally.
+  assert.equal(ui.siteRefused(REPORT + '\n[s3] FAIL — open /admin → "Request blocked"'), '');
+});

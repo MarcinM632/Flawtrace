@@ -923,6 +923,9 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       await auditReport(res);
       if (isUi) meta.partial = uiTest.partialReason(workDir, meta.report) || meta.partial; // the correction turn may have added the section
       if (meta.partial) meta.reportStatus = uiTest.partialStatus(meta.reportStatus);
+      // Bot protection refused the test browser: not a defect of the page, and nothing to confirm or file.
+      const refused = isUi ? uiTest.siteRefused(meta.report) : '';
+      if (refused) { meta.siteRefused = refused; meta.partial = refused; meta.reportStatus = 'BLOCKED (the site refused the test browser)'; emit(r, { type: 'status', text: refused }); }
       if (isUi) {
         // How the agent moved through the page (lib/ui-nav.js): actions per check, wasted calls, pages, time.
         const uiNav = require('./ui-nav');
@@ -941,7 +944,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         if (meta.report && meta.status !== 'cancelled') try { require('./ui-baseline').saveSteps(path.join(DATA_DIR, 'ui-baselines'), meta.id, navLines); } catch (_) { /* accepting then keeps no baseline */ }
         // Is each FAIL real? The app replays the recorded actions without a model and looks for the evidence again
         // (lib/ui-confirm.js). Only when the report has FAIL lines; it never changes the report or its status.
-        if (process.env.QA_UI_CONFIRM !== '0' && meta.report && meta.status !== 'cancelled') {
+        if (process.env.QA_UI_CONFIRM !== '0' && meta.report && meta.status !== 'cancelled' && !refused) {
           emit(r, { type: 'status', text: 'Replaying the run without the model to confirm the FAIL lines…' });
           const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
           const c = await require('./ui-confirm').confirm({ report: meta.report, seen: r.seen || [], navLines, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev, tag: uiTest.dataTag(meta.id), mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null });
@@ -958,7 +961,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         // Odtworzenie przebiegu krok po kroku (lib/ui-replay.js): zrzuty z katalogu roboczego do trwałego miejsca.
         try { const rp = require('./ui-replay').persist(workDir, path.join(DATA_DIR, 'replays'), meta.id); if (rp) meta.replay = rp; } catch (_) { /* przebieg nie zależy od odtworzenia */ }
         // A part of a split run is reviewed together with the others, in the joined report (splitUi).
-        if (!extra.uiPart && meta.report) await verifyUi(r);
+        if (!extra.uiPart && meta.report && !refused) await verifyUi(r);
       }
       // Pliki, sprawdzenie pytestem i uruchomienie testów są częścią wyniku, więc status zmienia się dopiero po nich —
       // inaczej ktoś odpytujący API w tej szczelinie widzi "done" bez listy plików.
