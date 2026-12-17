@@ -7,6 +7,11 @@ const EVAL_DIR = path.join(__dirname, '..', 'eval');
 const ALL = ['BENCH-1', 'BENCH-2', 'BENCH-3'];
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+// What ran the agents: Claude Code on a developer machine, or an API key on Flawtrace's own agent loop (the cloud).
+const engineNote = (e) => {
+  const m = /^api:([\w-]+)\/(.+)$/.exec(String(e || ''));
+  return m ? `The agents ran as in Flawtrace Cloud: on an API key (${m[1] === 'anthropic' ? 'Anthropic' : m[1]}, model ${m[2]}), through Flawtrace's own agent loop.` : 'The agents ran on Claude through Claude Code, on a developer machine.';
+};
 const PHASES = ['static', 'whitebox', 'api', 'ui']; // the phases with a score line of their own
 /** The latest full run in which every phase ran (a run whose API or UI phase never started measures the setup), or null. */
 function latestFull(evalDir = EVAL_DIR) {
@@ -39,7 +44,7 @@ function section(evalDir = EVAL_DIR) {
     <div>
       <h2>Measured, not claimed</h2>
       <p class="sub">We run Flawtrace against a small web shop in which we planted defects on purpose, so we know every one of them, and correct behaviour that only looks wrong, as traps. Three tickets go through the whole flow: review, code analysis, test design, API and UI runs. The table shows the latest full run as it came out, not the best one.</p>
-      <p class="fine">Your results depend on your product, your tickets and the model you choose. The run used Claude through Claude Code.</p>
+      <p class="fine">Your results depend on your product, your tickets and the model you choose. ${esc(engineNote(r.engine))}</p>
     </div>
     <table class="facts"><tbody>${rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')}</tbody></table>
   </div>

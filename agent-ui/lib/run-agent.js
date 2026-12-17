@@ -760,7 +760,8 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       if (res.budgetStop) { meta.budgetStop = true; emit(r, { type: 'status', text: 'Finished early: the token budget of this run was used up; the report covers what was checked until then.' }); }
       return res;
     }).then((res) => ({
-      lastText: res.lastText, finalText: res.lastText || res.text, cost: null,
+      // The price from the provider's token counts (lib/llm/prices.js); null when a model in the run has no known price.
+      lastText: res.lastText, finalText: res.lastText || res.text, cost: res.usage.usdUnknown ? null : Math.round((res.usage.usd || 0) * 1e4) / 1e4, costUnknownReason: res.usage.usdUnknown ? 'no published price for this model' : '',
       usage: { input_tokens: res.usage.input - res.usage.cached, output_tokens: res.usage.output, cache_read_input_tokens: res.usage.cached }, turns: res.steps,
       timedOut: res.timedOut, isError: !!res.error && !res.cancelled, stderr: res.error ? res.error + (res.stderr ? ' | ' + res.stderr : '') : res.stderr, sessionId: null, code: res.error ? 1 : 0,
     }));
@@ -900,6 +901,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       if (res.spawnError) { meta.status = 'failed'; meta.error = 'Could not start claude: ' + res.spawnError.message; return finish(r); }
       // A killed run has no result line, so no price: its tokens are kept and the cost is marked unknown, not $0.
       if (res.cost == null && res.usage && (meta.status === 'cancelled' || r.uiAbort || res.timedOut)) meta.costUnknown = true;
+      if (res.costUnknownReason) meta.costUnknown = true; // an API key on a model with no known price
       if (meta.status === 'cancelled') { addUsage(meta, res); return finish(r); }
       if (r.uiAbort) { meta.status = 'failed'; meta.error = r.uiAbort; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
       if (res.timedOut) { meta.status = 'failed'; meta.error = `Stopped after ${Math.round(runLimitMs(agent.mode) / 60000)} min (time limit, QA_RUN_LIMIT_MIN)`; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }

@@ -70,7 +70,7 @@ const anthropic = {
     return {
       text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join(''),
       calls: blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, input: asObject(b.input) })),
-      usage: { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0, cached: u.cache_read_input_tokens || 0 },
+      usage: { input: (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0), output: u.output_tokens || 0, cached: u.cache_read_input_tokens || 0, written: u.cache_creation_input_tokens || 0 },
       stop: j.stop_reason === 'tool_use' ? 'tool' : j.stop_reason === 'max_tokens' ? 'length' : 'end',
     };
   },

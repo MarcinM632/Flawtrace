@@ -9,6 +9,9 @@
 //   --dry                                 only check the setup (shop, spec, repo, agents), start no case
 //   --repeat 3                            the same tickets 3 times: which defects are found every time, which only by luck
 //   --keep                                keep the temporary data folder (runs, clones) for a look
+//   --provider anthropic --model claude-sonnet-5-5
+//                                         run the agents on an API key through Flawtrace's own agent loop, as Flawtrace
+//                                         Cloud does (key from ANTHROPIC_API_KEY); without it the agents run on Claude Code
 //   --phases design,ui                    only these phases (of those the ticket has): a UI-only run is far cheaper; the
 //                                         score then has a "UI" line (defects a user can see, false alarms of the UI report)
 //
@@ -31,6 +34,15 @@ const EVAL = path.join(APP, 'eval');
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i < 0 ? d : args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : true; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Which engine runs the agents: Claude Code (default) or an API key on Flawtrace's agent loop (what the cloud runs).
+const PROVIDER = typeof opt('provider') === 'string' ? opt('provider') : '';
+const MODEL = typeof opt('model') === 'string' ? opt('model') : '';
+const KEY_VARS = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY' };
+if (PROVIDER && !KEY_VARS[PROVIDER]) { console.error('--provider is anthropic, openai or gemini'); process.exit(2); }
+if (PROVIDER && !MODEL && PROVIDER !== 'anthropic') { console.error('--model is needed with --provider ' + PROVIDER); process.exit(2); }
+if (PROVIDER && !process.env[KEY_VARS[PROVIDER]]) { console.error(`Set ${KEY_VARS[PROVIDER]} for --provider ${PROVIDER}.`); process.exit(2); }
+const engineEnv = PROVIDER ? { QA_LLM: PROVIDER, ...(MODEL ? { QA_LLM_MODEL: MODEL } : {}) } : {};
+const engine = PROVIDER ? `api:${PROVIDER}/${MODEL || require('../lib/llm/providers').PROVIDERS[PROVIDER].defaultModel}` : 'claude-code';
 const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a); // local time, like the rest of the machine
 
 // Failures of the model account or service (limits, auth, overload): not a result of the flow.
@@ -149,7 +161,7 @@ async function main() {
       repos: [{ name: 'shop', url: shop.originUrl, branch: 'develop' }], knowledgeDir: knowledge,
       api: { baseUrl: shopBase, authHeader: 'Authorization', authValue: '', specs: [], readOnly: false },
     }, null, 2));
-    children.push(startChild(process.execPath, [path.join(APP, 'server.js')], { PORT: String(appPort), QA_DATA_DIR: dataDir, QA_SOURCES_FILE: '', HOST: '127.0.0.1' }, path.join(resultsDir, 'app.log')));
+    children.push(startChild(process.execPath, [path.join(APP, 'server.js')], { PORT: String(appPort), QA_DATA_DIR: dataDir, QA_SOURCES_FILE: '', HOST: '127.0.0.1', ...engineEnv }, path.join(resultsDir, 'app.log')));
     await waitUp(base, '/api/sources');
     await http(base, 'POST', '/api/sources/specs/upload', { name: 'shop', text: fs.readFileSync(path.join(shop.app, 'openapi.json'), 'utf8') });
     const sync = await http(base, 'POST', '/api/sources/repos/sync', {});
@@ -233,7 +245,7 @@ async function main() {
     fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp }, null, 2));
     const text = summary(s, { costUsd: cost, minutes });
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
-    fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
+    fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');

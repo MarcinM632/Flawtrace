@@ -189,3 +189,17 @@ test('old tool answers are dropped when the conversation is long, the newest sta
   assert.equal(msgs.at(-1).results[0].text.length, 60000);
   assert.match(msgs[1].results[0].text, /removed/);
 });
+
+test('the run is priced from the token counts of the model that answered; a model with no known price stays unknown', async () => {
+  const turn = (blocks, stop) => ({ content: blocks, stop_reason: stop, usage: { input_tokens: 1000, cache_read_input_tokens: 10000, cache_creation_input_tokens: 2000, output_tokens: 500 } });
+  script = [turn([{ type: 'tool_use', id: 't1', name: 'mcp__fake__echo', input: { text: 'a' } }], 'tool_use'), turn([{ type: 'text', text: 'done' }], 'end_turn')];
+  const r = await run({ provider: { id: 'anthropic', key: 'k', model: 'claude-sonnet-5-5', baseUrl: base } });
+  // Per turn: 1000 x $2 + 2000 x $2 x 1.25 + 10000 x $0.10 + 500 x $10, per million = $0.013
+  assert.ok(Math.abs(r.usage.usd - 0.026) < 1e-9, String(r.usage.usd)); assert.ok(!r.usage.usdUnknown);
+  script = [anth([{ type: 'text', text: 'done' }], 'end_turn')];
+  const u = await run({ provider: { id: 'anthropic', key: 'k', model: 'some-private-model', baseUrl: base } });
+  assert.equal(u.usage.usdUnknown, true);
+  const { priceOf } = require('../lib/llm/prices');
+  assert.deepEqual(priceOf('anthropic', 'claude-sonnet-4-6-20260101'), priceOf('anthropic', 'claude-sonnet-4-6'), 'a dated id uses its base price');
+  assert.equal(priceOf('openai', 'gpt-x'), null);
+});

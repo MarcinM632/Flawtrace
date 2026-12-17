@@ -30,6 +30,7 @@ const DEFAULT_TOKENS = Number(process.env.QA_AGENT_TOKEN_LIMIT) || 6000000;
 // komendy) trafia do modelu w ogrodzeniu z losowym nonce na run; frazy wstrzyknięć są wykrywane i zgłaszane w logu.
 // Wyłączenie: QA_UNTRUSTED_BOUNDARY=0. Nie ogradzamy wyników własnych narzędzi aplikacji (zapis pliku, skill, podagent).
 const { fence } = require('./pentest-hardening');
+const { costOf } = require('./llm/prices');
 const TRUSTED_TOOLS = new Set(['Write', 'Edit', 'Skill', 'Agent']);
 const boundaryOn = () => process.env.QA_UNTRUSTED_BOUNDARY !== '0';
 // Budżet liczony jak cena: wejście bez cache + wyjście + 1/10 odczytów z cache (usage.input zawiera odczyty z cache).
@@ -225,7 +226,7 @@ async function runLoop(opts) {
         { type: 'object', properties: { description: { type: 'string', description: 'three to five words' }, prompt: { type: 'string' } }, required: ['prompt'] },
         async (input) => {
           const r = await runLoop({ ...opts, depth: 1, maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title }), onToolResult: opts.onToolResult, onText: null });
-          state.usage.input += r.usage.input; state.usage.output += r.usage.output; state.usage.cached += r.usage.cached; state.steps += r.steps; state.injections.push(...(r.injections || [])); state.failovers.push(...(r.failovers || []));
+          state.usage.input += r.usage.input; state.usage.output += r.usage.output; state.usage.cached += r.usage.cached; state.usage.usd = (state.usage.usd || 0) + (r.usage.usd || 0); if (r.usage.usdUnknown) state.usage.usdUnknown = true; state.steps += r.steps; state.injections.push(...(r.injections || [])); state.failovers.push(...(r.failovers || []));
           return { text: r.lastText || r.error || '(the sub-agent returned nothing)', isError: !!r.error && !r.lastText };
         });
     }
@@ -282,6 +283,9 @@ async function runLoop(opts) {
       }
       if (!turn) break;
       state.usage.input += turn.usage.input || 0; state.usage.output += turn.usage.output || 0; state.usage.cached += turn.usage.cached || 0;
+      // The price of this turn on the model that answered it (a backup may be another model); unknown stays unknown.
+      const usd = costOf(chain[pi].id, chain[pi].model, turn.usage);
+      if (usd == null) state.usage.usdUnknown = true; else state.usage.usd = (state.usage.usd || 0) + usd;
       if (turn.text && turn.text.trim()) { state.text += (state.text ? '\n' : '') + turn.text; state.lastText = turn.text; if (opts.onText) opts.onText(turn.text); }
       messages.push({ role: 'assistant', text: turn.text, calls: turn.calls, raw: turn.raw });
       if (wrap === 2) { // ostatnia tura po wyczerpaniu budżetu: koniec, nawet gdy model chciał jeszcze narzędzi

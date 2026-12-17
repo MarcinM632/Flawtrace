@@ -39,3 +39,11 @@ test('the landing page has the place for it and no stale claim about private rep
   assert.equal(html.split('{{BENCHMARK}}').length, 2);
   assert.doesNotMatch(html, /Private repositories \(the beta clones public/);
 });
+
+test('the note says which engine ran the agents', () => {
+  const d = dir();
+  fs.writeFileSync(path.join(d, 'history.jsonl'), line({ tickets: ['BENCH-1', 'BENCH-2', 'BENCH-3'] }) + '\n');
+  assert.match(sb.section(d), /through Claude Code, on a developer machine/);
+  fs.writeFileSync(path.join(d, 'history.jsonl'), line({ tickets: ['BENCH-1', 'BENCH-2', 'BENCH-3'], engine: 'api:anthropic/claude-sonnet-5-5' }) + '\n');
+  assert.match(sb.section(d), /as in Flawtrace Cloud: on an API key \(Anthropic, model claude-sonnet-5-5\)/);
+});
