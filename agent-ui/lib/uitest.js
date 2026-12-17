@@ -59,6 +59,23 @@ function notChecked(report) {
     return { kind, text };
   });
 }
+// The block pages of CDN / WAF bot protection (CloudFront, Cloudflare, Akamai, Imperva, DataDome, PerimeterX).
+const BOT_WALL = /the request could not be satisfied|request blocked|attention required!? \| cloudflare|just a moment\.\.\.|checking your browser|verify you are (a )?human|enable javascript and cookies to continue|access denied[\s\S]{0,80}reference #|incapsula incident|pardon our interruption|px-captcha|captcha-delivery|sorry, you have been blocked/i;
+/**
+ * Did the site refuse the test browser itself (bot protection), so nothing of the app was seen? Live 2026-12-17:
+ * op.gg/pl answered the headless browser with CloudFront's 403 "The request could not be satisfied" while a plain
+ * request got 200; the report said FAIL, as if the page were broken. Returns the reason, or ''.
+ */
+function siteRefused(report) {
+  const text = String(report || '');
+  const steps = text.split('\n').filter((l) => /^\s*\[s\d+\]/i.test(l));
+  // Only when the very start of the run hit the wall (not one link deep inside an app that otherwise worked).
+  const passed = steps.filter((l) => /^\s*\[s\d+\]\s*PASS\b/i.test(l)).length;
+  if (passed > 1 || !BOT_WALL.test(text)) return '';
+  const code = (text.match(/\bHTTP\s*(403|429|503|401)\b|\b(403|429|503) ERROR\b/i) || []).slice(1).find(Boolean) || '';
+  return `The site refused the test browser${code ? ' (HTTP ' + code + ')' : ''} with a bot-protection page, so the app itself was not tested. This is the site's protection, not a defect of the page. Test an environment you control (staging, or production with the test browser allowed by its owner).`;
+}
+
 /** A partial run never counts as fully verified, whatever the agent wrote. */
 const partialStatus = (status) => (/^VERIFIED\b/i.test(status || '') ? 'BLOCKED (partial: not every planned check was performed)' : status);
 
@@ -336,4 +353,4 @@ function buildFlow(meta, events) {
   ].join('\n');
 }
 
-module.exports = { SKILL_NAMES, MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, dataTag, normText, quoted, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, playwrightServer, scrub, skillsText, uiPrompt };
+module.exports = { SKILL_NAMES, MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, dataTag, normText, quoted, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, siteRefused, playwrightServer, scrub, skillsText, uiPrompt };
