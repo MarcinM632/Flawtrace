@@ -128,8 +128,11 @@ function writeRiskMetrics(workDir) {
 }
 
 /** A folder as Claude Code permission paths ("//c/..."): the path as given and, when it differs, its long real form. */
+// A permission rule's path: "//" starts an absolute one; a single "/" is relative to the project, so "/tmp/x/**"
+// never matched the work folder on Linux and macOS and every Write of the agent was denied there. C:\x becomes //c/x.
+const ruleOf = (p) => String(p).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => '//' + d.toLowerCase()).replace(/^\/(?!\/)/, '//');
 function pathRules(dir) {
-  const rule = (p) => String(p).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => '//' + d.toLowerCase());
+  const rule = ruleOf;
   let real = dir;
   try { real = fs.realpathSync.native(dir); } catch (_) { /* not created yet: the given form only */ }
   return [...new Set([rule(dir), rule(real)])];
@@ -1262,7 +1265,7 @@ function pushToNext(id, { auto } = {}) {
 }
 
 module.exports = { agentEnv,
-  pathRules,
+  pathRules, ruleOf,
   pruneWork,
   pushToNext,
   startRun,

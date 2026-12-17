@@ -703,8 +703,10 @@ test('pathRules: a permission rule for the given path and for its long real form
   const { pathRules } = require('../lib/run-agent');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-rules-'));
   const rules = pathRules(dir);
-  const long = fs.realpathSync.native(dir).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => '//' + d.toLowerCase());
+  const long = fs.realpathSync.native(dir).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => '//' + d.toLowerCase()).replace(/^\/(?!\/)/, '//');
   assert.ok(rules.includes(long), rules.join(' | '));
+  // Every rule is absolute ("//"): a single "/" is relative to the project in Claude Code, and denied every Write on Linux.
+  assert.ok(rules.every((r) => r.startsWith('//')), rules.join(' | '));
   assert.ok(rules.every((r) => !r.includes('\\')));
   if (process.platform === 'win32') assert.ok(rules.every((r) => /^\/\/[a-z]\//.test(r)));
   assert.deepStrictEqual(pathRules(path.join(dir, 'missing')).length, 1, 'a folder that does not exist yet keeps its given form');

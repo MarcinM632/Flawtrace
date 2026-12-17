@@ -184,7 +184,7 @@ function startFix(r, creds) {
 /** One claude -p run in the workspace folder: read and grep freely, edit only pages/ there. No browser, no other tools. */
 function runClaude(cwd, prompt, tf) {
   return new Promise((resolve) => {
-    const rule = cwd.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, dl) => '//' + dl.toLowerCase());
+    const rule = require('./run-agent').ruleOf(cwd); // "//" + an absolute path: a single "/" is relative to the project
     const args = ['-p', '--output-format', 'json', '--model', MODEL, '--permission-mode', 'dontAsk', '--strict-mcp-config', '--no-session-persistence',
       '--tools', 'Read,Grep,Glob,Edit', '--allowedTools', 'Read', 'Grep', 'Glob', `Edit(${rule}/pages/**)`, '--append-system-prompt', FIX_SYSTEM];
     let proc;
