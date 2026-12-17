@@ -658,4 +658,4 @@ function create(deps) {
   return { createCase, rerun, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
 }
 
-module.exports = { create, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };
+module.exports = { STAGE_KEYS, create, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };

@@ -336,4 +336,4 @@ function buildFlow(meta, events) {
   ].join('\n');
 }
 
-module.exports = { MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, dataTag, normText, quoted, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, playwrightServer, scrub, skillsText, uiPrompt };
+module.exports = { SKILL_NAMES, MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, dataTag, normText, quoted, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, playwrightServer, scrub, skillsText, uiPrompt };

@@ -760,6 +760,12 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 404, { error: 'Not found' });
     } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }
+    if (req.method === 'GET' && p === '/api/system-map') {
+      return json(res, 200, require('./lib/system-map').build({
+        agentsLib, agentsRoot: require('./lib/config').AGENTS_ROOT, phases: require('./lib/agent-routes').PHASES, stageKeys: require('./lib/pipeline').STAGE_KEYS,
+        runMetas: [...runs.values()].map((r) => r.meta), sources: sources.status(), verifierOn: require('./lib/verifier').enabled(), fullTests: fullTests.list(),
+      }));
+    }
     if (req.method === 'GET' && p === '/api/structure') return json(res, 200, structure.build({ agentsLib, agentsRoot: require('./lib/config').AGENTS_ROOT, knowledgeDir: sources.knowledgeDir(), kbStatus: knowledgeBase.status }));
     if (p === '/api/knowledge/file') {
       const kdir = sources.knowledgeDir();

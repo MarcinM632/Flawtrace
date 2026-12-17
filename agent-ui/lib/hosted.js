@@ -21,7 +21,7 @@ function gatewayOk(req) {
 const HOSTED_AREAS = new Set([
   'accuracy', 'agent-routes', 'agents', 'aitest', 'autotest-meta', 'bugs', 'costs', 'coverage', 'defects', 'environment', 'estimate', 'fulltest', 'gateway', 'getstarted', 'impact',
   'guide', 'jira', 'jobs', 'knowledge', 'llm', 'mcpprompt', 'mcptest', 'metrics', 'notify', 'process-metrics', 'spend', 'improvements', 'metric-builder', 'onboarding', 'pentest', 'env-status',
-  'prompt-engineer', 'quicktest', 'release-watch', 'run-summary', 'runs', 'sources', 'structure', 'test-flow', 'tools',
+  'prompt-engineer', 'quicktest', 'release-watch', 'run-summary', 'runs', 'sources', 'structure', 'system-map', 'test-flow', 'tools',
   'workspace',
 ]);
 // Obszary, których w chmurze świadomie nie ma: restart procesu, uruchamianie kodu klienta (pytest) na serwerze,

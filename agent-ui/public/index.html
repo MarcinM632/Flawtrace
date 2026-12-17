@@ -39,6 +39,7 @@
   <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></symbol>
   <symbol id="i-restart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.12"/><path d="M20.5 3.5v5h-5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7.5 3v5.2c0 5-3.2 8-7.5 9.8-4.3-1.8-7.5-4.8-7.5-9.8V6L12 3Z"/><path d="m9 12 2.2 2.2L15.5 9.5"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="6" height="5" rx="1.2"/><rect x="15" y="4" width="6" height="5" rx="1.2"/><rect x="9" y="15" width="6" height="5" rx="1.2"/><path d="M9 6.5h6M18 9v2.5a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V9M12 12.5V15"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
   <defs>
     <marker id="tpArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
@@ -69,6 +70,7 @@
     <button data-tab="workspace"><svg width="16" height="16"><use href="#i-spark"/></svg><span class="lbl">Workspace</span><span class="live" id="nb-workspace" hidden></span></button>
     <button data-tab="sources"><svg width="16" height="16"><use href="#i-plug"/></svg><span class="lbl">Sources</span><span class="count" id="srcCount" hidden></span></button>
     <button data-tab="onboarding"><svg width="16" height="16"><use href="#i-book"/></svg><span class="lbl">Onboarding</span></button>
+    <button data-tab="systemmap"><svg width="16" height="16"><use href="#i-map"/></svg><span class="lbl">System map</span></button>
     <button type="button" class="nav-group nav-toggle" id="navMoreBtn" aria-expanded="false" aria-controls="navMore"><span>Advanced</span><i class="nav-dot" id="navMoreDot" hidden></i><svg width="12" height="12"><use href="#i-chev"/></svg></button>
     <div class="nav-more" id="navMore" hidden>
       <button data-tab="runs"><svg width="16" height="16"><use href="#i-flask"/></svg><span class="lbl">Analyses</span><span class="live" id="nb-runs" hidden></span></button>
@@ -1141,6 +1143,31 @@
       <div class="cx-inline"><input class="mono" readonly id="ciHookSecret" type="password"><button class="btn sm" type="button" id="ciHookShow">Show</button><button class="btn sm" type="button" data-copy-from="ciHookSecret">Copy</button><button class="btn sm" type="button" id="ciHookNew">New secret</button></div>
     </details>
   </section>
+</main>
+
+<main id="view-systemmap" class="wide" hidden>
+  <div class="smap" id="smapRoot">
+    <p class="smap-sum" id="smapSum"></p>
+    <section class="panel">
+      <div class="panel-h"><div><h2>How one task is tested</h2><div class="sub">The Full test, left to right. Pick a step to see what it does, who runs it and with which skills.</div></div></div>
+      <div class="panel-b">
+        <div class="smap-scroll"><div class="smap-flow" id="smapFlow"></div></div>
+        <div class="smap-detail" id="smapDetail" aria-live="polite"></div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="panel-h"><div><h2>Who does the work</h2><div class="sub">Every agent, what it is for, its skills and where its instructions live. Hover a skill for what it does.</div></div></div>
+      <div class="panel-b"><div id="smapAgents"></div><div class="smap-foundation" id="smapFoundation"></div></div>
+    </section>
+    <section class="panel">
+      <div class="panel-h"><div><h2>What kinds of testing it covers</h2><div class="sub">Each kind, who does it, the evidence it must give and what it turns into.</div></div></div>
+      <div class="panel-b" id="smapTesting"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-h"><div><h2>Where it sits in development</h2><div class="sub">From the ticket to the release, and what is connected in this install.</div></div></div>
+      <div class="panel-b" id="smapLoop"></div>
+    </section>
+  </div>
 </main>
 
 <main id="view-structure" class="wide" hidden>
@@ -3261,6 +3288,7 @@
 <script src="/js/39-integrations.js"></script>
 <script src="/js/40-process.js"></script>
 <script src="/js/41-build-metric.js"></script>
+<script src="/js/42-system-map.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

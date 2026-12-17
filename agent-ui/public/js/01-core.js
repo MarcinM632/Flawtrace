@@ -360,12 +360,13 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* Light, dark or auto (follows the system). The saved choice is applied before first paint by the script in <head>; settings (23-settings.js) change it. */
 
 /* ---------- navigation ---------- */
-const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','process','tfmonitor','structure','tools','doc','ai','autodoc','testproc','cicd'];
+const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','process','tfmonitor','structure','systemmap','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
   start:['Start','Get started',''],
   cicd:['Test Flow','CI/CD','Checks every push and pull request before it is merged.'],
   quicktest:['Start','Quick test','Point it at a web app. It explores it in a real browser, reports what breaks and learns the app for the other agents. Nothing else has to be connected.'],
   workspace:['Workspace','Workspace','Your open Jira tasks, ranked by priority and by how often the service breaks, with a checklist for each.'],
+  systemmap:['Workspace','System map','How a task is tested here: the flow, the agents and their skills, the kinds of testing and where it sits in development. Read from this install, so it shows the current state.'],
   structure:['Reference','Structure','The agents, their skills and the knowledge files they read. Files can be edited here.'],
   runs:['Agents','Ticket analyses','A QA agent reads the ticket, the specs and the code, and reports what does not add up.'],
   qamcp:['Agents','QA MCP','Runs a test process against the connected test environment.'],
@@ -438,6 +439,7 @@ function showTab(t){
   if(t==='runs')refreshAll();
   if(t==='tfmonitor')loadMonitor();
   if(t==='structure')loadStructure();
+  if(t==='systemmap')loadSystemMap();
   if(t==='quicktest')qtLoad();
   if(t==='start'&&typeof gsLoad==='function')gsLoad();
   if(t==='cicd')ciLoad();
