@@ -14,9 +14,10 @@ const GS_DOC_EXT=/\.(md|markdown|txt|csv|json|ya?ml|feature)$/i;
 async function gsLoad(){
   try{GS.st=await api('/api/getstarted')}catch(e){$('#gsRoot').innerHTML=`<div class="chk bad">${esc(e.message)}</div>`;return}
   if(!GS.llm)try{GS.llm=await api('/api/llm')}catch(_){GS.llm=null}
+  if(GS.llm&&GS.llm.testFailed&&!GS.msg.ai)GS.msg.ai={ok:false,text:gsAiHint(GS.llm.testFailed)};
   if(GS.open==null)GS.open=GS.st.next;
   gsPaint();gsNav();gsPoll();
-  if(!GS.det&&!(GS.st.steps[0].done)){GS.det={};try{GS.det=await api('/api/llm/detect')}catch(_){}gsPaint()}
+  if(!GS.det&&!(GS.st.steps[0].done)&&!(GS.llm&&GS.llm.hosted)){GS.det={};try{GS.det=await api('/api/llm/detect')}catch(_){}gsPaint()}
 }
 function gsNav(){
   const b=$('#nb-start');if(!b||!GS.st)return;
@@ -123,7 +124,9 @@ function gsPane(k){
         <div class="gs-detect" id="gsKeyDet">${kp?`${GS_OK} ${kp.name}`:''}</div>
         <button type="button" class="go" id="gsKeyGo" ${GS.busy.ai?'disabled':''}>${GS.busy.ai?'Connecting':'Connect'}</button>
         <details class="gs-how"><summary>Get a key</summary>
-          <p class="gs-note">${GS_KEYS.map(x=>`<a href="${x.url}" target="_blank" rel="noopener">${x.name}</a>`).join(', ')}. A subscription is not an API key.</p></details>
+          <p class="gs-note">${GS_KEYS.map(x=>`<a href="${x.url}" target="_blank" rel="noopener">${x.name}</a>`).join(', ')}. A subscription is not an API key.</p>
+          <ol class="gs-note gs-steps"><li>Open the link and sign in (or create a developer account).</li><li>Add credit or a payment method there: the provider bills each run by use, not Flawtrace.</li><li>Create a key, copy it and paste it above.</li></ol>
+          <p class="gs-note">Set a monthly limit under Settings &rarr; AI provider, so a run never costs more than you planned.</p></details>
       </div>
       ${gsMsg('ai')}
       <p class="gs-alt"><button type="button" class="linkish" id="gsAiMore">Other providers</button></p>`;
@@ -218,7 +221,7 @@ function gsTestHtml(s){
 /* ---------- actions ---------- */
 function gsWire(){
   const root=$('#gsRoot');
-  root.querySelectorAll('[data-gs-open]').forEach(b=>b.onclick=()=>{const k=b.dataset.gsOpen;GS.open=GS.open===k&&b.classList.contains('gs-title')?'':k;gsPaint();if(GS.open==='ai'&&!GS.det){GS.det={};api('/api/llm/detect').then(d=>{GS.det=d;if(GS.open==='ai')gsPaint()}).catch(()=>{})}const el=$('#gs-'+k);if(el&&GS.open)el.scrollIntoView({block:'nearest',behavior:'smooth'})});
+  root.querySelectorAll('[data-gs-open]').forEach(b=>b.onclick=()=>{const k=b.dataset.gsOpen;GS.open=GS.open===k&&b.classList.contains('gs-title')?'':k;gsPaint();if(GS.open==='ai'&&!GS.det&&!(GS.llm&&GS.llm.hosted)){GS.det={};api('/api/llm/detect').then(d=>{GS.det=d;if(GS.open==='ai')gsPaint()}).catch(()=>{})}const el=$('#gs-'+k);if(el&&GS.open)el.scrollIntoView({block:'nearest',behavior:'smooth'})});
   root.querySelectorAll('[data-gs-go]').forEach(b=>b.onclick=()=>gsGo(b.dataset.gsGo));
   root.querySelectorAll('[data-gs-src]').forEach(b=>b.onclick=()=>{GS.src=GS.src===b.dataset.gsSrc?'':b.dataset.gsSrc;GS.msg.sources=null;gsPaint()});
   root.querySelectorAll('[data-gs-rm]').forEach(b=>b.onclick=()=>gsDocRemove(b.dataset.gsRm));
@@ -272,15 +275,15 @@ async function gsConnect(b){
     await post('/api/llm',{model:'',...b});
     const t=await post('/api/llm/test',{});
     if(t.ok){GS.keyDraft='';gsForget('gsKey');GS.llm=await api('/api/llm').catch(()=>GS.llm);const lab=GS.llm&&(GS.llm.providers.find(p=>p.id===GS.llm.selected)||{}).label;GS.msg.ai={ok:true,text:`Connected: ${lab||'AI'}${GS.llm&&GS.llm.model?', '+GS.llm.model:''}.`};GS.st=await api('/api/getstarted');GS.open=GS.st.next}
-    else GS.msg.ai={ok:false,text:gsAiHint(t.error)};
+    else{GS.msg.ai={ok:false,text:gsAiHint(t.error)};GS.llm=await api('/api/llm').catch(()=>GS.llm);GS.st=await api('/api/getstarted').catch(()=>GS.st);GS.open='ai'}
   }catch(e){GS.msg.ai={ok:false,text:e.message}}
   GS.busy.ai=false;gsPaint();gsNav();
 }
 // Turns the provider's error into what to do about it.
 function gsAiHint(err){
   const e=String(err||'');
-  if(/401|invalid.*key|authentication|unauthor|API key not valid/i.test(e))return 'Key refused.';
-  if(/credit|billing|quota|insufficient|429/i.test(e))return 'No credit left or rate limit reached.';
+  if(/401|invalid.*key|authentication|unauthor|API key not valid/i.test(e))return 'The provider refused this key: it is mistyped, revoked or belongs to another provider. Create a new key in the provider\'s console and paste it here.';
+  if(/credit|billing|quota|insufficient|429/i.test(e))return 'The key works, but the provider account has no credit left or hit its rate limit. Add credit in the provider\'s console (Billing), then click Connect again.';
   if(/Choose a model name/i.test(e))return 'Could not read the model list. Set a model under Other providers.';
   if(/model .*(does not exist|not found)/i.test(e))return 'Model not available for this key. Change it under Other providers.';
   if(/fetch failed|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|timed? ?out/i.test(e))return 'Cannot reach the provider. Check the network or proxy.';

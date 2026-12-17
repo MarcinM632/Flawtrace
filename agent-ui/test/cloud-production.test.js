@@ -77,3 +77,34 @@ test('the workspace processes get no database connection', () => {
   assert.ok(pass, 'the environment allow-list of the workspace process');
   assert.doesNotMatch(pass[1], /DATABASE|PG/);
 });
+
+test('workspace users must pass through every folder above CLOUD_DATA, or the gateway names the closed one', () => {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-closed-'));
+  try {
+    const data = path.join(top, 'inner', 'data');
+    fs.mkdirSync(data, { recursive: true });
+    fs.chmodSync(top, 0o700);
+    const run = () => spawnSync(process.execPath, ['-e', `process.stdout.write(require('./cloud/server').closedParent(${JSON.stringify(data)}))`], { cwd: APP, env: { PATH: process.env.PATH, CLOUD_DATA: data }, encoding: 'utf8' });
+    assert.equal(run().stdout, top, 'the closed folder is named');
+    fs.chmodSync(top, 0o711);
+    assert.equal(run().stdout, '', 'nothing closed once others may pass through');
+  } finally { fs.chmodSync(top, 0o700); fs.rmSync(top, { recursive: true, force: true }); }
+});
+
+test('a workspace that does not start: a page with a way forward, the raw error only in the gateway log', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-down-'));
+  try {
+    const code = `const s=require('./cloud/server');const out=[];const res={writeHead(st,h){if(!Number.isInteger(st))throw new Error('bad status '+st);out.push(st)},setHeader(){},end(b){out.push(String(b||''))}};
+      const req={method:'GET',headers:{accept:'text/html'}};
+      s.notStarted(req,res,'org1',Object.assign(new Error('EACCES: permission denied, mkdir /data/orgs/org1'),{code:'EACCES'}));
+      s.notStarted(req,res,'org1',Object.assign(new Error('The service is busy right now. Try again in a minute.'),{code:503,tell:true}));
+      process.stdout.write(JSON.stringify(out));`;
+    const r = spawnSync(process.execPath, ['-e', code], { cwd: APP, env: { PATH: process.env.PATH, CLOUD_DATA: data, CONTACT_EMAIL: 'help@flaw.test' }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout).filter((x) => typeof x === 'string' && x.length);
+    assert.match(out[0], /Workspace not available/); assert.match(out[0], /Try again/); assert.match(out[0], /help@flaw\.test/);
+    assert.ok(!/EACCES|mkdir/.test(out[0]), 'no raw process error for the customer');
+    assert.match(r.stderr, /did not start: EACCES/, 'the raw error goes to the gateway log');
+    assert.match(out[1], /The service is busy right now/, 'a known reason is told as it is');
+  } finally { fs.rmSync(data, { recursive: true, force: true }); }
+});

@@ -96,7 +96,7 @@ is missing, the Stripe key is a test key, or `DATABASE_URL` points at another ho
 
 ## Single sign-on and the activity log
 
-**Single sign-on (OpenID Connect).** The owner of a workspace opens Account > Single sign-on and registers a web application at the company's provider (Microsoft Entra ID, Google Workspace, Okta, Auth0, Keycloak, any OIDC provider) with the redirect address shown there (`https://<site>/_gw/sso/callback`). The owner then enters the issuer, the client id and secret, and the company's e-mail domains. On save, the gateway reads the provider's configuration, so a wrong issuer is caught then.
+**Single sign-on (OpenID Connect).** The owner of a workspace opens Account > Single sign-on and registers a web application at the company's provider (Microsoft Entra ID, Google Workspace, Okta, Auth0, Keycloak, any OIDC provider) with the redirect address shown there (`https://app.<domain>/_gw/sso/callback`, the app host). The owner then enters the issuer, the client id and secret, and the company's e-mail domains. On save, the gateway reads the provider's configuration, so a wrong issuer is caught then.
 
 - Sign-in uses the authorization code flow with PKCE, state and nonce. The gateway checks the id_token itself: the signature against the provider's keys (RS256, PS256 or ES256), the issuer, the audience, the expiry and the nonce.
 - Someone from those domains who signs in for the first time joins the workspace as a member, within its seats. An address that already belongs to another workspace is refused.

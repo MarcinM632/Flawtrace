@@ -57,7 +57,8 @@ function removeDoc(knowledgeDir, rel) {
  */
 /** @param {any} o0 */
 function status({ llm, quick = [], sources = {}, onboarding = {}, docs = [] }) {
-  const aiOk = !!(llm && llm.chosen && (llm.keySet || !(llm.providers || []).find((p) => p.id === llm.selected && p.needsKey)));
+  // A connection whose last test failed (a refused key, a model the key cannot use) is not a finished step.
+  const aiOk = !!(llm && llm.chosen && !llm.testFailed && (llm.keySet || !(llm.providers || []).find((p) => p.id === llm.selected && p.needsKey)));
   const last = quick[0] || null;
   const doneQt = quick.find((q) => q.status === 'done') || null;
   const app = { url: (doneQt || last || {}).url || '', apiBaseUrl: sources.api ? (sources.apiBaseUrl || '') : '', quick: last ? { id: last.id, status: last.status, progress: last.progress, url: last.url, error: last.error || '', pages: last.stats ? last.stats.pages : 0, findings: last.findings || 0 } : null };

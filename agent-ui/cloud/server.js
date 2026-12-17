@@ -101,6 +101,22 @@ function pricePlaceholders() {
     out[k + '_PRICE'] = c ? c.priceText : ''; out[k + '_PER_MONTH'] = c ? c.perMonthText : ''; out[k + '_SAVE'] = c ? String(c.save) : '0'; }
   return out;
 }
+// The workspace could not start. A reason meant for the customer (busy, storage full: errors marked `tell`) is told as it is; anything else
+// goes to the gateway log and the customer gets a plain page with a way forward, never a raw process error.
+function notStarted(req, res, orgId, e) {
+  const known = !!(e && e.tell); // reasons tenants.js marks as meant for the customer (busy, storage full, …)
+  if (!known) console.error(`workspace ${orgId} did not start: ${e && e.message}`);
+  const text = known ? String(e.message) : 'Your workspace did not start. This is on our side, not yours, and your data is safe. Try again in a minute.';
+  const status = Number.isInteger(e && e.code) && e.code >= 400 && e.code < 600 ? e.code : 503;
+  if (!wantsHtml(req)) return json(res, status, { error: text });
+  const esc = (v) => String(v).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const contact = /example\.com$/.test(cfg.CONTACT_EMAIL) ? '' : `<p class="sub">If it keeps happening, write to <a href="mailto:${esc(cfg.CONTACT_EMAIL)}">${esc(cfg.CONTACT_EMAIL)}</a>.</p>`;
+  return send(res, status, `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Workspace not available · Flawtrace</title><meta name="robots" content="noindex"><link rel="icon" href="/_gw/static/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/_gw/static/gw.css"></head>
+<body><main class="shell"><a class="brand" href="${esc(cfg.siteUrl)}"><img src="/_gw/static/logo.svg" alt="" width="30" height="30">Flawtrace</a>
+<div class="panel"><h1>Workspace not available</h1><p class="sub">${esc(text)}</p>${contact}
+<div class="row"><a class="btn" href="/">Try again</a><a class="btn ghost" href="/_gw/account">Account</a></div></div></main></body></html>`, 'text/html; charset=utf-8');
+}
 const partial = (n) => { try { return fs.readFileSync(path.join(SITE_DIR, 'partials', n + '.html'), 'utf8'); } catch (_) { return ''; } };
 // Strony i pliki są czytane i składane (nagłówek, stopka, ceny) raz; potem z pamięci, z ETag, więc powtórna wizyta
 // to 304 bez treści. Zmiana pliku na dysku (data modyfikacji) unieważnia wpis.
@@ -387,7 +403,7 @@ async function product(req, res, p) {
   if (!acc.ok) return wantsHtml(req) ? redirect(res, s.user.role === 'owner' && billing.enabled() && acc.state !== 'suspended' ? '/_gw/checkout' : '/_gw/account') : json(res, 402, { error: acc.label, state: acc.state });
   if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) return json(res, 403, { error: 'Cross-site request refused.' });
   let t;
-  try { t = await tenants.ensure(s.org.id); } catch (e) { return wantsHtml(req) ? send(res, e.code || 503, `<!doctype html><meta charset=utf-8><title>Flawtrace</title><p style="font:16px system-ui;max-width:520px;margin:15vh auto">${String(e.message).replace(/[<&]/g, '')}</p>`, 'text/html; charset=utf-8') : json(res, e.code || 503, { error: e.message }); }
+  try { t = await tenants.ensure(s.org.id); } catch (e) { return notStarted(req, res, s.org.id, e); }
   tenants.touch(s.org.id);
   // Who changed what in the workspace: every request that changes something, recorded here and not by the workspace
   // process, so the log does not depend on the product code. Reads are not logged.
@@ -418,7 +434,7 @@ async function ciPass(req, res, p) {
     if (!tenants.tenants.has(org.id) && !auth.allow('hook-wake:' + org.id, 30, 3600000)) return json(res, 429, { error: 'Too many webhook calls for a sleeping workspace.' });
   }
   let t;
-  try { t = await tenants.ensure(org.id); } catch (e) { return json(res, e.code || 503, { error: e.message }); }
+  try { t = await tenants.ensure(org.id); } catch (e) { return notStarted(req, res, org.id, e); }
   tenants.touch(org.id);
   forward(req, res, t, { orgId: org.id });
 }
@@ -503,12 +519,24 @@ function productionProblems(env = process.env) {
   return { fatal, warn };
 }
 
+/** The first folder above dir that other users cannot pass through, or ''. Workspace users need o+x on each (dir itself is set to 0711 by tenants.js). */
+function closedParent(dir) {
+  let real = path.resolve(dir);
+  try { real = fs.realpathSync(real); } catch (_) { /* not there yet */ }
+  for (let d = path.dirname(real); ; d = path.dirname(d)) {
+    try { if (!(fs.statSync(d).mode & 0o001)) return d; } catch (_) { /* not there yet: created later */ }
+    if (path.dirname(d) === d) return '';
+  }
+}
+
 function legalComplete() { return ![cfg.COMPANY_NAME, cfg.COMPANY_ADDRESS, cfg.COMPANY_ID, cfg.HOSTING_REGION, cfg.HOSTING_PROVIDER, cfg.GOVERNING_LAW].some((v) => /^\[/.test(v)) && !/example\.com$/.test(cfg.CONTACT_EMAIL); }
 
 async function start() {
   tenants.init();
   const kind = await db.open(path.join(cfg.DATA, 'gateway.db'));
   console.log(`Database: ${kind === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : 'SQLite ' + path.join(cfg.DATA, 'gateway.db')}`);
+  const blocked = tenants.isolated() ? closedParent(cfg.DATA) : '';
+  if (blocked) { console.error(`Cannot start: workspaces run as their own users and cannot pass through ${blocked} (it lets only its owner in). Put CLOUD_DATA under a folder others may pass through, e.g. /data, or run: chmod o+x ${blocked}`); process.exit(1); }
   const problems = productionProblems();
   for (const w of problems.warn) console.warn('Warning: ' + w);
   if (problems.fatal.length) {
@@ -560,4 +588,4 @@ function stop() { if (demoShop) demoShop.stop(); tenants.stopAll(); server.close
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { stop(); process.exit(0); });
 
 if (require.main === module) start().catch((e) => { console.error('Cannot start: ' + (e && e.message || e)); process.exit(1); });
-module.exports = { clientIp, start, stop, server, legalComplete, productionProblems };
+module.exports = { clientIp, start, stop, server, legalComplete, productionProblems, closedParent, notStarted };

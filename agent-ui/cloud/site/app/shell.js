@@ -17,7 +17,23 @@
     const t = document.createElement('span'); t.textContent = me.access.label; box.append(t);
     const a = document.createElement('a'); a.href = '/_gw/account'; a.textContent = 'Account';
     Object.assign(a.style, { color: '#0d1014', background: '#2fd1b9', textDecoration: 'none', padding: '4px 11px', borderRadius: '999px' });
-    box.append(a); document.body.append(box);
+    box.append(a);
+    // In the product's sidebar footer the chip takes the place of the local-only controls (server status, restart),
+    // so it covers nothing; on any other page it floats in the corner.
+    const foot = document.querySelector('.side-foot');
+    if (foot) {
+      Object.assign(box.style, { position: 'static', boxShadow: 'none', flex: '1', justifyContent: 'space-between', minWidth: '0', background: 'transparent', color: 'inherit', padding: '0', font: '500 12px system-ui, sans-serif' });
+      Object.assign(t.style, { lineHeight: '1.25', opacity: '.75' });
+      Object.assign(a.style, { flex: 'none' });
+      const restart = document.getElementById('restartBtn'); if (restart) restart.style.display = 'none';
+      // The server status shows only when something is wrong ("Server unreachable"), in place of the chip.
+      const conn = document.getElementById('conn');
+      if (conn) {
+        const sync = () => { const bad = conn.classList.contains('bad'); conn.style.display = bad ? '' : 'none'; box.style.display = bad ? 'none' : 'flex'; };
+        new MutationObserver(sync).observe(conn, { attributes: true, attributeFilter: ['class'] }); sync();
+      }
+      foot.prepend(box);
+    } else document.body.append(box);
   };
   const go = async () => { try { const r = await orig('/_gw/api/me', { credentials: 'same-origin' }); if (r.ok) make(await r.json()); } catch (_) { /* no chip */ } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();

@@ -41,7 +41,7 @@ function uidFor(orgId) {
   const used = new Set(Object.values(uidMap));
   let uid = cfg.TENANT_UID_BASE;
   while (used.has(uid)) uid++;
-  if (uid >= cfg.TENANT_UID_BASE + cfg.TENANT_UID_COUNT) throw Object.assign(new Error('No free workspace user ids left on this server.'), { code: 503 });
+  if (uid >= cfg.TENANT_UID_BASE + cfg.TENANT_UID_COUNT) throw Object.assign(new Error('No free workspace user ids left on this server.'), { code: 503, tell: true });
   uidMap[key] = uid;
   const tmp = uidFile() + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(uidMap), { mode: 0o600 });
@@ -158,13 +158,13 @@ async function ensure(orgId) {
 }
 async function launch(orgId) {
   let t;
-  if (tenants.size + launching.size > cfg.MAX_RUNNING_TENANTS) { await makeRoom(); if (tenants.size + launching.size > cfg.MAX_RUNNING_TENANTS) throw Object.assign(new Error('The service is busy right now. Try again in a minute.'), { code: 503 }); }
+  if (tenants.size + launching.size > cfg.MAX_RUNNING_TENANTS) { await makeRoom(); if (tenants.size + launching.size > cfg.MAX_RUNNING_TENANTS) throw Object.assign(new Error('The service is busy right now. Try again in a minute.'), { code: 503, tell: true }); }
   const dir = orgDir(orgId);
   fs.mkdirSync(path.join(dir, 'home'), { recursive: true });
   // Pliki tymczasowe (profile przeglądarek, pobrania) na dysku workspace, nie we wspólnym /tmp (w kontenerze to
   // tmpfs liczony do RAM i dzielony przez wszystkich klientów); czyszczone przy każdym starcie.
   fs.rmSync(path.join(dir, 'tmp'), { recursive: true, force: true }); fs.mkdirSync(path.join(dir, 'tmp'), { recursive: true });
-  if (await usedBytes(orgId, cfg.TENANT_DISK_MB * 1048576) > cfg.TENANT_DISK_MB * 1048576) { sizeCache.delete(orgId); throw Object.assign(new Error(`This workspace uses more than ${cfg.TENANT_DISK_MB} MB of storage. Delete old runs or contact support.`), { code: 507 }); }
+  if (await usedBytes(orgId, cfg.TENANT_DISK_MB * 1048576) > cfg.TENANT_DISK_MB * 1048576) { sizeCache.delete(orgId); throw Object.assign(new Error(`This workspace uses more than ${cfg.TENANT_DISK_MB} MB of storage. Delete old runs or contact support.`), { code: 507, tell: true }); }
   const port = await freePort();
   const token = crypto.randomBytes(24).toString('hex');
   const logFd = fs.openSync(path.join(dir, 'server.log'), 'a', 0o600);

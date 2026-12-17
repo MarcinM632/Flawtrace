@@ -14,7 +14,9 @@ const auth = require('./auth');
 const err = (message, code = 400) => Object.assign(new Error(message), { code });
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const DOMAIN = /^(?=.{3,120}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
-const redirectUri = () => `${cfg.siteUrl}/_gw/sso/callback`;
+// The provider sends the browser back to the app host: /_gw/* lives there (the site host answers 404) and so does the
+// state cookie set by /_gw/sso/start.
+const redirectUri = () => `${cfg.appUrl}/_gw/sso/callback`;
 
 // The client secret is stored encrypted with a key of the gateway's master secret (AES-256-GCM).
 /** @type {(orgId?: any) => string} */

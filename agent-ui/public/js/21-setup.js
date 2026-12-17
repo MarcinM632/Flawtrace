@@ -17,7 +17,7 @@ function setupPanels(){
   if(!SETUP.panels.length)SETUP.panels=[...document.querySelectorAll('#view-sources > .col > section.panel')].slice(1,7);
   return SETUP.panels;
 }
-const setupAiDone=()=>{if(SETUP.ai.llm&&SETUP.ai.llm.chosen)return true;try{return !!localStorage.getItem('setup.ai.mcp')}catch(_){return false}};
+const setupAiDone=()=>{if(SETUP.ai.llm&&SETUP.ai.llm.chosen&&!SETUP.ai.llm.testFailed)return true;try{return !!localStorage.getItem('setup.ai.mcp')}catch(_){return false}};
 // Step 0 is the AI connection; the Sources steps follow, so their ticks are shifted by one.
 const setupDone=()=>{const s=SRC.data&&SRC.data.status;return s?[setupAiDone(),...srcStepsDone(s)]:[setupAiDone()]};
 const setupApiReady=()=>!!(SRC.data&&SRC.data.status&&SRC.data.status.api);

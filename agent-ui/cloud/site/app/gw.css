@@ -32,12 +32,13 @@ h2 { font-size: 18px; letter-spacing: -.01em; margin: 0 0 4px; }
 .sub { color: var(--muted); margin: 0 0 22px; }
 label { display: block; font-weight: 600; font-size: 14.5px; margin: 16px 0 6px; }
 label small { font-weight: 400; color: var(--muted); }
-input[type=text], input[type=email], input[type=password] { width: 100%; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
+input:not([type]), input[type=text], input[type=url], input[type=email], input[type=password] { width: 100%; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
 input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 input[readonly] { opacity: .75; }
 .hint { color: var(--muted); font-size: 13.5px; margin: 6px 0 0; }
 .check { display: grid; grid-template-columns: 20px 1fr; gap: 10px; align-items: start; font-weight: 400; margin: 18px 0 0; font-size: 14.5px; }
 .check input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); }
+.check small { grid-column: 2; display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid transparent; border-radius: 10px; padding: 11px 20px; font: 650 15.5px/1.2 var(--sans); text-decoration: none; cursor: pointer; background: var(--accent); color: var(--accent-ink); transition: background .15s; }
 .btn:hover { background: var(--accent-hover); color: var(--accent-ink); }
 .btn:disabled { opacity: .6; cursor: default; }

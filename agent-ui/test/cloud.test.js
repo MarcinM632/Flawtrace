@@ -522,6 +522,8 @@ test('single sign-on (OIDC): set by the owner, a colleague joins through the pro
       assert.equal(st.status, 302, st.text);
       const u = new URL(st.headers.location); assert.equal(u.origin + u.pathname, ISS + '/authorize');
       assert.equal(u.searchParams.get('code_challenge_method'), 'S256'); assert.equal(u.searchParams.get('login_hint'), email);
+      // The provider sends the browser to redirect_uri: it must be the app host, where /_gw/sso/callback is served.
+      const back = new URL(u.searchParams.get('redirect_uri')); assert.equal(back.host, APPH()); assert.equal(back.pathname, '/_gw/sso/callback');
       Object.assign(pending, { email, nonce: u.searchParams.get('nonce'), challenge: u.searchParams.get('code_challenge') });
       return u.searchParams.get('state');
     };

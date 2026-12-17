@@ -200,8 +200,12 @@ async function handle(req, res, p, { body, json }) {
       } catch (e) { return json(res, e.code || 500, { error: e.message }), true; }
     }
     if (req.method === 'POST' && p === '/api/llm/test') {
-      try { const r = await llm.complete('Reply with the single word OK.', 'ping', { timeoutMs: llm.current().id === 'acp' ? 180000 : 45000 }); return json(res, 200, { ok: true, text: String(r.text).slice(0, 80), provider: r.provider, usage: r.usage || null }), true; }
-      catch (e) { return json(res, 200, { ok: false, error: e.message }), true; }
+      const sig = llm.testSig();
+      let r;
+      try { r = await llm.complete('Reply with the single word OK.', 'ping', { timeoutMs: llm.current().id === 'acp' ? 180000 : 45000 }); }
+      catch (e) { try { llm.markTest(false, e.message, sig); } catch (_) { /* the answer matters more */ } return json(res, 200, { ok: false, error: e.message }), true; }
+      try { llm.markTest(true, '', sig); } catch (_) { /* the answer matters more */ }
+      return json(res, 200, { ok: true, text: String(r.text).slice(0, 80), provider: r.provider, usage: r.usage || null }), true;
     }
   }
   if (p !== '/api/v1' && !p.startsWith('/api/v1/')) return false;

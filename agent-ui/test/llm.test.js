@@ -90,3 +90,25 @@ test('your own agent (ACP): presets, a custom command with a quoted path, and th
   llm.update({ provider: 'claude-cli' });
   assert.deepEqual(llm.runnerFor('uitest'), { kind: 'claude-cli' });
 });
+
+test('a key refused at its last test is not used for runs, and a change of key or model clears the mark', () => {
+  llm.update({ provider: 'anthropic', model: 'm-1', baseUrl: base, key: 'refused-key-1234' });
+  llm.markTest(false, 'Anthropic: 401 invalid x-api-key');
+  assert.match(llm.view().testFailed, /401/);
+  const r = llm.runnerFor('qamcp');
+  assert.equal(r.kind, 'unsupported'); assert.match(r.note, /refused at its last test/);
+  llm.update({ provider: 'anthropic', model: 'm-1', baseUrl: base, key: 'a-new-key-5678' });
+  assert.equal(llm.view().testFailed, '', 'another key is not marked');
+  assert.equal(llm.runnerFor('qamcp').kind, 'api');
+  llm.markTest(false, 'overloaded');
+  assert.equal(llm.runnerFor('qamcp').kind, 'api', 'a passing problem (not a refused key) does not block runs');
+  llm.markTest(true);
+  assert.equal(llm.view().testFailed, '');
+});
+
+test('a refused primary key does not block runs when a backup provider is set', () => {
+  llm.update({ provider: 'anthropic', model: 'm-1', baseUrl: base, key: 'refused-key-9999', fallbacks: [{ provider: 'openai', model: 'o-1', key: 'backup-key-1234', baseUrl: base }] });
+  llm.markTest(false, 'Anthropic: 401 invalid x-api-key');
+  assert.equal(llm.runnerFor('qamcp').kind, 'api');
+  llm.update({ provider: 'anthropic', model: 'm-1', baseUrl: base, fallbacks: [] });
+});

@@ -97,6 +97,9 @@ function runnerFor(mode) {
     if (API_MODES.has(mode)) {
       if (c.def.needsKey && !c.key) return { kind: 'unsupported', note: `No API key for ${c.def.label}. Add it in Settings > AI provider.` };
       if (!c.model) return { kind: 'unsupported', note: 'Choose a model name in Settings > AI provider.' };
+      // The provider refused exactly this key at its last test: a run would fail at its first call.
+      // With a backup provider the run still starts: the agent loop moves to the backup on a refused key.
+      if (!c.fallbacks.length && /\b401\b|invalid.*key|authenticat|unauthori[sz]ed|API key not valid/i.test(testFailed())) return { kind: 'unsupported', note: `Your ${c.def.label} key was refused at its last test. Paste a valid key in Settings > AI provider (or Get started), then start the run again.` };
       return { kind: 'api', label: c.def.label, provider: { id: c.id, key: c.key, model: c.model, baseUrl: c.baseUrl }, fallbacks: c.fallbacks, budget: c.budget };
     }
     if (hosted()) return { kind: 'unsupported', note: 'Autotests run code and write into a repository, so they are not part of Flawtrace Cloud yet. The other agents are available.' };
@@ -114,9 +117,25 @@ function runnerFor(mode) {
 
 const mask = (k) => (k ? (k.length > 10 ? k.slice(0, 3) + '…' + k.slice(-4) : '••••') : '');
 
+// The last "Test" of the connection, tied to what was tested (provider, model, address, key) by a hash. A refused key
+// stays saved (the user may fix the model instead), but the setup does not count it as connected until a test passes.
+const sigOf = (c) => require('crypto').createHash('sha256').update([c.id, c.model, c.baseUrl, c.key].join('\n')).digest('base64url').slice(0, 22);
+/** The signature of the settings in use now: take it before a test, so a save during the test does not get its result. */
+const testSig = () => sigOf(current());
+function markTest(ok, error = '', sig = testSig()) {
+  const cfg = load();
+  cfg.lastTest = { ok: !!ok, error: ok ? '' : String(error).slice(0, 300), sig, at: Date.now() };
+  save(cfg);
+}
+/** The error of the last test, if it failed for exactly the settings in use now; else ''. */
+function testFailed() {
+  const t = load().lastTest;
+  return t && !t.ok && t.sig === sigOf(current()) ? t.error || 'The last test failed.' : '';
+}
 function view() {
   const c = current();
   return {
+    testFailed: testFailed(),
     fallbacks: (load().fallbacks || []).slice(0, MAX_FALLBACKS).map((f) => ({ provider: f.provider, model: f.model, baseUrl: ((load().baseUrls || {})[f.provider]) || '', keySet: !!((load().keys || {})[f.provider] || process.env[ENV_KEYS[f.provider]]), keyHint: mask((load().keys || {})[f.provider] || process.env[ENV_KEYS[f.provider]]), active: c.fallbacks.some((x) => x.id === f.provider && x.model === f.model) })),
     budget: c.budget, defaultRunTokens: DEFAULT_RUN_TOKENS,
     selected: c.id, chosen: !!load().provider, model: c.model, baseUrl: c.baseUrl, keySet: !!c.key, keyHint: mask(c.key),
@@ -232,4 +251,4 @@ async function complete(system, input, { timeoutMs = 240000, model = '', purpose
   }
 }
 
-module.exports = { PROVIDERS, REPORT_LANGUAGES, acpCommand, complete, current, languageDirective, mask, reportLanguage, runnerFor, update, view };
+module.exports = { PROVIDERS, REPORT_LANGUAGES, acpCommand, complete, current, languageDirective, markTest, mask, reportLanguage, runnerFor, testFailed, testSig, update, view };

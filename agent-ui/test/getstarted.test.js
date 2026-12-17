@@ -65,6 +65,8 @@ function fakeLlm() {
   const srv = http.createServer((req, res) => {
     let b = ''; req.on('data', (c) => { b += c; });
     req.on('end', () => {
+      // A wrong key: the provider refuses it, as a real one does.
+      if (/wrong-key/.test(req.headers.authorization || '')) { res.writeHead(401, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'invalid api key' } })); }
       const j = JSON.parse(b || '{}');
       const sys = (j.messages.find((m) => m.role === 'system') || {}).content || '';
       const user = (j.messages.filter((m) => m.role === 'user').pop() || {}).content || '';
@@ -99,8 +101,17 @@ test('end to end: AI → document → teach the agents → ready, knowledge file
     let s = await get('/api/getstarted');
     assert.equal(s.ready, false); assert.equal(s.steps[2].done, false); assert.equal(s.steps[3].done, false);
 
-    let r = await send('/api/llm', { provider: 'openai-compatible', baseUrl: llm.url, model: 'stand-in' });
+    // A refused key stays saved, but the step is not done and the reason is shown, until a test passes.
+    let r = await send('/api/llm', { provider: 'openai-compatible', baseUrl: llm.url, model: 'stand-in', key: 'wrong-key' });
     assert.equal(r.status, 200, JSON.stringify(r.j));
+    r = await send('/api/llm/test', {});
+    assert.equal(r.j.ok, false, JSON.stringify(r.j));
+    s = await get('/api/getstarted');
+    assert.equal(s.steps[0].done, false); assert.equal(s.next, 'ai');
+    assert.match((await get('/api/llm')).testFailed, /401|invalid/i);
+    r = await send('/api/llm', { provider: 'openai-compatible', baseUrl: llm.url, model: 'stand-in', clearKey: true });
+    assert.equal(r.status, 200, JSON.stringify(r.j));
+    assert.equal(r.j.testFailed, '', 'other settings than the refused ones are not marked');
     r = await send('/api/llm/test', {});
     assert.equal(r.j.ok, true, JSON.stringify(r.j));
     s = await get('/api/getstarted');

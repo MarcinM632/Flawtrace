@@ -8,6 +8,13 @@ const SETUP_AI=[
   {id:'local',prov:'openai-compatible',t:'Local or other model',d:'Ollama, vLLM, LiteLLM or any OpenAI-compatible address. Single-step features only.'},
   {id:'mcp',t:'I use Claude Desktop or ChatGPT',d:'Flawtrace calls no AI itself. Your assistant starts the tests through the MCP server or the API, on your own subscription.'},
 ];
+// Flawtrace Cloud runs every agent on the customer's key through its own agent loop: nothing is installed or signed in
+// on a machine, so only the key-based choices are offered, and their text says what they do there.
+const SETUP_AI_HOSTED={
+  api:'A key from the Anthropic, OpenAI or Google developer console, billed there by use. Runs the agents in Flawtrace.',
+  local:'Any OpenAI-compatible address on the internet (LiteLLM, OpenRouter, vLLM). Addresses inside your network cannot be reached from the cloud.',
+};
+const setupAiChoices=()=>SETUP.ai.llm&&SETUP.ai.llm.hosted?SETUP_AI.filter(c=>SETUP_AI_HOSTED[c.id]).map(c=>({...c,tag:c.id==='api'?'Recommended':'',d:SETUP_AI_HOSTED[c.id]})):SETUP_AI;
 
 async function setupAiStart(){
   const a=SETUP.ai;
@@ -17,7 +24,7 @@ async function setupAiStart(){
     a.card=v.selected==='claude-cli'?'claude':v.selected==='acp'?(v.acp&&v.acp.preset==='codex'?'codex':'acp'):v.selected==='openai-compatible'?'local':'api';
   }
   setupAiPaint();
-  if(!a.det){
+  if(!a.det&&!(a.llm&&a.llm.hosted)){
     try{a.det=await api('/api/llm/detect')}catch(_){a.det={}}
     if(SETUP.open&&SETUP.i===0)setupAiPaint();
   }
@@ -33,7 +40,8 @@ function setupAiPaint(){
   const stage=$('#setupStage');
   if(SETUP.i!==0||!stage)return;
   const a=SETUP.ai,det=a.det;
-  const cards=SETUP_AI.map(c=>{
+  const hosted=!!(a.llm&&a.llm.hosted);
+  const cards=setupAiChoices().map(c=>{
     const f=!c.tool||!det?null:!!(det[c.tool]&&det[c.tool].found);
     const st=f===true&&det[c.tool].loggedIn===false?'<span class="wz-st bad">Installed, not signed in yet</span>'
       :f===true?`<span class="wz-st ok">${det[c.tool].loggedIn?'Signed in on this machine':'Found on this machine'}</span>`
@@ -42,7 +50,7 @@ function setupAiPaint(){
     return `<button type="button" class="wz-card ${a.card===c.id?'on':''}" data-wz="${c.id}" aria-pressed="${a.card===c.id}"><span class="wz-t"><b>${c.t}</b>${c.tag?`<span class="tag acc">${c.tag}</span>`:''}</span><span class="wz-d">${c.d}</span>${st}</button>`;
   }).join('');
   stage.innerHTML=`<div class="wz"><p class="setup-kicker">AI connection</p><h3>How should Flawtrace use an AI?</h3>
-    <p class="setup-lead"><b>You use your own account or key. Flawtrace never pays for or sees your usage.</b> A Claude.ai or ChatGPT <b>subscription is not an API key</b>: with a plain subscription pick Claude Code, ChatGPT through Codex, or the last option.</p>
+    <p class="setup-lead">${hosted?'<b>You use your own API key, billed by your AI provider. Flawtrace never pays for or sees your usage.</b> A Claude.ai or ChatGPT <b>subscription is not an API key</b>: create a key in the provider\'s developer console.':'<b>You use your own account or key. Flawtrace never pays for or sees your usage.</b> A Claude.ai or ChatGPT <b>subscription is not an API key</b>: with a plain subscription pick Claude Code, ChatGPT through Codex, or the last option.'}</p>
     <div class="wz-cards">${cards}</div><div id="wzForm" class="wz-form"></div></div>`;
   setupAiForm();
 }
@@ -50,7 +58,7 @@ function setupAiPaint(){
 function setupAiForm(){
   const a=SETUP.ai,v=a.llm,box=$('#wzForm');
   if(!box)return;
-  const c=SETUP_AI.find(x=>x.id===a.card);
+  const c=setupAiChoices().find(x=>x.id===a.card);
   if(!c){box.innerHTML='';return}
   const m=a.msg?`<span class="st-res"><span class="${a.msg.ok?'ok-t':'bad-t'}">${esc(a.msg.text)}</span></span>`:'';
   if(c.id==='mcp'){
@@ -71,7 +79,7 @@ function setupAiForm(){
       <label>API key ${saved?`<span class="st-hint">saved: ${esc(v.keyHint)}</span>`:''}<input id="wzKey" type="password" placeholder="${saved?'leave empty to keep the saved key':'paste your key'}" autocomplete="off"></label>`;
   }else if(c.id==='local'){
     const on=v.selected==='openai-compatible';
-    f=`<label>Address <span class="tag acc">required</span><input id="wzUrl" value="${esc(on?v.baseUrl:'')}" placeholder="http://localhost:11434/v1" autocomplete="off"></label>
+    f=`<label>Address <span class="tag acc">required</span><input id="wzUrl" value="${esc(on?v.baseUrl:'')}" placeholder="${v.hosted?'https://your-gateway.example.com/v1':'http://localhost:11434/v1'}" autocomplete="off"></label>
       <label>Model<input id="wzModel" value="${esc(on?v.model:'')}" placeholder="model name served at the address" autocomplete="off"></label>
       <label>API key (only if the endpoint needs one)<input id="wzKey" type="password" placeholder="optional" autocomplete="off"></label>`;
   }else if(c.id==='acp'){
@@ -167,6 +175,7 @@ $('#setupStage').addEventListener('click',async e=>{
     a.msg={ok:true,text:'Testing…'};setupAiForm();
     try{const r=await post('/api/llm/test',{});a.msg=r.ok?{ok:true,text:'Works. The AI answered: '+r.text}:{ok:false,text:r.error}}
     catch(err){a.msg={ok:false,text:err.message}}
+    try{a.llm=await api('/api/llm')}catch(_){/* keep the last view */}
     setupAiForm();setupTicks();
   }
 });
