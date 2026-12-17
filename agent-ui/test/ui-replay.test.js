@@ -9,14 +9,14 @@ const { spawn } = require('node:child_process');
 const replay = require('../lib/ui-replay');
 
 // Atrapa serwera Playwright MCP: odpowiada na akcje tekstem z adresem strony, a browser_take_screenshot zapisuje plik
-// w katalogu wyjściowym (jak --output-dir) i odsyła obraz.
+// i odsyła obraz. Jak prawdziwy serwer: nazwę względną liczy od swojego katalogu roboczego, nie od --output-dir.
 const FAKE = `
-const fs = require('fs'), path = require('path'), out = process.argv[2];
+const fs = require('fs'), path = require('path');
 require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
   const m = JSON.parse(l);
   if (m.method !== 'tools/call') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: {} }) + '\\n');
   const { name, arguments: a } = m.params;
-  if (name === 'browser_take_screenshot') { fs.writeFileSync(path.join(out, a.filename), 'JPEG'); return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'image', data: 'AAAA', mimeType: 'image/jpeg' }] } }) + '\\n'); }
+  if (name === 'browser_take_screenshot') { fs.writeFileSync(path.resolve(a.filename), 'JPEG'); return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'image', data: 'AAAA', mimeType: 'image/jpeg' }] } }) + '\\n'); }
   const failed = a && a.element === 'missing button';
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { isError: failed || undefined, content: [{ type: 'text', text: '- Page URL: https://t.example.com/' + (a.url ? 'home' : 'form') }] } }) + '\\n');
 });`;
@@ -25,7 +25,7 @@ function session(dir, calls, replayMax) {
   return new Promise((resolve) => {
     const shots = path.join(dir, 'shots'); fs.mkdirSync(shots, { recursive: true });
     const server = path.join(dir, 'fake.js'); fs.writeFileSync(server, FAKE);
-    const p = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), path.join(dir, 'ui-limit.json'), '20', '20', 'https://t.example.com', '5', String(replayMax), '--', process.execPath, server, shots]);
+    const p = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'ui-budget-proxy.js'), path.join(dir, 'ui-limit.json'), '20', '20', 'https://t.example.com', '5', String(replayMax), '--', process.execPath, server, '--output-dir', shots], { cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'rp-cwd-')) });
     const got = [];
     let buf = '';
     p.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { got.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });

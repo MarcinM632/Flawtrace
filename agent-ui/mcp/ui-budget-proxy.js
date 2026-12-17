@@ -30,6 +30,10 @@ const held = new Map(); // "fxs-<n>" -> { m, entry, url, console, network }: an 
 let sigN = 0;
 let replayN = 0;
 const [command, ...args] = argv.slice(sep + 1);
+// The replay screenshots go by absolute path into the server's --output-dir: a bare file name is resolved by the
+// Playwright MCP server against the client's working folder (it landed in the repository root), not the output folder.
+const outDir = args.indexOf('--output-dir') >= 0 ? args[args.indexOf('--output-dir') + 1] : '';
+const shotPath = (name) => (outDir ? require('path').join(outDir, name) : name);
 let exhausted = '';
 try { exhausted = JSON.parse(fs.readFileSync(limitFile, 'utf8')).reason || 'The browser budget is used up.'; } catch (_) { /* a fresh run */ }
 const b = budget({ actions: Number(actions), reads: Number(reads), exhausted, origin, ...(shots ? { shots: Number(shots) } : {}) });
@@ -125,7 +129,7 @@ readline.createInterface({ input: child.stdout }).on('line', (line) => {
     const shot = call.kind === 'action' && !failed && replayN < REPLAY ? `replay-${++replayN}.jpeg` : undefined;
     const done = { ...call, ms: Date.now() - call.t, url: url || undefined, error: failed || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined, shot };
     // Zrzut do odtworzenia przebiegu: żądanie proxy (id "fxr-…"), odpowiedź połykana niżej.
-    if (shot) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: `fxr-${replayN}`, method: 'tools/call', params: { name: 'browser_take_screenshot', arguments: { type: 'jpeg', filename: shot } } }) + '\n');
+    if (shot) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: `fxr-${replayN}`, method: 'tools/call', params: { name: 'browser_take_screenshot', arguments: { type: 'jpeg', filename: shotPath(shot) } } }) + '\n');
     if (SIGNALS && call.kind === 'action' && !failed && m.result) {
       const key = `fxs-${++sigN}`;
       const note = notes.get(m.id);

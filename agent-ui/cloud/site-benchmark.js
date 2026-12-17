@@ -28,7 +28,8 @@ function section(evalDir = EVAL_DIR) {
   const date = new Date(r.at).toISOString().slice(0, 10);
   const rows = [
     ['Seeded defects found', `${r.found} of ${r.total} (${pct(r.recall)})`],
-    ['False alarms', String(r.falseAlarms) + (r.precision != null ? ` (${pct(r.precision)} of reported defects were real)` : '')],
+    ['False alarms (traps reported as defects)', String(r.falseAlarms)],
+    ...(r.precision != null ? [['Findings that point at a planted defect', pct(r.precision)]] : []),
     ...(r.costUsd != null ? [['AI cost of the whole run', '$' + Number(r.costUsd).toFixed(2)]] : []),
     ...(r.minutes != null ? [['Time', `${r.minutes} min`]] : []),
     ['Measured', `${date}${r.commit ? ', version ' + String(r.commit).slice(0, 7) : ''}`],

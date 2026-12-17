@@ -27,7 +27,8 @@ test('the latest full run is shown as it was, not the best one', () => {
   ].join('\n') + '\n');
   const h = sb.section(d);
   assert.match(h, /18 of 30 \(60%\)/);
-  assert.match(h, /False alarms<\/th><td>2 \(90% of reported defects were real\)/);
+  assert.match(h, /False alarms \(traps reported as defects\)<\/th><td>2</);
+  assert.match(h, /point at a planted defect<\/th><td>90%/);
   assert.match(h, /\$7\.50/); assert.match(h, /41 min/); assert.match(h, /2026-12-17, version abcdef1/);
   assert.doesNotMatch(h, /24 of 30/);
   assert.doesNotMatch(h, /13 of 30/, 'a run whose API and UI phases never started is not shown');
