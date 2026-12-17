@@ -110,11 +110,11 @@ function serveFile(res, abs, { template = false, immutable = false, req = null }
   const k = abs + (template ? '|t' : '');
   const mt = (f) => { try { return fs.statSync(f).mtimeMs; } catch (_) { return 0; } };
   // Strona składana: ważna, dopóki nie zmieni się plik, nagłówek/stopka ani rok (stopka ma rok).
-  const mtime = template ? [mt(abs), mt(path.join(SITE_DIR, 'partials', 'header.html')), mt(path.join(SITE_DIR, 'partials', 'footer.html')), new Date().getFullYear()].join('/') : mt(abs);
+  const mtime = template ? [mt(abs), mt(path.join(SITE_DIR, 'partials', 'header.html')), mt(path.join(SITE_DIR, 'partials', 'footer.html')), new Date().getFullYear(), require('./site-benchmark').stamp()].join('/') : mt(abs);
   let c = fileCache.get(k);
   if (!c || c.mtime !== mtime) {
     let body = fs.readFileSync(abs);
-    if (template && ext === '.html') { let t = body.toString('utf8'); t = t.split('{{HEADER}}').join(partial('header')).split('{{FOOTER}}').join(partial('footer')); for (const [k2, v] of Object.entries(placeholders())) t = t.split(`{{${k2}}}`).join(v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]))); body = Buffer.from(t); }
+    if (template && ext === '.html') { let t = body.toString('utf8'); t = t.split('{{HEADER}}').join(partial('header')).split('{{FOOTER}}').join(partial('footer')).split('{{BENCHMARK}}').join(require('./site-benchmark').section()); for (const [k2, v] of Object.entries(placeholders())) t = t.split(`{{${k2}}}`).join(v.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]))); body = Buffer.from(t); }
     c = { mtime, body, etag: '"' + require('crypto').createHash('sha1').update(body).digest('base64url').slice(0, 20) + '"' };
     fileCache.set(k, c);
   }

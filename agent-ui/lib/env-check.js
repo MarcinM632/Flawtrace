@@ -129,7 +129,9 @@ async function check(opts = {}) {
       let authSeen = false;
       for (const p of paths) {
         const pr = await P(join(api.baseUrl, p), headers);
-        if (pr.status === 401 || pr.status === 403) { add('API: the key is accepted', false, `GET ${p}: ${statusText(pr)}${hasAuth ? ': the key or token under Sources is refused (expired?)' : ': the API needs a key, and none is set under Sources'}.`); authSeen = true; break; }
+        // Without a key under Sources a 401 is no stop: many APIs want a user's sign-in, which the agent does itself.
+        if ((pr.status === 401 || pr.status === 403) && !hasAuth) { add('API: the key is accepted', true, `GET ${p}: ${statusText(pr)}: the API asks for a sign-in and no key is set under Sources, so the agent has to sign in through the API itself.`, true); authSeen = true; break; }
+        if (pr.status === 401 || pr.status === 403) { add('API: the key is accepted', false, `GET ${p}: ${statusText(pr)}: the key or token under Sources is refused (expired?).`); authSeen = true; break; }
         if (pr.status && pr.status < 500) { add('API: the key is accepted', true, `GET ${p}: ${statusText(pr)}`); authSeen = true; note(pr, 'GET ' + p); break; }
         if (pr.status >= 500) { add('API: the key is accepted', false, `GET ${p}: ${statusText(pr)}: the service fails on a plain read.`); authSeen = true; break; }
       }

@@ -134,6 +134,9 @@ async function fullTestEnvCheck({ url, tracks, expect, login }) {
     api = { baseUrl: cfg.api.baseUrl, headers: cfg.api.authValue ? { [cfg.api.authHeader || 'Authorization']: cfg.api.authValue } : {}, probes: envCheck.readProbes(eps) };
   }
   const loginCheck = async ({ url: u, username, password }) => {
+    // A registration page has a password field too: filling it is no sign-in, so its "failure" says nothing.
+    let where = ''; try { const x = new URL(u); where = x.pathname + x.hash; } catch (_) { /* the explorer reports a bad address */ }
+    if (/register|sign-?up|create-?account|registration/i.test(where)) return { warn: true, note: 'the start page is a registration form, so the sign-in was not checked here' };
     const m = await require('./lib/explorer').explore({ url: u, login: { username, password }, maxPages: 1, maxClicksPerPage: 0, timeoutMs: 60000 });
     if (m.login && m.login.ok) return { ok: true };
     const n = (m.notes || []).find((x) => /sign-in|sign in/i.test(x)) || '';

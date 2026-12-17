@@ -92,6 +92,8 @@
   </div>
 </section>
 
+{{BENCHMARK}}
+
 <section id="how" class="tint">
   <div class="wrap">
     <h2>From connected sources to a verified report</h2>
@@ -211,7 +213,7 @@
     <details><summary>How does it avoid made-up facts?</summary><p>Three checks. Product knowledge is written only from numbered source documents and a fact without a valid source is dropped. Reports must cite their sources, and a second agent verifies the citations. API defects must point to a recorded call. Where the sources are silent, the agent is told to ask, not to guess.</p></details>
     <details><summary>Which AI models work?</summary><p>Claude, OpenAI and Gemini models through your own API key, and any service that speaks the OpenAI format. The agents were developed and tuned on Claude, so start there. Results on other models depend on the model.</p></details>
     <details><summary>Can it reach a test environment behind our VPN?</summary><p>Not in the cloud version. Flawtrace Cloud can only call public addresses. Test environments that are only reachable from inside a company network need a self-hosted installation, which is available on request.</p></details>
-    <details><summary>What is not available yet?</summary><p>Generating and running automated pytest suites, which would mean running code on our servers. Private repositories (the beta clones public https repositories; you can also add documents to the knowledge base directly). Connectors that read GitHub and GitLab issues and merge requests.</p></details>
+    <details><summary>What is not available yet?</summary><p>Generating and running automated pytest suites, which would mean running code on our servers. Connectors that read GitHub and GitLab issues and merge requests.</p></details>
     <details><summary>Who can see my data?</summary><p>Your colleagues in the workspace. Our staff do not open workspace content unless you ask us for support, and your content is sent only to the AI provider whose key you entered, as part of a run. See the <a href="/privacy">privacy policy</a> and the <a href="/subprocessors">list of sub-processors</a>.</p></details>
     <details><summary>Where is it hosted?</summary><p>On servers in {{HOSTING_REGION}}. The hosting provider and every other service that touches your data are listed on the <a href="/subprocessors">sub-processors</a> page.</p></details>
   </div>

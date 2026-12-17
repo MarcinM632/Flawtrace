@@ -60,6 +60,10 @@ test('check: a ready environment, with the expected commit found under /version'
     const bad = await ec.check({ api: { baseUrl: s.url + '/api', headers: { Authorization: 'Bearer old' }, probes: ['/me'] } });
     assert.equal(bad.status, 'failed');
     assert.match(bad.reason, /API: the key is accepted: GET \/me: HTTP 401.*refused/);
+    // No key set at all: the API wants a user's sign-in, which the agent does itself. A warning, not a stop.
+    const nokey = await ec.check({ api: { baseUrl: s.url + '/api', headers: {}, probes: ['/me'] } });
+    assert.equal(nokey.status, 'ok', ec.text(nokey));
+    assert.ok(nokey.checks.find((c) => c.name === 'API: the key is accepted').warn);
     // Another commit deployed: old-version, not failed.
     const old = await ec.check({ ui: { url: s.url + '/' }, expect: { commit: 'aaaaaaa1111' } });
     assert.equal(old.status, 'old-version');
