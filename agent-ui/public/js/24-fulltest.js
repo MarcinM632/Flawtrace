@@ -316,7 +316,7 @@ async function ftLoadAccuracy(){
   const max=Math.max(1,...d.trend.map(w=>w.decided));
   const bars=d.trend.map(w=>`<i title="${esc(w.week)}: ${w.decided?pc(w.precision)+' of '+w.decided:'no decisions'}" style="height:${Math.max(2,Math.round(w.decided/max*28))}px" class="${w.decided?(w.precision>=0.8?'hi':w.precision>=0.5?'mid':'lo'):'none'}"></i>`).join('');
   const conf=Object.entries(d.byConfidence).filter(([k])=>FT_CONF_NAME[k]).map(([k,v])=>`${FT_CONF_NAME[k]} ${pc(v.precision)}`).join(' · ');
-  const bl=b.latest?`Benchmark ${pc(b.latest.recall)} found (${b.latest.found}/${b.latest.total}), ${b.latest.falseAlarms} false alarm${b.latest.falseAlarms===1?'':'s'}${b.baseline?`, baseline ${pc(b.baseline.recall)}`:''} · ${esc(String(b.latest.at||'').slice(0,10))}`:'Benchmark not run yet';
+  const bl=b.latest?`Benchmark ${pc(b.latest.recall)} found (${b.latest.found}/${b.latest.total}), ${b.latest.falseAlarms} false alarm${b.latest.falseAlarms===1?'':'s'}${b.baseline?`, baseline ${pc(b.baseline.recall)}`:''}${b.latest.agents?` · agents swapped: ${esc(Object.entries(b.latest.agents).map(([k,v])=>k+'='+v).join(', '))}`:''} · ${esc(String(b.latest.at||'').slice(0,10))}`:'Benchmark not run yet';
   box.innerHTML=d.decided?`<div class="acc-row">${kpi('All',d,'Results confirmed as defects, out of all you decided on')}${kpi('API',d.byLayer.api)}${kpi('UI',d.byLayer.ui)}<div class="acc-trend" title="Precision per week, last 8 weeks">${bars}</div></div>
     <div class="acc-foot">${conf?`<span title="Precision by the confidence the app gave the result">${esc(conf)}</span>`:''}<span>${bl}</span></div>`
     :`<div class="acc-foot"><span>No decisions yet: confirm the results of a Full test and precision shows here.</span><span>${bl}</span></div>`;

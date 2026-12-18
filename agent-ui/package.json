@@ -9,6 +9,7 @@
     "test": "node --test --import ./test/hermetic.js \"test/*.test.js\"",
     "typecheck": "tsc -p . && tsc -p tsconfig.public.json",
     "eval": "node scripts/eval.js",
+    "eval:agents": "bash scripts/verify-agents.sh",
     "ui-smoke": "node scripts/ui-smoke.js",
     "ui-interact": "node scripts/ui-interact.js",
     "cloud": "node cloud/server.js",

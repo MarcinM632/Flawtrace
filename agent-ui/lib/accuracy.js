@@ -54,7 +54,7 @@ function benchmark(evalDir, { last = 10 } = {}) {
   let runs = [];
   try { runs = fs.readFileSync(path.join(evalDir, 'history.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter((r) => r && r.kind !== 'stability' && typeof r.recall === 'number'); } catch (_) { /* never run */ }
   let baseline = null; try { baseline = JSON.parse(fs.readFileSync(path.join(evalDir, 'baseline.json'), 'utf8')); } catch (_) { /* none accepted yet */ }
-  const pick = (r) => ({ at: r.at, commit: r.commit || '', tickets: r.tickets || null, recall: r.recall, found: r.found, total: r.total, precision: r.precision == null ? null : r.precision, falseAlarms: r.falseAlarms, costUsd: r.costUsd == null ? null : r.costUsd, minutes: r.minutes == null ? null : r.minutes, efficiency: r.efficiency || null });
+  const pick = (r) => ({ at: r.at, commit: r.commit || '', tickets: r.tickets || null, recall: r.recall, found: r.found, total: r.total, precision: r.precision == null ? null : r.precision, falseAlarms: r.falseAlarms, costUsd: r.costUsd == null ? null : r.costUsd, minutes: r.minutes == null ? null : r.minutes, efficiency: r.efficiency || null, agents: r.agents || null });
   return { runs: runs.slice(-last).map(pick), latest: runs.length ? pick(runs[runs.length - 1]) : null, baseline };
 }
 
@@ -68,6 +68,8 @@ function gate(latest, baseline, { tolerance = 0.05 } = {}) {
   if (!baseline) return { ok: true, reasons: ['No baseline accepted yet: this result can become the first one.'] };
   const reasons = [];
   const same = (a, b) => JSON.stringify([...(a || [])].sort()) === JSON.stringify([...(b || [])].sort());
+  // A run with other agents in some phases measures those agents, not a change of the default flow.
+  if (JSON.stringify(latest.agents || {}) !== JSON.stringify(baseline.agents || {})) return { ok: true, reasons: [`Other agents than the baseline (${JSON.stringify(latest.agents || {})}): not compared.`] };
   if (baseline.tickets && latest.tickets && !same(baseline.tickets, latest.tickets)) return { ok: true, reasons: [`Different tickets than the baseline (${latest.tickets.join(',')} vs ${baseline.tickets.join(',')}): not compared.`] };
   if (latest.recall < baseline.recall - tolerance) reasons.push(`Recall fell from ${pct(baseline.recall)} to ${pct(latest.recall)} (allowed: ${Math.round(tolerance * 100)} points).`);
   const slack = baseline.falseAlarmsSlack == null ? 1 : baseline.falseAlarmsSlack;

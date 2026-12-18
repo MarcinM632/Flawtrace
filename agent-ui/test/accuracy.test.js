@@ -35,6 +35,10 @@ test('benchmark gate: a drop of recall or a jump of false alarms fails; other ti
   const bad = acc.gate({ tickets: ['BENCH-2'], recall: 0.5, falseAlarms: 5 }, base);
   assert.equal(bad.ok, false); assert.equal(bad.reasons.length, 2); assert.match(bad.reasons[0], /60% to 50%/);
   assert.equal(acc.gate({ tickets: ['BENCH-1'], recall: 0.1, falseAlarms: 9 }, base).ok, true);
+  // A run that swapped agents (eval --agents) measures those agents and is never held against the baseline.
+  const swap = acc.gate({ tickets: ['BENCH-2'], recall: 0.1, falseAlarms: 9, agents: { static: 'planning' } }, base);
+  assert.equal(swap.ok, true);
+  assert.match(swap.reasons[0], /Other agents than the baseline/);
   assert.equal(acc.gate(null, base).ok, false);
   assert.equal(acc.gate({ recall: 0.1 }, null).ok, true, 'no baseline yet: nothing to fall below');
 });

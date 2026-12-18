@@ -12,6 +12,8 @@
 //   --provider anthropic --model claude-sonnet-5-5
 //                                         run the agents on an API key through Flawtrace's own agent loop, as Flawtrace
 //                                         Cloud does (key from ANTHROPIC_API_KEY); without it the agents run on Claude Code
+//   --agents static=planning,api=qamcp    another agent in a phase (any agent the phase allows, lib/agent-routes.js),
+//                                         to measure how that agent does on the same seeded defects; history keeps it
 //   --phases design,ui                    only these phases (of those the ticket has): a UI-only run is far cheaper; the
 //                                         score then has a "UI" line (defects a user can see, false alarms of the UI report)
 //
@@ -43,6 +45,13 @@ if (PROVIDER && !MODEL && PROVIDER !== 'anthropic') { console.error('--model is 
 if (PROVIDER && !process.env[KEY_VARS[PROVIDER]]) { console.error(`Set ${KEY_VARS[PROVIDER]} for --provider ${PROVIDER}.`); process.exit(2); }
 const engineEnv = PROVIDER ? { QA_LLM: PROVIDER, ...(MODEL ? { QA_LLM_MODEL: MODEL } : {}) } : {};
 const engine = PROVIDER ? `api:${PROVIDER}/${MODEL || require('../lib/llm/providers').PROVIDERS[PROVIDER].defaultModel}` : 'claude-code';
+// --agents phase=agent,...: checked here, before any case starts and any token is spent.
+const AGENT_SWAP = (() => {
+  const v = opt('agents');
+  if (typeof v !== 'string') return null;
+  const pairs = Object.fromEntries(v.split(',').map((x) => x.split('=').map((y) => y.trim())).filter((p) => p.length === 2 && p[0] && p[1]));
+  try { return require('../lib/agent-routes').cleanAgents(pairs, require('../lib/agents').AGENTS); } catch (e) { console.error('--agents: ' + e.message); process.exit(2); }
+})();
 const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a); // local time, like the rest of the machine
 
 // Failures of the model account or service (limits, auth, overload): not a result of the flow.
@@ -87,7 +96,7 @@ async function runCase(base, ticket, shopBase, budget, timeoutMin) {
   const stages = phases ? Object.fromEntries(Object.entries(t.stages).map(([k, v]) => [k, v && phases.includes(k)])) : t.stages;
   const c = await http(base, 'POST', '/api/fulltest', {
     task: text, details: '', stages, family: 'core', url: shopBase + t.page,
-    username: 'demo@shop.test', password: 'Demo12345', budgetUsd: budget || 0,
+    username: 'demo@shop.test', password: 'Demo12345', budgetUsd: budget || 0, ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
   });
   log(`${ticket}: case ${c.id} started (${Object.entries(stages).filter(([, v]) => v).map(([k]) => k).join(', ')})`);
   const end = Date.now() + timeoutMin * 60000;
@@ -253,7 +262,7 @@ async function main() {
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
-      ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}),
+      ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}), ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');
     if (Object.keys(effTotals).length) console.log('\nPer phase (all tickets):\n' + efficiency.text(effTotals));
     if (Object.keys(uiApp).length) console.log('\nUI, seen by the app:\n' + Object.entries(uiApp).map(([t, a]) => `  ${t}: ${a.signals} browser signal(s), FAIL lines replayed: ${a.reproduced}/${a.fails} reproduced${a.notReproduced ? `, ${a.notReproduced} not` : ''}${a.partial ? ', partial' : ''}`).join('\n'));
