@@ -1147,26 +1147,63 @@
 
 <main id="view-systemmap" class="wide" hidden>
   <div class="smap" id="smapRoot">
+    <nav class="pm-tabs smap-tabs" id="smapTabs" role="tablist" aria-label="System map sections">
+      <button type="button" role="tab" data-smt="flow" class="on" aria-selected="true"><span>Flow</span></button>
+      <button type="button" role="tab" data-smt="agents" aria-selected="false"><span>Agents and skills</span></button>
+      <button type="button" role="tab" data-smt="testing" aria-selected="false"><span>Kinds of testing</span></button>
+      <button type="button" role="tab" data-smt="dev" aria-selected="false"><span>In development</span></button>
+    </nav>
     <p class="smap-sum" id="smapSum"></p>
-    <section class="panel">
-      <div class="panel-h"><div><h2>How one task is tested</h2><div class="sub">The Full test, left to right. Pick a step to see what it does, who runs it and with which skills.</div></div></div>
-      <div class="panel-b">
-        <div class="smap-scroll"><div class="smap-flow" id="smapFlow"></div></div>
-        <div class="smap-detail" id="smapDetail" aria-live="polite"></div>
+
+    <div class="smap-pane" data-smp="flow">
+      <section class="panel">
+        <div class="panel-h">
+          <div><h2>How one task is tested</h2><div class="sub" id="smapFlowSub"></div></div>
+          <div class="seg smap-view" id="smapView" role="group" aria-label="Which process">
+            <button type="button" data-view="current" class="on" aria-pressed="true">Current process</button>
+            <button type="button" data-view="draft" aria-pressed="false">Your draft <span class="smap-badge" id="smapChanges" hidden></span></button>
+          </div>
+        </div>
+        <div class="smap-draftbar" id="smapDraftBar" hidden>
+          <select id="smapIdea" aria-label="Add a ready-made step"></select>
+          <span class="smap-draftbar-sep" aria-hidden="true"></span>
+          <button type="button" class="btn sm" id="smapCopy">Copy as proposal</button>
+          <button type="button" class="btn sm ghost" id="smapExport">Export</button>
+          <button type="button" class="btn sm ghost" id="smapImport">Import</button><input type="file" id="smapImportFile" accept="application/json,.json" hidden>
+          <button type="button" class="btn sm ghost" id="smapReset">Start again</button>
+        </div>
+        <div class="panel-b">
+          <div class="smap-canvas"><div class="smap-scroll"><div class="smap-flow" id="smapFlow"></div></div></div>
+          <div class="smap-legend" id="smapLegend"></div>
+        </div>
+      </section>
+      <div class="smap-below">
+        <section class="panel"><div class="panel-b smap-detail" id="smapDetail" aria-live="polite"></div></section>
+        <section class="panel smap-run">
+          <div class="panel-h"><div><h2>Mock run</h2><div class="sub">Play one task through the board, by the same rules as Full test.</div></div></div>
+          <div class="panel-b" id="smapRun"></div>
+        </section>
       </div>
-    </section>
-    <section class="panel">
-      <div class="panel-h"><div><h2>Who does the work</h2><div class="sub">Every agent, what it is for, its skills and where its instructions live. Hover a skill for what it does.</div></div></div>
-      <div class="panel-b"><div id="smapAgents"></div><div class="smap-foundation" id="smapFoundation"></div></div>
-    </section>
-    <section class="panel">
-      <div class="panel-h"><div><h2>What kinds of testing it covers</h2><div class="sub">Each kind, who does it, the evidence it must give and what it turns into.</div></div></div>
-      <div class="panel-b" id="smapTesting"></div>
-    </section>
-    <section class="panel">
-      <div class="panel-h"><div><h2>Where it sits in development</h2><div class="sub">From the ticket to the release, and what is connected in this install.</div></div></div>
-      <div class="panel-b" id="smapLoop"></div>
-    </section>
+    </div>
+
+    <div class="smap-pane" data-smp="agents" hidden>
+      <section class="panel">
+        <div class="panel-h"><div><h2>Who does the work</h2><div class="sub">Every agent, what it is for, its skills and where its instructions live. Hover a skill for what it does.</div></div></div>
+        <div class="panel-b"><div id="smapAgents"></div><div class="smap-foundation" id="smapFoundation"></div></div>
+      </section>
+    </div>
+    <div class="smap-pane" data-smp="testing" hidden>
+      <section class="panel">
+        <div class="panel-h"><div><h2>What kinds of testing it covers</h2><div class="sub">Each kind, who does it, the evidence it must give and what it turns into.</div></div></div>
+        <div class="panel-b" id="smapTesting"></div>
+      </section>
+    </div>
+    <div class="smap-pane" data-smp="dev" hidden>
+      <section class="panel">
+        <div class="panel-h"><div><h2>Where it sits in development</h2><div class="sub">From the ticket to the release, and what is connected in this install.</div></div></div>
+        <div class="panel-b" id="smapLoop"></div>
+      </section>
+    </div>
   </div>
 </main>
 
@@ -3289,6 +3326,7 @@
 <script src="/js/40-process.js"></script>
 <script src="/js/41-build-metric.js"></script>
 <script src="/js/42-system-map.js"></script>
+<script src="/js/43-system-map-draft.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

@@ -760,11 +760,43 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 404, { error: 'Not found' });
     } catch (e) { return json(res, e.status || (e.code === 'ENOENT' ? 404 : 500), { error: e.code === 'ENOENT' ? 'Not found' : e.message }); }
-    if (req.method === 'GET' && p === '/api/system-map') {
-      return json(res, 200, require('./lib/system-map').build({
-        agentsLib, agentsRoot: require('./lib/config').AGENTS_ROOT, phases: require('./lib/agent-routes').PHASES, stageKeys: require('./lib/pipeline').STAGE_KEYS,
-        runMetas: [...runs.values()].map((r) => r.meta), sources: sources.status(), verifierOn: require('./lib/verifier').enabled(), fullTests: fullTests.list(),
-      }));
+    // System map: the board, the user's draft of the process and the mock run (lib/system-map.js, lib/process-draft.js,
+    // lib/process-sim.js). The draft is a design: nothing in it runs an agent.
+    if (p === '/api/system-map' || p.startsWith('/api/system-map/')) {
+      try {
+        const map = () => require('./lib/system-map').build({
+          agentsLib, agentsRoot: AGENTS_ROOT, phases: require('./lib/agent-routes').PHASES, stageKeys: require('./lib/pipeline').STAGE_KEYS,
+          runMetas: [...runs.values()].map((r) => r.meta), sources: sources.status(), verifierOn: require('./lib/verifier').enabled(), fullTests: fullTests.list(),
+        });
+        const PD = require('./lib/process-draft');
+        const store = PD.store(DATA_DIR);
+        const withDraft = (m, draft) => ({ ...m, draft, draftFlow: PD.apply(m.flow, draft), changes: PD.changes(draft), scenarios: require('./lib/process-sim').SCENARIOS.map(({ id, name, set }) => ({ id, name, set })), simDefaults: require('./lib/process-sim').DEFAULTS });
+        if (req.method === 'GET' && p === '/api/system-map') return json(res, 200, withDraft(map(), store.read()));
+        if (req.method === 'PUT' && p === '/api/system-map/draft') {
+          const m = map();
+          const b = await body(req, 2e5);
+          if (b.__tooLarge) return json(res, 413, { error: 'The draft is too large.' });
+          const d = b.draft;
+          if (!d || typeof d !== 'object' || (!Array.isArray(d.steps) && !Array.isArray(d.off))) return json(res, 400, { error: 'This is not a process draft: it has no steps and no steps taken out.' });
+          const checked = PD.validate(d, m.flow, m.agents.map((a) => a.key).filter((k) => k !== 'verifier'), store.read().steps.map((x) => x.id));
+          const draft = store.write(checked);
+          return json(res, 200, { ...withDraft(m, draft), dropped: checked.dropped || [] });
+        }
+        if (req.method === 'DELETE' && p === '/api/system-map/draft') return json(res, 200, withDraft(map(), store.reset()));
+        if (req.method === 'POST' && p === '/api/system-map/simulate') {
+          const b = await body(req, 2e4);
+          if (b.__tooLarge) return json(res, 413, { error: 'The request is too large.' });
+          const m = map();
+          const nodes = b.view === 'draft' ? PD.apply(m.flow, store.read()).nodes : m.flow;
+          return json(res, 200, require('./lib/process-sim').simulate(nodes, b.scenario));
+        }
+        if (req.method === 'GET' && p === '/api/system-map/proposal') {
+          const m = map();
+          const label = (k) => (m.agents.find((a) => a.key === k) || { label: k }).label;
+          return json(res, 200, { markdown: PD.proposal(m.flow, store.read(), label) });
+        }
+        return json(res, 404, { error: 'Not found' });
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
     }
     if (req.method === 'GET' && p === '/api/structure') return json(res, 200, structure.build({ agentsLib, agentsRoot: require('./lib/config').AGENTS_ROOT, knowledgeDir: sources.knowledgeDir(), kbStatus: knowledgeBase.status }));
     if (p === '/api/knowledge/file') {
