@@ -93,6 +93,7 @@ const defects = require('./lib/defects').create({ azure: () => tmStore.get('azur
   dataDir: DATA_DIR, sources, callsOf,
   runMeta: (id) => { const r = runs.get(id); return r ? r.meta : null; },
   uiSteps: (runId) => require('./lib/ui-baseline').readSteps(path.join(DATA_DIR, 'ui-baselines'), runId),
+  shotFile: (runId, name) => require('./lib/ui-replay').file(path.join(DATA_DIR, 'replays'), path.join(RUNS_DIR, 'work', runId), runId, name),
   replayUi: (o) => {
     const dev = o.device ? (require('./lib/browsers').DEVICE_PRESETS[o.device] || {}).device || '' : '';
     return require('./lib/ui-confirm').replay({ ...o, device: dev, deadlineMs: 180000, mail: process.env.QA_UI_MAIL !== '0' ? require('./lib/mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null });
@@ -495,6 +496,9 @@ const server = http.createServer(async (req, res) => {
     // Confirmed defects: the list, filing in Jira, the retest without a model (lib/defects.js).
     if (p === '/api/defects' || p.startsWith('/api/defects/')) {
       try {
+        // A failure screenshot of a confirmed UI defect (kept with the defect, lib/defects.js).
+        { const sm = req.method === 'GET' && p.match(/^\/api\/defects\/([\w-]+)\/shots\/(fail-\d{1,4}\.jpeg)$/);
+          if (sm) { const f = defects.shotPath(sm[1], sm[2]); if (!f) return json(res, 404, { error: 'Not found' }); res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }); return fs.createReadStream(f).on('error', () => res.destroy()).pipe(res); } }
         if (req.method === 'GET' && p === '/api/defects') return json(res, 200, { defects: defects.list({ caseId: url.searchParams.get('case') || '' }), jira: !!sources.jiraRest(), azure: tm.ready('azure', tmStore.get('azure')), linear: tm.ready('linear', tmStore.get('linear')) });
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/file$/)) && req.method === 'POST') return json(res, 200, await defects.file(m[1]));
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/azure$/)) && req.method === 'POST') return json(res, 200, await defects.fileAzure(m[1]));
@@ -1144,9 +1148,9 @@ const server = http.createServer(async (req, res) => {
       const src = runs.get(m[1]); if (!src) return json(res, 404, { error: 'Not found' });
       const running = src.meta.status === 'running';
       const steps = !running && src.meta.replay ? src.meta.replay : require('./lib/ui-replay').live(path.join(RUNS_DIR, 'work', m[1]));
-      return json(res, 200, { running, steps });
+      return json(res, 200, { running, steps, fails: running ? [] : src.meta.failShots || [], kept: process.env.QA_UI_REPLAY_KEEP === 'all' ? 'all' : 'fails' });
     }
-    if ((m = p.match(/^\/api\/runs\/([\w-]+)\/replay\/(replay-\d{1,4}\.jpeg)$/)) && req.method === 'GET') {
+    if ((m = p.match(/^\/api\/runs\/([\w-]+)\/replay\/((?:replay|fail)-\d{1,4}\.jpeg)$/)) && req.method === 'GET') {
       const src = runs.get(m[1]); if (!src) return json(res, 404, { error: 'Not found' });
       const f = require('./lib/ui-replay').file(path.join(DATA_DIR, 'replays'), path.join(RUNS_DIR, 'work', m[1]), m[1], m[2]);
       if (!f) return json(res, 404, { error: 'Not found' });

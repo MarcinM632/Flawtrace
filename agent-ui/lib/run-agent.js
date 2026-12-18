@@ -959,7 +959,11 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
           if (a) { meta.a11y = { ...a, issues: a.issues.slice(0, 40) }; emit(r, { type: 'status', text: require('./ui-a11y').text(a) }); }
         }
         // Odtworzenie przebiegu krok po kroku (lib/ui-replay.js): zrzuty z katalogu roboczego do trwałego miejsca.
-        try { const rp = require('./ui-replay').persist(workDir, path.join(DATA_DIR, 'replays'), meta.id); if (rp) meta.replay = rp; } catch (_) { /* przebieg nie zależy od odtworzenia */ }
+        // A run that passed in full keeps no pictures; a failed one keeps its failure screenshots and the pictures around the failure.
+        try {
+          const rp = require('./ui-replay').persist(workDir, path.join(DATA_DIR, 'replays'), meta.id, { passed: /VERIFIED/i.test(meta.reportStatus || '') && !meta.partial, report: meta.report || '' });
+          if (rp) { meta.replay = rp.steps; if (rp.fails.length) meta.failShots = rp.fails; }
+        } catch (_) { /* przebieg nie zależy od odtworzenia */ }
         // A part of a split run is reviewed together with the others, in the joined report (splitUi).
         if (!extra.uiPart && meta.report && !refused) await verifyUi(r);
       }
@@ -1090,6 +1094,16 @@ async function splitUi(r, { cred, extra }) {
   for (const p of res.parts) { const c = p.id && runs.get(p.id); if (c) for (const ev of c.events.filter((e) => e.type === 'browser')) emit(r, { ...ev, who: 'part ' + p.id }); }
   meta.parts = res.parts;
   meta.report = res.report;
+  // The failure screenshots of the parts, under the joined run with the names of the joined report (lib/ui-split.js).
+  if (res.shots && res.shots.length) {
+    const RP = require('./ui-replay'), root = path.join(DATA_DIR, 'replays'), dest = path.join(root, meta.id);
+    try {
+      fs.mkdirSync(dest, { recursive: true });
+      for (const s of res.shots) { const src = RP.file(root, '', s.runId, s.from); if (src) fs.copyFileSync(src, path.join(dest, s.file)); }
+      const fails = RP.failShots(dest, meta.report);
+      if (fails.length) meta.failShots = fails;
+    } catch (_) { /* the joined run goes on without them */ }
+  }
   meta.reportStatus = res.partial ? require('./uitest').partialStatus(res.status) : res.status;
   meta.finalText = `STATUS: ${meta.reportStatus}\n--- TREŚĆ ---\n${res.report}\n--- KONIEC TREŚCI ---`;
   if (res.partial) meta.partial = res.partial;
@@ -1215,6 +1229,8 @@ function pruneWork() {
     scan(path.join(base, d), 0);
     for (const s of snaps) { try { fs.rmSync(s, { recursive: true, force: true }); } catch (_) { /* nieistotne */ } }
     // UI Tests: the dependencies of an old test run are tens of MB; the report stays, npm install brings them back.
+    // Its working screenshots too: what is worth keeping was copied to <data>/replays when the run ended.
+    try { fs.rmSync(path.join(base, d, 'shots'), { recursive: true, force: true }); } catch (_) { /* nieistotne */ }
     try { fs.rmSync(path.join(base, d, 'ts-run', 'node_modules'), { recursive: true, force: true }); } catch (_) { /* nieistotne */ }
   });
 }

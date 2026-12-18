@@ -56,9 +56,12 @@ test('proxy: zrzut po każdej udanej akcji, odpowiedzi na zrzuty nie trafiają d
   assert.ok(!fs.existsSync(path.join(dir, 'ui-limit.json')), 'replay screenshots do not use the agent budget');
   // Trwały zapis, serwowanie tylko nazw replay-N.jpeg, sprzątanie starych.
   const root = path.join(dir, 'replays');
-  const kept = replay.persist(dir, root, 'run1');
-  assert.equal(kept.filter((s) => s.shot).length, 3);
-  assert.equal(replay.file(root, '', 'run1', 'replay-1.jpeg'), path.join(root, 'run1', 'replay-1.jpeg'));
+  // A failed run keeps the picture before the failed action and the last one; the working copies go.
+  const kept = replay.persist(dir, root, 'run1').steps;
+  assert.deepEqual(kept.map((s) => s.shot), [null, 'replay-2.jpeg', null, 'replay-3.jpeg']);
+  assert.equal(replay.file(root, '', 'run1', 'replay-2.jpeg'), path.join(root, 'run1', 'replay-2.jpeg'));
+  assert.equal(replay.file(root, '', 'run1', 'replay-1.jpeg'), null);
+  assert.ok(!fs.existsSync(path.join(dir, 'shots')), 'the working screenshots are removed');
   assert.equal(replay.file(root, '', 'run1', '../ui-nav.jsonl'), null);
   for (let i = 0; i < replay.KEEP + 3; i++) { fs.mkdirSync(path.join(root, 'old' + i), { recursive: true }); }
   replay.prune(root);
@@ -73,4 +76,56 @@ test('proxy: limit zrzutów odtworzenia i wyłączenie (0)', async () => {
   const off = fs.mkdtempSync(path.join(os.tmpdir(), 'rpoff-'));
   await session(off, calls, 0);
   assert.equal(fs.readdirSync(path.join(off, 'shots')).length, 0);
+});
+
+test('proxy: a failure screenshot is saved but never shown to the model, and has its own cap', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpf-'));
+  const got = await session(dir, [
+    { name: 'browser_navigate', arguments: { url: 'https://t.example.com/home' } },
+    { name: 'browser_take_screenshot', arguments: { filename: 'fail-1.jpeg' } },
+    { name: 'browser_take_screenshot', arguments: { filename: '../../etc/fail-2.png' } },
+    { name: 'browser_take_screenshot', arguments: { filename: 'look.png' } },
+  ], 0);
+  const byId = Object.fromEntries(got.map((m) => [m.id, m]));
+  assert.match(byId[2].result.content[0].text, /Saved as fail-1\.jpeg\. It is not shown to you/);
+  assert.ok(!JSON.stringify(byId[2]).includes('"image"'), 'no image reaches the agent');
+  assert.match(byId[3].result.content[0].text, /Saved as fail-2\.jpeg/, 'a path is cut to its name, in the output folder');
+  assert.equal(byId[4].result.content[0].type, 'image', 'a screenshot for looks still shows the page');
+  assert.ok(fs.existsSync(path.join(dir, 'shots', 'fail-1.jpeg')) && fs.existsSync(path.join(dir, 'shots', 'fail-2.jpeg')));
+  const r = replay.persist(dir, path.join(dir, 'replays'), 'r', { report: '[s2] FAIL — the total is 0. Screenshot: fail-1.jpeg' });
+  assert.deepEqual(r.fails, [{ file: 'fail-1.jpeg', line: '[s2] FAIL — the total is 0.' }, { file: 'fail-2.jpeg', line: '' }]);
+  assert.ok(replay.file(path.join(dir, 'replays'), '', 'r', 'fail-1.jpeg'));
+  // The cap: the budget counts failure screenshots apart from the ones for looks.
+  const { budget, MAX_FAIL_SHOTS, failShot } = require('../lib/ui-budget');
+  const b = budget({ actions: 5, reads: 50, shots: 1 });
+  for (let i = 1; i <= MAX_FAIL_SHOTS; i++) assert.equal(b.take('browser_take_screenshot', { filename: `fail-${i}.jpeg` }).ok, true);
+  assert.equal(b.take('browser_take_screenshot', { filename: 'fail-99.jpeg' }).ok, false);
+  assert.equal(b.take('browser_take_screenshot', {}).ok, true, 'the screenshot for looks is still there');
+  assert.equal(failShot({ filename: 'page.png' }), '');
+});
+
+test('persist: a passed run keeps no pictures; QA_UI_REPLAY_KEEP=all keeps every one', () => {
+  const list = [{ shot: 'replay-1.jpeg' }, { shot: 'replay-2.jpeg', error: false }, { shot: null, error: true }, { shot: 'replay-3.jpeg' }];
+  assert.equal(replay.keepShots(list, true).size, 0);
+  assert.deepEqual([...replay.keepShots(list, false)].sort(), ['replay-2.jpeg', 'replay-3.jpeg']);
+  process.env.QA_UI_REPLAY_KEEP = 'all';
+  try { assert.equal(replay.keepShots(list, true).size, 3); } finally { delete process.env.QA_UI_REPLAY_KEEP; }
+});
+
+test('split run: failure screenshots of the parts are numbered on, so the joined report names each one once', () => {
+  const { merge } = require('../lib/ui-split');
+  const part = (id, line, files) => ({ title: id, meta: { id, report: `## Steps\n${line}\n## Checks\n(none)`, reportStatus: 'FAILED', costUsd: 0, failShots: files.map((file) => ({ file, line })) } });
+  const m = merge([part('p1', '[s1] FAIL — A. Screenshot: fail-1.jpeg', ['fail-1.jpeg']), part('p2', '[s1] FAIL — B. Screenshot: fail-01.png', ['fail-1.jpeg'])]);
+  assert.deepEqual(m.shots, [{ file: 'fail-1.jpeg', runId: 'p1', from: 'fail-1.jpeg' }, { file: 'fail-2.jpeg', runId: 'p2', from: 'fail-1.jpeg' }]);
+  assert.match(m.report, /\[s2\] FAIL — B\. Screenshot: fail-2\.jpeg/);
+  const F = require('../lib/findings');
+  assert.deepEqual(F.uiItems(m.report).map((i) => i.shots), [['fail-1.jpeg'], ['fail-2.jpeg']]);
+});
+
+test('a failure screenshot uses no page read of the budget', () => {
+  const { budget } = require('../lib/ui-budget');
+  const b = budget({ actions: 5, reads: 2 });
+  for (let i = 1; i <= 5; i++) assert.equal(b.take('browser_take_screenshot', { filename: `fail-${i}.jpeg` }).ok, true);
+  assert.equal(b.take('browser_snapshot', {}).ok, true);
+  assert.equal(b.take('browser_snapshot', {}).ok, true, 'both page reads are still there');
 });

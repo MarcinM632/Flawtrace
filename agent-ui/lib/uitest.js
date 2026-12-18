@@ -122,9 +122,12 @@ snapshot) after a step whose result you check and before an action whose control
 you need: browser_snapshot with target (a dialog, a form, a table, a list) when the check is about that part, and
 browser_find (a text or a /regex/) to locate one control or confirm one text; the whole page only when you need its
 layout. An action on a control you already know (from the last read or KNOWN CONTROLS) needs no read before it. Screenshots are images the model must read: take one with
-browser_take_screenshot only (a) for a check about how the page looks, which the snapshot cannot show (an element hidden,
-cut off or covered, a layout or an image), or (b) once as evidence of a FAIL whose cause the snapshot does not show. For
-positions and sizes first try browser_snapshot with boxes: true. A run has a few screenshots; never one per step.
+browser_take_screenshot only for a check about how the page looks, which the snapshot cannot show (an element hidden,
+cut off or covered, a layout or an image). For positions and sizes first try browser_snapshot with boxes: true. A run has
+a few of them; never one per step. EVIDENCE OF A FAIL is different: right after a FAIL whose result shows on the page, call
+browser_take_screenshot with filename "fail-<n>.jpeg" (n = 1, 2, 3 in the order of the FAILs). The app saves it for the
+tester and does not show it to you, so it costs nothing; up to ${require('./ui-budget').MAX_FAIL_SHOTS} a run. Then write
+"Screenshot: fail-<n>.jpeg" at the end of that FAIL line. No such screenshot for a PASS.
 
 WORKING METHOD (fast and correct)
 1. Open the page with browser_navigate. When the task says the app already signed in before the run, do not log in

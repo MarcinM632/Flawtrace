@@ -1728,6 +1728,16 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 @keyframes rplive{50%{opacity:.25}}
 
 .rp-meta{color:var(--text-secondary);font-size:12px;margin-left:6px}
+/* Failure screenshots of a UI run (fail-<n>.jpeg), also on the Full test confirmation list and in the Bug registry. */
+.rp-fails{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-bottom:14px}
+.rp-fails figure{margin:0;border:1px solid var(--border-default);border-radius:var(--r-sm, 8px);overflow:hidden;background:var(--bg-field)}
+.rp-fails img{display:block;width:100%;height:140px;object-fit:cover;object-position:top}
+.rp-fails figcaption{padding:7px 9px;font-size:12px;line-height:1.4;color:var(--text-secondary);word-break:break-word}
+.rp-list{margin:4px 0 0;padding-left:22px;font-size:13px;line-height:1.55}
+.rp-list li.bad{color:var(--danger, #c33)}
+.fail-shots{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.fail-shots a{display:block;border:1px solid var(--border-default);border-radius:6px;overflow:hidden}
+.fail-shots img{display:block;width:120px;height:72px;object-fit:cover;object-position:top}
 
 .qt-lead{font-size:13px;color:var(--text-secondary);margin:0 0 10px}
 .qt-cred{margin:0 0 10px}

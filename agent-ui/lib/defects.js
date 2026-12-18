@@ -154,6 +154,25 @@ function create(deps) {
   const retestable = (d) => (d.layer === 'ui' ? (d.steps.length ? (d.evidence.length ? '' : 'the failure quoted no text of the page to look for') : 'the browser actions of the run were not kept')
     : d.steps.length ? '' : 'the run kept no call log for this error');
 
+  const shotDir = (id) => path.join(deps.dataDir, 'defect-shots', id);
+  function copyShots(id, runId, names) {
+    const out = [];
+    for (const n of names.slice(0, 6)) {
+      if (!/^fail-\d{1,4}\.jpeg$/.test(n)) continue;
+      const src = deps.shotFile(runId, n);
+      if (!src) continue;
+      try { fs.mkdirSync(shotDir(id), { recursive: true }); fs.copyFileSync(src, path.join(shotDir(id), n)); out.push(n); } catch (_) { /* the defect stays without it */ }
+    }
+    return out;
+  }
+  /** The path of a kept failure screenshot of a defect, or ''. */
+  function shotPath(id, name) {
+    const d = get(id);
+    if (!(d.shots || []).includes(name) || !/^fail-\d{1,4}\.jpeg$/.test(name)) return '';
+    const p = path.join(shotDir(id), name);
+    return fs.existsSync(p) ? p : '';
+  }
+
   /** Defects from the confirmed results of a Full test (decision "defect"). Idempotent per case and result. */
   function fromCase(c, login = null) {
     const added = [];
@@ -177,6 +196,8 @@ function create(deps) {
         d.evidence = [...new Set(fails.filter((f) => refs.has(f.ref)).flatMap((f) => f.evidence || []))].slice(0, 6);
         // Only texts the replay check found on the page of the run: a quote of the result may be the EXPECTED text.
         d.steps = (deps.uiSteps && runId ? deps.uiSteps(runId) : null) || [];
+        // Its failure screenshots are copied to the defect, so the prune of old replays does not take them.
+        if (i.shots && i.shots.length && deps.shotFile) d.shots = copyShots(d.id, runId, i.shots);
       } else {
         d.evidenceRefs = (i.evidence || []).map((e) => e.ref).filter(Boolean);
         d.steps = apiSteps(deps.callsOf ? deps.callsOf(runId) : null, d.evidenceRefs);
@@ -337,7 +358,7 @@ function create(deps) {
 
   const listView = (filter = {}) => list.filter((d) => !filter.caseId || d.caseId === filter.caseId).sort((a, b) => b.createdAt - a.createdAt).map(view);
 
-  return { fromCase, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
+  return { fromCase, shotPath, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
 }
 
 module.exports = { create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };

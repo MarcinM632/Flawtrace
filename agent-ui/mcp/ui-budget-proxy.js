@@ -10,13 +10,15 @@
 // replay: after each successful action the proxy itself asks the browser for a JPEG screenshot saved to a file
 // (replay-<n>.jpeg in the output folder) and swallows the answer — the model never sees it and it does not use the
 // agent's screenshot budget. The file name goes on the action's line of the navigation log, which makes the replay.
+// Failure evidence: a screenshot the agent asks for with the file name fail-<n>.jpeg is saved in the output folder, and
+// its answer reaches the agent as a short text instead of the image, so the model pays no tokens for it (lib/ui-budget.js).
 // limitFile is written when a call is first refused. When it already exists (the correction turn resumes the session
 // with a new process), the budget stays used up.
 const fs = require('fs');
 const { spawn } = require('child_process');
 const readline = require('readline');
 const path = require('path');
-const { budget } = require('../lib/ui-budget');
+const { budget, failShot } = require('../lib/ui-budget');
 const nav = require('../lib/ui-nav');
 
 const argv = process.argv.slice(2);
@@ -38,6 +40,7 @@ let exhausted = '';
 try { exhausted = JSON.parse(fs.readFileSync(limitFile, 'utf8')).reason || 'The browser budget is used up.'; } catch (_) { /* a fresh run */ }
 const b = budget({ actions: Number(actions), reads: Number(reads), exhausted, origin, ...(shots ? { shots: Number(shots) } : {}) });
 const notes = new Map(); // request id -> text added to its answer
+const failIds = new Map(); // request id -> file name of a failure screenshot: its image is kept from the agent
 // Navigation log (lib/ui-nav.js): one line per browser call, written when its answer comes back.
 const navLog = path.join(path.dirname(limitFile), nav.FILE);
 const pending = new Map(); // request id -> the line of a call that waits for its answer
@@ -81,6 +84,12 @@ input.on('line', (line) => {
       return toAgent(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: t.text }], isError: true } }));
     }
     if (t.note) notes.set(m.id, t.note);
+    const fail = /take_screenshot$/.test(tool) ? failShot(a) : '';
+    if (fail) {
+      failIds.set(m.id, fail); entry.failShot = fail;
+      m.params.arguments = { ...a, type: 'jpeg', filename: shotPath(fail) };
+      line = JSON.stringify(m);
+    }
     pending.set(m.id, entry);
   }
   child.stdin.write(line + '\n');
@@ -117,8 +126,13 @@ readline.createInterface({ input: child.stdout }).on('line', (line) => {
       if (listIds.has(x.id) && x.result && Array.isArray(x.result.tools)) { listIds.delete(x.id); x.result.tools.push(...mailLib.TOOLS); return toAgent(JSON.stringify(x)); }
     } catch (_) { /* nie JSON */ }
   }
-  if (!notes.size && !pending.size) return toAgent(line);
+  if (!notes.size && !pending.size && !failIds.size) return toAgent(line);
   let m = null; try { m = JSON.parse(line); } catch (_) { return toAgent(line); }
+  if (m.method === undefined && m.id != null && failIds.has(m.id)) {
+    const name = failIds.get(m.id); failIds.delete(m.id); line = '';
+    const bad = !!(m.error || (m.result && m.result.isError));
+    if (!bad) m.result = { content: [{ type: 'text', text: `[app] Saved as ${name}. It is not shown to you: it is evidence for the tester. Write "Screenshot: ${name}" in the FAIL line it belongs to.` }] };
+  }
   const call = m.method === undefined && m.id != null && pending.get(m.id);
   if (call) {
     pending.delete(m.id);
@@ -145,7 +159,7 @@ readline.createInterface({ input: child.stdout }).on('line', (line) => {
     logCall(done);
   }
   const note = m.method === undefined && notes.get(m.id);
-  if (!note) return toAgent(line);
+  if (!note) return toAgent(line || JSON.stringify(m)); // line is '' when the answer was changed (a failure screenshot)
   notes.delete(m.id);
   if (m.result && Array.isArray(m.result.content)) m.result.content.push({ type: 'text', text: note });
   toAgent(JSON.stringify(m));

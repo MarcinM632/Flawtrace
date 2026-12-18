@@ -48,15 +48,22 @@ function uiFindings(report) {
 const CUT = (s, n) => String(s).slice(0, n);
 
 /** Failed lines of a UI report as items. A line no finding explains stays an item of its own. */
+/** "Screenshot: fail-<n>.jpeg" at the end of a FAIL line: the failure screenshot the agent saved (lib/ui-budget.js). */
+const SHOT = /\s*\(?\bScreenshot:\s*fail-0*(\d{1,4})\.(?:jpe?g|png)\)?\.?/gi;
 function uiItems(report, clip = CUT) {
   const fails = new Map();
+  const shots = new Map(); // ref -> file names
   for (const l of String(report || '').split('\n')) {
     const m = l.match(FAIL);
     if (!m) continue;
-    const ref = m[1].toLowerCase(), text = (m[2] || m[1]).trim(), had = fails.get(ref);
+    const ref0 = m[1].toLowerCase();
+    for (const x of (m[2] || '').matchAll(SHOT)) shots.set(ref0, [...(shots.get(ref0) || []), `fail-${Number(x[1])}.jpeg`]);
+    m[2] = (m[2] || '').replace(SHOT, '');
+    const ref = ref0, text = (m[2] || m[1]).trim(), had = fails.get(ref);
     fails.set(ref, { ref, text: had ? had.text + ' / ' + text : text }); // a number used twice: both texts stay
   }
   if (!fails.size) return [];
+  const shotsOf = (refs) => { const s = [...new Set(refs.flatMap((r) => shots.get(r) || []))]; return s.length ? { shots: s } : {}; };
   const groups = uiFindings(report).map((f) => ({ ...f, members: f.refs.filter((r) => fails.has(r)) })).filter((g) => g.title && g.members.length);
   const of = (ref) => groups.filter((g) => g.members.includes(ref));
   // A failed step belongs to the causes of its failed checks, but only when every one of those checks is explained.
@@ -71,9 +78,9 @@ function uiItems(report, clip = CUT) {
     let id = 'ui:' + (g.members.find((m) => !ids.has('ui:' + m)) || g.members[0]);
     for (let n = 2; ids.has(id); n++) id = 'ui:' + g.members[0] + '-' + n;
     ids.add(id);
-    return { id, layer: 'ui', title: clip(g.title, 160), detail: '', text: clip(g.text, 1500), members: g.members.map((r) => ({ ref: r, text: clip(fails.get(r).text, 300) })) };
+    return { id, layer: 'ui', title: clip(g.title, 160), detail: '', text: clip(g.text, 1500), members: g.members.map((r) => ({ ref: r, text: clip(fails.get(r).text, 300) })), ...shotsOf(g.members) };
   });
-  for (const f of fails.values()) if (!of(f.ref).length) out.push({ id: 'ui:' + f.ref, layer: 'ui', title: clip(f.text, 160), detail: '', text: clip(f.text, 1500) });
+  for (const f of fails.values()) if (!of(f.ref).length) out.push({ id: 'ui:' + f.ref, layer: 'ui', title: clip(f.text, 160), detail: '', text: clip(f.text, 1500), ...shotsOf([f.ref]) });
   return out;
 }
 

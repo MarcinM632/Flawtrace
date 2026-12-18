@@ -540,7 +540,7 @@ async function replayLoad(id){
   const box=document.getElementById('replay');if(!box)return;
   let r;try{r=await api('/api/runs/'+id+'/replay')}catch(_){return}
   if(RP.id!==id||!document.getElementById('replay'))return;
-  RP.steps=r.steps||[];
+  RP.steps=r.steps||[];RP.fails=r.fails||[];RP.kept=r.kept||'fails';
   if(RP.follow||RP.i>=RP.steps.length)RP.i=Math.max(0,RP.steps.length-1);
   replayRender(r.running);
   if(r.running)RP.t=setTimeout(()=>replayLoad(id),2000);
@@ -548,11 +548,20 @@ async function replayLoad(id){
 function replayRender(running){
   const box=document.getElementById('replay');if(!box)return;
   const st=RP.steps;
-  if(!st.length){box.hidden=!running;box.innerHTML=running?'<div class="sec-head"><h4>Live view</h4></div><div class="rp-meta">Waiting for the first browser action…</div>':'';return}
+  /* Failure screenshots the agent saved for the tester (fail-<n>.jpeg): the model never saw them, so they cost no tokens. */
+  const fails=(RP.fails||[]).length?`<div class="sec-head"><h4>Failure screenshots</h4><span class="sec-meta">${RP.fails.length}</span></div>
+    <div class="rp-fails">${RP.fails.map(f=>`<figure><a href="/api/runs/${esc(RP.id)}/replay/${esc(f.file)}" target="_blank" rel="noopener"><img src="/api/runs/${esc(RP.id)}/replay/${esc(f.file)}" alt="${esc(f.line||f.file)}" loading="lazy"></a><figcaption>${f.line?esc(f.line):'<span class="muted">Not named in the report.</span>'}</figcaption></figure>`).join('')}</div>`:'';
+  if(!st.length){box.hidden=!running&&!fails;box.innerHTML=running?'<div class="sec-head"><h4>Live view</h4></div><div class="rp-meta">Waiting for the first browser action…</div>':fails;return}
   box.hidden=false;
+  /* After the run only the pictures around a failure are kept (lib/ui-replay.js): a run without any is a list of steps. */
+  if(!running&&RP.kept!=='all'&&!st.some(x=>x.shot)){
+    box.innerHTML=fails+`<div class="sec-head"><h4>Steps</h4><span class="sec-meta">${st.length}</span></div><p class="rp-meta">No step pictures kept: they are kept only around a failure.</p>
+      <ol class="rp-list">${st.map(x=>`<li class="${x.error?'bad':''}">${esc(x.what)}${x.error?' — <b>failed</b>':''} <span class="rp-meta">${esc(x.url||'')} · ${x.at}s</span></li>`).join('')}</ol>`;
+    return;
+  }
   const s=st[RP.i]||st[0];
-  const img=(x,cls)=>x.shot?`<img class="${cls}" src="/api/runs/${esc(RP.id)}/replay/${esc(x.shot)}" alt="${esc('Step '+x.n+': '+x.what)}">`:`<div class="${cls} rp-noshot">no screenshot</div>`;
-  box.innerHTML=`<div class="sec-head"><h4>${running?'<span class="rp-live"></span>Live view':'Replay'}</h4><span class="sec-meta">step ${s.n} of ${st.length}${running?' · following':''}</span></div>
+  const img=(x,cls)=>x.shot?`<img class="${cls}" src="/api/runs/${esc(RP.id)}/replay/${esc(x.shot)}" alt="${esc('Step '+x.n+': '+x.what)}">`:`<div class="${cls} rp-noshot">${running||RP.kept==='all'||cls==='rp-mini'?'no screenshot':'picture not kept: only the ones around a failure are'}</div>`;
+  box.innerHTML=fails+`<div class="sec-head"><h4>${running?'<span class="rp-live"></span>Live view':'Replay'}</h4><span class="sec-meta">step ${s.n} of ${st.length}${running?' · following':''}</span></div>
     <div class="rp-stage">${img(s,'rp-main')}</div>
     <div class="rp-cap${s.error?' bad':''}"><b>${s.n}.</b> ${esc(s.what)}${s.error?' — <b>failed</b>':''}<span class="rp-meta"> ${esc(s.url||'')} · ${s.at}s</span></div>
     <div class="rp-ctl"><button class="btn sm ghost" id="rpPrev" ${RP.i?'':'disabled'}>‹ Previous</button><button class="btn sm ghost" id="rpNext" ${RP.i<st.length-1?'':'disabled'}>Next ›</button></div>

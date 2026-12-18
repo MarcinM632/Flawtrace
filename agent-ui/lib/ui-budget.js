@@ -5,6 +5,10 @@ const READ = /^(browser_)?(snapshot|wait_for|take_screenshot|console_messages|ne
 const LAST_READS = 5; // reads still allowed after the last action, to see what it did
 
 const MAX_REPEAT = 5;
+/** A screenshot saved as evidence of a FAIL (fail-<n>.jpeg): the proxy keeps the image from the model, so it costs no
+ *  tokens and does not use the screenshots for looks; it has its own cap. failShot(input) is its file name, or ''. */
+const MAX_FAIL_SHOTS = 10;
+const failShot = (input) => { const m = String((input && input.filename) || '').split(/[\\/]/).pop().match(/^fail-(\d{1,3})\.(jpe?g|png)$/i); return m ? `fail-${Number(m[1])}.jpeg` : ''; };
 const MAX_SHOTS = 6; // screenshots in one run: each one is an image the model reads, so they are for looks and evidence only // the same action this many times in a row is allowed (a quantity of 5); the next one is refused
 
 const WRAP_UP = 'Do not call the browser again. Write the report now from what you really did and saw: every performed step and check as PASS or FAIL, '
@@ -17,7 +21,7 @@ const offSite = (input, origin) => {
 };
 
 function budget({ actions, reads, exhausted = '', origin = '', shots = MAX_SHOTS }) {
-  let last = '', repeat = 0, nShots = 0;
+  let last = '', repeat = 0, nShots = 0, nFail = 0;
   let a = 0, r = 0, lastReads = LAST_READS, why = exhausted;
   const refuse = () => ({ ok: false, kind: 'budget', reason: why, text: `${why} ${WRAP_UP}` });
   return {
@@ -25,6 +29,10 @@ function budget({ actions, reads, exhausted = '', origin = '', shots = MAX_SHOTS
      *  a repeated or off-site call is refused alone and the run goes on. A refused call still costs one action. */
     take(tool, input) {
       if (READ.test(tool)) {
+        const fail = /take_screenshot$/.test(tool) ? failShot(input) : '';
+        if (fail && !why && ++nFail > MAX_FAIL_SHOTS) return { ok: false, kind: 'shots', text: `[app] Refused, NOT performed: the ${MAX_FAIL_SHOTS} failure screenshots of this run are used. Describe the failure in text and go on.` };
+        // A failure screenshot is free: it uses neither the page reads nor the reads left after the last action.
+        if (fail) return why ? refuse() : { ok: true, note: '' };
         if (/take_screenshot$/.test(tool) && !why && ++nShots > shots) return { ok: false, kind: 'shots', text: `[app] Refused, NOT performed: the ${shots} screenshots of this run are used. Use browser_snapshot (with boxes: true for positions and sizes) and go on.` };
         if (why || r >= reads) { why = why || `The browser budget is used up (${reads} page reads).`; return refuse(); }
         if (a >= actions && lastReads-- <= 0) { why = `The browser budget is used up (${actions} actions).`; return refuse(); }
@@ -46,4 +54,4 @@ function budget({ actions, reads, exhausted = '', origin = '', shots = MAX_SHOTS
   };
 }
 
-module.exports = { MAX_REPEAT, MAX_SHOTS, READ, offSite, WRAP_UP, budget };
+module.exports = { MAX_REPEAT, MAX_SHOTS, MAX_FAIL_SHOTS, failShot, READ, offSite, WRAP_UP, budget };

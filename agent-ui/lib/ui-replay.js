@@ -7,7 +7,8 @@ const path = require('path');
 const nav = require('./ui-nav');
 
 const KEEP = 40; // tyle ostatnich przebiegów trzyma zrzuty (ok. 5–8 MB każdy)
-const FILE_RE = /^replay-\d{1,4}\.jpeg$/;
+const FILE_RE = /^(replay|fail)-\d{1,4}\.jpeg$/;
+const FAIL_RE = /^fail-\d{1,4}\.jpeg$/;
 const VERB = {
   browser_navigate: 'Open', browser_navigate_back: 'Go back', browser_click: 'Click', browser_type: 'Type into',
   browser_fill_form: 'Fill', browser_select_option: 'Choose in', browser_press_key: 'Press', browser_hover: 'Hover',
@@ -29,16 +30,56 @@ const shotsDir = (workDir) => path.join(workDir, 'shots');
 /** Podgląd w trakcie przebiegu (z katalogu roboczego). */
 const live = (workDir) => steps(nav.read(workDir), shotsDir(workDir));
 
-/** Po przebiegu: zrzuty do trwałego katalogu, kroki do meta. Starsze odtworzenia ponad KEEP są usuwane. */
-function persist(workDir, replaysRoot, id) {
+/**
+ * Which replay pictures stay after the run (the steps themselves always stay, as text). A passed run keeps none; any
+ * other keeps the picture before each action that failed and the last one, where the run ended. QA_UI_REPLAY_KEEP=all
+ * keeps every picture, as before.
+ */
+function keepShots(list, passed) {
+  if (process.env.QA_UI_REPLAY_KEEP === 'all') return new Set(list.filter((s) => s.shot).map((s) => s.shot));
+  const keep = new Set();
+  if (passed) return keep;
+  let before = null;
+  for (const s of list) { if (s.error && before) keep.add(before); if (s.shot) before = s.shot; }
+  if (before) keep.add(before);
+  return keep;
+}
+/** Failure screenshots the agent saved (fail-<n>.jpeg, lib/ui-budget.js), each with the report line that names it. */
+function failShots(dir, report) {
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => FAIL_RE.test(f)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0])); } catch (_) { return []; }
+  const lines = String(report || '').split('\n');
+  return files.map((file) => {
+    const re = new RegExp('\\bfail-0*' + Number(file.match(/\d+/)[0]) + '\\.(?:jpe?g|png)\\b', 'i'); // the name as the agent wrote it (lib/ui-budget.js failShot)
+    const line = lines.find((l) => /\bFAIL\b/.test(l) && re.test(l)) || lines.find((l) => re.test(l)) || '';
+    return { file, line: line.replace(/\s*\(?Screenshot:\s*fail-\d+\.(?:jpe?g|png)\)?\.?/gi, '').trim().slice(0, 300) };
+  });
+}
+/**
+ * Po przebiegu: zrzuty do trwałego katalogu, kroki do meta. Starsze odtworzenia ponad KEEP są usuwane, a zrzuty
+ * z katalogu roboczego znikają (ich kopia już jest). opts.passed: the run passed in full, so no replay picture is kept.
+ * Returns { steps, fails } or null when there is nothing to keep.
+ */
+function persist(workDir, replaysRoot, id, { passed = false, report = '' } = {}) {
   const list = live(workDir);
-  if (!list.length) return null;
+  const src = shotsDir(workDir);
+  const fails = failShots(src, report);
+  if (!list.length && !fails.length) { removeShots(workDir); return null; }
   const dest = path.join(replaysRoot, id);
   fs.mkdirSync(dest, { recursive: true });
-  for (const s of list) if (s.shot) { try { fs.copyFileSync(path.join(shotsDir(workDir), s.shot), path.join(dest, s.shot)); } catch (_) { s.shot = null; } }
+  const keep = keepShots(list, passed);
+  for (const s of list) {
+    if (!s.shot) continue;
+    if (!keep.has(s.shot)) { s.shot = null; continue; }
+    try { fs.copyFileSync(path.join(src, s.shot), path.join(dest, s.shot)); } catch (_) { s.shot = null; }
+  }
+  const kept = fails.filter((f) => { try { fs.copyFileSync(path.join(src, f.file), path.join(dest, f.file)); return true; } catch (_) { return false; } });
+  removeShots(workDir);
   prune(replaysRoot);
-  return list;
+  return { steps: list, fails: kept };
 }
+/** The working copies of the screenshots: kept elsewhere (or not needed) once the run is over. */
+function removeShots(workDir) { try { fs.rmSync(shotsDir(workDir), { recursive: true, force: true }); } catch (_) { /* the next sweep */ } }
 function prune(root) {
   let dirs = [];
   try { dirs = fs.readdirSync(root).map((d) => ({ d, t: fs.statSync(path.join(root, d)).mtimeMs })).sort((a, b) => b.t - a.t); } catch (_) { return; }
@@ -51,4 +92,4 @@ function file(replaysRoot, workDir, id, name) {
   return null;
 }
 
-module.exports = { steps, live, persist, file, prune, KEEP, FILE_RE };
+module.exports = { steps, live, persist, file, prune, keepShots, failShots, removeShots, KEEP, FILE_RE, FAIL_RE };

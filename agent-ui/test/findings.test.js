@@ -107,3 +107,8 @@ test('eval: a problem is counted once, not per bullet or per failed step', () =>
   assert.equal(problems('ui', UI).length, 5);
   assert.equal(problems('api', 'WYNIK: x\nKROKI:\n1. [BŁĄD] a [c1].\n2. [BŁĄD] a [c2].\nBŁĘDY:\n### One\nKROK: 1, 2\nOTRZYMANO: 4 [c1]\nRODZAJ: PRODUKT').length, 1);
 });
+
+test('UI: "Screenshot: fail-<n>.jpeg" in a FAIL line goes to the item, not into its title', () => {
+  const items = F.uiItems('[s2] FAIL — Save shows nothing. Screenshot: fail-1.jpeg\n[a1] FAIL — The total says 0 (after s2) (Screenshot: fail-2.jpeg)\n[a2] FAIL — No shot here');
+  assert.deepEqual(items.map((i) => [i.title, i.shots]), [['Save shows nothing.', ['fail-1.jpeg']], ['The total says 0 (after s2)', ['fail-2.jpeg']], ['No shot here', undefined]]);
+});

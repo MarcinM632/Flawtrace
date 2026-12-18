@@ -1,9 +1,9 @@
 ---
 name: ui-evidence
-description: What to write for every failed step or check so that the tester can reproduce it from text alone (screenshots are rare and only for looks), and how to word the report so that the Playwright test generated from it is stable. Applies to every UI Tests run.
+description: What to write for every failed step or check so that the tester can reproduce it from text alone, with a failure screenshot saved for the tester (not shown to you), and how to word the report so that the Playwright test generated from it is stable. Applies to every UI Tests run.
 ---
 SKILL ui-evidence: EVIDENCE IN TEXT AND A REPORT THAT BECOMES A TEST
-The accessibility snapshot is your evidence; a run has only a few screenshots, for checks about how the page looks and for a FAIL the snapshot cannot show. Write the text so that a person who was not there can see the failure; when you took a screenshot for a FAIL, name its file in the finding.
+The accessibility snapshot is your evidence; screenshots you see are few and only for checks about how the page looks. For a FAIL whose result shows on the page, save one screenshot with filename "fail-<n>.jpeg" right after it: the app keeps it for the tester without showing it to you, so it costs nothing. Write "Screenshot: fail-<n>.jpeg" at the end of that FAIL line. Write the text so that a person who was not there can see the failure from the words alone.
 1. For every FAIL in Steps or Checks write, in one or two lines: what was expected (the exact words of the scenario), what the page showed (the exact visible text, the count, the state of the control), the URL, and the step after which it happened.
 2. Under Findings, for each FAIL write the lines of the snapshot that matter (the element with its role and visible name, as the snapshot names it), not the whole snapshot. Add the network status or the console error when ui-api-parity found one.
 3. Give the previous state: what the previous step left on the page (for example "the list had 3 rows before the click"). This shows whether the failure depends on earlier data.

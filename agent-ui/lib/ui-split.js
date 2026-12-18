@@ -109,7 +109,8 @@ const isNone = (s) => /^[-*\s]*(none|nothing|n\/a)?\.?$/i.test(String(s || '').t
  * children: [{ title, meta }] in plan order. Returns { report, status, partial, costUsd, costUnknown, nav, error }.
  */
 function merge(children) {
-  let offS = 0, offA = 0, nF = 0;
+  let offS = 0, offA = 0, nF = 0, offShot = 0;
+  const shots = []; // failure screenshots of the parts, numbered on across parts: { file, runId, from }
   const steps = [], checks = [], notChecked = [], findings = [], partial = [], problems = [];
   let cost = 0, costUnknown = false;
   const statuses = [];
@@ -128,6 +129,10 @@ function merge(children) {
     if (m.partial) partial.push(`${label}: ${m.partial}`);
     const r = renumber(m.report, offS, offA);
     offS += r.steps; offA += r.checks;
+    // fail-<n>.jpeg of this part becomes fail-<n + the parts before>.jpeg, so the names stay unique in the joined report.
+    const off = offShot;
+    for (const f of m.failShots || []) { const n = Number(f.file.match(/\d+/)[0]); shots.push({ file: `fail-${n + off}.jpeg`, runId: m.id, from: f.file }); offShot = Math.max(offShot, n + off); }
+    r.text = r.text.replace(/\bfail-0*(\d{1,4})\.(?:jpe?g|png)\b/gi, (x, d) => { offShot = Math.max(offShot, Number(d) + off); return `fail-${Number(d) + off}.jpeg`; });
     const st = section(r.text, 'Steps'), ch = section(r.text, 'Checks'), nc = section(r.text, 'Not checked'), fi = section(r.text, 'Findings');
     if (st) steps.push(`### ${label}\n${st}`);
     if (ch) checks.push(`### ${label}\n${ch}`);
@@ -169,7 +174,7 @@ function merge(children) {
   ].join('\n');
   return {
     report, status, partial: partial.join(' ') || (problems.length ? problems.join(' ') : ''), costUsd: Math.round(cost * 10000) / 10000, costUnknown,
-    nav: sumNav(children.map((c) => c.meta && c.meta.nav).filter(Boolean)),
+    nav: sumNav(children.map((c) => c.meta && c.meta.nav).filter(Boolean)), shots,
   };
 }
 

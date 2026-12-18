@@ -274,3 +274,17 @@ test('retest of one test: its open defects are queued for the replay; nothing tw
   assert.throws(() => s.retestCase('case6'), /Nothing to retest/);
   assert.throws(() => s.retestCase('no-such-case'), /no confirmed defects/);
 });
+
+test('a confirmed UI defect keeps copies of its failure screenshots; only those names are served', () => {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'dshot-'));
+  fs.writeFileSync(path.join(src, 'fail-1.jpeg'), 'JPEG');
+  const s = store({ callsOf: () => null, runMeta: () => ({ id: 'run-ui', confirm: { fails: [] } }), uiSteps: () => null, shotFile: (runId, n) => (n === 'fail-1.jpeg' ? path.join(src, n) : null) });
+  const c = apiCase(); c.id = 'case-shots';
+  c.confirm.items = [{ id: 'ui:s2', layer: 'ui', title: 'Save shows nothing', runId: 'run-ui', shots: ['fail-1.jpeg', 'fail-2.jpeg', '../x.jpeg'], decision: 'defect' }];
+  const [d] = s.fromCase(c);
+  assert.deepEqual(d.shots, ['fail-1.jpeg'], 'a file the run did not keep is left out');
+  fs.rmSync(src, { recursive: true, force: true }); // the replay prune took the run's copy
+  assert.ok(s.shotPath(d.id, 'fail-1.jpeg'), 'the defect still has it');
+  assert.equal(s.shotPath(d.id, 'fail-2.jpeg'), '');
+  assert.equal(s.shotPath(d.id, '../defects.json'), '');
+});

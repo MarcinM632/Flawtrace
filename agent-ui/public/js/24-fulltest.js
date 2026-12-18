@@ -105,12 +105,14 @@ async function ftStart(){
   ftRenderForm();
 }
 
+/* Failure screenshots the agent saved for the tester (fail-<n>.jpeg): small, each opens full size. */
+function ftShots(list,src){return (list||[]).length?'<div class="fail-shots">'+list.map(f=>`<a href="${esc(src(f))}" target="_blank" rel="noopener" title="${esc(f)}"><img src="${esc(src(f))}" alt="Failure screenshot ${esc(f)}" loading="lazy"></a>`).join('')+'</div>':''}
 /* Evidence beside a result to confirm: the calls the error cites (request and answer), or the run with the browser steps. */
 function ftEvidence(i){
   if(i.evidence&&i.evidence.length)return '<details class="ft-ev"><summary>Evidence: '+i.evidence.map(e=>esc(e.ref+' '+(e.endpoint||'')+(e.status!=null?' → '+e.status:''))).join(', ')+'</summary>'
     +i.evidence.map(e=>'<div class="mono"><b>'+esc(e.ref)+'</b> '+esc(e.url||e.endpoint)+(e.request?'<pre>sent: '+esc(e.request)+'</pre>':'')+'<pre>answer: '+esc(e.response)+'</pre></div>').join('')+'</details>';
   if(i.noEvidence)return '<div class="ft-sub chk warn">No evidence: the error cites no call of this run. Check it yourself before you confirm it as a defect.</div>';
-  if(i.runId)return '<div class="ft-sub"><a href="#run-'+encodeURIComponent(i.runId)+'">Open the UI run with every browser step</a></div>';
+  if(i.runId)return ftShots(i.shots,f=>'/api/runs/'+encodeURIComponent(i.runId)+'/replay/'+encodeURIComponent(f))+'<div class="ft-sub"><button type="button" class="linkbtn" data-tab="uitest" data-open-run="'+esc(i.runId)+'">Open the UI run with every browser step</button></div>';
   return '';
 }
 
@@ -202,7 +204,7 @@ function ftDefectsHtml(){
     +'<div class="ft-sub">Confirmed defects. A retest replays the steps of the run without a model (API calls over HTTP, browser actions in a fresh browser) and looks for the same faulty behaviour. It also runs by itself when the Jira issue moves to a done status, or when a push names the issue and its commit is deployed.</div>'
     +ds.map(d=>{const [st,cl]=FT_DSTATE[d.state]||[d.state,''];const last=d.retests[0];
       return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="chk ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}${d.azure?` <a href="${esc(d.azure.url)}" target="_blank" rel="noopener">Azure #${esc(d.azure.id)}</a>`:''}${d.linear?` <a href="${esc(d.linear.url)}" target="_blank" rel="noopener">${esc(d.linear.id)}</a>`:''}</div>
-        <b>${esc(d.title)}</b>${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
+        <b>${esc(d.title)}</b>${ftShots(d.shots,f=>'/api/defects/'+encodeURIComponent(d.id)+'/shots/'+encodeURIComponent(f))}${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
         ${d.pending?`<div class="ft-sub">Retest queued: ${esc(d.pending.reason)}${d.pending.note?', '+esc(d.pending.note):''}</div>`:''}${d.retestable?`<div class="ft-sub">No retest without a model: ${esc(d.retestable)}.</div>`:''}</div>
         <div class="ft-side"><button class="btn sm" data-df-file="${esc(d.id)}" ${d.jira||!FT.jira?'disabled':''} title="${FT.jira?'':'Connect Jira with a token under Sources'}">${d.jira?'Filed':'File in Jira'}</button>
         ${FT.azure||d.azure?`<button class="btn sm" data-df-azure="${esc(d.id)}" ${d.azure?'disabled':''}>${d.azure?'In Azure':'File in Azure'}</button>`:''}

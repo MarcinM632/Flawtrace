@@ -105,6 +105,8 @@ function evidenceOf(ref, c) {
 
 /** Failed items of the UI track, one per cause (lib/findings.js). */
 const uiItems = (report) => F.uiItems(report, clip);
+/** The failure screenshots of a UI item that the run really kept (meta.failShots, lib/ui-replay.js). */
+const withShots = (i, m) => { const kept = new Set(((m && m.failShots) || []).map((f) => f.file)); const s = (i.shots || []).filter((f) => kept.has(f)); return s.length ? { shots: s } : { shots: undefined }; };
 
 /** The API and UI tracks run at the same time on one environment, so records they create must not collide
  *  (otherwise both take the same ids and one track fails on "already exists"). */
@@ -607,7 +609,7 @@ function create(deps) {
       // A step of the tester that failed or broke before this point is confirmed like a track's result.
       const stepItems = ((c.options && c.options.steps) || []).filter((x) => x.slot !== 'confirm' && c.steps[x.id] && ['fail', 'broken'].includes(c.steps[x.id].result))
         .map((x) => ({ id: 'step:' + x.id, layer: 'step', title: `${x.name}: ${c.steps[x.id].result === 'fail' ? 'failed' : 'did not finish'}`, detail: c.steps[x.id].note || '', runId: c.steps[x.id].runId || '' }));
-      const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id })) : []), ...stepItems];
+      const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id, ...withShots(i, um) })) : []), ...stepItems];
       const broken = ['api', 'ui'].filter((k) => st[k].status === 'failed' || st[k].status === 'cancelled');
       st.api.note = st.api.note || (am ? `${am.reportStatus || am.status}, ${items.filter((i) => i.layer === 'api').length} error(s)` : '');
       st.ui.note = st.ui.note || (um ? `${um.reportStatus || um.status}, ${items.filter((i) => i.layer === 'ui').length} failed${um.partial ? ', PARTIAL: ' + um.partial : ''}` : '');
