@@ -136,3 +136,21 @@ test('a draft step after confirm that fails is reported as unconfirmed, not as a
   const both = run({ preset: 'api-defect', custom: { 'x-late-0001': 'fail' } }, draft.apply(FLOW, d).nodes);
   assert.equal(both.outcome.text, 'Finished: one defect found and confirmed. One step after confirmation failed, unconfirmed.');
 });
+
+test('a track that breaks or runs in part makes confirm wait, files nothing, and the whitebox agent can be missing', () => {
+  const b = run({ preset: 'pass', api: 'broken' });
+  assert.equal(b.final.api, 'failed');
+  assert.ok(b.events.some((e) => e.id === 'confirm' && e.status === 'waiting'), 'you read the broken run');
+  assert.equal(b.final.defects, 'skipped', 'a broken run is no defect');
+  assert.match(b.outcome.text, /did not finish/);
+  assert.equal(run({ preset: 'pass', api: 'broken', autotests: true }).final.autotests, 'skipped', 'no finished run to write them from');
+  const p = run({ preset: 'pass', pageAddress: true, ui: 'partial', autotests: true });
+  assert.equal(p.final.ui, 'done');
+  assert.ok(p.events.some((e) => e.id === 'confirm' && e.status === 'waiting'));
+  assert.equal(p.final.autotests, 'done', 'from the API run');
+  assert.equal(run({ preset: 'pass', environment: false, pageAddress: true, ui: 'partial', autotests: true }).final.autotests, 'skipped', 'UI autotests need a UI run that passed in full');
+  const w = run({ preset: 'pass', whiteboxAgent: false });
+  assert.equal(w.final.whitebox, 'skipped');
+  assert.equal(w.final.design, 'done', 'the test goes on without it');
+  assert.equal(scenarioOf({ api: 'partial' }).api, 'pass', 'only the UI track can run in part');
+});

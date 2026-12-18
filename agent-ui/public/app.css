@@ -2798,7 +2798,7 @@ g[data-tip]:hover .mb-hit{fill:color-mix(in srgb,var(--text-primary) 4%,transpar
 .smap-outcome .st-dot{flex:none;transform:translateY(-1px)}
 .smap-outcome.o-done{border-color:var(--success-border);background:var(--success-bg)}
 .smap-outcome.o-failed{border-color:var(--danger-border);background:var(--danger-bg)}
-.smap-outcome.o-paused,.smap-outcome.o-waiting{border-color:var(--warning-border);background:var(--warning-bg)}
+.smap-outcome.o-paused,.smap-outcome.o-waiting,.smap-outcome.o-partial{border-color:var(--warning-border);background:var(--warning-bg)}
 .smap-log{list-style:none;margin:0;padding:0;display:grid;gap:0;max-height:300px;overflow:auto;border-top:1px solid var(--border-subtle);counter-reset:smlog}
 .smap-log li{display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:baseline;column-gap:8px;padding:6px 2px;font-size:12px;line-height:1.4;border-bottom:1px solid var(--border-subtle);cursor:pointer;animation:rise .2s var(--ease)}
 .smap-log li:hover{background:var(--bg-subtle)}

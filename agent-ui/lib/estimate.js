@@ -3,7 +3,8 @@
 //
 //   - per agent: the median and the 80th percentile of the last finished runs (typical, and a bad case);
 //   - an agent that has never run borrows the median of all agents and says it is rough;
-//   - a Full test adds its phases up; the API and UI tracks run at the same time, so only the longer one counts for time.
+//   - a Full test adds its phases up; the API and UI tracks run at the same time, so only the longer one counts for time;
+//   - the agent steps of the process draft add their agent's figure; a step beside the tracks runs at the same time as them.
 const LAST = 20;
 
 const quantile = (xs, q) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const i = (s.length - 1) * q; const lo = Math.floor(i), hi = Math.ceil(i); return s[lo] + (s[hi] - s[lo]) * (i - lo); };
@@ -35,14 +36,17 @@ function forAgent(metas, agent, all = samples(metas)) {
  * A Full test. phases: which of static, whitebox, design, api, ui will run; family: the analysis agent of the whitebox
  * phase (core, svc, mcp).
  */
-function forFullTest(metas, { phases = ['static', 'design', 'api', 'ui'], family = 'core' } = {}) {
+function forFullTest(metas, { phases = ['static', 'design', 'api', 'ui'], family = 'core', steps = [] } = {}) {
   const all = samples(metas);
   const AG = { static: 'static', whitebox: family, analysis: 'analysis', design: 'design', api: 'execution', ui: 'uitest' };
+  /** @type {any[]} */
   const parts = phases.filter((p) => AG[p]).map((p) => ({ phase: p, ...forAgent(metas, AG[p], all) }));
+  for (const s of steps || []) if (s && s.agent) parts.push({ phase: 'step', slot: s.slot, ...forAgent(metas, s.agent, all) });
+  const together = (p) => ['api', 'ui'].includes(p.phase) || (p.phase === 'step' && p.slot === 'execute');
   if (!parts.length || parts.every((p) => p.basis === 'none')) return { basis: 'none', parts, costUsd: null, minutes: null };
   const sum = (k) => round(parts.reduce((s, p) => s + (p[k] || 0), 0), k.startsWith('cost') ? 2 : 1);
   // Time: the sequential phases add up, then the longer of the two execution tracks.
-  const time = (k) => { const seq = parts.filter((p) => !['api', 'ui'].includes(p.phase)).reduce((s, p) => s + (p[k] || 0), 0); const par = Math.max(0, ...parts.filter((p) => ['api', 'ui'].includes(p.phase)).map((p) => p[k] || 0)); return round(seq + par, 1); };
+  const time = (k) => { const seq = parts.filter((p) => !together(p)).reduce((s, p) => s + (p[k] || 0), 0); const par = Math.max(0, ...parts.filter(together).map((p) => p[k] || 0)); return round(seq + par, 1); };
   const basis = parts.every((p) => p.basis === 'own') ? 'own' : 'rough';
   return { basis, parts, costUsd: sum('costUsd'), costUsdHigh: sum('costUsdHigh'), minutes: time('minutes'), minutesHigh: time('minutesHigh') };
 }

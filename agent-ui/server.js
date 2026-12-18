@@ -464,7 +464,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET' && p === '/api/fulltest') {
           // The draft's runnable steps, for "Add my draft steps" in the form. A broken draft never breaks the list.
           let draft = { steps: [], designOnly: [] };
-          try { const r = draftRunnable(); draft = { steps: r.steps.map(({ id, name, kind, slot, stopsOnFail }) => ({ id, name, kind, slot, stopsOnFail })), designOnly: r.designOnly }; } catch (_) { /* no draft */ }
+          try { const r = draftRunnable(); draft = { steps: r.steps.map(({ id, name, kind, agent, slot, stopsOnFail }) => ({ id, name, kind, agent, slot, stopsOnFail })), designOnly: r.designOnly }; } catch (_) { /* no draft */ }
           return json(res, 200, { cases: fullTests.list(), confluence: sources.confluencePublishTarget(), agents: { whitebox: ['core', 'svc', 'mcp'].filter((k) => agentAvailable(AGENTS[k])), api: agentAvailable(AGENTS.execution), ui: agentAvailable(AGENTS.uitest), analysis: !!AGENTS.analysis && agentAvailable(AGENTS.analysis) }, draft });
         }
         // Is the task ready to be tested? Plain rules, no model, nothing spent (lib/readiness.js).
@@ -951,7 +951,13 @@ const server = http.createServer(async (req, res) => {
       const metas = [...runs.values()].map((r) => r.meta);
       const agent = String(url.searchParams.get('agent') || '');
       const e = agent === 'fulltest'
-        ? est.forFullTest(metas, { phases: String(url.searchParams.get('phases') || 'static,design,api,ui').split(',').filter(Boolean), family: String(url.searchParams.get('family') || 'core') })
+        ? est.forFullTest(metas, {
+          phases: String(url.searchParams.get('phases') || 'static,design,api,ui').split(',').filter(Boolean), family: String(url.searchParams.get('family') || 'core'),
+          // The agent steps of the process draft, as agent:slot, when the tester adds the draft to the test.
+          steps: String(url.searchParams.get('steps') || '').split(',').filter(Boolean).slice(0, 24).map((x) => { const [agent, slot] = x.split(':'); return { agent: String(agent || '').slice(0, 40), slot: String(slot || '').slice(0, 20) }; })
+            // Only steps that would run: a known agent that is available here (an unavailable one is skipped for free).
+            .filter((s) => AGENTS[s.agent] && require('./lib/pipeline').STEP_SLOTS.includes(s.slot) && (() => { try { return agentAvailable(AGENTS[s.agent]); } catch (_) { return false; } })()),
+        })
         : est.forAgent(metas, agent);
       return json(res, 200, { ...e, text: est.text(e) });
     }

@@ -175,6 +175,8 @@ function docHtml(model) {
 
 const STAGE_KEYS = ['static', 'whitebox', 'analysis', 'design', 'api', 'ui'];
 const newStage = (status = 'pending', note = '') => ({ status, note, runId: null, startedAt: 0, finishedAt: 0, costUsd: 0 });
+/** A stage tried again: a fresh one that keeps what the earlier tries cost, so the budget still counts it. */
+const again = (s) => { const p = Math.round((((s && s.priorUsd) || 0) + ((s && s.costUsd) || 0)) * 1e6) / 1e6; return { ...newStage(), ...(p ? { priorUsd: p } : {}), ...(s && (s.costUnknown || s.priorUnknown) ? { priorUnknown: true } : {}) }; };
 /** Running a test again from a phase: the phases kept from the earlier test. */
 const RERUN_KEEP = { static: [], whitebox: ['static'], analysis: ['static', 'whitebox'], design: ['static', 'whitebox', 'analysis'], execute: ['static', 'whitebox', 'analysis', 'design'] };
 const PHASE_NAME = { static: 'Static review', whitebox: 'Whitebox', analysis: 'Test analysis', design: 'Test design' };
@@ -392,7 +394,8 @@ function create(deps) {
           }
         }
       }
-      if (!s.reused) cost += s.costUsd || 0; // a phase kept from an earlier test was paid for there
+      if (s.priorUnknown) s.costUnknown = true; // an earlier try of unknown cost keeps the total marked as not exact
+      if (!s.reused) cost += (s.costUsd || 0) + (s.priorUsd || 0); // a phase kept from an earlier test was paid for there; priorUsd: its earlier tries
     }
     c.costUsd = cost;
   }
@@ -638,12 +641,14 @@ function create(deps) {
       if (/^step:/.test(c.pause.stage)) {
         const id = c.pause.stage.slice(5), x = ((c.options && c.options.steps) || []).find((y) => y.id === id);
         if (!x || x.kind === 'human' || !c.pause.actions.includes('retry')) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
-        c.steps[id] = newStage();
+        refresh(c); // the cost of the failed try as it stands now, before its run is let go
+        c.steps[id] = again(c.steps[id]);
         c.status = 'running'; c.pause = null; advance(c); return view(c);
       }
       const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : c.pause.stage === 'env' ? [] : [c.pause.stage];
       if (c.pause.stage === 'env') c.env = null;
-      for (const k of keys) if (['failed', 'cancelled'].includes(c.stages[k].status)) c.stages[k] = newStage();
+      refresh(c); // the cost of the failed tries as it stands now, before their runs are let go
+      for (const k of keys) if (['failed', 'cancelled'].includes(c.stages[k].status)) c.stages[k] = again(c.stages[k]);
       if (c.pause.stage === 'static') c.static = null;
       if (b.username || b.password) creds.set(c.id, { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) });
       c.status = 'running'; c.pause = null; advance(c); return view(c);

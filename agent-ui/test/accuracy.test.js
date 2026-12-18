@@ -62,4 +62,7 @@ test('estimates: own runs give median and bad case, a new agent borrows a rough 
   assert.equal(f.basis, 'own'); assert.equal(f.costUsd, 3.8); assert.equal(f.minutes, 28, '3 + 5 + max(10, 20)');
   assert.match(est.text(f), /^~28 min, ~\$3\.8/);
   assert.equal(est.forFullTest(metas, { phases: ['static', 'whitebox'], family: 'svc' }).basis, 'rough');
+  // The agent steps of the process draft: each adds its agent's figure; one beside the tracks runs at the same time.
+  const d = est.forFullTest(metas, { phases: ['static', 'design', 'api', 'ui'], steps: [{ agent: 'static', slot: 'design' }, { agent: 'static', slot: 'execute' }] });
+  assert.equal(d.costUsd, 4.4); assert.equal(d.minutes, 31, '3 + 5 + 3 (after the design) + max(10, 20, 3)');
 });

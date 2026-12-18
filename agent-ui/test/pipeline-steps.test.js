@@ -242,3 +242,16 @@ test('review fixes: a step that stops the test and whose agent is gone pauses it
   assert.equal(c.status, 'paused');
   assert.match(c.pause.reason, /did not run/);
 });
+
+test('a retry keeps what the earlier try cost, so the budget still counts it', () => {
+  const t = rig();
+  const v = t.P.createCase('DEMO-101', '', { whitebox: 'skip', steps: [step({ name: 'Gate', slot: 'static', stopsOnFail: true })] });
+  t.finish('r1', STATIC, 0.5); t.P.tick();
+  t.finish(last(t, 'qamcp').id, 'STEP RESULT: FAIL - not ready', 0.25); t.P.tick();
+  assert.equal(t.P.get(v.id).costUsd, 0.75);
+  t.P.act(v.id, 'retry');
+  const c = t.P.get(v.id);
+  assert.equal(c.steps['x-gate-0001'].priorUsd, 0.25);
+  t.finish(last(t, 'qamcp').id, 'STEP RESULT: PASS', 0.25); t.P.tick();
+  assert.equal(t.P.get(v.id).costUsd, 1, 'both tries of the step count');
+});

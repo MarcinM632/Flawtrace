@@ -212,12 +212,13 @@ function smRunRender() {
       <div class="smap-swgrid">
         <label><span>Review verdict</span>${sel('review', sc.review, [['ok', 'TASK OK'], ['rework', 'NEEDS REWORK'], ['blocked', 'BLOCKED']])}</label>
         <label><span>Environment</span>${sel('env', sc.env, [['ok', 'Ready'], ['old', 'Old version deployed'], ['down', 'Down']])}</label>
-        <label><span>API track</span>${sel('api', sc.api, [['pass', 'Passes'], ['defect', 'Finds a defect']])}</label>
-        <label><span>UI track</span>${sel('ui', sc.ui, [['pass', 'Passes'], ['defect', 'Finds a defect']])}</label>
+        <label><span>API track</span>${sel('api', sc.api, [['pass', 'Passes'], ['defect', 'Finds a defect'], ['broken', 'Breaks early']])}</label>
+        <label><span>UI track</span>${sel('ui', sc.ui, [['pass', 'Passes'], ['defect', 'Finds a defect'], ['broken', 'Breaks early'], ['partial', 'Runs in part']])}</label>
         ${customs.map((n) => `<label><span>${esc(n.name)}</span><select data-sccustom="${esc(n.id)}">${[['pass', 'Passes'], ['fail', 'Fails']].map(([v, l]) => `<option value="${v}"${(sc.custom[n.id] || 'pass') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}
       </div>
       <div class="smap-swlist">
         ${chk('codeChange', 'The change is in the code', src.repos ? '' : 'no repository connected here')}
+        ${chk('whiteboxAgent', 'The whitebox agent is available', 'else the test goes on without it')}
         ${chk('analysis', 'Test analysis is picked for this test', 'chosen per test in Full test')}
         ${chk('environment', 'A test environment is connected', src.api ? 'connected here' : 'not connected here')}
         ${chk('pageAddress', 'A page address is given (UI track)', '')}

@@ -57,7 +57,13 @@ function ftRenderForm(){
   const plan=FT_STAGES.map(s=>s[0]).filter(k=>on.has(k)).map(k=>names[k]+(k==='ui'&&!$('#ftUrl').value.trim()?' (needs a page address)':''));
   $('#ftPlan').textContent=plan.length?'':'Pick at least one phase.';
   $('#ftGo').disabled=!plan.length;
-  if(plan.length)showEstimate($('#ftGo'),'fulltest','&phases='+FT.pick.join(',')+'&family='+encodeURIComponent($('#ftFam').value||'core'));
+  ftEstimate(plan.length>0);
+}
+/* The estimate beside Run: the picked phases, and the agent steps of the draft when it is added. */
+function ftEstimate(any=true){
+  if(!any)return;
+  const st=FT.draftOn?((FT.draft||{}).steps||[]).filter(x=>x.agent).map(x=>x.agent+':'+x.slot):[];
+  showEstimate($('#ftGo'),'fulltest','&phases='+FT.pick.join(',')+'&family='+encodeURIComponent($('#ftFam').value||'core')+(st.length?'&steps='+encodeURIComponent(st.join(',')):''));
 }
 /* The tester's own steps from the System map draft: off by default, copied into the test when it starts. */
 const FT_SLOT={start:'before the review',static:'after the static review',whitebox:'after the whitebox',analysis:'after the analysis',design:'after the design',execute:'with the tracks',confirm:'after you confirm'};
@@ -68,9 +74,9 @@ function ftRenderDraft(){
   const n=d.steps.length;
   box.innerHTML=(n?`<label class="ft-draft-on"><input type="checkbox" id="ftDraftOn"${FT.draftOn?' checked':''}> <span>Add ${n===1?'the step':'the '+n+' steps'} of my process draft</span></label>
     <ul class="ft-draft-list">${d.steps.map(x=>`<li><b>${esc(x.name)}</b> <span class="muted-note">${x.kind==='human'?'your decision, ':''}${esc(FT_SLOT[x.slot]||x.slot)}${x.stopsOnFail?', stops the test when it fails':''}</span></li>`).join('')}</ul>
-    <div class="help">From the System map. Agent steps run real agents and are paid for like any phase; the estimate above does not include them.</div>`:'')
+    <div class="help">From the System map. Agent steps run real agents and are paid for like any phase; when added, the estimate beside Run includes them.</div>`:'')
     +(d.designOnly.length?`<div class="help">Not run, a design only: ${d.designOnly.map(x=>`${esc(x.name)} (${esc(x.why)})`).join('; ')}. <a href="#systemmap" data-tab-link="systemmap">Open the System map</a></div>`:'');
-  const cb=$('#ftDraftOn');if(cb)cb.onchange=()=>{FT.draftOn=cb.checked};
+  const cb=$('#ftDraftOn');if(cb)cb.onchange=()=>{FT.draftOn=cb.checked;ftEstimate(!$('#ftGo').disabled)};
 }
 /* Before anything is spent: is the task ready to be tested? Shown once per task text; pressing Run again starts anyway. */
 function ftReadyHtml(r){
@@ -137,7 +143,7 @@ function ftRenderList(){
 function ftStageRow(v,[k,name,desc,agentOf]){
   const s=v.stages[k]||{status:'skipped',note:'not selected'};
   const link=s.runId?`<button class="btn sm" data-ft-open="${s.runId}" data-ft-agent="${agentOf(v)}">Open run</button>`:'';
-  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.reused?'<div class="ft-sub">Kept from the earlier test: not run again, and its cost is not counted here.</div>':''}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(enT(s.note))}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${link}</div></div>`;
+  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">${name}</b><span class="help">${esc(desc)}</span> <span class="ft-agent">${esc(arLabel(agentOf(v)))}</span> ${ftPill(s.queued?'queued':s.status)}${s.reused?'<div class="ft-sub">Kept from the earlier test: not run again, and its cost is not counted here.</div>':''}${s.queued?`<div class="ft-sub">${esc(queuedText(s.queued))}</div>`:''}${s.note?`<div class="ft-sub">${esc(enT(s.note))}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}${s.costUnknown?'+':''}</span>`:s.costUnknown?'<span class="muted-note">cost unknown</span>':''}${s.priorUsd&&!s.reused?`<span class="muted-note" title="What the earlier tries of this phase cost. It counts in the total and the budget.">earlier tries ${ftMoney(s.priorUsd)}</span>`:''}${link}</div></div>`;
 }
 /* The tester's steps of one slot, as rows like the phases. */
 function ftStepRows(v,slot){
@@ -146,7 +152,7 @@ function ftStepRows(v,slot){
     const pill=s.status==='waiting'?'waiting':s.status;
     const link=s.runId?`<button class="btn sm" data-ft-open="${esc(s.runId)}" data-ft-agent="${esc(x.agent)}">Open run</button>`:'';
     const who=x.kind==='human'?'You':arLabel(x.agent);
-    return `<div class="ft-row ft-step"><div class="ft-main"><b class="tip-anchor">${esc(x.name)}</b><span class="help">Your step, from the process draft on the System map${x.what?': '+esc(x.what):''}${x.stopsOnFail?' A failure stops the test.':''}</span> <span class="ft-agent">${esc(who)}</span> ${ftPill(pill)}${s.reused?'<div class="ft-sub">Kept from the earlier test.</div>':''}${s.note?`<div class="ft-sub">${esc(s.note)}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}</span>`:''}${link}</div></div>`;
+    return `<div class="ft-row ft-step"><div class="ft-main"><b class="tip-anchor">${esc(x.name)}</b><span class="help">Your step, from the process draft on the System map${x.what?': '+esc(x.what):''}${x.stopsOnFail?' A failure stops the test.':''}</span> <span class="ft-agent">${esc(who)}</span> ${ftPill(pill)}${s.reused?'<div class="ft-sub">Kept from the earlier test.</div>':''}${s.note?`<div class="ft-sub">${esc(s.note)}</div>`:''}</div><div class="ft-side">${s.costUsd?`<span class="muted-note">${ftMoney(s.costUsd)}</span>`:''}${s.priorUsd&&!s.reused?`<span class="muted-note" title="What the earlier tries of this step cost. It counts in the total and the budget.">earlier tries ${ftMoney(s.priorUsd)}</span>`:''}${link}</div></div>`;
   }).join('');
 }
 const ftRowsWith=(v,list)=>list.map(s=>ftStageRow(v,s)+ftStepRows(v,s[0])).join('');

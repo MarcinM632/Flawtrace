@@ -22,7 +22,7 @@ const SCENARIOS = [
   { id: 'old-version', name: 'An old version is deployed', set: { env: 'old' } },
   { id: 'old-version-wait', name: 'An old version, and the test waits for the deploy', set: { env: 'old', waitDeploy: true } },
 ];
-const DEFAULTS = { review: 'ok', codeChange: true, analysis: false, environment: true, pageAddress: false, env: 'ok', waitDeploy: false, api: 'pass', ui: 'pass', confirmDefects: true, autotests: false, custom: {} };
+const DEFAULTS = { review: 'ok', codeChange: true, whiteboxAgent: true, analysis: false, environment: true, pageAddress: false, env: 'ok', waitDeploy: false, api: 'pass', ui: 'pass', confirmDefects: true, autotests: false, custom: {} };
 const AGENT_STEPS = new Set(['static', 'whitebox', 'analysis', 'design', 'api']);
 
 /** The switches of a scenario: the preset's, then the ones the user changed. */
@@ -34,10 +34,10 @@ function scenarioOf(input) {
   const out = { ...DEFAULTS, ...preset.set };
   const set = (k, v) => { if (v !== undefined) out[k] = v; };
   set('review', pick('review', (v) => ['ok', 'rework', 'blocked'].includes(v)));
-  for (const k of ['codeChange', 'analysis', 'environment', 'pageAddress', 'waitDeploy', 'confirmDefects', 'autotests']) set(k, pick(k, (v) => typeof v === 'boolean'));
+  for (const k of ['codeChange', 'whiteboxAgent', 'analysis', 'environment', 'pageAddress', 'waitDeploy', 'confirmDefects', 'autotests']) set(k, pick(k, (v) => typeof v === 'boolean'));
   set('env', pick('env', (v) => ['ok', 'down', 'old'].includes(v)));
-  set('api', pick('api', (v) => ['pass', 'defect'].includes(v)));
-  set('ui', pick('ui', (v) => ['pass', 'defect'].includes(v)));
+  set('api', pick('api', (v) => ['pass', 'defect', 'broken'].includes(v)));
+  set('ui', pick('ui', (v) => ['pass', 'defect', 'broken', 'partial'].includes(v)));
   const custom = {};
   if (s.custom && typeof s.custom === 'object') for (const [k, v] of Object.entries(s.custom)) if (v === 'pass' || v === 'fail') custom[String(k).slice(0, 60)] = v;
   out.custom = custom;
@@ -61,7 +61,8 @@ function simulate(nodes, input) {
   const events = [];
   const final = {};
   // failures: what reaches confirmation; late: failures of draft steps placed after it, which nobody confirms.
-  let tick = 0, stopped = null, failures = 0, late = 0, confirmed = false, reports = 0;
+  // unsure: track runs that broke or ran only in part; confirm waits for you to read them, but nothing of them is filed.
+  let tick = 0, stopped = null, failures = 0, unsure = 0, late = 0, confirmed = false, reports = 0;
   const verifierOn = !!verifier && !verifier.off && verifier.ready !== false;
   const emit = (id, status, note) => { events.push({ tick, id, status, note }); final[id] = status; };
   const apiRuns = has('api') && sc.environment;
@@ -78,6 +79,7 @@ function simulate(nodes, input) {
         return emit(n.id, 'done', sc.review === 'rework' ? 'NEEDS REWORK: the findings go on to the next phases as questions.' : 'TASK OK: consistent, possible and complete.');
       case 'whitebox':
         if (!sc.codeChange) return emit(n.id, 'skipped', 'The change is not in the code yet, so there is nothing to follow.');
+        if (!sc.whiteboxAgent) return emit(n.id, 'skipped', 'Its agent is not available in this install, so the test goes on without it.');
         reports++; return emit(n.id, 'done', 'The change is traced through the code, with what it breaks outside.');
       case 'analysis':
         if (!sc.analysis) return emit(n.id, 'skipped', 'Not picked for this Full test: it is chosen per test.');
@@ -92,16 +94,19 @@ function simulate(nodes, input) {
         if (!sc.environment) return emit(n.id, 'skipped', 'No test environment connected.');
         reports++;
         if (sc.api === 'defect') { failures++; return emit(n.id, 'failed', 'A check failed, with the call that proves it.'); }
+        if (sc.api === 'broken') { unsure++; return emit(n.id, 'failed', 'The run broke before it ended: confirmation waits for you to read what it did.'); }
         return emit(n.id, 'done', 'Every check passed, each with its call.');
       case 'ui':
         if (!sc.pageAddress) return emit(n.id, 'skipped', 'No page address given.');
         if (sc.ui === 'defect') { failures++; return emit(n.id, 'failed', 'A step failed, with its screenshot.'); }
+        if (sc.ui === 'broken') { unsure++; return emit(n.id, 'failed', 'The run broke before it ended: confirmation waits for you to read what it did.'); }
+        if (sc.ui === 'partial') { unsure++; return emit(n.id, 'done', 'Only part of the steps ran: confirmation waits for you to see what was not checked.'); }
         return emit(n.id, 'done', 'Every step passed, with screenshots.');
       case 'confirm':
         confirmed = true;
         if (!apiRuns && !uiRuns && !failures) return emit(n.id, 'done', 'No track ran, so it closed by itself.');
-        if (!failures) return emit(n.id, 'done', 'Everything passed, so it closed by itself.');
-        emit(n.id, 'waiting', `${failures === 1 ? 'One result waits' : failures + ' results wait'} for you.`);
+        if (!failures && !unsure) return emit(n.id, 'done', 'Everything passed, so it closed by itself.');
+        emit(n.id, 'waiting', failures ? `${failures === 1 ? 'One result waits' : failures + ' results wait'} for you.` : 'A track did not finish: it waits for you to read it.');
         tick++;
         return emit(n.id, 'done', sc.confirmDefects ? 'You confirmed the results.' : 'You did not confirm them: nothing is filed.');
       case 'defects':
@@ -109,7 +114,8 @@ function simulate(nodes, input) {
       case 'autotests':
         if (!sc.autotests) return emit(n.id, 'skipped', 'Only on request.');
         // Written per layer from a finished API or UI run once confirm is done, whatever was decided about its results.
-        return apiRuns || uiRuns ? emit(n.id, 'done', 'Written from the confirmed runs of the tracks.') : emit(n.id, 'skipped', 'No API or UI run to write them from.');
+        // UI autotests come only from a UI run that passed in full (lib/ui-test.js acceptBlocker).
+        return (apiRuns && sc.api !== 'broken') || (uiRuns && sc.ui === 'pass') ? emit(n.id, 'done', 'Written from the confirmed runs of the tracks.') : emit(n.id, 'skipped', apiRuns || uiRuns ? 'No track run that can be turned into autotests: an API run that ended, or a UI run that passed in full.' : 'No API or UI run to write them from.');
       case 'docs': return emit(n.id, 'done', 'A draft built from the data, without a model.');
       default: return emit(n.id, 'done', '');
     }
@@ -158,6 +164,7 @@ function simulate(nodes, input) {
     : late && !failures ? { status: 'failed', text: 'Finished:' + lateText }
     : failures && sc.confirmDefects ? { status: 'failed', text: `Finished: ${failures === 1 ? 'one defect' : failures + ' defects'} found and confirmed.` }
     : failures ? { status: 'done', text: 'Finished: the failures were not confirmed.' }
+    : unsure ? { status: 'partial', text: 'Finished: nothing confirmed as a defect, but a track did not finish, so not everything was checked.' }
     : { status: 'done', text: 'Finished: everything passed.' };
   if (late && failures && !stopped) Object.assign(outcome, { status: 'failed', text: outcome.text + lateText });
   return { events, final, outcome, scenario: sc, ticks: tick };

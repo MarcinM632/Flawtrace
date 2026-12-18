@@ -90,7 +90,8 @@ function smRenderFlow() {
   const end = draft ? `<div class="smap-col join smap-endcol" style="grid-column:${cols.length + 1}"><div class="smap-gate"></div><div class="smap-stack"><button type="button" class="smap-addend" data-smadd="after" data-target="${esc(cols[cols.length - 1][0].id)}">+ Add a step at the end</button></div></div>` : '';
   const colOf = (id) => { const n = nodes.find((x) => x.id === id && x.col != null); return n ? n.col : null; };
   const span = nodes.filter((n) => n.span).map((n) => {
-    const a = colOf(n.span[0]) ?? 1, b = colOf(n.span[1]) ?? Math.max(a, cols.length - 3);
+    // The draft's columns come from the server (spanCols); the current process has fixed ones.
+    const a = n.spanCols ? n.spanCols[0] : colOf(n.span[0]) ?? 1, b = n.spanCols ? Math.max(a, n.spanCols[1]) : colOf(n.span[1]) ?? Math.max(a, cols.length - 3);
     const rs = SM_RUN && SM_RUN.state[n.id];
     return `<button type="button" class="smap-vband${SM_SEL === n.id ? ' on' : ''}${n.ready ? '' : ' off'}${rs ? ' run-' + rs : ''}" data-smap="${esc(n.id)}" aria-pressed="${SM_SEL === n.id}" style="grid-column:${a + 1}/${b + 2}">
       <span class="st-dot ${rs ? SM_DOT[rs] : n.ready ? 'ok' : 'muted'}"></span><b>${esc(n.name)}</b><span>${esc(rs && SM_RUN.note[n.id] ? SM_RUN.note[n.id] : firstSentenceUi(n.what))}</span>${n.skills ? `<span class="smap-n">${smPlural(n.skills, 'skill', 'skills')}</span>` : ''}</button>`;
@@ -166,11 +167,13 @@ function smRenderDetail() {
     ${n.tab && !smDraftOn() ? `<a href="#${esc(n.tab)}" data-tab-link="${esc(n.tab)}" class="btn sm">Open ${esc(n.name)}</a>` : ''}`;
 }
 /** Whether a draft step can run in a Full test, and why not. */
+/* When a step of the draft runs in a Full test. A step placed alongside a phase reads that phase's report, so it runs right after it; only beside the tracks do steps run at the same time. */
+const SM_WHEN = { start: 'before the static review', static: 'right after the static review', whitebox: 'right after the whitebox', analysis: 'right after the test analysis', design: 'right after the test design', execute: 'at the same time as the API and UI tracks', confirm: 'after you confirm the results' };
 function smRunsLine(n) {
   const r = (SM.runnable || {})[n.id];
   if (!r) return '';
   return r.runs
-    ? `<p class="smap-why"><span class="st-dot ok"></span>Runs in a Full test when you tick "Add the steps of my process draft" there. Agent steps are paid for like any phase. <a href="#fulltest" data-tab-link="fulltest">Open Full test</a></p>`
+    ? `<p class="smap-why"><span class="st-dot ok"></span>Runs in a Full test when you tick "Add the steps of my process draft" there, ${esc(SM_WHEN[r.slot] || 'in its place')}. Agent steps are paid for like any phase. <a href="#fulltest" data-tab-link="fulltest">Open Full test</a></p>`
     : `<p class="smap-why"><span class="st-dot muted"></span>A design only, not run in a Full test: ${esc(r.why)}.</p>`;
 }
 /** A skill of the library by name, for steps of the draft. */

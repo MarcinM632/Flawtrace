@@ -104,6 +104,15 @@ test('a key refused at its last test is not used for runs, and a change of key o
   assert.equal(llm.runnerFor('qamcp').kind, 'api', 'a passing problem (not a refused key) does not block runs');
   llm.markTest(true);
   assert.equal(llm.view().testFailed, '');
+  // The mark is an HMAC with this install's salt: the file holds no plain hash of the key.
+  llm.update({ provider: 'anthropic', model: 'm-1', baseUrl: base, key: 'refused-key-1234' });
+  llm.markTest(false, '401');
+  const saved = JSON.parse(fs.readFileSync(path.join(dataDir, 'llm.json'), 'utf8'));
+  assert.ok(saved.sigSalt && saved.sigSalt.length >= 16);
+  const plain = require('crypto').createHash('sha256').update(['anthropic', 'm-1', base, 'refused-key-1234'].join('\n')).digest('base64url').slice(0, 22);
+  assert.notEqual(saved.lastTest.sig, plain);
+  assert.match(llm.view().testFailed, /401/);
+  llm.markTest(true);
 });
 
 test('a refused primary key does not block runs when a backup provider is set', () => {

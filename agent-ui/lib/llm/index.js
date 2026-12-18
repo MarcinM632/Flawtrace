@@ -119,9 +119,19 @@ const mask = (k) => (k ? (k.length > 10 ? k.slice(0, 3) + '…' + k.slice(-4) : 
 
 // The last "Test" of the connection, tied to what was tested (provider, model, address, key) by a hash. A refused key
 // stays saved (the user may fix the model instead), but the setup does not count it as connected until a test passes.
-const sigOf = (c) => require('crypto').createHash('sha256').update([c.id, c.model, c.baseUrl, c.key].join('\n')).digest('base64url').slice(0, 22);
+// The hash is an HMAC with a random salt of this install (sigSalt in the same file), so it says nothing about the key
+// to someone who reads the file elsewhere. A signature from before the salt simply no longer matches.
+const crypto = require('crypto');
+function saltOf(create) {
+  const cfg = load();
+  if (typeof cfg.sigSalt === 'string' && cfg.sigSalt.length >= 16) return cfg.sigSalt;
+  if (!create) return '';
+  cfg.sigSalt = crypto.randomBytes(18).toString('base64url'); save(cfg);
+  return cfg.sigSalt;
+}
+const sigOf = (c, salt) => crypto.createHmac('sha256', salt).update([c.id, c.model, c.baseUrl, c.key].join('\n')).digest('base64url').slice(0, 22);
 /** The signature of the settings in use now: take it before a test, so a save during the test does not get its result. */
-const testSig = () => sigOf(current());
+const testSig = () => sigOf(current(), saltOf(true));
 function markTest(ok, error = '', sig = testSig()) {
   const cfg = load();
   cfg.lastTest = { ok: !!ok, error: ok ? '' : String(error).slice(0, 300), sig, at: Date.now() };
@@ -129,8 +139,10 @@ function markTest(ok, error = '', sig = testSig()) {
 }
 /** The error of the last test, if it failed for exactly the settings in use now; else ''. */
 function testFailed() {
-  const t = load().lastTest;
-  return t && !t.ok && t.sig === sigOf(current()) ? t.error || 'The last test failed.' : '';
+  const t = load().lastTest, salt = saltOf(false);
+  // A mark from before the salt (a plain SHA-256) still counts until the next test replaces it.
+  const legacy = (c) => crypto.createHash('sha256').update([c.id, c.model, c.baseUrl, c.key].join('\n')).digest('base64url').slice(0, 22);
+  return t && !t.ok && t.sig === (salt ? sigOf(current(), salt) : legacy(current())) ? t.error || 'The last test failed.' : '';
 }
 function view() {
   const c = current();
