@@ -138,3 +138,57 @@ test('Test Flow: each phase hands its report to the next, from planning to compl
     id = next;
   }
 });
+
+async function waitCase(id, until, ms = 60000) {
+  const end = Date.now() + ms;
+  let v;
+  while (Date.now() < end) {
+    v = (await call('GET', '/api/fulltest/' + id)).data;
+    if (until(v)) return v;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error('case did not get there: ' + JSON.stringify(v && { status: v.status, pause: v.pause }));
+}
+const settled = (c) => ['waiting', 'done', 'paused', 'failed', 'cancelled'].includes(c.status);
+
+test('Full test: run again from the design keeps the review, a confirmed defect is listed with its case', async () => {
+  const created = await call('POST', '/api/fulltest', { task: TASK, stages: { static: true, whitebox: false, design: true, api: true, ui: false } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const first = await waitCase(created.data.id, settled);
+  assert.equal(first.status, 'waiting', JSON.stringify(first.pause));
+  const busy = await call('POST', `/api/fulltest/${first.id}/rerun`, { from: 'nowhere' });
+  assert.equal(busy.status, 400, 'an unknown phase is refused');
+  const again = await call('POST', `/api/fulltest/${first.id}/rerun`, { from: 'design' });
+  assert.equal(again.status, 200, JSON.stringify(again.data));
+  assert.notEqual(again.data.id, first.id, 'a rerun is a new case');
+  const second = await waitCase(again.data.id, settled);
+  assert.equal(second.status, 'waiting');
+  assert.equal(second.stages.static.runId, first.stages.static.runId, 'the review is reused, not paid again');
+  assert.notEqual(second.stages.design.runId, first.stages.design.runId, 'the design ran again');
+  const item = second.confirm.items.find((i) => i.layer === 'api');
+  assert.ok(item, JSON.stringify(second.confirm.items));
+  const done = await call('POST', `/api/fulltest/${second.id}/confirm`, { decisions: { [item.id]: 'defect' } });
+  assert.equal(done.status, 200, JSON.stringify(done.data));
+  const listed = (await call('GET', '/api/defects?case=' + second.id)).data.defects;
+  assert.equal(listed.length, 1);
+  assert.match(listed[0].title, /8-character password is rejected/);
+  assert.equal((await call('GET', '/api/defects?case=' + first.id)).data.defects.length, 0, 'the list is per case');
+});
+
+test('Full test: stop cancels the running phase; retry and continue refuse what is not paused', async () => {
+  fs.writeFileSync(ctl, 'delay=4000');
+  try {
+    const created = await call('POST', '/api/fulltest', { task: TASK, stages: { static: true, whitebox: false, design: true, api: false, ui: false } });
+    const id = created.data.id;
+    const running = await waitCase(id, (c) => c.stages.static.status === 'running', 10000);
+    const runId = running.stages.static.runId;
+    assert.equal((await call('POST', `/api/fulltest/${id}/retry`, {})).status, 409, 'nothing to retry while it runs');
+    const stopped = await call('POST', `/api/fulltest/${id}/stop`, {});
+    assert.equal(stopped.status, 200);
+    assert.equal(stopped.data.status, 'cancelled');
+    assert.equal(stopped.data.stages.static.status, 'cancelled');
+    const run = await finished(runId);
+    assert.equal(run.meta.status, 'cancelled', 'the agent run itself was stopped');
+    assert.equal((await call('GET', '/api/fulltest/' + id)).data.stages.design.status === 'running', false, 'nothing starts after a stop');
+  } finally { fs.writeFileSync(ctl, ''); }
+});

@@ -690,7 +690,8 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     out.done = runAcp({
       command: runner.command, args: runner.args, cwd,
       env: agentEnv({ QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/') }),
-      mcpServers: toAcpServers(acpServers), systemPrompt: sysFor(agent.mode), prompt: promptText,
+      // A folder agent on another coding agent gets its CLAUDE.md here; the Claude adapter reads it itself.
+      mcpServers: toAcpServers(acpServers), systemPrompt: (runner.limitsTools ? '' : ownInstruction()) + sysFor(agent.mode), prompt: promptText,
       // The Claude adapter takes the same built-in tool list as the CLI path (--tools), so Bash and Write stay unavailable.
       sessionMeta: runner.limitsTools ? { claudeCode: { options: { tools: BUILTIN_TOOLS[agent.mode] || BUILTIN_TOOLS.qa, allowDangerouslySkipPermissions: false } } } : undefined,
       allow: allowPolicy(toolsFor(agent.mode)), timeoutMs: runLimitMs(agent.mode),

@@ -121,7 +121,7 @@ jobs:
         run: |
           node -e "process.exit(require('./lib/pentest-browser').loadPlaywright() ? 0 : 1)"
       - name: Browser tests
-        run: node --test test/aitest.test.js test/mcptest.test.js test/ai-ci.test.js test/explorer.test.js test/pentest-blind.test.js test/ui-preflight.test.js
+        run: node --test test/aitest.test.js test/mcptest.test.js test/ai-ci.test.js test/explorer.test.js test/pentest-blind.test.js test/ui-preflight.test.js test/frontend-smoke.test.js
 
   # The cloud image must keep building (browser, git and the app in one image). Nothing is pushed anywhere.
   docker:

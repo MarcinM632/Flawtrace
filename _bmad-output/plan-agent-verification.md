@@ -73,3 +73,15 @@ Quick review by a general-purpose subagent of the uncommitted diff:
   edge-cases stays expected for whitebox: its CLAUDE.md requires it for every hunk with a condition.
 
 Result: full suite 876/876 before the review fixes; affected files rerun after them, all pass; typecheck clean.
+
+## Pass 2 (2026-12-18, "kontynuuj development jak uważasz")
+Live runs blocked: no model key in the cloud container (the user runs `npm run eval:agents` and `npm run eval` locally).
+0-token work done instead, from the flow-coverage audit:
+- test/frontend-smoke.test.js (Playwright, in the CI browser job): all 25 tabs open with no JS error or HTTP 5xx and
+  show their view; run details render the report and the skills record; a Full test case renders.
+- test/release-watch.test.js: baseline on first look and on a new release, one static review per new task, a failed
+  start still notifies, state saved.
+- agents-e2e: Full test rerun from design reuses the review run; stop cancels the running agent run; retry refused while
+  running; a confirmed defect is listed per case.
+- ACP: a non-Claude agent in a folder agent gets the folder CLAUDE.md (no ACP mode uses one today; guard for later).
+Result: full suite 884/884, typecheck clean.

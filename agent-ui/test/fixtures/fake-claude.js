@@ -138,14 +138,16 @@ function ownSkills() {
   const dir = path.join(process.cwd(), '.claude', 'skills');
   // The list may also come from a file ($FAKE_CLAUDE_CTL), so a test can change it between runs of one server.
   let ctl = ''; try { ctl = process.env.FAKE_CLAUDE_CTL ? fs.readFileSync(process.env.FAKE_CLAUDE_CTL, 'utf8') : ''; } catch (_) { /* no file */ }
-  const skip = (String(process.env.FAKE_CLAUDE_SKIP_SKILLS || '') + ',' + ctl).split(',').map((x) => x.trim()).filter(Boolean);
+  const skip = (String(process.env.FAKE_CLAUDE_SKIP_SKILLS || '') + ',' + ctl.replace(/delay=\d+/g, '')).split(',').map((x) => x.trim()).filter(Boolean);
   if (skip.includes('all')) return [];
   try { return fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, 'SKILL.md')) && !skip.includes(n)).sort(); } catch (_) { return []; }
 }
 
 let prompt = '';
 process.stdin.on('data', (c) => { prompt += c; });
-process.stdin.on('end', () => setTimeout(answer, Number(process.env.FAKE_CLAUDE_DELAY_MS) || 0));
+// The delay may also come from the control file ("delay=3000"), so one server can have slow and quick runs.
+const ctlDelay = () => { try { const m = /delay=(\d+)/.exec(process.env.FAKE_CLAUDE_CTL ? fs.readFileSync(process.env.FAKE_CLAUDE_CTL, 'utf8') : ''); return m ? Number(m[1]) : 0; } catch (_) { return 0; } };
+process.stdin.on('end', () => setTimeout(answer, Number(process.env.FAKE_CLAUDE_DELAY_MS) || ctlDelay()));
 // FAKE_CLAUDE_DELAY_MS keeps a run busy for a while, so a test can see runs wait in the queue.
 function answer() {
   if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify({ args: process.argv.slice(2), prompt, system: (() => { const a = process.argv.slice(2), i = a.indexOf('--append-system-prompt-file'); try { return i >= 0 ? fs.readFileSync(a[i + 1], 'utf8') : ''; } catch (_) { return ''; } })() }) + '\n');
