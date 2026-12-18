@@ -57,6 +57,21 @@ function rvAudit(m){
   if(!a.issues.length)return `<div class="rv-audit ok">${ico('check',13)} <span><b>Report check passed:</b> ${a.noCode?'':what+'.'}${vTxt}${was}</span></div>`;
   return `<div class="rv-audit bad"><b>Report check: ${a.issues.length} problem${a.issues.length>1?'s':''} the agent did not fix</b>${vTxt}<ul>${a.issues.map(i=>`<li>${esc(i.text)}</li>`).join('')}</ul></div>`;
 }
+/* Skills of the run (lib/skill-use.js): which of its own skills a folder agent loaded, or which were in the prompt. */
+function rvSkills(m){
+  const s=m.skills;if(!s)return '';
+  if(!s.expected.length){
+    const miss=s.inPromptMissing||[];
+    return `<div class="rv-audit ${miss.length?'bad':'ok'}">${ico(miss.length?'shield':'check',13)} <span><b>Skills in the prompt:</b> ${esc(s.inPrompt.join(', ')||'none')}${miss.length?`. Missing SKILL.md, so not given to the agent: ${esc(miss.join(', '))}`:''}.</span></div>`;
+  }
+  const used=s.expected.length-s.missing.length;
+  const sub=(s.loaded||[]).filter(x=>x.who==='sub').map(x=>x.name);
+  const opt=(s.optional||[]).filter(n=>(s.loaded||[]).some(x=>x.name===n));
+  return `<div class="rv-audit ${s.missing.length?'bad':'ok'}">${ico(s.missing.length?'shield':'check',13)} <span><b>Skills loaded: ${used} of ${s.expected.length}</b>`
+    +(s.missing.length?`. Not loaded: ${esc(s.missing.join(', '))}`:'')
+    +(opt.length?`. Also loaded (when needed): ${esc(opt.join(', '))}`:'')
+    +(sub.length?`. Loaded by a sub-agent: ${esc(sub.join(', '))}`:'')+'.</span></div>';
+}
 /* Pentest only: endpoint coverage the APP measured from the call log (catalogue vs. endpoints really called),
    so "full sweep" is a fact, not the model's claim. Shown as covered/total plus the endpoints never exercised. */
 function rvCoverage(m){

@@ -34,7 +34,10 @@ function writeTestScope(workDir, input = '') {
   const out = ['# Zakres testowy (test-scope) — dopasowane po nazwie serwisu/apki w zadaniu',
     'Sekcja 1 w każdym pliku = potwierdzone (ticket/plik:linia). Sekcja 3 = NIEPOTWIERDZONE hipotezy,',
     'leady do zbadania w tej sesji, nie dowód — nie cytuj ich jako finding ani jako fakt biznesowy.', ''];
-  if (!matched.length) {
+  if (!all.length) {
+    // This installation has no test-scope files at all: say so, so the agent does not search for them.
+    out.push('Ta instalacja nie ma plików test-scope. Pomiń ten krok; zakres bierz z ticketu i kodu.');
+  } else if (!matched.length) {
     const known = all.map((f) => `${f.app}/${f.service}`).join(', ') || '(na razie brak plików)';
     out.push(`Brak dopasowania do znanego serwisu. Pliki dostępne: ${known}.`);
     out.push('Jeśli zadanie jednak dotyczy jednego z nich pod inną nazwą, przeczytaj go ręcznie z');

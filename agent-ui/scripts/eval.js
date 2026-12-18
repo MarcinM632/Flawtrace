@@ -215,6 +215,8 @@ async function main() {
     let cost = 0;
     const cases = {};
     const uiNav = {}; // ticket -> how the UI agent moved through the shop (lib/ui-nav.js)
+    const eff = {}; // ticket -> stage -> efficiency of the phase run
+    const efficiency = require('../lib/stage-efficiency');
     const uiApp = {}; // ticket -> browser signals and the replay of FAIL lines (lib/ui-signals.js, lib/ui-confirm.js)
     for (const t of only) {
       reports[t] = Object.fromEntries(LAYERS.map((l) => [l, '']));
@@ -227,6 +229,8 @@ async function main() {
         const id = o.view.stages[k].runId;
         if (!id) continue;
         const r = await http(base, 'GET', '/api/runs/' + id).catch(() => null);
+        // How efficiently the phase worked (lib/stage-efficiency.js): tokens, turns, tool calls, skills, problems left.
+        if (r && r.meta) try { (eff[t] || (eff[t] = {}))[k] = efficiency.fromRun(r); } catch (_) { /* the figures are extra; never lose the round */ }
         const text = r && r.meta ? String(r.meta.report || r.meta.finalText || '') : '';
         fs.writeFileSync(path.join(resultsDir, t, k + '.md'), text);
         if (k === 'ui' && r && r.meta && r.meta.nav) uiNav[t] = r.meta.nav;
@@ -242,13 +246,16 @@ async function main() {
     }
     const s = score(reports, expected);
     const minutes = Math.round((Date.now() - started) / 60000);
-    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp }, null, 2));
+    const effTotals = efficiency.sum(Object.values(eff));
+    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff }, null, 2));
     const text = summary(s, { costUsd: cost, minutes });
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
+      ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');
+    if (Object.keys(effTotals).length) console.log('\nPer phase (all tickets):\n' + efficiency.text(effTotals));
     if (Object.keys(uiApp).length) console.log('\nUI, seen by the app:\n' + Object.entries(uiApp).map(([t, a]) => `  ${t}: ${a.signals} browser signal(s), FAIL lines replayed: ${a.reproduced}/${a.fails} reproduced${a.notReproduced ? `, ${a.notReproduced} not` : ''}${a.partial ? ', partial' : ''}`).join('\n'));
     if (Object.keys(uiNav).length) console.log('\nUI navigation:\n' + Object.entries(uiNav).map(([t, n]) => `  ${t}: ${require('../lib/ui-nav').text(n).replace(/^Navigation: /, '')}`).join('\n'));
     return { s, text, dir: resultsDir };

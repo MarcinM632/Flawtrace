@@ -482,7 +482,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   // Git pozostaje zablokowany przez DENY_WRITE, więc nic stąd nie trafi do zdalnego repo.
   const repoRules = pathRules(stagingDir || AUTOTEST_REPO);
   const autotestTools = [
-    'Read', 'Grep', 'Glob', 'Skill',
+    'Read', 'Grep', 'Glob',
     ...['general_get_status', 'general_read_app_model', 'general_read_list_endpoints', 'general_read_describe_endpoint', 'general_read_get_coverage'].map((n) => `mcp__${MCP_SERVER}__${n}`),
     ...repoRules.flatMap((p) => [`Write(${p}/**)`, `Edit(${p}/**)`]),
   ];
@@ -730,18 +730,24 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       shell: { workDir, qaGit: QA_GIT, validateRoots: [skills], env: cleanEnv },
     };
   };
+  // The Claude CLI reads the CLAUDE.md of the agent's folder by itself; the app's own loop does not, so a folder agent
+  // on an API key gets it here, in front of the mode's rules (which say they take precedence over it).
+  const ownInstruction = () => {
+    if (agent.absDir) return '';
+    try { return fs.readFileSync(path.join(cwd, 'CLAUDE.md'), 'utf8').trim() + '\n\n'; } catch (_) { return ''; }
+  };
   const launchApi = (promptText) => {
     const out = { spawnError: null, done: null };
     const pendingApi = new Map();
     emit(r, { type: 'status', text: `Running on your own API key: ${runner.label} / ${runner.provider.model} (agent loop)` });
     out.done = runLoop({
-      provider: runner.provider, fallbacks: runner.fallbacks || [], maxTokens: (runner.budget && runner.budget.runTokens) || Infinity, system: sysFor(agent.mode), prompt: promptText, mcpServers: acpServers || {}, cwd,
+      provider: runner.provider, fallbacks: runner.fallbacks || [], maxTokens: (runner.budget && runner.budget.runTokens) || Infinity, system: ownInstruction() + sysFor(agent.mode), prompt: promptText, mcpServers: acpServers || {}, cwd,
       env: { QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/') },
       ...apiTools(), allow: toolsFor(agent.mode), timeoutMs: runLimitMs(agent.mode),
       isCancelled: () => meta.status === 'cancelled' || !!r.uiAbort,
       onStatus: (text) => emit(r, { type: 'status', text }),
       onToolUse: (t) => {
-        const ev = { type: isBrowser(t.name) ? 'browser' : isEndpoint(t.name) ? 'endpoint' : 'tool', who: 'main', text: summarizeTool(t.name, t.input || {}),
+        const ev = { type: isBrowser(t.name) ? 'browser' : isEndpoint(t.name) ? 'endpoint' : 'tool', who: t.sub ? 'sub' : 'main', text: summarizeTool(t.name, t.input || {}),
           ...(t.input && isEndpoint(t.name) ? { input: JSON.stringify(t.input).slice(0, /_read_/.test(t.name) ? 700 : 6000) } : {}), ...(t.input && isBrowser(t.name) ? { input: JSON.stringify(t.input).slice(0, 600) } : {}) };
         emit(r, ev);
         if (uiGuard && ev.type === 'browser' && !r.uiAbort) {
@@ -1179,6 +1185,17 @@ function finish(r) {
   if (r.mailFile) { try { fs.rmSync(r.mailFile, { force: true }); } catch (_) { /* best effort */ } r.mailFile = null; } // the test inbox login
   if (r.envRelease) { const release = r.envRelease; r.envRelease = null; release(); }
   if (r.slotRelease) { const release = r.slotRelease; r.slotRelease = null; release(); }
+  // Which skills the run used (lib/skill-use.js): loaded by a folder agent, or pasted into the prompt of the others.
+  // Only for a run whose agent really worked: a run refused, cancelled in the queue or never started loaded nothing,
+  // and "0 of N loaded" there would be a false miss.
+  if (r.meta.skills === undefined && r.events && r.events.some((e) => e.type === 'tool' || e.type === 'endpoint' || e.type === 'browser' || e.type === 'text')) try {
+    const a = AGENTS[r.meta.agent];
+    const s = a && require('./skill-use').summary({ mode: a.mode, ownFolder: !a.absDir, cwd: agentDir(a), events: r.events });
+    if (s) {
+      r.meta.skills = s;
+      if (s.inPromptMissing.length) emit(r, { type: 'status', text: 'Skills missing from the prompt (no SKILL.md): ' + s.inPromptMissing.join(', ') });
+    }
+  } catch (_) { /* a record, never a condition */ }
   r.meta.finishedAt = Date.now();
   emit(r, { type: 'end', status: r.meta.status });
   persist(r);

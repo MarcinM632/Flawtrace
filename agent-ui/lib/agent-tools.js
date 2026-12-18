@@ -118,12 +118,16 @@ function writeTools(roots) {
 /** Skill: returns the SKILL.md of a named skill from the agent's folder(s). */
 function skillTool(dirs) {
   const find = (name) => { for (const d of dirs) { const f = path.join(d, String(name || '').replace(/[^\w.-]/g, ''), 'SKILL.md'); if (fs.existsSync(f)) return f; } return null; };
+  // Like Claude Code, the tool tells the model which skills exist and what each is for; without the list the model
+  // can only load a skill whose name some prompt happens to mention. Folders with only a validator script are no skill.
+  const skills = dirs.flatMap((d) => require('./skill-use').folderSkills(d));
+  const list = skills.map((s) => `- ${s.name}: ${s.description}`).join('\n');
   return {
-    description: 'Loads the instructions of a skill by name (for example spec-checks).',
+    description: 'Loads the instructions of a skill by name. Load a skill before the step it covers.' + (list ? '\nAvailable skills:\n' + list : ''),
     schema: { type: 'object', properties: { skill: { type: 'string' } }, required: ['skill'] },
     run(a) {
       const f = find(a.skill);
-      if (!f) { const names = dirs.flatMap((d) => { try { return fs.readdirSync(d); } catch (_) { return []; } }); throw new Error(`No skill named ${a.skill}. Available: ${names.join(', ') || 'none'}`); }
+      if (!f) throw new Error(`No skill named ${a.skill}. Available: ${skills.map((s) => s.name).join(', ') || 'none'}`);
       return `Skill folder: ${path.dirname(f)}\n\n` + fs.readFileSync(f, 'utf8');
     },
   };

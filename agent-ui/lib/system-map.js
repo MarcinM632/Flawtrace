@@ -243,4 +243,4 @@ function build({ agentsLib, agentsRoot, phases, stageKeys, runMetas = [], source
   };
 }
 
-module.exports = { build, FLOW, TESTING, ROLE, GROUPS, SHARED_SKILLS, readSkills, lastRuns };
+module.exports = { build, FLOW, TESTING, ROLE, GROUPS, SHARED_SKILLS, readSkills, lastRuns, modeSkillNames };

@@ -25,7 +25,9 @@ function billableTokens(u) {
 // tokenów stałego kontekstu, dla sesji Jiry: 57,3 tys. -> 3,7 tys.
 const BUILTIN_TOOLS = {
   qamcp: ['ToolSearch'],
-  autotest: ['Read', 'Grep', 'Glob', 'Write', 'Edit', 'Skill', 'ToolSearch'],
+  // No Skill: the autotest skills are in the prompt, and the tests repository has no skills of its own (a Skill tool
+  // there would only offer skills installed for the user, which are not this agent's).
+  autotest: ['Read', 'Grep', 'Glob', 'Write', 'Edit', 'ToolSearch'],
   qa: ['Bash', 'Read', 'Grep', 'Glob', 'Agent', 'Skill', 'Edit', 'Write', 'ToolSearch'],
 };
 BUILTIN_TOOLS.uitest = ['ToolSearch'];

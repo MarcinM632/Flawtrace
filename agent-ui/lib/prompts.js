@@ -118,7 +118,7 @@ const TEST_DATA_EN = `TEST DATA: on the shared test environment the agent works 
 
 // Sens biznesowy i walidacje: krótki brief ze skilla domain-rules, doklejany do KAŻDEGO trybu. Skill sam w sobie
 // nie wystarcza: QA MCP i Autotests nie mają narzędzia Skill, a w pozostałych trybach agent musiałby sam
-// zdecydować, że go uruchomi. Źródło: Agents/_shared/domain-rules/brief.md (synchronizacja: sync-domain-rules.sh).
+// zdecydować, że go uruchomi. Źródło: Agents/_shared/domain-rules/brief.md (kopiowany ręcznie).
 const DOMAIN_BRIEF = (() => {
   try { return fs.readFileSync(path.join(AGENTS_ROOT, '_shared', 'domain-rules', 'brief.md'), 'utf8').trim(); }
   catch (_) { console.warn('UWAGA: brak _shared/domain-rules/brief.md w ' + AGENTS_ROOT + ' - agenci pracują bez bramki sensu biznesowego'); return ''; }

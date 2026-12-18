@@ -320,8 +320,15 @@ async function ftLoadAccuracy(){
   box.innerHTML=d.decided?`<div class="acc-row">${kpi('All',d,'Results confirmed as defects, out of all you decided on')}${kpi('API',d.byLayer.api)}${kpi('UI',d.byLayer.ui)}<div class="acc-trend" title="Precision per week, last 8 weeks">${bars}</div></div>
     <div class="acc-foot">${conf?`<span title="Precision by the confidence the app gave the result">${esc(conf)}</span>`:''}<span>${bl}</span></div>`
     :`<div class="acc-foot"><span>No decisions yet: confirm the results of a Full test and precision shows here.</span><span>${bl}</span></div>`;
+  if(b.latest&&b.latest.efficiency)box.insertAdjacentHTML('beforeend',ftEffHtml(b.latest.efficiency));
   if(sp)box.insertAdjacentHTML('beforeend',ftSpendHtml(sp));
   ftBench();
+}
+/* How each phase of the last benchmark worked (lib/stage-efficiency.js): tokens, turns, tool calls, skills, problems left. */
+function ftEffHtml(e){
+  const n=x=>Number(x||0).toLocaleString('en-US');
+  const rows=Object.entries(e).map(([k,o])=>`<tr><td>${esc(k)}</td><td>${n(o.tokens)}</td><td>${n(o.turns)}</td><td>${n(o.tools)}</td><td>${ftMoney(o.costUsd)}</td><td class="${o.skillsMissing?'warn':''}">${o.skillsMissing||'–'}</td><td class="${o.auditIssues||o.verifierIssues?'warn':''}">${(o.auditIssues||0)+(o.verifierIssues||0)||'–'}</td></tr>`).join('');
+  return `<details class="acc-eff"><summary>Per phase in the last benchmark</summary><table><thead><tr><th>Phase</th><th>Tokens</th><th>Turns</th><th>Tool calls</th><th>Cost</th><th title="Skills the agent was told to load and did not">Skills not loaded</th><th title="Problems the report check and the verifier left in the final reports">Problems left</th></tr></thead><tbody>${rows}</tbody></table></details>`;
 }
 /* This month's spend against the monthly budget, and the cost of one confirmed defect (lib/spend.js). */
 function ftSpendHtml(sp){

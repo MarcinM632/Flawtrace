@@ -82,6 +82,7 @@ test('without a key the run fails clearly and does not fall back to Claude Code'
   const run = await finished((await start.json()).id);
   assert.equal(run.meta.status, 'failed');
   assert.match(run.meta.error, /No API key/);
+  assert.equal(run.meta.skills, undefined, 'a run whose agent never worked gets no skills record (it would read as a miss)');
 });
 
 test('QA MCP runs on the API loop: tools started, call logged, report extracted', async () => {
@@ -113,6 +114,15 @@ test('Static (and every agent without the test API) gets the sources tools on th
   assert.ok(requests.length >= 1, 'the model was asked');
   const names = (requests[0].tools || []).map((t) => t.name);
   for (const t of ['knowledge_list', 'knowledge_read', 'jira_get_issue', 'confluence_get_page']) assert.ok(names.some((n) => n.endsWith('sources__' + t)), `the model was offered ${t}: ${names.join(', ')}`);
+  // The agent's own method (its CLAUDE.md) reaches the model on the API loop too, and the Skill tool names its skills.
+  const system = typeof requests[0].system === 'string' ? requests[0].system : (requests[0].system || []).map((b) => b.text || '').join('\n');
+  assert.match(system, /Load the skill `requirement-testability`/, 'the CLAUDE.md of the Static agent is in the system prompt');
+  const skill = (requests[0].tools || []).find((t) => t.name === 'Skill');
+  assert.ok(skill, 'the Skill tool is offered: ' + names.join(', '));
+  for (const n of ['cross-source-consistency', 'requirement-testability', 'scenario-dry-run']) assert.match(skill.description, new RegExp('- ' + n + ': \\S'));
+  assert.doesNotMatch(skill.description, /static-review/, 'a folder with only a validator script is no skill');
+  // The fake model loaded no skill, and the run says so.
+  assert.deepEqual(run.meta.skills.missing, ['cross-source-consistency', 'requirement-testability', 'scenario-dry-run']);
 });
 
 test('Autotests (they run code) are refused on a hosted deployment', async () => {

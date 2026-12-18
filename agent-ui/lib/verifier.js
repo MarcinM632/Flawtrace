@@ -152,7 +152,9 @@ function verifyReport({ report, kind, task, workDir, onProc, isCancelled }) {
       resolve({ ...base, ...extra, issues: [...(extra.issues || []), ...long] });
     };
     const timer = setTimeout(() => { require('./kill-tree').killTree(proc); end({ error: `The verifier hit its ${Math.round(LIMIT_MS() / 60000)}-minute limit` }); }, LIMIT_MS());
-    try { proc = spawn('claude', args, { cwd: workDir || dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: require('./kill-tree').detached, env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }); }
+    // QA_CLAUDE_CMD: the stand-in for the claude CLI in end-to-end tests (as in lib/run-agent.js).
+    const [bin, pre] = process.env.QA_CLAUDE_CMD ? [process.execPath, [process.env.QA_CLAUDE_CMD]] : ['claude', []];
+    try { proc = spawn(bin, [...pre, ...args], { cwd: workDir || dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: require('./kill-tree').detached, env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }); }
     catch (e) { return end({ error: 'Could not start the verifier: ' + e.message }); }
     if (onProc) onProc(proc);
     proc.stdout.on('data', (c) => { out += c; });

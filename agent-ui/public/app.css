@@ -2248,6 +2248,14 @@ ul.lint .tg{margin-right:4px}
 .acc-trend i{display:block;width:8px;border-radius:2px;background:var(--text-primary)}
 .acc-trend i.mid{opacity:.55}.acc-trend i.lo{opacity:.25}.acc-trend i.none{background:var(--border-default)}
 .acc-foot{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px;font-size:12px;color:var(--text-secondary)}
+.acc-eff{margin-top:10px;font-size:12px;color:var(--text-secondary)}
+.acc-eff summary{cursor:pointer}
+.acc-eff table{border-collapse:collapse;margin-top:6px;width:100%}
+.acc-eff th,.acc-eff td{text-align:right;padding:3px 8px;border-bottom:1px solid var(--border-subtle);font-variant-numeric:tabular-nums}
+.acc-eff th:first-child,.acc-eff td:first-child{text-align:left}
+.acc-eff th{font-weight:500;color:var(--text-secondary)}
+.acc-eff td{color:var(--text-primary)}
+.acc-eff td.warn{color:var(--warning)}
 #ftAccPanel,#ftRoutesPanel{grid-column:1/-1}
 /* "Advanced": the single-agent tools and the rarely used pages, folded */
 .nav button.nav-toggle{min-height:0;padding:18px 10px 6px;font-size:11.5px;font-weight:500;color:var(--text-tertiary);gap:6px;background:transparent}
