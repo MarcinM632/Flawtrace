@@ -2675,7 +2675,6 @@ g[data-tip]:hover .mb-hit{fill:color-mix(in srgb,var(--text-primary) 4%,transpar
 .smap-node .smap-state .st-dot{margin-top:4px}
 .smap-n{margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--text-tertiary);white-space:nowrap}
 .smap-kind .smap-n{margin-left:0}
-.smap-kind .smap-n::before{content:"· "}
 .smap-node.k-human{border-style:dashed}
 .smap-node.k-input,.smap-node.k-output{background:var(--bg-subtle)}
 .smap-node.k-output{min-height:0}
