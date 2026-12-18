@@ -143,8 +143,9 @@ function docModel(c, info) {
   if (info.analysis) add('Test analysis', ['Strategy, test conditions and coverage that aimed the design:'], info.analysis);
   if (info.design) add('Test design', ['Points of the blackbox design that was executed:'], info.design);
   if (c.confirm.status === 'done') {
-    const defects = c.confirm.items.filter((i) => i.decision === 'defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}${i.detail ? ' (' + i.detail + ')' : ''}`);
-    const noise = c.confirm.items.filter((i) => i.decision === 'not-defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}`);
+    const own = c.confirm.items.filter((i) => i.layer !== 'step');
+    const defects = own.filter((i) => i.decision === 'defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}${i.detail ? ' (' + i.detail + ')' : ''}`);
+    const noise = own.filter((i) => i.decision === 'not-defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}`);
     add('Results confirmed by the tester', [c.confirm.auto ? 'Nothing failed, so nothing needed confirmation.' : '', c.confirm.note ? 'Tester note: ' + c.confirm.note : ''],
       [...defects.map((x) => 'Defect: ' + x), ...noise.map((x) => 'Not a defect: ' + x)]);
   }
@@ -180,7 +181,44 @@ const PHASE_NAME = { static: 'Static review', whitebox: 'Whitebox', analysis: 'T
 /** Phases that may fail without stopping the test: the design goes on without them. */
 const OPTIONAL = new Set(['whitebox', 'analysis']);
 /** A case saved before a phase existed reads that phase as not selected. */
-const withAllStages = (c) => { if (c && c.stages) for (const k of STAGE_KEYS) if (!c.stages[k]) c.stages[k] = newStage('skipped', 'not selected'); return c; };
+const withAllStages = (c) => { if (c && c.stages) for (const k of STAGE_KEYS) if (!c.stages[k]) c.stages[k] = newStage('skipped', 'not selected'); if (c && !c.steps) c.steps = {}; return c; };
+
+/* ---- the tester's own steps, from the System map draft (lib/process-draft.js runnable()) ---- */
+/** Where a step runs: after the phase of its slot; 'execute' alongside the tracks; 'confirm' after the confirmation. */
+const STEP_SLOTS = ['start', 'static', 'whitebox', 'analysis', 'design', 'execute', 'confirm'];
+const BUDGET_MSG = 'The budget is used up.';
+const STEP_LINE = /^[\s*>_-]*STEP RESULT\s*:\s*\**\s*(PASS|FAIL)\b\**\s*[-:\u2013\u2014]?\s*(.*)$/gim;
+/** The last "STEP RESULT: PASS|FAIL - reason" line of a report, or null: a step never gets a guessed result. */
+function stepVerdict(report) {
+  let m, last = null;
+  STEP_LINE.lastIndex = 0;
+  while ((m = STEP_LINE.exec(String(report || '')))) last = m;
+  return last ? { result: last[1].toUpperCase() === 'PASS' ? 'pass' : 'fail', reason: clip(last[2].replace(/\*+$/, '').trim(), 200) } : null;
+}
+/** What the step's agent is told, as the run's notes: the step, then the one line the pipeline reads. */
+function stepNotes(s) {
+  return [
+    `This run is one step of a Full test, added by the tester to their process: "${s.name}".`,
+    s.what ? 'What to do: ' + s.what : '', s.gets ? 'What you start from: ' + s.gets : '', s.gives ? 'What to hand on: ' + s.gives : '',
+    (s.skills || []).length ? 'Use these skills where they apply: ' + s.skills.join(', ') + '.' : '',
+    'End your report with one line, exactly: STEP RESULT: PASS, or STEP RESULT: FAIL - the reason in one sentence.',
+  ].filter(Boolean).join('\n');
+}
+/** The steps a case may carry: checked again here, whoever sent them. agents: the AGENTS table. */
+function cleanSteps(list, agents) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list.slice(0, 24).map((x) => (x && typeof x === 'object' ? x : {})).filter((x) => {
+    const id = String(x.id || '');
+    if (!/^x-[a-z0-9-]{1,60}$/.test(id) || seen.has(id) || !STEP_SLOTS.includes(x.slot)) return false;
+    if (x.kind !== 'human' && (!['agent', 'check'].includes(x.kind) || !agents[x.agent] || ['uitest', 'autotest'].includes(x.agent))) return false;
+    seen.add(id); return true;
+  }).map((x) => ({
+    id: String(x.id), name: clip(x.name, 60) || 'Step', kind: x.kind, agent: x.kind === 'human' ? '' : String(x.agent), slot: x.slot,
+    skills: (x.kind !== 'human' && Array.isArray(x.skills) ? x.skills : []).map((k) => String(k)).filter((k) => /^[a-z0-9][a-z0-9-]{0,59}$/.test(k)).slice(0, 12),
+    what: clip(x.what, 400), gets: clip(x.gets, 400), gives: clip(x.gives, 400), gate: clip(x.gate, 120), stopsOnFail: !!x.stopsOnFail,
+  }));
+}
 
 /**
  * deps: { dir, runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun, uiTest, sources, parseAnalysis, parseDesign, parseReport, cancelRun, envCheck?, envRecheckMs?, now? }
@@ -252,12 +290,15 @@ function create(deps) {
         ...(String(opts.commit || '').trim() ? { commit: String(opts.commit).trim().slice(0, 40) } : {}), ...(String(opts.expectVersion || '').trim() ? { expectVersion: String(opts.expectVersion).trim().slice(0, 80) } : {}),
         ...(Number(opts.waitDeployMin) > 0 ? { waitDeployMin: Math.min(120, Number(opts.waitDeployMin)) } : {}),
         ...(/^https:\/\/\S+$/.test(String(opts.prUrl || '').trim()) ? { prUrl: String(opts.prUrl).trim().slice(0, 500) } : {}) },
-      stages: null,
+      stages: null, steps: {},
       ack: { static: false, budget: 0, env: false }, costUsd: 0, env: null,
       confirm: { status: 'pending', items: [], note: '', auto: false },
       autotests: {}, docs: null,
     };
+    const steps = cleanSteps(opts.steps, AGENTS);
+    if (steps.length) /** @type {any} */ (c.options).steps = steps;
     c.stages = planStages(c);
+    c.steps = planSteps(c);
     if (url && (opts.username || opts.password)) creds.set(id, { username: String(opts.username || '').slice(0, 200), password: String(opts.password || '').slice(0, 200) });
     cases.set(id, c); save(c);
     advance(c);
@@ -279,6 +320,9 @@ function create(deps) {
     return st;
   }
 
+  /** The state of each of the tester's steps, like a stage. */
+  const planSteps = (c) => Object.fromEntries(((c.options && c.options.steps) || []).map((x) => [x.id, newStage()]));
+
   /**
    * Runs a finished (or stopped) test again from one phase, as a new case: the phases before it keep the results of the
    * earlier test (no model call, no cost counted again), the phase and all after it run anew. from: static | whitebox |
@@ -288,7 +332,7 @@ function create(deps) {
     const o = get(id);
     if (o.sample) throw Object.assign(new Error('This is sample data: there is nothing to run again. Run a Full test of your own product.'), { status: 409 });
     if (!RERUN_KEEP[from]) throw Object.assign(new Error('Choose the phase to run again from: static, whitebox, analysis, design or execute.'), { status: 400 });
-    if (o.status === 'running') throw Object.assign(new Error('This test is still running. Stop it first, or wait until it ends.'), { status: 409 });
+    if (o.status === 'running' || [...STAGE_KEYS.map((k) => o.stages[k]), ...Object.values(o.steps || {})].some((s) => s && s.status === 'running')) throw Object.assign(new Error('This test is still running. Stop it first, or wait until it ends.'), { status: 409 });
     const keep = RERUN_KEEP[from];
     for (const k of keep) {
       const s = o.stages[k];
@@ -297,13 +341,19 @@ function create(deps) {
     }
     const c = {
       id: newId(), ticket: o.ticket, taskText: o.taskText || '', createdAt: now(), updatedAt: now(), status: 'running', pause: null,
-      options: { ...o.options, ...(from === 'analysis' ? { analysis: true } : {}), rerunOf: { id: o.id, from } }, stages: null,
+      options: { ...o.options, ...(from === 'analysis' ? { analysis: true } : {}), rerunOf: { id: o.id, from } }, stages: null, steps: {},
       ack: { static: keep.includes('static') && !!(o.ack && o.ack.static), budget: 0, env: false }, costUsd: 0, env: null,
       confirm: { status: 'pending', items: [], note: '', auto: false }, autotests: {}, docs: null,
     };
     c.stages = planStages(c);
     // A kept phase keeps its run; one that never ran in the earlier test (pending, running) runs now.
     for (const k of keep) if (!['pending', 'running'].includes(o.stages[k].status)) c.stages[k] = { ...o.stages[k], reused: o.id };
+    c.steps = planSteps(c);
+    // The tester's steps of the kept phases are kept with them when they finished (or failed and you went on); the others run again.
+    for (const x of (c.options.steps || [])) {
+      const was = (o.steps || {})[x.id];
+      if (was && (x.slot === 'start' ? keep.length : keep.includes(x.slot)) && (was.status === 'done' || (was.acked && was.status === 'failed'))) c.steps[x.id] = { ...was, reused: o.id };
+    }
     if (keep.includes('static') && o.static) c.static = { ...o.static };
     const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : creds.get(o.id);
     if (login) creds.set(c.id, login);
@@ -325,8 +375,7 @@ function create(deps) {
   /** Pulls the state of the runs behind the stages into the case. */
   function refresh(c) {
     let cost = 0;
-    for (const k of STAGE_KEYS) {
-      const s = c.stages[k];
+    for (const s of [...STAGE_KEYS.map((k) => c.stages[k]), ...Object.values(c.steps || {})]) {
       if (s.runId) {
         const m = runMeta(s.runId);
         if (!m) { if (s.status === 'running') { s.status = 'failed'; s.note = 'The run was lost (the server restarted).'; s.finishedAt = now(); } }
@@ -385,12 +434,71 @@ function create(deps) {
     return false;
   }
 
+  const stepList = (c, slot) => ((c.options && c.options.steps) || []).filter((x) => x.slot === slot);
+  function beginStep(c, x, ctx) {
+    const st = c.steps[x.id];
+    try {
+      const m = startRun(x.agent, c.ticket, stepNotes(x), { source: 'fulltest:' + c.id, dataFiles: files(
+        ctx.sm && ctx.sm.report ? { name: 'static-review.md', text: staticDigest(ctx.sm.report, { requirements: true }) } : null,
+        ctx.dm && ctx.dm.report ? { name: 'test-design.md', text: String(ctx.dm.report).slice(0, 60000) } : null,
+        taskFile(c)) });
+      st.runId = m.id; st.status = 'running'; st.startedAt = now(); st.note = '';
+    } catch (e) { st.status = 'failed'; st.note = 'Could not start: ' + clip((e && e.message) || e, 200); st.finishedAt = now(); }
+  }
+  /** Starts the agent steps of a slot that may run side by side (the execute slot). False when it paused the case. */
+  function startSteps(c, slot, ctx) {
+    for (const x of stepList(c, slot)) {
+      const st = c.steps[x.id];
+      if (st.status !== 'pending' || x.kind === 'human') continue;
+      if (!available(x.agent)) { st.status = 'skipped'; st.note = agentLabel(x.agent) + ' is not available'; if (x.stopsOnFail) st.result = 'skipped'; continue; }
+      if (overBudget(c)) { pause(c, 'step:' + x.id, BUDGET_MSG, ['continue', 'stop']); return false; }
+      beginStep(c, x, ctx);
+    }
+    return true;
+  }
+  const stepsRunning = (c, slot) => stepList(c, slot).some((x) => c.steps[x.id].status === 'running');
+  /**
+   * Runs the tester's steps of one slot, in board order. True when they are all through and the case may go on;
+   * false when one is running or the case paused (a decision, or a failed step that stops the test).
+   */
+  function runSteps(c, slot, ctx) {
+    for (const x of stepList(c, slot)) {
+      const st = c.steps[x.id];
+      if (st.status === 'pending' || st.status === 'waiting') {
+        if (x.kind === 'human') { st.status = 'waiting'; pause(c, 'step:' + x.id, x.gate || `Your decision: ${x.name}.`, ['continue', 'stop']); return false; }
+        if (!available(x.agent)) { st.status = 'skipped'; st.note = agentLabel(x.agent) + ' is not available'; if (x.stopsOnFail) st.result = 'skipped'; }
+        else {
+          if (overBudget(c)) { pause(c, 'step:' + x.id, BUDGET_MSG, ['continue', 'stop']); return false; }
+          beginStep(c, x, ctx);
+        }
+      }
+      if (st.status === 'running') return false;
+      if (x.kind === 'human' || st.reused) continue;
+      if (st.status === 'done' && !st.result) {
+        const m = runMeta(st.runId), v = m && usable(m) ? stepVerdict(m.report) : null;
+        if (!m || !usable(m)) { st.result = 'broken'; st.status = 'failed'; st.note = 'The step returned no usable report.'; }
+        else if (!v) { st.result = 'unclear'; st.note = 'No STEP RESULT line in the report: read it to judge the step.'; }
+        else { st.result = v.result; if (v.result === 'fail') st.status = 'failed'; st.note = (v.result === 'pass' ? 'Passed' : 'Failed') + (v.reason ? ': ' + v.reason : ''); }
+      }
+      if ((st.status === 'failed' || st.status === 'cancelled') && !st.result) st.result = 'broken';
+      if (['fail', 'broken', 'unclear', 'skipped'].includes(st.result) && x.stopsOnFail && !st.acked) {
+        pause(c, 'step:' + x.id, `${x.name} ${({ fail: 'failed', broken: 'did not finish', unclear: 'gave no verdict', skipped: 'did not run' })[st.result]}${st.note ? ' (' + st.note.replace(/\.$/, '') + ')' : ''}. This step stops the test.`, ['retry', 'continue', 'stop']);
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** One step of the state machine. Idempotent: calling it twice changes nothing the second time. */
   function advance(c) {
     if (TERMINAL.has(c.status) || c.status === 'waiting') return;
     refresh(c);
     if (c.status === 'paused') { save(c); return; }
     const st = c.stages;
+    const ctx = { sm: null, dm: null };
+    if (!c.steps) c.steps = {};
+    // 0. The tester's steps placed before the review.
+    if (!runSteps(c, 'start', ctx)) { save(c); return; }
 
     // 1. Static review (optional: when it is not selected, the later phases work from the task text alone).
     let sm = null;
@@ -398,7 +506,7 @@ function create(deps) {
       if (!c.static) c.static = { verdict: '', findings: 0, codeChange: c.options.whitebox !== 'skip', skipped: true };
     } else {
       if (st.static.status === 'pending') {
-        if (overBudget(c)) { pause(c, 'static', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
+        if (overBudget(c)) { pause(c, 'static', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
         begin(c, 'static', agentFor(c, 'static'), c.ticket, { dataFiles: files(taskFile(c)) });
       }
       if (st.static.status === 'running') { save(c); return; }
@@ -415,22 +523,26 @@ function create(deps) {
       }
     }
 
+    ctx.sm = sm;
+    if (!runSteps(c, 'static', ctx)) { save(c); return; }
+
     // 2. Whitebox: only when the change exists in the code.
     if (st.whitebox.status === 'pending') {
       if (!c.static.codeChange) { st.whitebox.status = 'skipped'; st.whitebox.note = 'no change of this task in the code yet'; }
       else if (!available(agentFor(c, 'whitebox'))) { st.whitebox.status = 'skipped'; st.whitebox.note = agentLabel(agentFor(c, 'whitebox')) + ' is not available'; }
-      else if (overBudget(c)) { pause(c, 'whitebox', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
+      else if (overBudget(c)) { pause(c, 'whitebox', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
       else begin(c, 'whitebox', agentFor(c, 'whitebox'), c.ticket, { dataFiles: files(sm ? { name: 'static-review.md', text: staticDigest(sm.report) + '\n\nVerify the findings that concern the change against the diff, and do not map the existing logic again: the review above did.' } : null, taskFile(c)) });
     }
     if (st.whitebox.status === 'running') { save(c); return; }
     if ((st.whitebox.status === 'failed' || st.whitebox.status === 'cancelled') && !/design goes on/.test(st.whitebox.note)) st.whitebox.note = (st.whitebox.note || 'did not finish') + '; the design goes on without it';
     const wm = runMeta(st.whitebox.runId);
+    if (!runSteps(c, 'whitebox', ctx)) { save(c); return; }
 
     // 2b. Test analysis (optional, what Test Flow's Analysis phase did): strategy, test conditions with priority and the
     // coverage matrix, from the review and the whitebox findings. It aims the design; when it fails, the design goes on.
     if (st.analysis.status === 'pending') {
       if (!available(agentFor(c, 'analysis'))) { st.analysis.status = 'skipped'; st.analysis.note = agentLabel(agentFor(c, 'analysis')) + ' is not available'; }
-      else if (overBudget(c)) { pause(c, 'analysis', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
+      else if (overBudget(c)) { pause(c, 'analysis', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
       else begin(c, 'analysis', agentFor(c, 'analysis'), c.ticket, { dataFiles: files(
         sm ? { name: 'static-review.md', text: staticDigest(sm.report, { requirements: true }) } : null,
         wm && usable(wm) ? { name: 'whitebox-findings.md', text: whiteboxDigest(wm.report, parseAnalysis) } : null,
@@ -440,12 +552,13 @@ function create(deps) {
     if ((st.analysis.status === 'failed' || st.analysis.status === 'cancelled') && !/design goes on/.test(st.analysis.note)) st.analysis.note = (st.analysis.note || 'did not finish') + '; the design goes on without it';
     const anm = st.analysis.status === 'done' ? runMeta(st.analysis.runId) : null;
     if (anm && !usable(anm) && !/design goes on/.test(st.analysis.note)) st.analysis.note = 'no usable report; the design goes on without it';
+    if (!runSteps(c, 'analysis', ctx)) { save(c); return; }
 
     // 3. Test design (blackbox), fed by both digests. Optional: without it the execution tracks work from the task itself.
     let dm = null;
     if (st.design.status !== 'skipped') {
       if (st.design.status === 'pending') {
-        if (overBudget(c)) { pause(c, 'design', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
+        if (overBudget(c)) { pause(c, 'design', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
         begin(c, 'design', agentFor(c, 'design'), c.ticket, { dataFiles: files(
           sm ? { name: 'static-review.md', text: staticDigest(sm.report, { requirements: true }) } : null,
           wm && usable(wm) ? { name: 'whitebox-findings.md', text: whiteboxDigest(wm.report, parseAnalysis) } : null,
@@ -458,12 +571,14 @@ function create(deps) {
       if (!usable(dm)) { st.design.status = 'failed'; st.design.note = 'The design returned no report.'; pause(c, 'design', st.design.note, ['retry', 'stop']); save(c); return; }
       if (!st.design.note) st.design.note = `${(String(dm.report).match(/^## \d+\./gm) || []).length || (String(sections(dm.report).procedure || '').match(/^\d+\. /gm) || []).length} point(s)`;
     }
+    ctx.dm = dm;
+    if (!runSteps(c, 'design', ctx)) { save(c); return; }
     // What the execution tracks verify: the design, or (when the design was not selected) the task text itself.
     const plan = dm ? dm.report : ['# The task to verify (no test design was selected: derive the checks from this)', c.ticket, c.taskText, sm ? staticDigest(sm.report, { requirements: true }) : ''].filter(Boolean).join('\n\n');
 
     // 4. Execution: both tracks together, one run each.
     if (st.api.status === 'pending' || st.ui.status === 'pending') {
-      if (overBudget(c)) { pause(c, 'execute', 'The budget is used up.', ['continue', 'stop']); save(c); return; }
+      if (overBudget(c)) { pause(c, 'execute', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
       // 4a. Is the environment ready (up, the sign-in and the key work, the right version deployed)? Seconds, no model.
       if (!envReady(c)) { save(c); return; }
       if (st.api.status === 'pending') {
@@ -477,13 +592,19 @@ function create(deps) {
         begin(c, 'ui', agentFor(c, 'ui'), uiProcedure(plan), { url: c.options.url, ...(cr ? { credentials: cr } : {}) });
       }
     }
-    if (st.api.status === 'running' || st.ui.status === 'running') { save(c); return; }
+    // The tester's steps placed with the tracks start with them (after the environment check, when a track runs).
+    if (!startSteps(c, 'execute', ctx)) { save(c); return; }
+    if (st.api.status === 'running' || st.ui.status === 'running' || stepsRunning(c, 'execute')) { save(c); return; }
+    if (!runSteps(c, 'execute', ctx)) { save(c); return; }
 
     // 5. The user confirms what the tracks found.
     if (c.confirm.status === 'pending') {
       const am = runMeta(st.api.runId), um = runMeta(st.ui.runId);
       const calls = am && deps.callsOf ? deps.callsOf(am.id) : null;
-      const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id })) : [])];
+      // A step of the tester that failed or broke before this point is confirmed like a track's result.
+      const stepItems = ((c.options && c.options.steps) || []).filter((x) => x.slot !== 'confirm' && c.steps[x.id] && ['fail', 'broken'].includes(c.steps[x.id].result))
+        .map((x) => ({ id: 'step:' + x.id, layer: 'step', title: `${x.name}: ${c.steps[x.id].result === 'fail' ? 'failed' : 'did not finish'}`, detail: c.steps[x.id].note || '', runId: c.steps[x.id].runId || '' }));
+      const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id })) : []), ...stepItems];
       const broken = ['api', 'ui'].filter((k) => st[k].status === 'failed' || st[k].status === 'cancelled');
       st.api.note = st.api.note || (am ? `${am.reportStatus || am.status}, ${items.filter((i) => i.layer === 'api').length} error(s)` : '');
       st.ui.note = st.ui.note || (um ? `${um.reportStatus || um.status}, ${items.filter((i) => i.layer === 'ui').length} failed${um.partial ? ', PARTIAL: ' + um.partial : ''}` : '');
@@ -491,6 +612,8 @@ function create(deps) {
       if (!items.length && !broken.length && !st.ui.partial) { c.confirm.status = 'done'; c.confirm.auto = true; }
       else { c.confirm.status = 'waiting'; c.status = 'waiting'; save(c); return; }
     }
+    // The tester's steps placed after the confirmation.
+    if (!runSteps(c, 'confirm', ctx)) { save(c); return; }
     c.status = 'done'; save(c);
   }
 
@@ -504,11 +627,20 @@ function create(deps) {
       if (c.status !== 'paused') throw Object.assign(new Error('Nothing is waiting for a decision.'), { status: 409 });
       if (c.pause && c.pause.stage === 'static' && c.static) c.ack.static = true;
       if (c.pause && c.pause.stage === 'env') c.ack.env = true;
-      if (c.pause && /budget/i.test(c.pause.reason)) c.ack.budget = (c.ack.budget || 0) + (c.options.budgetUsd || 0);
+      if (c.pause && c.pause.reason === BUDGET_MSG) c.ack.budget = (c.ack.budget || 0) + (c.options.budgetUsd || 0);
+      const ps = c.pause && /^step:/.test(c.pause.stage) ? (c.steps || {})[c.pause.stage.slice(5)] : null;
+      if (ps && ps.status === 'waiting') { ps.status = 'done'; ps.note = 'You decided to go on.'; ps.finishedAt = now(); }
+      else if (ps && ps.result) ps.acked = true;
       c.status = 'running'; c.pause = null; advance(c); return view(c);
     }
     if (action === 'retry') {
-      if (c.status !== 'paused' || !c.pause || !['static', 'design', 'whitebox', 'execute', 'env'].includes(c.pause.stage)) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
+      if (c.status !== 'paused' || !c.pause || !(['static', 'design', 'whitebox', 'execute', 'env'].includes(c.pause.stage) || /^step:/.test(c.pause.stage))) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
+      if (/^step:/.test(c.pause.stage)) {
+        const id = c.pause.stage.slice(5), x = ((c.options && c.options.steps) || []).find((y) => y.id === id);
+        if (!x || x.kind === 'human' || !c.pause.actions.includes('retry')) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
+        c.steps[id] = newStage();
+        c.status = 'running'; c.pause = null; advance(c); return view(c);
+      }
       const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : c.pause.stage === 'env' ? [] : [c.pause.stage];
       if (c.pause.stage === 'env') c.env = null;
       for (const k of keys) if (['failed', 'cancelled'].includes(c.stages[k].status)) c.stages[k] = newStage();
@@ -520,22 +652,26 @@ function create(deps) {
       if (c.status !== 'waiting') throw Object.assign(new Error('There is nothing to confirm now.'), { status: 409 });
       const dec = (b.decisions && typeof b.decisions === 'object') ? b.decisions : {};
       c.confirm.items.forEach((i) => { i.decision = dec[i.id] === 'not-defect' ? 'not-defect' : 'defect'; });
-      c.confirm.note = clip(b.note, 1000); c.confirm.status = 'done'; c.confirm.at = now(); c.status = 'done'; save(c);
+      c.confirm.note = clip(b.note, 1000); c.confirm.status = 'done'; c.confirm.at = now();
+      // The tester's steps placed after the confirmation run before the test is announced as done.
+      const later = !c.sample && stepList(c, 'confirm').some((x) => c.steps[x.id] && c.steps[x.id].status === 'pending');
+      c.status = later ? 'running' : 'done'; save(c);
       // A sample (lib/sample-case.js) stops here: it is no evidence about the user's product.
       if (c.sample) return view(c);
       // What the tester decided is kept for the next runs (confirmed defects, false alarms).
       if (deps.lessons) { try { deps.lessons.record({ ticket: c.ticket, items: c.confirm.items, note: c.confirm.note }); } catch (_) { /* a lesson is never worth failing the confirmation */ } }
       // Confirmed defects become retestable records (lib/defects.js); the UI login goes along, in memory only.
       if (deps.onConfirmed) { try { deps.onConfirmed(c, creds.get(c.id) || null); } catch (_) { /* never worth failing the confirmation */ } }
+      if (later) advance(c);
       return view(c);
     }
     throw Object.assign(new Error('Unknown action'), { status: 400 });
   }
 
   function stopCase(c) {
-    for (const k of STAGE_KEYS) {
-      const s = c.stages[k];
+    for (const s of [...STAGE_KEYS.map((k) => c.stages[k]), ...Object.values(c.steps || {})]) {
       if (s.status === 'running') { const r = runs.get(s.runId); if (r && deps.cancelRun) deps.cancelRun(r); s.status = 'cancelled'; s.note = 'stopped'; s.finishedAt = now(); }
+      else if (s.status === 'waiting') { s.status = 'cancelled'; s.note = 'stopped'; }
     }
     c.status = 'cancelled'; c.pause = null; save(c);
   }
@@ -638,7 +774,7 @@ function create(deps) {
     refresh(c);
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
-      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
+      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
       hasLogin: creds.has(c.id),
     };
   }
@@ -647,6 +783,7 @@ function create(deps) {
   function currentStage(c) {
     if (c.status === 'done') return 'done';
     if (c.env && ['running', 'deploy-wait'].includes(c.env.status)) return 'env';
+    if (Object.values(c.steps || {}).some((s) => ['running', 'waiting'].includes(s.status))) return 'step';
     for (const k of STAGE_KEYS) if (['running', 'pending'].includes(c.stages[k].status)) return k;
     return c.status === 'waiting' ? 'confirm' : '';
   }
@@ -658,4 +795,4 @@ function create(deps) {
   return { createCase, rerun, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
 }
 
-module.exports = { STAGE_KEYS, create, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };
+module.exports = { STAGE_KEYS, STEP_SLOTS, create, stepVerdict, stepNotes, cleanSteps, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };

@@ -123,6 +123,18 @@ const fullTests = require('./lib/pipeline').create({
   cancelRun: (r) => { r.meta.status = 'cancelled'; if (r.proc) { killTree(r.proc); } },
   envCheck: (x) => fullTestEnvCheck(x),
 });
+/** The System map: the board as built now (lib/system-map.js). */
+function systemMap() {
+  return require('./lib/system-map').build({
+    agentsLib, agentsRoot: AGENTS_ROOT, phases: require('./lib/agent-routes').PHASES, stageKeys: require('./lib/pipeline').STAGE_KEYS,
+    runMetas: [...runs.values()].map((r) => r.meta), sources: sources.status(), verifierOn: require('./lib/verifier').enabled(), fullTests: fullTests.list(),
+  });
+}
+/** The steps of the user's process draft that a Full test can run, and where (lib/process-draft.js runnable()). */
+function draftRunnable(m = systemMap()) {
+  const PD = require('./lib/process-draft');
+  return PD.runnable(m.flow, PD.store(DATA_DIR).read(), m.agents);
+}
 // Before the execution tracks: is the environment up, do the sign-in and the API key work, is the expected version deployed.
 async function fullTestEnvCheck({ url, tracks, expect, login }) {
   const envCheck = require('./lib/env-check');
@@ -449,7 +461,12 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/fulltest' || p.startsWith('/api/fulltest/')) {
       const fail = (e) => json(res, e.status || 500, { error: String((e && e.message) || e) });
       try {
-        if (req.method === 'GET' && p === '/api/fulltest') return json(res, 200, { cases: fullTests.list(), confluence: sources.confluencePublishTarget(), agents: { whitebox: ['core', 'svc', 'mcp'].filter((k) => agentAvailable(AGENTS[k])), api: agentAvailable(AGENTS.execution), ui: agentAvailable(AGENTS.uitest), analysis: !!AGENTS.analysis && agentAvailable(AGENTS.analysis) } });
+        if (req.method === 'GET' && p === '/api/fulltest') {
+          // The draft's runnable steps, for "Add my draft steps" in the form. A broken draft never breaks the list.
+          let draft = { steps: [], designOnly: [] };
+          try { const r = draftRunnable(); draft = { steps: r.steps.map(({ id, name, kind, slot, stopsOnFail }) => ({ id, name, kind, slot, stopsOnFail })), designOnly: r.designOnly }; } catch (_) { /* no draft */ }
+          return json(res, 200, { cases: fullTests.list(), confluence: sources.confluencePublishTarget(), agents: { whitebox: ['core', 'svc', 'mcp'].filter((k) => agentAvailable(AGENTS[k])), api: agentAvailable(AGENTS.execution), ui: agentAvailable(AGENTS.uitest), analysis: !!AGENTS.analysis && agentAvailable(AGENTS.analysis) }, draft });
+        }
         // Is the task ready to be tested? Plain rules, no model, nothing spent (lib/readiness.js).
         if (req.method === 'POST' && p === '/api/fulltest/readiness') {
           const b = await body(req, 2 * 1024 * 1024);
@@ -457,7 +474,9 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'POST' && p === '/api/fulltest') {
           const b = await body(req, 2 * 1024 * 1024);
-          return json(res, 201, fullTests.createCase(b.task, b.details, { whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion, prUrl: b.prUrl, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
+          // The draft's steps are copied into the case when it starts: a later change to the draft does not change it.
+          const steps = b.draftSteps === true ? draftRunnable().steps : undefined;
+          return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion, prUrl: b.prUrl, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));
@@ -764,13 +783,10 @@ const server = http.createServer(async (req, res) => {
     // lib/process-sim.js). The draft is a design: nothing in it runs an agent.
     if (p === '/api/system-map' || p.startsWith('/api/system-map/')) {
       try {
-        const map = () => require('./lib/system-map').build({
-          agentsLib, agentsRoot: AGENTS_ROOT, phases: require('./lib/agent-routes').PHASES, stageKeys: require('./lib/pipeline').STAGE_KEYS,
-          runMetas: [...runs.values()].map((r) => r.meta), sources: sources.status(), verifierOn: require('./lib/verifier').enabled(), fullTests: fullTests.list(),
-        });
+        const map = systemMap;
         const PD = require('./lib/process-draft');
         const store = PD.store(DATA_DIR);
-        const withDraft = (m, draft) => ({ ...m, draft, draftFlow: PD.apply(m.flow, draft), changes: PD.changes(draft), scenarios: require('./lib/process-sim').SCENARIOS.map(({ id, name, set }) => ({ id, name, set })), simDefaults: require('./lib/process-sim').DEFAULTS });
+        const withDraft = (m, draft) => ({ ...m, draft, draftFlow: PD.apply(m.flow, draft), runnable: PD.runnable(m.flow, draft, m.agents).byId, changes: PD.changes(draft), scenarios: require('./lib/process-sim').SCENARIOS.map(({ id, name, set }) => ({ id, name, set })), simDefaults: require('./lib/process-sim').DEFAULTS });
         if (req.method === 'GET' && p === '/api/system-map') return json(res, 200, withDraft(map(), store.read()));
         if (req.method === 'PUT' && p === '/api/system-map/draft') {
           const m = map();

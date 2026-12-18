@@ -65,7 +65,7 @@ function smRenderViewSwitch() {
   $('#smapDraftBar').hidden = !smDraftOn();
   const lost = (SM.draftFlow && SM.draftFlow.orphans) || [];
   $('#smapFlowSub').textContent = smDraftOn()
-    ? 'Your draft: add steps with +, take optional ones out, then play it with a mock run. A design: nothing here runs an agent.'
+    ? 'Your draft: add steps with +, take optional ones out, then play it with a mock run. Steps marked "runs in Full test" run there when you add them to a test; the rest is a design.'
       + (lost.length ? ` Not shown, their place is no longer on the board: ${lost.join(', ')}. The next change to the draft leaves them out.` : '')
     : 'The Full test as it runs now, left to right. Pick a step to see what it does, who runs it and with which skills.';
 }
@@ -105,7 +105,7 @@ function smNodeState(n) {
   const rs = SM_RUN && SM_RUN.state[n.id];
   if (rs) return { cls: ' run-' + rs, dot: SM_DOT[rs], text: SM_STATE[rs] || rs };
   if (n.off) return { cls: ' gone', dot: 'muted', text: 'Taken out in your draft' };
-  if (n.custom) return { cls: '', dot: 'ok', text: 'Proposed' };
+  if (n.custom) { const r = (SM.runnable || {})[n.id]; return { cls: '', dot: r && r.runs ? 'ok' : 'muted', text: r && r.runs ? 'Proposed · runs in Full test' : 'Proposed · design only' }; }
   return { cls: n.ready ? '' : ' off', dot: n.ready ? 'ok' : 'muted', text: n.ready ? (n.optional ? 'Optional' : 'Ready') : (n.reason || 'Not available') };
 }
 function smMini(n) {
@@ -153,6 +153,7 @@ function smRenderDetail() {
     ${n.gate ? `<p class="smap-d-gate">${esc(n.gate)}</p>` : ''}
     ${rs ? `<p class="smap-d-run"><span class="st-dot ${SM_DOT[rs]}"></span><b>Mock run: ${esc(SM_STATE[rs] || rs)}.</b> ${esc(SM_RUN.note[n.id] || '')}</p>` : ''}
     <p>${esc(n.what || (n.custom ? 'No description yet.' : ''))}</p>
+    ${n.custom ? smRunsLine(n) : ''}
     <dl class="smap-io"><dt>Gets</dt><dd>${esc(n.gets || '—')}</dd><dt>Hands on</dt><dd>${esc(n.gives || '—')}</dd>
       ${n.custom ? `<dt>Runs it</dt><dd>${esc(n.kind === 'human' ? 'You' : n.newAgent ? 'A new agent: ' + n.newAgent : ags.length ? ags.map((a) => a.label).join(', ') : n.kind === 'agent' ? 'A new agent' : 'The app, no model')}</dd>${n.stopsOnFail ? '<dt>On failure</dt><dd>Stops the test</dd>' : ''}` : ''}</dl>
     ${src ? `<ul class="smap-src">${[['Jira', src.jira], ['Confluence', src.confluence], ['Repositories', src.repos], ['API endpoints', src.endpoints], ['Knowledge files', src.knowledge]].map(([l, v]) => `<li><span class="st-dot ${v ? 'ok' : 'muted'}"></span>${l}<span>${v === true ? 'connected' : v ? v : 'not connected'}</span></li>`).join('')}</ul>` : ''}
@@ -163,6 +164,14 @@ function smRenderDetail() {
     ${!n.custom && ags.length ? `<div class="smap-d-sec"><h4>Last run</h4><p class="muted-note">${last ? `${esc(last.a.label)}, ${smAgo(last.at)}, ${esc(SM_RUNS[last.status] || last.status || '')}${last.runs ? ' · ' + smPlural(last.runs, 'run', 'runs') + ' in total' : ''}` : 'No runs yet.'}</p></div>` : ''}
     ${draftActions}
     ${n.tab && !smDraftOn() ? `<a href="#${esc(n.tab)}" data-tab-link="${esc(n.tab)}" class="btn sm">Open ${esc(n.name)}</a>` : ''}`;
+}
+/** Whether a draft step can run in a Full test, and why not. */
+function smRunsLine(n) {
+  const r = (SM.runnable || {})[n.id];
+  if (!r) return '';
+  return r.runs
+    ? `<p class="smap-why"><span class="st-dot ok"></span>Runs in a Full test when you tick "Add the steps of my process draft" there. Agent steps are paid for like any phase. <a href="#fulltest" data-tab-link="fulltest">Open Full test</a></p>`
+    : `<p class="smap-why"><span class="st-dot muted"></span>A design only, not run in a Full test: ${esc(r.why)}.</p>`;
 }
 /** A skill of the library by name, for steps of the draft. */
 function smSkillInfo(name) {

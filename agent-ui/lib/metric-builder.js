@@ -82,7 +82,7 @@ const DATASETS = {
     dims: { app: 'Application', status: 'Status', project: 'Jira project', environment: 'Environment on the first check' },
     nums: { cost_usd: 'Cost in USD', budget_usd: 'Budget in USD', defects: 'Confirmed defects', false_alarms: 'Results rejected as not a defect', lead_time_h: 'Lead time in hours' },
     rows: (r) => (r.cases || []).map((c) => {
-      const items = (c.confirm && c.confirm.items) || [];
+      const items = ((c.confirm && c.confirm.items) || []).filter((i) => i.layer !== 'step');
       return {
         started: c.createdAt, app: r.label((c.options && c.options.family) || '') || 'Unknown', status: c.status || 'Unknown', project: projectOf(c.ticket) || 'Unknown',
         environment: c.env ? (c.env.status === 'ok' && (c.env.tries || 1) <= 1 ? 'Ready' : 'Not ready') : 'Not checked',

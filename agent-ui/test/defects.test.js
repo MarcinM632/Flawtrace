@@ -127,6 +127,10 @@ test('confirmed API defect: filed in Jira with steps and evidence, retested over
   const added = s.fromCase(apiCase());
   assert.equal(added.length, 1, 'only the result confirmed as a defect');
   assert.equal(s.fromCase(apiCase()).length, 0, 'idempotent per case and result');
+  // A confirmed failure of the tester's own draft step has nothing to retest: it is not filed.
+  const withStep = apiCase(); withStep.id = 'case-step';
+  withStep.confirm.items = [{ id: 'step:x-a-0001', layer: 'step', title: 'A: failed', decision: 'defect' }];
+  assert.equal(s.fromCase(withStep).length, 0);
   const d = added[0];
   assert.equal(d.stepCount, 2);
   assert.equal(d.retestable, '');

@@ -142,3 +142,28 @@ test('a saved step whose place left the board is dropped and named; a new one is
   assert.equal(JSON.stringify(d).includes('dropped'), false);
   err400(() => draft.validate({ steps: [old] }, FLOW, AGENTS), /not on the board/);
 });
+
+test('runnable: which draft steps can run in a Full test, where, and why the others cannot', () => {
+  const d = draft.validate({ off: ['whitebox'], steps: [
+    { id: 'x-early-0001', name: 'Early', kind: 'check', agent: 'qamcp', place: 'with', target: 'sources' },
+    { id: 'x-wb-0001', name: 'After whitebox', kind: 'check', agent: 'static', place: 'after', target: 'whitebox' },
+    { id: 'x-po-0001', name: 'PO', kind: 'human', place: 'after', target: 'x-wb-0001' },
+    { id: 'x-sec-0001', name: 'Security', kind: 'agent', agent: 'pentest', place: 'with', target: 'api' },
+    { id: 'x-ui-0001', name: 'Ui', kind: 'check', agent: 'uitest', place: 'with', target: 'ui' },
+    { id: 'x-app-0001', name: 'By the app', kind: 'check', agent: '', place: 'after', target: 'design' },
+    { id: 'x-new-0001', name: 'New one', kind: 'agent', agent: 'new', place: 'after', target: 'design' },
+    { id: 'x-rel-0001', name: 'Release note', kind: 'output', place: 'with', target: 'docs' },
+    { id: 'x-late-0001', name: 'Late', kind: 'check', agent: 'static', place: 'after', target: 'confirm' },
+  ] }, FLOW, ['static', 'qamcp', 'pentest', 'uitest']);
+  const r = draft.runnable(FLOW, d, [{ key: 'static', available: true }, { key: 'qamcp', available: true }, { key: 'pentest', available: false, reason: 'No scope set.' }, { key: 'uitest', available: true }]);
+  assert.deepEqual(r.steps.map((s) => [s.name, s.slot]), [['Early', 'start'], ['After whitebox', 'whitebox'], ['PO', 'whitebox'], ['Late', 'confirm']]);
+  assert.deepEqual(Object.fromEntries(r.designOnly.map((x) => [x.name, x.why])), {
+    Security: 'No scope set',
+    Ui: 'UI Tests takes a page and a flow, not a step\'s instructions: pick another agent',
+    'By the app': 'A check by the app, without a model, needs code first',
+    'New one': 'A new agent needs its own folder and instructions first',
+    'Release note': 'A result step is a design: nothing writes it yet',
+  });
+  assert.equal(r.byId['x-sec-0001'].slot, 'execute');
+  assert.deepEqual(r.steps.find((s) => s.name === 'PO').agent, '');
+});

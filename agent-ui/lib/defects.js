@@ -159,6 +159,8 @@ function create(deps) {
     const added = [];
     for (const i of (c.confirm && c.confirm.items) || []) {
       if (i.decision !== 'defect') continue;
+      // A step of the tester's own (System map draft) has no calls or page steps to retest: it stays in the case.
+      if (i.layer === 'step') continue;
       const fp = c.id + ':' + i.id;
       if (list.some((d) => d.fingerprint === fp)) continue;
       const stage = c.stages[i.layer] || {};

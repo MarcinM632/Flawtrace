@@ -1558,6 +1558,12 @@ body.modal-open{overflow:hidden}
 .ft-pick-tx b{font-size:13px;color:var(--text-primary)}
 .ft-pick-tx small{font-size:11.5px;line-height:1.35;color:var(--text-secondary,var(--text-primary))}
 .ft-presets{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.ft-draft{margin-top:12px;padding:10px 12px;border:1px dashed var(--border-default);border-radius:var(--r-sm);display:flex;flex-direction:column;gap:6px}
+.ft-draft[hidden]{display:none}
+.ft-draft-on{display:flex;align-items:center;gap:8px;margin:0;font-weight:500}
+.ft-draft-list{margin:0;padding-left:22px;font-size:12.5px;display:grid;gap:2px}
+.ft-draft .help{margin:0}
+.ft-row.ft-step{border-left:2px dashed var(--border-interactive);padding-left:10px}
 .ft-presets .chip{height:26px;padding:0 10px;border:1px solid var(--border-default);border-radius:var(--r-pill);background:var(--bg-surface);color:var(--text-secondary);font:inherit;font-size:12.5px;cursor:pointer;transition:border-color .12s,color .12s,background .12s}
 .ft-presets .chip:hover{color:var(--text-primary);border-color:var(--border-interactive)}
 .ft-presets .chip.on{background:var(--accent);border-color:var(--accent);color:var(--text-on-accent)}

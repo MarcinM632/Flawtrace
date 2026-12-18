@@ -39,6 +39,7 @@ function record(dir, { ticket, items = [], note = '', date = new Date() }) {
   const d = date.toISOString().slice(0, 10);
   const t = clean(ticket, 60);
   const line = (i) => `- (${d}, ${t}) [${String(i.layer || '').toUpperCase()}] ${clean(i.title, 200)}${i.detail ? ' - ' + clean(i.detail, 240) : ''}`;
+  items = items.filter((i) => i.layer !== 'step'); // the tester's own process steps teach the agents nothing
   const defects = items.filter((i) => i.decision === 'defect').map(line);
   const noise = items.filter((i) => i.decision === 'not-defect').map((i) => line(i) + (note ? ` (tester: ${clean(note, 160)})` : ''));
   return append(dir, 'defect', defects) + append(dir, 'noise', noise);

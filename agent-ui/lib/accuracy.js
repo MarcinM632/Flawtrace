@@ -30,7 +30,7 @@ function fromDecisions(cases, { now = Date.now(), weeks = 8 } = {}) {
     if (c.confirm.auto) { clean++; continue; }
     const at = c.confirm.at || c.updatedAt || c.createdAt || now;
     for (const i of c.confirm.items || []) {
-      if (i.decision !== 'defect' && i.decision !== 'not-defect') continue;
+      if (i.layer === 'step' || (i.decision !== 'defect' && i.decision !== 'not-defect')) continue; // a process step of the tester is no finding of an agent
       add(all, i.decision);
       if (layer[i.layer]) add(layer[i.layer], i.decision);
       const k = i.confidence || 'unknown'; add(conf[k] = conf[k] || tally(), i.decision);

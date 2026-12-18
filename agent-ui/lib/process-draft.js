@@ -1,6 +1,7 @@
 // A draft of the test process, for the System map tab: steps the user proposes to add and optional steps they would take
 // out. It is a design, shown on the board beside the current process and played by the mock run (lib/process-sim.js);
-// nothing in it runs an agent. "Copy as proposal" turns it into markdown, which is how a draft becomes a real change.
+// editing it runs nothing. Steps that something can run (runnable()) are copied into a Full test when the tester adds
+// them there (lib/pipeline.js). "Copy as proposal" turns it into markdown, which is how a draft becomes a real change.
 // Saved per install in DATA_DIR/process-draft.json.
 const fs = require('fs');
 const path = require('path');
@@ -140,7 +141,7 @@ function proposal(flow, draft, agentLabel = (k) => k) {
   const { nodes } = apply(flow, d);
   const name = (id) => { const n = nodes.find((x) => x.id === id); return n ? n.name : id; };
   const who = (s) => (s.kind === 'human' ? 'You' : s.agent === 'new' ? `A new agent${s.newAgent ? ': ' + s.newAgent : ''}` : s.agent ? agentLabel(s.agent) : 'The app, no model');
-  const L = ['# Proposed change to the test process', '', `Draft from the Flawtrace System map, ${new Date(d.updatedAt || Date.now()).toISOString().slice(0, 10)}. A design: nothing in it runs yet.`, ''];
+  const L = ['# Proposed change to the test process', '', `Draft from the Flawtrace System map, ${new Date(d.updatedAt || Date.now()).toISOString().slice(0, 10)}. A design: a step marked "runs in Full test" runs there only when the draft is added to a test; the rest needs code or setup first.`, ''];
   if (!changes(d)) L.push('No changes: the draft is the current process.', '');
   if ((d.steps || []).length) {
     L.push('## Steps added', '');
@@ -169,4 +170,40 @@ function proposal(flow, draft, agentLabel = (k) => k) {
   return L.join('\n');
 }
 
-module.exports = { KINDS, MAX_STEPS, validate, store, apply, changes, proposal, empty };
+/** The base step a draft step sits by, as the pipeline's slot (where it runs in Full test). */
+const SLOT_OF = { sources: 'start', static: 'static', whitebox: 'whitebox', analysis: 'analysis', design: 'design', env: 'execute', api: 'execute', ui: 'execute', confirm: 'confirm', defects: 'confirm', autotests: 'confirm', docs: 'confirm' };
+const SLOTS = ['start', 'static', 'whitebox', 'analysis', 'design', 'execute', 'confirm'];
+/** Agents a step cannot hand its instructions to: they take a page or a run as input, or already check every report. */
+const NOT_FOR_STEPS = { uitest: 'UI Tests takes a page and a flow, not a step\'s instructions: pick another agent', autotest: 'Autotests writes tests from a finished run, not from a step: pick another agent', verifier: 'The verifier already checks every report' };
+
+/**
+ * Which draft steps can really run in a Full test, and where. agents: [{ key, available, reason }] (lib/system-map.js).
+ * Returns { steps, designOnly, byId }: steps in board order, each { id, name, kind, agent, skills, what, gets, gives,
+ * gate, stopsOnFail, slot }; designOnly [{ id, name, why }]; byId { id: { runs, why, slot } } for the board.
+ */
+function runnable(flow, draft, agents = []) {
+  const d = draft || empty();
+  const { nodes } = apply(flow, d);
+  const ag = new Map(agents.map((a) => [a.key, a]));
+  const base = nodes.filter((n) => n.col != null && !n.custom && SLOT_OF[n.id]);
+  const slotAt = (col) => { let best = null; for (const b of base) if (b.col <= col && (!best || b.col > best.col || (b.col === best.col && SLOTS.indexOf(SLOT_OF[b.id]) > SLOTS.indexOf(SLOT_OF[best.id])))) best = b; return best ? SLOT_OF[best.id] : 'start'; };
+  const steps = [], designOnly = [], byId = {};
+  const order = nodes.filter((n) => n.custom).sort((a, b) => a.col - b.col);
+  for (const n of order) {
+    const s = (d.steps || []).find((x) => x.id === n.id);
+    if (!s) continue;
+    const slot = slotAt(n.col);
+    let why = '';
+    if (s.kind === 'output') why = 'A result step is a design: nothing writes it yet';
+    else if (s.kind !== 'human' && !s.agent) why = 'A check by the app, without a model, needs code first';
+    else if (s.agent === 'new') why = 'A new agent needs its own folder and instructions first';
+    else if (s.kind !== 'human' && NOT_FOR_STEPS[s.agent]) why = NOT_FOR_STEPS[s.agent];
+    else if (s.kind !== 'human' && !(ag.get(s.agent) || {}).available) why = ((ag.get(s.agent) || {}).reason || 'This agent is not available here').replace(/\.$/, '');
+    byId[s.id] = { runs: !why, why, slot };
+    if (why) { designOnly.push({ id: s.id, name: s.name, why }); continue; }
+    steps.push({ id: s.id, name: s.name, kind: s.kind, agent: s.kind === 'human' ? '' : s.agent, skills: s.kind === 'human' ? [] : (s.skills || []), what: s.what, gets: s.gets, gives: s.gives, gate: s.gate, stopsOnFail: !!s.stopsOnFail, slot });
+  }
+  return { steps, designOnly, byId };
+}
+
+module.exports = { KINDS, MAX_STEPS, SLOTS, validate, store, apply, changes, proposal, empty, runnable };

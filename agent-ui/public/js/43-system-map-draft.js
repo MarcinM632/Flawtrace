@@ -1,7 +1,8 @@
 // QA Agents UI: System map, the user's draft of the process and the mock run. Klasyczny skrypt (wspólny zakres globalny),
 // ładuje się po 42-system-map.js i korzysta z jego stanu (SM, SM_VIEW, SM_SEL, SM_RUN) i funkcji rysujących.
 /* The draft is a design: the user adds steps, takes optional ones out and plays a task through it with a mock run.
-   Nothing here runs an agent; "Copy as proposal" turns the draft into markdown for a ticket or a plan. The server
+   Editing runs nothing; steps something can run are added to a Full test when the tester ticks them there (lib/process-draft.js
+   runnable(), lib/pipeline.js). "Copy as proposal" turns the draft into markdown for a ticket or a plan. The server
    checks and keeps the draft (lib/process-draft.js) and plays the mock run by the pipeline's rules (lib/process-sim.js). */
 
 /* ---------- the draft ---------- */
@@ -53,7 +54,7 @@ function smRenderEditor() {
   $('#smapDetail').innerHTML = `
     <form class="smap-edit" id="smapEdit" novalidate>
       <div class="smap-d-h"><h3>${SM_EDIT.isNew ? 'New step' : 'Edit step'}</h3><span class="pill">Draft</span></div>
-      <p class="muted-note">A design: saving changes your draft, not the Full test.</p>
+      <p class="muted-note">Saving changes your draft, not a test already running. A step runs in a Full test only when you add the draft there.</p>
       <label class="smap-f1"><span>Name</span><input id="smeName" maxlength="60" value="${esc(s.name || '')}" placeholder="e.g. Accessibility check" required></label>
       <div class="smap-f2">
         <label><span>Kind</span><select id="smeKind">${SM_KINDS.map(([v, l]) => opt(v, l, s.kind)).join('')}</select></label>
