@@ -93,3 +93,11 @@ run missed, not a trap), the numbers of "Stan testów" stand in the phase report
 found are listed (the skill lists at most 5). `npm run eval:agents` adds it to the qamcp run (about $0.5 more).
 Checked end to end with the fake agent (no cost); the scorer test uses the real API report of BENCH-2 (070256).
 The fake Completion report now uses the real layout (Polish labels of validate-completion.sh), it used made-up headings.
+
+## QA MCP (2026-12-19)
+No live report. Unlike the Test Flow agents, nothing was broken on the scoring side: QA MCP writes the same layout as
+Execution (WYNIK / ZLECENIE / KROKI / BŁĘDY / STAN KOŃCOWY, one parser in lib/report-format.js, the same common skills),
+so the API rules calibrated on Execution's live report apply to it as they are. The Full test hands it the design (a
+long one whole as a file). New e2e test (fake agent): a Full test with `agents: { api: 'qamcp' }` runs QA MCP in the API
+phase on the design, and the benchmark scorer finds the seeded defect in its report. Reading the live run: QA MCP has
+no procedure-execution skill, so expect it to check fewer design points than Execution, not worse ones.

@@ -151,6 +151,21 @@ async function waitCase(id, until, ms = 60000) {
 }
 const settled = (c) => ['waiting', 'done', 'paused', 'failed', 'cancelled'].includes(c.status);
 
+// The paid check `--agents api=qamcp` (scripts/verify-agents.sh) rests on this path: the Full test hands the design to
+// QA MCP in the API phase, and the benchmark scorer reads its report (same layout as Execution) for the seeded defects.
+test('Full test with QA MCP in the API phase: it gets the design and the benchmark scorer reads its report', async () => {
+  const created = await call('POST', '/api/fulltest', { task: TASK, stages: { static: true, whitebox: false, design: true, api: true, ui: false }, agents: { api: 'qamcp' } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const v = await waitCase(created.data.id, settled);
+  assert.equal(v.stages.api.status, 'done', JSON.stringify(v.stages.api));
+  const run = (await call('GET', '/api/runs/' + v.stages.api.runId)).data;
+  assert.equal(run.meta.agent, 'qamcp');
+  assert.match(run.meta.ticket, /8-character password|test design/i, 'the design is the work it was given');
+  const { score } = require('../lib/eval-score');
+  const s = score({ 'BENCH-1': { static: '', whitebox: '', api: String(run.meta.report || ''), ui: '' } }, require('../eval/expected'));
+  assert.deepEqual(s.foundList.map((d) => d.id), ['R2'], 'its report is read like an Execution report');
+});
+
 test('Full test: run again from the design keeps the review, a confirmed defect is listed with its case', async () => {
   const created = await call('POST', '/api/fulltest', { task: TASK, stages: { static: true, whitebox: false, design: true, api: true, ui: false } });
   assert.equal(created.status, 201, JSON.stringify(created.data));
