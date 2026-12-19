@@ -406,8 +406,9 @@ async function product(req, res, p) {
   try { t = await tenants.ensure(s.org.id); } catch (e) { return notStarted(req, res, s.org.id, e); }
   tenants.touch(s.org.id);
   // Who changed what in the workspace: every request that changes something, recorded here and not by the workspace
-  // process, so the log does not depend on the product code. Reads are not logged.
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && p.startsWith('/api/')) db.audit('action', { user: s.user.id, org: s.org.id, ip: clientIp(req), detail: `${req.method} ${p}`.slice(0, 300) });
+  // process, so the log does not depend on the product code. Reads are not logged. Awaited (one insert; db.audit never
+  // throws): on PostgreSQL an unawaited row could land after the answer, so the log missed a change it was just shown.
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && p.startsWith('/api/')) await db.audit('action', { user: s.user.id, org: s.org.id, ip: clientIp(req), detail: `${req.method} ${p}`.slice(0, 300) });
   forward(req, res, t, { inject: req.method === 'GET' && (p === '/' || p === '/index.html'), orgId: s.org.id });
 }
 
