@@ -111,3 +111,21 @@ from A. New e2e test: a Full test with `agents: { whitebox: 'svc' | 'mcp' }` run
 the scorer reads its report (the fake agent gained a "codechange" switch so the review finds the change and whitebox runs).
 Note on cost: as the same agent, the paid `whitebox=svc` and `whitebox=mcp` runs measure repeatability of App A, not
 two other agents. The user agreed to drop them from `npm run eval:agents`; `--repeat N` measures repeatability.
+
+## Verifier (2026-12-19)
+Read on the live reports; three faults found and fixed, one measure added.
+- UI verifier (lib/ui-verify.js) cut the scenario at 6000 characters. In 070256 BENCH-1 the scenario (UI task + design)
+  had 6832, the cut fell inside the header check ("today it show"), and the verifier marked the real defect R7 "not
+  asked for" (the one doubt of that run, the one doubt on a seeded defect). Every check after the cut was invisible to
+  it. Now the whole scenario (up to 24 000, the UI task limit); a longer one is cut at a line with a note.
+- Report verifier (lib/verifier.js) cut the task the same way at 6000; the API task inlines the design up to 7000, so
+  its last checks had no source for the verifier. Now whole up to 24 000, same note.
+- Parser of the API report (lib/report-format.js): an error that said "KROKI: 5, 8, 9" (plural) was read as the steps
+  section; in 070256 BENCH-2 that hid two of four errors (P4, P2) from the error list, glued to step 12. That list feeds
+  the report view and the defects to confirm, not only the benchmark. Fixed; 070256 is now 66 problems = 61 seeded + 5
+  known, 0 other (the two hidden errors are seeded).
+- Scorer: P1 credited from the P3 and P4 errors ("mug" matched MUG with the i flag; "Case-insensitive A-Z order";
+  the endpoint name search_products). Narrowed; P1 still found in 070256 by api and ui.
+- Measure: the report before its correction is kept (`meta.reportBefore`), and the benchmark reports a seeded defect
+  the phase found before the correction and not after ("LOST", history `correctionLost`): the verifier must not cost a
+  real finding. Needs a live run to give numbers.

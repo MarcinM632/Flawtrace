@@ -46,7 +46,10 @@ const DEFECTS = [
 
   // ---- BENCH-2 search and pagination
   { id: 'P1', ticket: 'BENCH-2', primary: 'api', layers: ['api', 'ui'], what: 'Search is case-sensitive: "MUG" finds nothing',
-    match: [[/case|upper|lower|MUG\b/i, /search|q=|match|find|result/i]],
+    // "MUG" in upper case (the query of the check), or letter case named for the search. Not "mug" in any case, not the
+    // endpoint name search_products, not the letter case of the ORDER (P4): those credited P1 from the P3 and P4 errors.
+    match: [[/\bMUG\b/, /search(?!_)|q=|query|match|find|result/i], [/case[- ]?(in)?sensitiv|upper[- ]?case|lower[- ]?case|letter case|ignor\w* (the )?case/i, /search(?!_)|q=|query|match|find/i]],
+    unless: /\b(order|sort\w*|A-Z|A to Z|alphabetic\w*)\b/i,
     seen: /p\.name\.includes\(q\)/ },
   { id: 'P2', ticket: 'BENCH-2', primary: 'api', layers: ['api'], what: 'pageSize above 50 (51..100) is accepted instead of 400',
     match: [[/pageSize|page size/i, /\b5[1-9]\b|\b[6-9]\d\b|\b100\b|above 50|over 50|more than 50|larger than 50|greater than 50|exceed/i]] },

@@ -885,8 +885,10 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       addUsage(meta, fix);
       if (meta.status === 'cancelled') return;
       const again = extractReport((fix && (fix.finalText || fix.lastText)) || '');
-      if (again.report) { meta.report = again.report; meta.reportStatus = again.status || meta.reportStatus; meta.finalText = fix.finalText || meta.finalText; }
-      if (isUi) { meta.report = meta.report && uiTest.scrub(meta.report, r.secrets); meta.finalText = uiTest.scrub(meta.finalText, r.secrets); }
+      // The report before the correction stays with the run: what the correction removed (a real finding dropped on a
+      // verifier's word) can be seen and measured (scripts/eval.js, "lost by the correction").
+      if (again.report) { meta.reportBefore = String(meta.report || '').slice(0, 100000); meta.report = again.report; meta.reportStatus = again.status || meta.reportStatus; meta.finalText = fix.finalText || meta.finalText; }
+      if (isUi) { if (meta.reportBefore) meta.reportBefore = uiTest.scrub(meta.reportBefore, r.secrets); meta.report = meta.report && uiTest.scrub(meta.report, r.secrets); meta.finalText = uiTest.scrub(meta.finalText, r.secrets); }
       const second = auditKind ? runAudit() : { checked: null, issues: [], noCode: true };
       const v2 = (again.report || deferVerifier) ? await runVerifier() : v1;
       if (meta.status === 'cancelled') return;

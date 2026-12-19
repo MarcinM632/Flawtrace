@@ -20,3 +20,5 @@ Open items below.
   design checks since 2026-12-19, format test only). Its UI misses are scope, not quality.
 - Completion: read the first live `--completion` entry by hand against its phase reports and freeze the reading
   (scorer and run exist since 2026-12-19, tested on the fake agent and a real API report only).
+- Verifier: after the next live run, read `correctionLost` (seeded defects dropped after the report check) and the UI
+  doubts; both must stay 0. The 6000-character cuts that caused the one known doubt are fixed (2026-12-19).

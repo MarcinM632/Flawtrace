@@ -202,6 +202,24 @@ function completionScore(text, ticket, s, phaseText, expected) {
   };
 }
 
+/**
+ * What the correction of a report changed in what it detects: the seeded defects its own phase found before the
+ * correction (the agent's first report) and no longer after it, and the other way round. A defect lost here was dropped
+ * after the report check (the app's audit and the verifier): the verifier must not cost a real finding.
+ * before / after: { [ticket]: { [layer]: text } } for the phases that were corrected.
+ */
+function correctionLoss(before, after, expected) {
+  const lost = [], gained = [];
+  for (const t of Object.keys(before)) for (const l of Object.keys(before[t])) {
+    const one = (text) => new Set(score({ [t]: { ...Object.fromEntries(LAYERS.map((x) => [x, ''])), [l]: text || '' } }, expected).foundList
+      .filter((d) => d.by.includes(l)).map((d) => d.id));
+    const b = one(before[t][l]), a = one((after[t] || {})[l]);
+    for (const id of b) if (!a.has(id)) lost.push({ ticket: t, layer: l, id });
+    for (const id of a) if (!b.has(id)) gained.push({ ticket: t, layer: l, id });
+  }
+  return { lost, gained };
+}
+
 const matches = (rule, text) => rule.match.some((alt) => alt.every((re) => re.test(text))) && !(rule.unless && rule.unless.test(text));
 
 /**
@@ -311,4 +329,4 @@ function stability(scores) {
   };
 }
 
-module.exports = { completionScore, designChecks, designCoverage, findings, problems, score, summary, stability, matches, LAYERS };
+module.exports = { completionScore, correctionLoss, designChecks, designCoverage, findings, problems, score, summary, stability, matches, LAYERS };

@@ -31,7 +31,7 @@ const net = require('net');
 const { spawn, execFileSync } = require('child_process');
 const { build } = require('../eval/build-shop');
 const expected = require('../eval/expected');
-const { score, summary, stability, completionScore, LAYERS } = require('../lib/eval-score');
+const { score, summary, stability, completionScore, correctionLoss, LAYERS } = require('../lib/eval-score');
 
 const APP = path.join(__dirname, '..');
 const EVAL = path.join(APP, 'eval');
@@ -167,6 +167,9 @@ const completionText = (cs) => 'Completion entries:\n' + Object.entries(cs).map(
   + `${c.notInRun ? `, ${c.notInRun} the run did not find` : ''}${c.traps ? `, ${c.traps} trap(s)` : ''}${c.other ? `, ${c.other} not placed` : ''}`
   + `; numbers of "Stan testów" in the reports ${c.numbersInReports}/${c.numbers}${c.numbersNotInReports.length ? ' (not: ' + c.numbersNotInReports.join(' ') + ')' : ''}; ${c.chars} characters`).join('\n');
 
+const lossText = (l) => `Report corrections (after the app's check and the verifier): ${l.lost.length ? 'LOST ' + l.lost.map((x) => `${x.id} (${x.ticket} ${x.layer})`).join(', ') : 'no seeded defect lost'}`
+  + `${l.gained.length ? '; gained ' + l.gained.map((x) => `${x.id} (${x.ticket} ${x.layer})`).join(', ') : ''}`;
+
 async function main() {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
   const historyFile = path.join(EVAL, 'history.jsonl');
@@ -176,8 +179,11 @@ async function main() {
     const rs = readResults(dir);
     const s = score(rs, expected);
     const cs = completionScores(rs, s);
-    fs.writeFileSync(path.join(dir, 'score.json'), JSON.stringify({ ...s, ...(cs ? { completion: cs } : {}) }, null, 2));
-    console.log(summary(s) + (cs ? '\n' + completionText(cs) : ''));
+    const before = {};
+    for (const t of Object.keys(rs)) for (const l of LAYERS) { const f = path.join(dir, t, l + '.before.md'); if (fs.existsSync(f)) (before[t] || (before[t] = {}))[l] = fs.readFileSync(f, 'utf8'); }
+    const loss = Object.keys(before).length ? correctionLoss(before, rs, expected) : null;
+    fs.writeFileSync(path.join(dir, 'score.json'), JSON.stringify({ ...s, ...(cs ? { completion: cs } : {}), ...(loss ? { correction: loss } : {}) }, null, 2));
+    console.log(summary(s) + (cs ? '\n' + completionText(cs) : '') + (loss ? '\n' + lossText(loss) : ''));
     return;
   }
 
@@ -268,6 +274,7 @@ async function main() {
     const uiNav = {}; // ticket -> how the UI agent moved through the shop (lib/ui-nav.js)
     const eff = {}; // ticket -> stage -> efficiency of the phase run
     const efficiency = require('../lib/stage-efficiency');
+    const before = {}; // ticket -> layer -> the report before its correction
     const uiApp = {}; // ticket -> browser signals and the replay of FAIL lines (lib/ui-signals.js, lib/ui-confirm.js)
     for (const t of only) {
       reports[t] = Object.fromEntries(LAYERS.map((l) => [l, '']));
@@ -284,6 +291,8 @@ async function main() {
         if (r && r.meta) try { (eff[t] || (eff[t] = {}))[k] = efficiency.fromRun(r); } catch (_) { /* the figures are extra; never lose the round */ }
         const text = r && r.meta ? String(r.meta.report || r.meta.finalText || '') : '';
         fs.writeFileSync(path.join(resultsDir, t, k + '.md'), text);
+        // The first report, when the report check made the agent correct it: what the correction dropped is measured.
+        if (r && r.meta && r.meta.reportBefore && LAYERS.includes(k)) { fs.writeFileSync(path.join(resultsDir, t, k + '.before.md'), r.meta.reportBefore); (before[t] || (before[t] = {}))[k] = r.meta.reportBefore; }
         if (k === 'ui' && r && r.meta && r.meta.nav) uiNav[t] = r.meta.nav;
         // What the app itself saw in the UI run (and its parts): browser signals, FAIL lines replayed without the model.
         if (k === 'ui' && r && r.meta) {
@@ -308,15 +317,17 @@ async function main() {
     if (infra) return { infra };
     const s = score(reports, expected);
     const cs = completionScores(reports, s);
+    const loss = Object.keys(before).length ? correctionLoss(before, reports, expected) : null;
     const minutes = Math.round((Date.now() - started) / 60000);
     const effTotals = efficiency.sum(Object.values(eff));
-    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff, ...(cs ? { completion: cs } : {}) }, null, 2));
-    const text = summary(s, { costUsd: cost, minutes }) + (cs ? '\n' + completionText(cs) : '');
+    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff, ...(cs ? { completion: cs } : {}), ...(loss ? { correction: loss } : {}) }, null, 2));
+    const text = summary(s, { costUsd: cost, minutes }) + (cs ? '\n' + completionText(cs) : '') + (loss ? '\n' + lossText(loss) : '');
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
       ...(s.design && s.design.expected ? { design: `${s.design.covered}/${s.design.expected}`, designMissed: s.design.missed } : {}), problemsKnown: s.review.known,
+      ...(loss ? { correctionLost: loss.lost.map((x) => `${x.id}:${x.layer}`), correctionGained: loss.gained.map((x) => `${x.id}:${x.layer}`) } : {}),
       ...(cs ? { completion: Object.fromEntries(Object.entries(cs).map(([t, c]) => [t, { listed: c.listed, found: c.found, notInRun: c.notInRun, traps: c.traps, other: c.other, numbers: `${c.numbersInReports}/${c.numbers}`, chars: c.chars }])) } : {}),
       ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}), ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');

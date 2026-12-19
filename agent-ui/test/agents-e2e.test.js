@@ -185,6 +185,14 @@ for (const agent of ['svc', 'mcp']) {
   });
 }
 
+test('a corrected report keeps its first version, so what the correction dropped can be measured', async () => {
+  const id = await start('static', 'DEMO-5: the password rule');
+  const run = await finished(id);
+  assert.ok(run.meta.audit, 'the report was checked');
+  if (run.meta.audit.corrected) assert.ok(run.meta.reportBefore && run.meta.reportBefore.length > 20, 'the first report is kept');
+  else assert.equal(run.meta.reportBefore, undefined, 'nothing to keep without a correction');
+});
+
 test('Full test: run again from the design keeps the review, a confirmed defect is listed with its case', async () => {
   const created = await call('POST', '/api/fulltest', { task: TASK, stages: { static: true, whitebox: false, design: true, api: true, ui: false } });
   assert.equal(created.status, 201, JSON.stringify(created.data));

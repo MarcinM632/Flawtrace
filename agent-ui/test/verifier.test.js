@@ -82,3 +82,13 @@ test('pentest skills: only Pentest gets the three skills, and they restate that 
   for (const m of ['qamcp', 'execution', 'autotest', 'design']) assert.equal(pentestSkills(m), '');
   assert.equal(qamcpSkills('pentest'), '', 'the QA MCP skills are not added to Pentest');
 });
+
+test('the report verifier gets the whole task of a phase (the API task inlines a design up to 7000 characters)', () => {
+  const { taskText } = require('../lib/verifier');
+  const { apiProcedure } = require('../lib/pipeline');
+  const design = require('fs').readFileSync(require('path').join(__dirname, 'fixtures', 'eval-calibration', '20261217-070256', 'BENCH-1', 'design.md'), 'utf8');
+  const task = apiProcedure(design);
+  assert.ok(task.length > 6000, 'longer than the old cut');
+  assert.equal(taskText(task), task, 'whole');
+  assert.match(taskText('y\n'.repeat(20000)), /The task is cut here/);
+});

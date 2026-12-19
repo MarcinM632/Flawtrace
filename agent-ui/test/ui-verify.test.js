@@ -79,3 +79,18 @@ test('verifier: nothing to review, or switched off', async () => {
   delete process.env.QA_UI_VERIFY;
   assert.equal(called, 0);
 });
+
+// Live benchmark 20261217-070256, BENCH-1: the scenario (UI task + design, 6832 characters) was cut at 6000, inside the
+// check of the header name, and the verifier called the real defect R7 "not asked for". The whole scenario goes now.
+test('the verifier sees the whole scenario of a Full test UI run', () => {
+  const fs = require('fs'); const path = require('path');
+  const { uiProcedure } = require('../lib/pipeline');
+  const design = fs.readFileSync(path.join(__dirname, 'fixtures', 'eval-calibration', '20261217-070256', 'BENCH-1', 'design.md'), 'utf8');
+  const goal = uiProcedure(design);
+  assert.ok(goal.length > 6000, 'the real scenario is longer than the old cut');
+  const text = require('../lib/ui-verify').input(goal, '## Findings\n1. The header shows the email instead of the name.\n', [{ n: 1, text: 'The header shows the email instead of the name.', lines: [] }]);
+  assert.ok(text.includes('today it shows the email) (src: BENCH-1; public/app.js:18)'), 'the header check is whole');
+  assert.ok(text.includes(design.trim().split('\n').pop().trim()), 'the last line of the design is there too');
+  const long = 'x\n'.repeat(20000);
+  assert.match(require('../lib/ui-verify').input(long, '', []), /The scenario is cut here/, 'a cut beyond the limit is said');
+});

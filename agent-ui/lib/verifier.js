@@ -34,6 +34,16 @@ function systemText(kind) {
 
 const enabled = () => process.env.QA_VERIFIER !== '0' && fs.existsSync(FILE());
 
+// The task as the agent got it: for the API phase the whole design is inlined up to 7000 characters (lib/pipeline.js), so
+// the old cut at 6000 hid the last checks the agent was asked to run, and the verifier judged them without their source.
+const MAX_TASK = 24000;
+function taskText(task) {
+  const t = String(task || '');
+  if (t.length <= MAX_TASK) return t;
+  const cut = t.slice(0, MAX_TASK);
+  return cut.slice(0, Math.max(cut.lastIndexOf('\n'), 0) || MAX_TASK) + '\n[The task is cut here; the agent saw all of it. Do not call a point unasked only because it is not above.]';
+}
+
 const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 const LABEL = {
@@ -99,7 +109,7 @@ async function verifyViaLoop({ report, kind, task, workDir, isCancelled }, cur, 
     prompt: `REPORT TYPE: ${kind}
 
 TASK GIVEN TO THE AGENT:
-${String(task || '').slice(0, 6000)}
+${taskText(task)}
 
 REPORT TO CHECK:
 ${report}
@@ -172,7 +182,7 @@ function verifyReport({ report, kind, task, workDir, onProc, isCancelled }) {
       end({ ran: true, costUsd, checked: Number(verdict.checked) || 0, issues: issues.slice(0, MAX_ISSUES), dropped });
     });
     proc.stdin.on('error', () => {});
-    proc.stdin.end(`REPORT TYPE: ${kind}\n\nTASK GIVEN TO THE AGENT:\n${String(task || '').slice(0, 6000)}\n\nREPORT TO CHECK:\n${report}\n\nWorking folder with the agent's input files: ${workDir || '(none)'}\nCheck the report now and return the JSON object.`);
+    proc.stdin.end(`REPORT TYPE: ${kind}\n\nTASK GIVEN TO THE AGENT:\n${taskText(task)}\n\nREPORT TO CHECK:\n${report}\n\nWorking folder with the agent's input files: ${workDir || '(none)'}\nCheck the report now and return the JSON object.`);
   });
 }
 
@@ -185,4 +195,4 @@ const correctionText = (issues) => 'Zasady korekty (weryfikator): '
   + 'Czego nie umiesz oprzeć na źródle, usuń albo przenieś do "Check by hand". '
   + 'Nie dodawaj nowych treści poza poprawkami.';
 
-module.exports = { correctionText, enabled, longSentences, parseVerdict, profileFor, systemText, toIssues, verifyReport };
+module.exports = { taskText, correctionText, enabled, longSentences, parseVerdict, profileFor, systemText, toIssues, verifyReport };

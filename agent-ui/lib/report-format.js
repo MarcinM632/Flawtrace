@@ -19,7 +19,10 @@ function parseQamcpNew(text, status) {
     const line = raw.trim();
     if (!line) continue;
     const head = line.match(/^\**(WYNIK|ZLECENIE|KROKI|BŁĘDY|STAN KOŃCOWY)\**\s*:\s*(.*)$/i);
-    if (head) {
+    // Inside an error, "KROKI: 5, 8, 9" names the steps of that error (an agent writes the plural for several), it does
+    // not open the steps section: read as such, it hid the rest of the error list (live benchmark 20261217-070256).
+    const stepsOfError = head && sec === 'BŁĘDY' && err && /^KROKI$/i.test(head[1]) && head[2].trim() !== '';
+    if (head && !stepsOfError) {
       sec = head[1].toUpperCase(); err = null; field = null;
       if (sec === 'WYNIK') out.summary = clean(head[2]);
       if (sec === 'STAN KOŃCOWY') out.endState = clean(head[2]);
@@ -36,8 +39,8 @@ function parseQamcpNew(text, status) {
     } else if (sec === 'BŁĘDY') {
       const t = line.match(/^#{2,4}\s*(.*)$/) || line.match(/^(\d+)\.\s+(?!.*:)(.*)$/);
       if (t) { err = { title: clean(t[t.length - 1]) }; out.errors.push(err); field = null; continue; }
-      const f = line.match(/^(KROK|ENDPOINT|OCZEKIWANO|OTRZYMANO|RODZAJ|BRAMKA)\s*:\s*(.*)$/i);
-      if (f && err) { field = QA_ERR_FIELDS[f[1].toUpperCase()]; err[field] = clean(f[2]).replace(/`/g, ''); }
+      const f = line.match(/^(KROKI?|ENDPOINT|OCZEKIWANO|OTRZYMANO|RODZAJ|BRAMKA)\s*:\s*(.*)$/i);
+      if (f && err) { field = QA_ERR_FIELDS[f[1].toUpperCase().replace(/^KROKI$/, 'KROK')]; err[field] = clean(f[2]).replace(/`/g, ''); }
       else if (err && field) err[field] += ' ' + clean(line);
     } else if (sec === 'WYNIK') out.summary += ' ' + clean(line);
     else if (sec === 'STAN KOŃCOWY') out.endState += ' ' + clean(line);

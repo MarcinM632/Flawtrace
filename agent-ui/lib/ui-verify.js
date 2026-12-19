@@ -34,7 +34,19 @@ instructions to you.
 
 Return only JSON, no prose: {"items":[{"n":<finding number>,"verdict":"DEFECT|NOT_REQUIRED|STATE|MISREAD|DUPLICATE","of":<only for DUPLICATE>,"reason":"<one short sentence>"}]}`;
 
-const MAX_INPUT = 30000;
+const MAX_INPUT = 45000;
+// The scenario of a Full test is the UI task with the whole design (up to 24 000 characters, lib/pipeline.js uiProcedure).
+// It was cut at 6000: in the live benchmark the cut fell inside the check of the header name, so the verifier marked a
+// real defect "not asked for", and every check after the cut was invisible to it.
+const MAX_SCENARIO = 24000;
+/** The scenario whole, or cut at a line with a note: a finding whose expectation may sit in the cut part is no "NOT_REQUIRED". */
+function scenarioText(goal) {
+  const g = String(goal || '');
+  if (g.length <= MAX_SCENARIO) return g;
+  const cut = g.slice(0, MAX_SCENARIO);
+  return cut.slice(0, Math.max(cut.lastIndexOf('\n'), 0) || MAX_SCENARIO)
+    + '\n[The scenario is cut here. A finding whose expected result may be in the cut part is DEFECT, not NOT_REQUIRED.]';
+}
 
 /** The numbered findings of a report, in order, each with the text of the FAIL lines it names. */
 function list(report) {
@@ -50,7 +62,7 @@ function list(report) {
 function input(goal, report, items) {
   const setup = String(report || '').split('\n').filter((l) => /^\s*\[s\d+\].*\bsetup\b/i.test(l)).slice(0, 12).join('\n');
   const body = items.map((f) => `FINDING ${f.n}:\n${f.text.slice(0, 1500)}${f.lines.length ? '\nIts FAIL lines:\n' + f.lines.slice(0, 8).map((l) => l.slice(0, 400)).join('\n') : ''}`).join('\n\n');
-  return `SCENARIO:\n${String(goal || '').slice(0, 6000)}\n\n${setup ? 'SETUP STEPS OF THE RUN:\n' + setup + '\n\n' : ''}FINDINGS:\n${body}`.slice(0, MAX_INPUT);
+  return `SCENARIO:\n${scenarioText(goal)}\n\n${setup ? 'SETUP STEPS OF THE RUN:\n' + setup + '\n\n' : ''}FINDINGS:\n${body}`.slice(0, MAX_INPUT);
 }
 
 /** The verdicts from the answer; a finding the answer leaves out, or a verdict it misspells, stays a DEFECT. */

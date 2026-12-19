@@ -19,7 +19,7 @@ const load = (run) => Object.fromEntries(['BENCH-1', 'BENCH-2', 'BENCH-3'].map((
 // What a person reading the reports found (see the plan): per run, the problems about seeded defects, the real ones
 // that were not seeded, the noise, and the only claims that are really false alarms.
 const JUDGED = {
-  '20261217-070256': { problems: 64, seeded: 59, known: ['K1', 'K2', 'K3', 'K4', 'K5'], noise: 0, falseAlarms: ['T6:ui'], found: 29, designMissed: ['W2'] },
+  '20261217-070256': { problems: 66, seeded: 61, known: ['K1', 'K2', 'K3', 'K4', 'K5'], noise: 0, falseAlarms: ['T6:ui'], found: 29, designMissed: ['W2'] },
   '20261217-055922': { problems: 35, seeded: 30, known: ['K1', 'K2', 'K3', 'K4', 'K6'], noise: 0, falseAlarms: [], found: 13, designMissed: ['W2', 'W4'] },
 };
 
@@ -149,6 +149,27 @@ test('Completion: listed defects are checked against what the run found, numbers
   assert.equal(bad.entries, 0); assert.equal(bad.coverage, 0, 'the defects the run found are left out');
   assert.deepEqual(bad.numbersNotInReports, ['40'], 'a number the report does not hold');
   assert.equal(completionScore('', 'BENCH-2', s, api, expected), null);
+});
+
+test('a seeded defect dropped by the report correction is measured as lost', () => {
+  const { correctionLoss } = require('../lib/eval-score');
+  const api = fs.readFileSync(path.join(DIR, '20261217-070256', 'BENCH-2', 'api.md'), 'utf8');
+  // the "corrected" report lost the error about the letter case of the search (P1) and its failed steps
+  const after = api.replace(/^### Search is case-sensitive[\s\S]*?(?=^### )/m, '').split('\n')
+    .filter((l) => !(/\[BŁĄD\]/.test(l) && /MUG|\bmug\b|q=Mug/.test(l))).join('\n');
+  const l = correctionLoss({ 'BENCH-2': { api } }, { 'BENCH-2': { api: after } }, expected);
+  assert.deepEqual(l.lost.map((x) => x.id), ['P1']);
+  assert.deepEqual(correctionLoss({ 'BENCH-2': { api } }, { 'BENCH-2': { api } }, expected), { lost: [], gained: [] });
+});
+
+// Live 070256 BENCH-2: an error said "KROKI: 5, 8, 9" (the plural); read as the steps section, it hid two errors (P4, P2)
+// from the error list, in the report view and the defects to confirm as much as here.
+test('"KROKI: 5, 8, 9" inside an error is its steps, not the steps section', () => {
+  const rf = require('../lib/report-format');
+  const v = rf.parseReport('execution', fs.readFileSync(path.join(DIR, '20261217-070256', 'BENCH-2', 'api.md'), 'utf8'), '');
+  assert.equal(v.errors.length, 4);
+  assert.equal(v.errors[1].step, '5, 8, 9');
+  assert.ok(v.steps.every((x) => x.text.length < 400), 'no error is glued to a step');
 });
 
 test('one false alarm per trap and phase, however often the phase repeats it', () => {
