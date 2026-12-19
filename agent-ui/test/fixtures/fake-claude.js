@@ -5,6 +5,7 @@
 // It also answers as the verifier (--system-prompt-file, --output-format json).
 // Every prompt is appended to $FAKE_CLAUDE_LOG (when set) so a test can see what each agent was given.
 // FAKE_CLAUDE_SKIP_SKILLS (or the file $FAKE_CLAUDE_CTL): skills not to load ("all" loads none), to prove a miss is seen.
+// The control file may also hold delay=<ms> and "codechange" (the static review finds the change in the code).
 const fs = require('fs');
 const path = require('path');
 
@@ -151,7 +152,7 @@ function ownSkills() {
   const dir = path.join(process.cwd(), '.claude', 'skills');
   // The list may also come from a file ($FAKE_CLAUDE_CTL), so a test can change it between runs of one server.
   let ctl = ''; try { ctl = process.env.FAKE_CLAUDE_CTL ? fs.readFileSync(process.env.FAKE_CLAUDE_CTL, 'utf8') : ''; } catch (_) { /* no file */ }
-  const skip = (String(process.env.FAKE_CLAUDE_SKIP_SKILLS || '') + ',' + ctl.replace(/delay=\d+/g, '')).split(',').map((x) => x.trim()).filter(Boolean);
+  const skip = (String(process.env.FAKE_CLAUDE_SKIP_SKILLS || '') + ',' + ctl.replace(/delay=\d+|\bcodechange\b/g, '')).split(',').map((x) => x.trim()).filter(Boolean);
   if (skip.includes('all')) return [];
   try { return fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, 'SKILL.md')) && !skip.includes(n)).sort(); } catch (_) { return []; }
 }
@@ -159,6 +160,7 @@ function ownSkills() {
 let prompt = '';
 process.stdin.on('data', (c) => { prompt += c; });
 // The delay may also come from the control file ("delay=3000"), so one server can have slow and quick runs.
+const ctlText = () => { try { return process.env.FAKE_CLAUDE_CTL ? fs.readFileSync(process.env.FAKE_CLAUDE_CTL, 'utf8') : ''; } catch (_) { return ''; } };
 const ctlDelay = () => { try { const m = /delay=(\d+)/.exec(process.env.FAKE_CLAUDE_CTL ? fs.readFileSync(process.env.FAKE_CLAUDE_CTL, 'utf8') : ''); return m ? Number(m[1]) : 0; } catch (_) { return 0; } };
 process.stdin.on('end', () => setTimeout(answer, Number(process.env.FAKE_CLAUDE_DELAY_MS) || ctlDelay()));
 // FAKE_CLAUDE_DELAY_MS keeps a run busy for a while, so a test can see runs wait in the queue.
@@ -181,7 +183,9 @@ function answer() {
     : /through the qa MCP server/.test(prompt) ? 'execution'
     : /Zaprojektuj testy|static-review\.md/.test(prompt) ? 'design'
     : 'static');
-  const text = REPORTS[kind];
+  let text = REPORTS[kind];
+  // "codechange" in the control file: the review finds the change of the task in the code, so a Full test runs whitebox.
+  if (kind === 'static' && /\bcodechange\b/.test(ctlText())) text = text.replace('Repo/mode: no repository connected', 'Repo/mode: shop (develop), whitebox');
   out({ type: 'system', subtype: 'init', session_id: 'fake-' + kind });
   // A first turn loads the skills of the agent's folder, one Skill call each, as its CLAUDE.md tells it to.
   if (!resumed) ownSkills().forEach((name, i) => out({ type: 'assistant', session_id: 'fake-' + kind, message: { content: [{ type: 'tool_use', id: 'sk' + i, name: 'Skill', input: { skill: name } }] } }));

@@ -51,4 +51,11 @@ test('the three whitebox agents carry the same validator and the same shared ski
     const src = read('_shared', `whitebox-skills/${s}/SKILL.md`);
     for (const a of ['claudeAgent', 'claudeAgentB', 'claudeAgentMcp']) assert.equal(read(a, `.claude/skills/${s}/SKILL.md`), src, `${a}: ${s} differs from _shared (run agents/_shared/sync-whitebox-skills.sh)`);
   }
+  // The instructions too, but for the title: the benchmark calibrated App A (core) on live reports, and App B / App C
+  // (svc, mcp) count as calibrated only while they work by the same text.
+  const body = (a) => read(a, 'CLAUDE.md').replace(/^# Analyses: App [A-Z]\n/, '');
+  assert.equal(body('claudeAgentB'), body('claudeAgent'), 'App B instructions differ from App A');
+  assert.equal(body('claudeAgentMcp'), body('claudeAgent'), 'App C instructions differ from App A');
+  const skills = (a) => fs.readdirSync(path.join(AGENTS, a, '.claude', 'skills')).sort();
+  assert.deepEqual(skills('claudeAgentB'), skills('claudeAgent')); assert.deepEqual(skills('claudeAgentMcp'), skills('claudeAgent'));
 });

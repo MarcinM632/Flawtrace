@@ -166,6 +166,25 @@ test('Full test with QA MCP in the API phase: it gets the design and the benchma
   assert.deepEqual(s.foundList.map((d) => d.id), ['R2'], 'its report is read like an Execution report');
 });
 
+// The paid checks `--agents whitebox=svc` / `whitebox=mcp` rest on this path: the agent runs the whitebox phase and the
+// benchmark scorer reads its report like the one of App A (same instructions and skills, test/agent-validators.test.js).
+for (const agent of ['svc', 'mcp']) {
+  test(`Full test with ${agent} in the whitebox phase: it runs and the benchmark scorer reads its report`, async () => {
+    fs.writeFileSync(ctl, 'codechange');
+    let v;
+    try {
+      const created = await call('POST', '/api/fulltest', { task: TASK, stages: { static: true, whitebox: true, design: false, api: false, ui: false }, agents: { whitebox: agent } });
+      assert.equal(created.status, 201, JSON.stringify(created.data));
+      v = await waitCase(created.data.id, settled);
+    } finally { fs.writeFileSync(ctl, ''); }
+    assert.equal(v.stages.whitebox.status, 'done', JSON.stringify(v.stages.whitebox));
+    const run = (await call('GET', '/api/runs/' + v.stages.whitebox.runId)).data;
+    assert.equal(run.meta.agent, agent);
+    const { findings } = require('../lib/eval-score');
+    assert.ok(findings('whitebox', String(run.meta.report || '')).length > 0, 'the whitebox parser reads its report');
+  });
+}
+
 test('Full test: run again from the design keeps the review, a confirmed defect is listed with its case', async () => {
   const created = await call('POST', '/api/fulltest', { task: TASK, stages: { static: true, whitebox: false, design: true, api: true, ui: false } });
   assert.equal(created.status, 201, JSON.stringify(created.data));

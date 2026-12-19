@@ -101,3 +101,13 @@ so the API rules calibrated on Execution's live report apply to it as they are. 
 long one whole as a file). New e2e test (fake agent): a Full test with `agents: { api: 'qamcp' }` runs QA MCP in the API
 phase on the design, and the benchmark scorer finds the seeded defect in its report. Reading the live run: QA MCP has
 no procedure-execution skill, so expect it to check fewer design points than Execution, not worse ones.
+
+## svc and mcp (App B, App C) (2026-12-19)
+No live report, and none needed for the scorer: App B and App C carry the instructions of App A word for word (only the
+title differs), the same skills (synced from `_shared/whitebox-skills`), the same validator, and the same repositories
+(the code sources are not per agent). The whitebox rules calibrated on App A's live reports (4/4 in both runs) apply as
+they are. Guarded now: `test/agent-validators.test.js` also fails when the CLAUDE.md or the skill list of B or C drifts
+from A. New e2e test: a Full test with `agents: { whitebox: 'svc' | 'mcp' }` runs that agent in the whitebox phase and
+the scorer reads its report (the fake agent gained a "codechange" switch so the review finds the change and whitebox runs).
+Note on cost: as the same agent, the paid `whitebox=svc` and `whitebox=mcp` runs measure repeatability of App A, not
+two other agents. Kept for now; the user decides whether to drop them.
