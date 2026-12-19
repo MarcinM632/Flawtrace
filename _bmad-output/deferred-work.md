@@ -16,3 +16,5 @@ Open items below.
 - The design agent left the lower-case code (W4) as an open question in one run, not a check.
 - Planning: read the first live `static=planning` report by hand and freeze it like the Static runs (the scorer now
   reads its layout, only a format test so far). Same for `static=analysis` (layout read since 2026-12-19, format test only).
+- Implementation: read the first live `design=implementation` report by hand and freeze it (procedure steps are read as
+  design checks since 2026-12-19, format test only). Its UI misses are scope, not quality.

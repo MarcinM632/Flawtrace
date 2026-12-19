@@ -75,3 +75,11 @@ words ("sorted by popularity") and would give recall the agent did not earn, so 
 assumption lines that claim something is wrong or missing, not the confirmations ("impact confirmed by step 5").
 Format test only. Note for reading the live run: Analysis is not built to find spec defects, so a low static score in
 the swap says the phase needs the Static agent, not that Analysis is bad at its own job.
+
+## Implementation (2026-12-19)
+No live report, and it was not in the paid set at all: `npm run eval:agents` now also runs
+`--only BENCH-2 --phases design --agents design=implementation` (about $1 more). Implementation may take the design
+phase; its checks are the numbered steps of "## Procedure", not "- " lines in numbered sections, so the design scorer
+reported it as unreadable. The scorer now falls back to the procedure steps (Setup and Cleanup are not checks).
+Reading the live run: Implementation checks through the API only (a UI step ends "NOT VERIFIABLE VIA MCP"), so the
+UI defects of BENCH-2 (P5, P6, P7) are expected misses of the agent's scope, not of its quality. Format test only.

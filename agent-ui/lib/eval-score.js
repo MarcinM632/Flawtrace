@@ -130,7 +130,8 @@ function problems(layer, report) {
   return findings(layer, report);
 }
 
-/** The check lines of a Test design: "- " lines inside numbered sections (not the summary or "To confirm"). */
+/** The check lines of a Test design: "- " lines inside numbered sections (not the summary or "To confirm"), else the
+ *  steps of an Implementation procedure. */
 function designChecks(report) {
   const out = [];
   let inSection = false;
@@ -141,7 +142,10 @@ function designChecks(report) {
     // a check wrapped onto the next line stays one check
     else if (inSection && out.length && /^\s{2,}\S/.test(line)) out[out.length - 1] += ' ' + line.trim();
   }
-  return out;
+  if (out.length) return out;
+  // Implementation (Test Flow phase 5) may take the design phase: its checks are the numbered steps of "## Procedure"
+  // ("1. [HIGH] <call> => <expected> (§n.k)"); Setup and Cleanup prepare and tidy, they check nothing.
+  return items(sections(report).procedure, /^\s*\d+[.)]\s+/).map((t) => t.replace(/^\[(CRITICAL|HIGH|MEDIUM|LOW)\]\s*/i, '').replace(/\n/g, ' '));
 }
 
 /**

@@ -112,6 +112,26 @@ test('an Analysis report in the static phase is read in its own layout', () => {
   assert.deepEqual(score({ 'BENCH-2': { static: quiet, whitebox: '', api: '', ui: '' } }, expected).foundList.map((d) => d.id), []);
 });
 
+// Implementation may take the design phase; no live report, so a format test of its procedure (CLAUDE.md "Output format").
+test('an Implementation procedure in the design phase is read as its checks', () => {
+  const { designCoverage } = require('../lib/eval-score');
+  const proc = [
+    'BENCH-2 — Catalogue', 'Sources: BENCH-2', '',
+    '## Setup', '1. GET /api/products => 23 products exist', '',
+    '## Procedure',
+    '1. [HIGH] GET /api/products?q=MUG => items contain "Ceramic mug black", search ignores letter case (§1.1)',
+    '2. [HIGH] GET /api/products?pageSize=51 => 400 (§2.1)',
+    '3. [MEDIUM] GET /api/products => item 7 is "eco bag": sort A-Z ignores letter case (§3.1)', '',
+    '## Cleanup', '1. nothing created => neutral state', '',
+    '## Priorities', 'CRITICAL: - | HIGH: 1, 2 | MEDIUM: 3 | LOW: - — risk', '',
+    '## Traceability', '- Step 1 → §1.1 → P1',
+  ].join('\n');
+  const c = designCoverage({ 'BENCH-2': { design: proc } }, expected);
+  assert.deepEqual(c.unread, [], 'the procedure is read, not reported as unreadable');
+  for (const id of ['P1', 'P2', 'P4']) assert.ok(!c.missed.includes(id), id + ' has a step that reveals it');
+  assert.ok(c.missed.includes('P5'), 'a defect the procedure has no step for stays missed');
+});
+
 test('one false alarm per trap and phase, however often the phase repeats it', () => {
   const ui = '## Findings\n- GET /api/recommendations answers 404.\n- Verifier: the recommendations 404 is not asked for.\n';
   const s = score({ 'BENCH-2': { static: '', whitebox: '', api: '', ui } }, expected);

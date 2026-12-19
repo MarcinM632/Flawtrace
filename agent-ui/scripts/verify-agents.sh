@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live check of the agents the default benchmark does not measure: each one in the phase slot it may take, on the same
 # seeded defects (eval/), scored and written to eval/history.jsonl with its efficiency per phase. It spends real tokens,
-# about $6-8 for all of it on Claude Code; run `npm run eval` alone for the default flow (about $12).
+# about $7-9 for all of it on Claude Code; run `npm run eval` alone for the default flow (about $12).
 #   bash scripts/verify-agents.sh            all of the runs below, one after another
 #   bash scripts/verify-agents.sh pentest    only the runs whose line holds this word
 # Extra options go to every run, e.g. EVAL_OPTS="--provider anthropic" (API key in ANTHROPIC_API_KEY).
@@ -14,6 +14,7 @@ RUNS=(
   "--only BENCH-3 --phases whitebox --agents whitebox=mcp"
   "--only BENCH-1 --phases design,api --agents api=qamcp"
   "--only BENCH-1 --phases design,api --agents api=pentest"
+  "--only BENCH-2 --phases design --agents design=implementation"
 )
 failed=0
 for r in "${RUNS[@]}"; do
