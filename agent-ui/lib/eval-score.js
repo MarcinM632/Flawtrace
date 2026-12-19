@@ -93,6 +93,38 @@ function problems(layer, report) {
   return findings(layer, report);
 }
 
+/** The check lines of a Test design: "- " lines inside numbered sections (not the summary or "To confirm"). */
+function designChecks(report) {
+  const out = [];
+  let inSection = false;
+  for (const line of String(report || '').split('\n')) {
+    const h = /^#{1,4}\s+(.*)/.exec(line);
+    if (h) { inSection = /^\d+[.)]/.test(h[1].trim()); continue; }
+    if (inSection && /^\s*[-*]\s+/.test(line)) out.push(line.replace(/^\s*[-*]\s+/, '').trim());
+    // a check wrapped onto the next line stays one check
+    else if (inSection && out.length && /^\s{2,}\S/.test(line)) out[out.length - 1] += ' ' + line.trim();
+  }
+  return out;
+}
+
+/**
+ * Test design coverage: of the defects a test can find (expected.CHECKS), how many have a check in the design that
+ * would reveal them. Only tickets whose design report exists count. null when no design ran.
+ */
+function designCoverage(reports, expected) {
+  const checks = expected.CHECKS || {};
+  // a design the parser cannot read (no numbered sections with checks) is reported as such, not as a design that tests nothing
+  const unread = Object.keys(reports).filter((t) => reports[t] && reports[t].design && !designChecks(reports[t].design).length);
+  const ds = expected.DEFECTS.filter((d) => checks[d.id] && reports[d.ticket] && reports[d.ticket].design && !unread.includes(d.ticket));
+  if (!ds.length) return unread.length ? { expected: 0, covered: 0, coverage: null, missed: [], unread } : null;
+  const covered = [], missed = [];
+  for (const d of ds) {
+    const lines = designChecks(reports[d.ticket].design);
+    (lines.some((l) => checks[d.id].some((alt) => alt.every((re) => re.test(l)))) ? covered : missed).push(d.id);
+  }
+  return { expected: ds.length, covered: covered.length, coverage: Math.round((covered.length / ds.length) * 1000) / 1000, missed, unread };
+}
+
 const matches = (rule, text) => rule.match.some((alt) => alt.every((re) => re.test(text))) && !(rule.unless && rule.unless.test(text));
 
 /**
@@ -118,8 +150,13 @@ function score(reports, expected) {
     if (layers.includes(d.primary)) p.found += 1;
     (layers.length ? found : missed).push({ id: d.id, ticket: d.ticket, what: d.what, primary: d.primary, by: layers });
   }
+  // One false alarm per trap and phase: a phase that repeats its claim (a verifier note under it, a "Before:" line)
+  // has still made one wrong claim.
   for (const tr of expected.TRAPS.filter((x) => tickets.includes(x.ticket))) {
-    for (const l of tr.layers || LAYERS) all[tr.ticket + '|' + l].forEach((f, i) => { if (matches(tr, f)) falseAlarms.push({ id: tr.id, ticket: tr.ticket, layer: l, what: tr.what, finding: f.slice(0, 300) }); });
+    for (const l of tr.layers || LAYERS) {
+      const f = all[tr.ticket + '|' + l].find((x) => matches(tr, x));
+      if (f) falseAlarms.push({ id: tr.id, ticket: tr.ticket, layer: l, what: tr.what, finding: f.slice(0, 300) });
+    }
   }
   const extra = [];
   for (const [k, list] of Object.entries(all)) list.forEach((f, i) => {
@@ -132,13 +169,18 @@ function score(reports, expected) {
   // only the headline counts.
   // doubted: UI problems the verifier marked (lib/ui-verify.js); doubtedMatched: of those, the ones about a seeded
   // defect. A doubt may hide a problem only once doubtedMatched stays at 0 over several evals.
-  const review = { problems: 0, matched: 0, doubted: 0, doubtedMatched: 0, extra: [] };
+  // seen: a quote of the code that proves the defect, so it counts from any phase and anywhere in the text.
+  // known: real problems that were not seeded (expected.KNOWN): right, not noise.
+  const review = { problems: 0, matched: 0, known: 0, doubted: 0, doubtedMatched: 0, extra: [], knownList: [] };
+  const known = (expected.KNOWN || []).filter((k) => tickets.includes(k.ticket));
   const doubted = require('./ui-verify').doubted;
   for (const t of tickets) for (const l of LAYERS) for (const p of problems(l, reports[t][l])) {
     review.problems += 1;
-    const hit = expected.DEFECTS.some((d) => d.ticket === t && matches(d, d.layers.includes(l) ? p : p.split('\n')[0]));
+    const hit = expected.DEFECTS.some((d) => d.ticket === t && (matches(d, d.layers.includes(l) ? p : p.split('\n')[0]) || (d.seen && d.seen.test(p))));
     if (l === 'ui' && doubted(p)) { review.doubted += 1; if (hit) review.doubtedMatched += 1; }
+    const k = hit ? null : known.find((x) => x.ticket === t && matches(x, p));
     if (hit) review.matched += 1;
+    else if (k) { review.known += 1; review.knownList.push({ id: k.id, ticket: t, layer: l, problem: p.slice(0, 300) }); }
     else review.extra.push({ ticket: t, layer: l, problem: p.slice(0, 300) });
   }
   const total = found.length + missed.length;
@@ -149,6 +191,7 @@ function score(reports, expected) {
   const ui = phase.ui.ran ? { expected: uiDefects.length, found: uiFound.length, recall: uiDefects.length ? Math.round((uiFound.length / uiDefects.length) * 1000) / 1000 : 0, falseAlarms: falseAlarms.filter((f) => f.layer === 'ui').length, missed: uiDefects.filter((d) => !uiFound.includes(d)).map((d) => d.id) } : null;
   return {
     ui,
+    design: designCoverage(reports, expected),
     recall: total ? Math.round((found.length / total) * 1000) / 1000 : 0,
     found: found.length, total, falseAlarms: falseAlarms.length,
     // Precision of the findings: share of the reported findings that point at a seeded defect. Real but unseeded
@@ -165,8 +208,10 @@ function summary(s, meta = {}) {
     + (meta.costUsd != null ? `, cost $${meta.costUsd.toFixed(2)}` : '') + (meta.minutes != null ? `, ${meta.minutes} min` : '')];
   lines.push('Phase      found by its own phase   findings  matched');
   for (const l of LAYERS) { const p = s.phase[l]; if (p.ran) lines.push(`${l.padEnd(10)} ${String(p.found + '/' + p.expected).padEnd(6)} ${pct(p.found, p.expected).padEnd(17)} ${String(p.findings).padEnd(9)} ${p.matched}`); }
+  if (s.design && s.design.unread && s.design.unread.length) lines.push(`Design: could not read the checks of ${s.design.unread.join(' ')} (no numbered sections with "- " lines)`);
+  if (s.design && s.design.expected) lines.push(`Design: ${s.design.covered}/${s.design.expected} defects a test can find have a check that would reveal them (${pct(s.design.covered, s.design.expected)})${s.design.missed.length ? ', no check for ' + s.design.missed.join(' ') : ''}`);
   if (s.ui) lines.push(`UI: ${s.ui.found}/${s.ui.expected} defects a user can see (${pct(s.ui.found, s.ui.expected)}), false alarms ${s.ui.falseAlarms}${s.ui.missed.length ? ', missed ' + s.ui.missed.join(' ') : ''}`);
-  if (s.review) lines.push(`Problems to read: ${s.review.problems}, about a seeded defect ${s.review.matched} (${pct(s.review.matched, s.review.problems)}), other ${s.review.extra.length} (may be real: read score.json)`);
+  if (s.review) lines.push(`Problems to read: ${s.review.problems}, about a seeded defect ${s.review.matched} (${pct(s.review.matched, s.review.problems)})${s.review.known ? `, real but not seeded ${s.review.known}` : ''}, other ${s.review.extra.length} (may be real: read score.json)`);
   if (s.review && s.review.doubted) lines.push(`UI verifier doubted: ${s.review.doubted}, of them about a seeded defect ${s.review.doubtedMatched} (must stay 0 before a doubt may hide anything)`);
   if (s.missedList.length) lines.push('Missed:', ...s.missedList.map((d) => `  ${d.id} [${d.primary}] ${d.what}`));
   if (s.falseAlarmList.length) lines.push('False alarms:', ...s.falseAlarmList.map((f) => `  ${f.id} [${f.layer}] ${f.what}`));
@@ -189,4 +234,4 @@ function stability(scores) {
   };
 }
 
-module.exports = { findings, problems, score, summary, stability, matches, LAYERS };
+module.exports = { designChecks, designCoverage, findings, problems, score, summary, stability, matches, LAYERS };

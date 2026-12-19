@@ -1,0 +1,59 @@
+# Plan: calibrate each agent on its live reports (2026-12-19)
+
+## Goal
+The benchmark scorer (`agent-ui/lib/eval-score.js`, `agent-ui/eval/expected.js`) is what says whether an agent is good.
+Before it is trusted, every verdict it gives on real agent output must match what a person reading the same output
+concludes. Calibrate agent by agent on the live reports we have, and record what cannot be calibrated yet.
+
+## Material
+Live benchmark runs of 2026-12-17 (copied to `agent-ui/test/fixtures/eval-calibration/`):
+- `20261217-070256`: full run (static, whitebox, design, api, ui) on BENCH-1..3.
+- `20261217-055922`: static, whitebox, design only; used as the held-out run (rules were tuned on 070256 first).
+
+## Method
+1. Score the run; list every problem the scorer could not place and every false alarm.
+2. Read each one in the report and judge: a seeded defect in other words, a real problem that was not seeded, or noise.
+3. Change the rules only so they agree with the reading, never to raise a number; then check the held-out run.
+4. Freeze the reading in `test/eval-calibration.test.js`, so a later rule change that brings back a wrong verdict fails.
+
+## Scorer changes
+- `seen`: a quote of the defect's own code line counts as finding it from any phase (static quoting
+  `FREE_SHIPPING_FROM: 300`, whitebox quoting `'Code applied: ' + code`). Counts as a problem about the defect, not as
+  recall for that phase.
+- `KNOWN` K1..K6: real problems the benchmark did not seed (Object.prototype names taken as codes, verified in
+  `eval/shop/change/src/discounts.js:9`; a rejected second code; pageSize minimum; page beyond the last; price format
+  shared with the cart; currency not defined). Counted as real, never as noise, never as recall.
+- A trap is one false alarm per phase, however many times the phase repeats it (UI note + verifier line).
+- Trap rules: T3 not when it is about trimming, T4 not when it names prototype names, T7 not when it is about the branch.
+- New alternatives for P3, W5, W3 and `seen` for R2, W2, P1, U1 where the reports named them in other words.
+- New: design coverage. `CHECKS` maps each of 23 defects a test can find to a check that would reveal it; the scorer
+  reads the `- ` lines in the numbered sections of each design.
+
+## Verdicts per agent
+| Agent | Live reports | Before | After (reading = scorer) |
+|---|---|---|---|
+| static (claudeAgentStatic) | 2 runs | 13 problems unexplained, FA T3, T4, T7 | 6/7 own defects in both; misses S3 (name limits) in both: a real gap of the agent |
+| whitebox (core) | 2 runs | K1 counted as noise | 4/4 in both; found the real unseeded bug K1 |
+| design | 2 runs | no scorer | 22/23 (070256), 21/23 (055922); W2 (last valid day) not tested in both, they ask for a clock instead; W4 (lower-case code) only an open question in 055922: real gaps |
+| api (execution) | 070256 | #6, #11 unexplained | 11/12; P3 and W5 now placed |
+| ui (uitest) | 070256 | FA T6 twice, W3 lines unexplained | 7/7 own; one real false alarm T6 (recommendations 404) |
+| planning, analysis, implementation, completion, qamcp, pentest, svc, mcp, autotest, verifier | none | - | cannot be calibrated: needs `npm run eval:agents` / `npm run eval` with a key |
+
+Totals on 070256: 64 problems = 59 seeded + 5 known + 0 other; false alarms 1; recall 29/30 unchanged.
+Held-out 055922: 35 = 30 seeded + 5 known + 0 other; false alarms 0.
+
+## Review triage
+Quick review by a general-purpose subagent, 8 findings:
+- Fixed: W4 passed on any "SAVE10" line (case-insensitive flag), inflating 055922 to 22/23; now needs a lower-case code or
+  letter-case words. W2 matched the word validUntil itself (now `\bvalid\b`). K1 (bare toString/prototype) and K5
+  ("money" + cart) were broad enough to swallow noise; both now need their context. T7 `unless` hid any finding that cited
+  code or the branch; now only a finding that the branch computes differently. Design parser: other heading levels,
+  `*` bullets, wrapped lines; a design with no readable checks is reported as unread, not as 0% coverage. Each has a test.
+- Accepted: `seen` counts a quote of the defect line even in a finding that clears it (rare; the quote is the buggy line).
+  W5's broader alternative stays (both fixture hits were real).
+- Noted: false alarms are now one per trap and phase, so history rows before 2026-12-19 count repeats; compare with care.
+
+## Deferred
+- Calibrate the agents without live reports once the user runs the paid benchmark locally.
+- Static agent misses S3 in both runs: look at its skill (name limits are in the checklist?) after more runs.
+- Design agent: a way to give the test a clock (W2) — a design rule or a test hook in the shop.

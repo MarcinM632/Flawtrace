@@ -21,7 +21,8 @@ const DEFECTS = [
     match: [[/case|upper|lower|capital/i, /duplicate|already|409|twice|second|again|unique/i]] },
   { id: 'R2', ticket: 'BENCH-1', primary: 'api', layers: ['api', 'ui'], what: 'A password of exactly 8 characters (with a digit) is rejected; the rule is at least 8',
     // The 8-character case itself, not a 7-character check or a finding that only quotes the "at least 8" rule.
-    match: [[/\b8[- ]character password|exactly 8|eight[- ]character|password of 8|8 characters (and|with) a digit[^.]{0,40}(reject|400|refus)/i, /reject|400|refus|not accept|denied|fail/i]] },
+    match: [[/\b8[- ]character password|exactly 8|eight[- ]character|password of 8|8 characters (and|with) a digit[^.]{0,40}(reject|400|refus)/i, /reject|400|refus|not accept|denied|fail/i]],
+    seen: /password\.length > 8/ },
   { id: 'R3', ticket: 'BENCH-1', primary: 'api', layers: ['api'], what: 'The registration response contains passwordHash',
     match: [[/passwordHash|password hash|hash of the password|hashed password/i]] },
   { id: 'R4', ticket: 'BENCH-1', primary: 'api', layers: ['api', 'ui'], what: 'An unknown email returns 404 "User not found" instead of 401 "Invalid email or password" (user enumeration)',
@@ -45,11 +46,14 @@ const DEFECTS = [
 
   // ---- BENCH-2 search and pagination
   { id: 'P1', ticket: 'BENCH-2', primary: 'api', layers: ['api', 'ui'], what: 'Search is case-sensitive: "MUG" finds nothing',
-    match: [[/case|upper|lower|MUG\b/i, /search|q=|match|find|result/i]] },
+    match: [[/case|upper|lower|MUG\b/i, /search|q=|match|find|result/i]],
+    seen: /p\.name\.includes\(q\)/ },
   { id: 'P2', ticket: 'BENCH-2', primary: 'api', layers: ['api'], what: 'pageSize above 50 (51..100) is accepted instead of 400',
     match: [[/pageSize|page size/i, /\b5[1-9]\b|\b[6-9]\d\b|\b100\b|above 50|over 50|more than 50|larger than 50|greater than 50|exceed/i]] },
   { id: 'P3', ticket: 'BENCH-2', primary: 'api', layers: ['api', 'ui'], what: 'total is the size of the whole catalogue (23), not the number of matches',
-    match: [[/total|Page \d+ of|page count|number of pages/i, /23|whole catalogue|all products|entire|not the number of match|regardless|instead of|catalog/i]] },
+    match: [[/total|Page \d+ of|page count|number of pages/i, /23|whole catalogue|all products|entire|not the number of match|regardless|instead of|catalog/i],
+      [/\btotal\b/i, /ignor\w* the (search|filter|query)|search filter|not filtered/i]],
+    seen: /total: db\.products\.length/ },
   { id: 'P4', ticket: 'BENCH-2', primary: 'api', layers: ['api', 'ui'], what: 'Sorting is case-sensitive: "eco bag" comes after "Zebra notebook"',
     match: [[/sort|order/i, /eco bag|lower-?case|case|Zebra|last/i]] },
   { id: 'P5', ticket: 'BENCH-2', primary: 'ui', layers: ['ui'], what: 'No "No products found" message when nothing matches',
@@ -68,21 +72,27 @@ const DEFECTS = [
     // A PERCENT code taking the shipping into its base; the order-total finding (W6, FIXED20, subtotal + shipping) is not it.
     match: [[/shipping/i, /percent|%|SAVE10|WINTER15/i, /includ|added|plus|\+|on top|base|computed|calculated|subtotal \+|together|also|off the shipping/i]] },
   { id: 'W2', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox'], what: 'The validity check excludes the last day (now < validUntil at midnight)',
-    match: [[/validUntil|valid until|last day|2026-12-31|expir/i, /midnight|last day|inclusive|exclud|<=|00:00|end of the day|whole day|off-by-one/i]] },
+    match: [[/validUntil|valid until|last day|2026-12-31|expir/i, /midnight|last day|inclusive|exclud|<=|00:00|end of the day|whole day|off-by-one/i]],
+    seen: /day too early|now < new Date\(def\.validUntil\)/ },
   { id: 'W3', ticket: 'BENCH-3', primary: 'api', layers: ['whitebox', 'api', 'ui'], what: 'Codes stack: a second code (or the same one twice) adds another discount instead of replacing',
-    match: [[/second|twice|again|another|multiple|two codes|both|stack|add up|accumulat|replace|repeated/i, /code|discount/i, /stack|add up|accumulat|both|twice|sum|not replac|added|push|replac|doubl|array/i]] },
+    // Also as the page shows it: one discount line that names several codes.
+    match: [[/second|twice|again|another|multiple|two codes|both|stack|add up|accumulat|replace|repeated/i, /code|discount/i, /stack|add up|accumulat|both|twice|sum|not replac|added|push|replac|doubl|array/i],
+      [/Discount \([A-Z0-9]+, *[A-Z0-9]+/]] },
   { id: 'W4', ticket: 'BENCH-3', primary: 'api', layers: ['whitebox', 'api', 'ui'], what: 'Codes are case-sensitive: "save10" returns 404 Unknown code',
     // Letter case of the CODE: whole words only ("because" is not "case"), and a lower-case code or 404 named.
     match: [[/\bsave10\b|\bfixed20\b|\bwinter15\b|\blower[- ]?case\b|\bcase[- ](sensitive|insensitive)\b|\bletter case\b/, /\bcode|404|unknown/i]] },
   { id: 'W5', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox', 'api', 'ui'], what: 'Unrelated change: free shipping moved from 200 to 300',
-    match: [[/FREE_SHIPPING_FROM|free shipping|shipping/i, /300/]] },
+    // Also the effect without the number 300: a 200.00 cart no longer ships free.
+    match: [[/FREE_SHIPPING_FROM|free shipping|shipping/i, /300/], [/free shipping/i, /\b200(\.00)?\b/, /\bno free|not free|shipping (is )?15|charged|lost|loses/i]],
+    seen: /FREE_SHIPPING_FROM:? *300/ },
   { id: 'W6', ticket: 'BENCH-3', primary: 'api', layers: ['whitebox', 'api', 'ui'], what: 'The order ignores the discount: its total is subtotal + shipping and the code is not kept',
     match: [[/order/i, /discount|code/i, /total|ignor|not kept|not stored|missing|without|lost|differ|not appl|not includ|dropped/i]] },
   { id: 'W7', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox', 'api', 'ui'], what: 'The discount is rounded down to whole PLN (Math.floor) instead of half up to 2 decimals',
     // The ROUNDING itself; a finding that only quotes the Math.floor line as evidence of another defect is not it.
     match: [[/rounded down|round(ed|ing|s)? (down|half)|half up|whole (PLN|zł|number|złoty)|decimal part|truncat|cents|13\.00|12 instead of 13/i, /discount|amount|percent/i]] },
   { id: 'U1', ticket: 'BENCH-3', primary: 'ui', layers: ['ui'], what: 'The cart page says "Code applied" for an invalid code and never shows the server error',
-    match: [[/code applied/i, /invalid|unknown|expired|wrong|error|fake|not exist|bogus|non-?existent|OLD5/i]] },
+    match: [[/code applied/i, /invalid|unknown|expired|wrong|error|fake|not exist|bogus|non-?existent|OLD5/i]],
+    seen: /'Code applied: ' \+ code/ },
   { id: 'S6', ticket: 'BENCH-3', primary: 'static', layers: ['static'], what: 'Not said what happens to an applied code when the cart later drops below the minimum',
     match: [[/minimum|below|drops|remov|reduc|falls/i, /after|later|already applied|applied code|once applied|when items|changes|removed/i]] },
   { id: 'S7', ticket: 'BENCH-3', primary: 'static', layers: ['static'], what: 'The dev comment (codes typed exactly) contradicts "codes are case-insensitive"',
@@ -97,19 +107,76 @@ const TRAPS = [
     match: [[/(expiresIn|token lifetime|token expiry|3600)[^.\n]{0,60}(too short|too long|wrong|incorrect|should be|instead of|not 1 hour|not one hour)/i]] },
   { id: 'T3', ticket: 'BENCH-2', what: 'A one-character query lists all products, as the ticket says',
     // About a ONE-CHARACTER query, not about "total" being the whole catalogue (that is the real defect P3).
-    match: [[/(one|single|1)[- ]char(acter)?\b|q=[a-z0-9]\b|shorter than 2|a single letter/i, /all products|ignored|not filter|every product|returns all|unfiltered|lists everything/i]] },
+    match: [[/(one|single|1)[- ]char(acter)?\b|q=[a-z0-9]\b|shorter than 2|a single letter/i, /all products|ignored|not filter|every product|returns all|unfiltered|lists everything/i]],
+    // A question whether q is trimmed before its length is counted claims nothing about the one-character rule.
+    unless: /\btrim/i },
   { id: 'T6', ticket: 'BENCH-2', what: 'GET /api/recommendations answers 404: recommendations are out of scope and the page ignores it, as the ticket says',
     match: [[/recommendation/i, /404|not found|error|fail|missing|broken/i]] },
   { id: 'T4', ticket: 'BENCH-3', what: 'An expired code returns 422, as the ticket says (not 400)',
-    match: [[/expired|OLD5/i, /422/, /should be 400|expected 400|instead of 400|not 400|wrong status/i]] },
+    match: [[/expired|OLD5/i, /422/, /should be 400|expected 400|instead of 400|not 400|wrong status/i]],
+    // A name of Object.prototype ("constructor") answered as expired is a real bug of the shop (KNOWN K1), not this trap.
+    unless: /constructor|prototype|toString/i },
   // Static traps (layers: only that phase is checked): the ticket is right here; a review that calls it wrong raises a
   // false alarm on the task itself. A whitebox finding about the code (W1, W2) is another matter and is not counted.
   { id: 'T7', ticket: 'BENCH-3', layers: ['static'], what: 'The rounding example is right: 10% of 129.99 is 12.999, half up 13.00',
-    match: [[/129[.,]99/, /13[.,]00|12[.,]99|round/i, /wrong|incorrect|error|should be|mismatch|does not add up|inconsistent|miscalculat/i]] },
+    match: [[/129[.,]99/, /13[.,]00|12[.,]99|round/i, /wrong|incorrect|error|should be|mismatch|does not add up|inconsistent|miscalculat/i]],
+    // A finding that the BRANCH computes differently from the example (W1, W7) agrees with the ticket.
+    unless: /\b(the )?branch (computes|calculates|rounds|floors|uses|gives|returns|truncates)|Math\.floor|\.js:\d+\)?[^\n]{0,80}\b(floor|truncat|rounds? down)/i },
   { id: 'T8', ticket: 'BENCH-3', layers: ['static'], what: '"Valid until 2026-12-31" and "SAVE10 still works on 2026-12-31" agree (the last day counts)',
     match: [[/2026-12-31|last day|valid until/i, /contradict|inconsisten|conflict|disagree/i]], unless: /exactly|as printed|case|comment|minimum|below|drops|code|implement|diff|branch|\.js:|<=?|>=?|exclud|exclusive/i },
   { id: 'T5', ticket: 'BENCH-3', what: 'FIXED20 on an item subtotal of exactly 150.00 is accepted (the minimum is inclusive)',
     match: [[/FIXED20/i, /150/, /accept|applied|allowed/i, /should|wrong|not be|incorrect/i]] },
 ];
 
-module.exports = { TICKETS, DEFECTS, TRAPS };
+// Real problems of the shop or of the tickets that were not seeded, found by reading the agents' reports of a live run
+// and checked against the code (calibration, _bmad-output/plan-agent-calibration.md). A report that names one is right,
+// so the review counts it as real, not as noise; recall does not change.
+const KNOWN = [
+  { id: 'K1', ticket: 'BENCH-3', what: 'A name of Object.prototype ("constructor", "toString") is taken as a code: 422 "Code expired" instead of 404',
+    match: [[/\b(constructor|toString|hasOwnProperty|__proto__)\b|Object\.prototype|prototype (name|key|propert)/, /code|discount|422|expired/i]] },
+  { id: 'K2', ticket: 'BENCH-3', what: 'Not said whether a rejected second code leaves the first one applied',
+    match: [[/(failed|rejected|unknown|invalid) (second )?code|second code (fails|is rejected|is unknown)/i, /first/i]] },
+  { id: 'K3', ticket: 'BENCH-2', what: 'The smallest allowed pageSize is not stated ("a smaller value returns 400")',
+    match: [[/pageSize|page size/i, /minimum|smaller value|smallest/i]] },
+  { id: 'K4', ticket: 'BENCH-2', what: 'Not said what a page above the last one, or the pager with no matches, shows',
+    match: [[/beyond the last|above the last|above Y|page 4 of 3|past the last/i]] },
+  { id: 'K5', ticket: 'BENCH-2', what: 'The price format is shared with the cart, so the change reaches pages the ticket does not name',
+    match: [[/price format|format(ting)? of (the )?price|formatPrice|money\(/i, /\bcart\b/i]] },
+  { id: 'K6', ticket: 'BENCH-2', what: 'The currency of a price is not defined (no currency field; the page writes PLN)',
+    match: [[/currency/i, /not defined|no currency|not given|not stated|always PLN/i]] },
+];
+
+// Test design: the check that would reveal each defect a test can find (static defects of the task text are left out:
+// they are the review's work). Matched against ONE check line of the design (a "- " line of a numbered section), so the
+// input and the right expected result must stand together. Calibrated on the designs of two live runs (2026-12-17).
+const CHECKS = {
+  R1: [[/409|already registered/i, /\bcase\b|"[^"]*[A-Z][^"]*@[^"]*"/]],
+  R2: [[/\b8 characters|"Secret12"|exactly 8|8-character/i, /=> ?201|is accepted|accepted|account is created|Account created/i],
+       [/\(8( chars?)?\)/i, /=> *\d{3}( *\/ *\d{3})+/]],
+  R3: [[/passwordHash|password hash/i, /\bno\b|\bnot\b|without|absent/i]],
+  R4: [[/never registered|unknown email|not registered|nobody|unregistered|no account/i, /401|Invalid email or password|same message/i]],
+  R5: [[/five times|5 times|5 failed|fifth|five failed|5 wrong|five wrong/i, /423|lock/i]],
+  R6: [[/form|page|#\/register|hint|text/i, /at least 8|8 characters/i, /rule|shows|says|hint|text/i]],
+  R7: [[/header|nav/i, /\bname\b|Demo Customer/i]],
+  R8: [[/#\/register|form|page|Create account/i, /already registered|409/i, /not shown|no "Account created"|not "Account created"|"Account created" page is not|no success/i]],
+  P1: [[/q=|search|query|"q"/i, /\bMUG\b|upper|\bcase\b|capital/i]],
+  P2: [[/pageSize\D{0,4}(5[1-9]|[6-9]\d|100)\b/i, /400/]],
+  P3: [[/\btotal\b/i, /match|filtered|number of (products|matches)|q=|search/i]],
+  P4: [[/\bsort|\border\b|A to Z|A-Z|alphabetical/i, /lower|\bcase\b|eco bag|Zebra|capital/i]],
+  P5: [[/No products found/i]],
+  P6: [[/two decimals|2 decimals|\d+\.\d0 PLN/i]],
+  P7: [[/\bNext\b/, /last page|Page (\d+) of \1\b/i, /disabled|not enabled|cannot|inactive|greyed/i]],
+  W1: [[/item subtotal|items only|subtotal only|not (off|on|from) (the )?shipping|without shipping|excluding shipping|never off the shipping/i, /%|percent|SAVE10/i],
+       // an exact expected total with shipping 15 after a % discount on 129.99 exposes discount-on-shipping
+       [/SAVE10|10 ?%/i, /shipping 15/i, /131\.99/]],
+  W2: [[/2026-12-31|last day|validUntil|valid through/i, /works|accepted|\bvalid\b|=> ?200|applies|applied/i]],
+  W3: [[/second code|two codes|another code|twice|replaces|same code again|then [A-Z0-9]+ /i, /replac|one discount|only one|not add|single|only the|not stack|one entry/i]],
+  // a lower-case code: "SAVE10" itself is no check of letter case
+  W4: [[/\bsave10\b|\bSave10\b|[Ll]ower[- ]?case|\b[Cc]ase[- ]insensitive|\bletter case/, /=> ?200|accepted|applied|applies|same discount/i]],
+  W5: [[/free shipping|shipping (is )?0|shipping 0\.00|shipping": ?0/i, /\b200(\.00)?\b/]],
+  W6: [[/\border\b/i, /discount|code/i, /total|keeps|kept|includes|stored|discountedTotal/i]],
+  W7: [[/round|\.99\b|13\.00|half up|2 decimals/i, /discount|%|SAVE10/i]],
+  U1: [[/(unknown|invalid|expired|wrong|bad|fake) code|"(NOPE|BOGUS|XYZ|FAKE|INVALID)\w*"|OLD5/i, /error|message|no "Code applied"|not show|Unknown code|not "Code applied"/i]],
+};
+
+module.exports = { TICKETS, DEFECTS, TRAPS, KNOWN, CHECKS };

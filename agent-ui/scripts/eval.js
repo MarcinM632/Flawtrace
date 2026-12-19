@@ -84,7 +84,7 @@ function readResults(dir) {
   const reports = {};
   for (const t of fs.readdirSync(dir).filter((n) => expected.TICKETS[n])) {
     reports[t] = {};
-    for (const l of LAYERS) { const f = path.join(dir, t, l + '.md'); reports[t][l] = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''; }
+    for (const l of [...LAYERS, 'design']) { const f = path.join(dir, t, l + '.md'); reports[t][l] = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''; }
   }
   return reports;
 }
@@ -250,7 +250,7 @@ async function main() {
           const sum = (f) => metas.reduce((n, m) => n + (f(m) || 0), 0);
           uiApp[t] = { signals: sum((m) => (m.signals || []).length), fails: sum((m) => m.confirm && m.confirm.fails.length), reproduced: sum((m) => m.confirm && m.confirm.reproduced), notReproduced: sum((m) => m.confirm && m.confirm.notReproduced), partial: metas.some((m) => m.partial) };
         }
-        if (LAYERS.includes(k)) reports[t][k] = text;
+        if (LAYERS.includes(k) || k === 'design') reports[t][k] = text;
       }
     }
     const s = score(reports, expected);
@@ -262,6 +262,7 @@ async function main() {
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
+      ...(s.design && s.design.expected ? { design: `${s.design.covered}/${s.design.expected}`, designMissed: s.design.missed } : {}), problemsKnown: s.review.known,
       ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}), ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');
     if (Object.keys(effTotals).length) console.log('\nPer phase (all tickets):\n' + efficiency.text(effTotals));

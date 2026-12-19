@@ -6,3 +6,11 @@ Open items below.
 - Scorers for design, planning, analysis, implementation, completion, qamcp, pentest and autotest against the
   benchmark's seeded defects, calibrated on live reports (needs the live runs the user approves).
 - Release-watch e2e; Azure filing e2e.
+
+## From plan-agent-calibration.md (2026-12-19)
+- Calibrated on live reports: static, whitebox, design, api (execution), ui (uitest). Still to calibrate once the user
+  runs the paid benchmark locally: planning, analysis, implementation, completion, qamcp, pentest, svc, mcp, autotest,
+  verifier.
+- Static agent misses S3 (name limits) in both live runs: check its skill checklist after more runs.
+- Design agent cannot test the last valid day (W2) without a clock: a design rule or a test hook in the shop.
+- The design agent left the lower-case code (W4) as an open question in one run, not a check.
