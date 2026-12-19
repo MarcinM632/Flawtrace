@@ -166,7 +166,7 @@ test('Full test with QA MCP in the API phase: it gets the design and the benchma
   assert.deepEqual(s.foundList.map((d) => d.id), ['R2'], 'its report is read like an Execution report');
 });
 
-// The paid checks `--agents whitebox=svc` / `whitebox=mcp` rest on this path: the agent runs the whitebox phase and the
+// A Full test (or `npm run eval -- --agents whitebox=svc`) with App B or App C: the agent runs the whitebox phase and the
 // benchmark scorer reads its report like the one of App A (same instructions and skills, test/agent-validators.test.js).
 for (const agent of ['svc', 'mcp']) {
   test(`Full test with ${agent} in the whitebox phase: it runs and the benchmark scorer reads its report`, async () => {

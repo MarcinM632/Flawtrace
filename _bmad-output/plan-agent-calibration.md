@@ -110,4 +110,4 @@ they are. Guarded now: `test/agent-validators.test.js` also fails when the CLAUD
 from A. New e2e test: a Full test with `agents: { whitebox: 'svc' | 'mcp' }` runs that agent in the whitebox phase and
 the scorer reads its report (the fake agent gained a "codechange" switch so the review finds the change and whitebox runs).
 Note on cost: as the same agent, the paid `whitebox=svc` and `whitebox=mcp` runs measure repeatability of App A, not
-two other agents. Kept for now; the user decides whether to drop them.
+two other agents. The user agreed to drop them from `npm run eval:agents`; `--repeat N` measures repeatability.
