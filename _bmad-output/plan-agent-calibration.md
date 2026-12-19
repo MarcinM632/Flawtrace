@@ -66,3 +66,12 @@ validate-plan.sh enforces): conflicts of the check, product and project risks an
 product risks are problems to read (each conflict is also a product risk, a blocker repeats a risk, a project risk claims
 no defect of the task). Covered by a format test, not a calibration: the first live `static=planning` run must be read
 like the others before its numbers are trusted.
+
+## Analysis (2026-12-19)
+No live report. Same problem as Planning: with `--agents static=analysis` the scorer looked for "## Findings" and scored
+0. Analysis is a strategy agent; it names a problem of the task only in "Check of assumptions" (an unstated limit or
+rule is an open question there), so only those lines are read. Test conditions and coverage gaps repeat the ticket's
+words ("sorted by popularity") and would give recall the agent did not earn, so they are not read. Problems to read:
+assumption lines that claim something is wrong or missing, not the confirmations ("impact confirmed by step 5").
+Format test only. Note for reading the live run: Analysis is not built to find spec defects, so a low static score in
+the swap says the phase needs the Static agent, not that Analysis is bad at its own job.

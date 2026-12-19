@@ -15,4 +15,4 @@ Open items below.
 - Design agent cannot test the last valid day (W2) without a clock: a design rule or a test hook in the shop.
 - The design agent left the lower-case code (W4) as an open question in one run, not a check.
 - Planning: read the first live `static=planning` report by hand and freeze it like the Static runs (the scorer now
-  reads its layout, only a format test so far). Check the same layout problem for `static=analysis` next.
+  reads its layout, only a format test so far). Same for `static=analysis` (layout read since 2026-12-19, format test only).

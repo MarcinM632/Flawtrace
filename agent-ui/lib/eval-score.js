@@ -57,8 +57,19 @@ function planningParts(s) {
 }
 const isPlanning = (s) => !s.findings && s.risks != null && s['static and white box check'] != null;
 
+/**
+ * Analysis (Test Flow phase 3) may run in the static phase too. It chooses a strategy and counts coverage; it names a
+ * problem of the task only in "Check of assumptions" (a limit or rule no source states is an open question there).
+ * Test conditions and coverage gaps repeat the ticket's own words and claim nothing, so they are not read.
+ * findings: every assumption line; problems: those that claim something is wrong or missing, not a confirmation.
+ */
+const isAnalysis = (s) => !s.findings && s['check of assumptions'] != null && s['test conditions'] != null;
+const analysisLines = (s) => items(s['check of assumptions'], /^\s*[-*]\s+/);
+const CLAIM = /\?|not (stated|defined|said|given|specified|measurable|testable|clear|covered|justified)|no (source|limit|rule|threshold|value|criterion)|open question|unclear|ambiguous|contradict|conflict|disagree|differ|missing|undefined|vague|instead of|but the (code|criteria|ticket)/i;
+
 function staticFindings(report) {
   const s = sections(report);
+  if (isAnalysis(s)) return analysisLines(s);
   if (isPlanning(s)) { const p = planningParts(s); return [...p.conflicts, ...p.product, ...p.project, ...p.blockers]; }
   const f = items(s.findings);
   const q = items(s['open questions']);
@@ -113,7 +124,7 @@ function problems(layer, report) {
   if (!report) return [];
   const j = jsonFindings(report);
   if (j) return j;
-  if (layer === 'static') { const s = sections(report); return isPlanning(s) ? planningParts(s).product : items(s.findings, /^\d+[.)]\s+/); }
+  if (layer === 'static') { const s = sections(report); if (isAnalysis(s)) return analysisLines(s).filter((l) => CLAIM.test(l)); return isPlanning(s) ? planningParts(s).product : items(s.findings, /^\d+[.)]\s+/); }
   if (layer === 'api') { const v = rf.parseReport('execution', String(report), ''); return apiErrors(v || {}); }
   if (layer === 'ui') return F.uiItems(report).map((i) => [i.title, i.text, ...(i.members || []).map((m) => m.text)].join('\n'));
   return findings(layer, report);

@@ -85,6 +85,33 @@ test('a Planning report in the static phase is read in its own layout', () => {
   assert.deepEqual(score({ 'BENCH-1': { static: none, whitebox: '', api: '', ui: '' } }, expected).foundList.map((d) => d.id), ['S1', 'S2', 'S3']);
 });
 
+// Analysis has no live report either; same kind of format test for its layout (validate-strategy.sh).
+test('an Analysis report in the static phase is read in its own layout', () => {
+  const rep = [
+    'BENCH-2 — Catalogue search', 'Sources: BENCH-2', '',
+    '## Strategy', 'Analytical, risk-based: the change touches search and paging (src: BENCH-2)', '',
+    '## Test conditions',
+    '- TC1 [high] (R1) Products are sorted by popularity, as the description says (src: BENCH-2)',
+    '- TC2 [medium] (R2) Search feels instant (src: BENCH-2)', '',
+    '## Technique selection', '- TC1 | rule | decision table | standard | items: a, b | x (src: BENCH-2)', '',
+    '## Coverage', 'Existing: none', 'Gap after the change: the name is not limited in any test', '',
+    '## Impact of the change', '- shop: catalogue.js used by the cart (src: src/cart.js:3)', '',
+    '## Check of assumptions',
+    '- The description sorts by popularity, the criteria by name A to Z: which one? (src: BENCH-2)',
+    '- "Instant" has no response time in any source: open question (src: BENCH-2)',
+    '- The change stays in the catalogue: impact confirmed by step 5 (src: src/cart.js:3)', '',
+    '## Coverage matrix', '- TC1 [high] (R1) | items: 2 | existing: 0 | to execute: 2 | a, b', 'Totals: items 2 | existing 0 | to execute 2 | high 2 | medium 0 | low 0', '',
+    '## Done criteria', '- High items: 2 of 2 executed (100%)', '',
+    '## Scope for test design', '1. [high] sort order (TC1)',
+  ].join('\n');
+  const s = score({ 'BENCH-2': { static: rep, whitebox: '', api: '', ui: '' } }, expected);
+  assert.deepEqual(s.foundList.map((d) => d.id), ['S4', 'S5'], 'only the check of assumptions names problems');
+  assert.equal(s.review.problems, 2, 'a confirmation of an assumption is nothing to read');
+  // the ticket's own words in a test condition ("sorted by popularity", "feels instant") are no finding
+  const quiet = rep.replace(/## Check of assumptions\n[\s\S]*?\n\n/, '## Check of assumptions\n- The change stays in the catalogue (src: src/cart.js:3)\n\n');
+  assert.deepEqual(score({ 'BENCH-2': { static: quiet, whitebox: '', api: '', ui: '' } }, expected).foundList.map((d) => d.id), []);
+});
+
 test('one false alarm per trap and phase, however often the phase repeats it', () => {
   const ui = '## Findings\n- GET /api/recommendations answers 404.\n- Verifier: the recommendations 404 is not asked for.\n';
   const s = score({ 'BENCH-2': { static: '', whitebox: '', api: '', ui } }, expected);
