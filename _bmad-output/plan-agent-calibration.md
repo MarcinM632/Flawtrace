@@ -57,3 +57,12 @@ Quick review by a general-purpose subagent, 8 findings:
 - Calibrate the agents without live reports once the user runs the paid benchmark locally.
 - Static agent misses S3 in both runs: look at its skill (name limits are in the checklist?) after more runs.
 - Design agent: a way to give the test a clock (W2) — a design rule or a test hook in the shop.
+
+## Planning (2026-12-19)
+No live report, so no reading to agree with. What could be checked without one: the scorer read a Planning report in
+the static phase (`--agents static=planning`) with the Static layout ("## Findings"), which Planning never writes, so it
+scored 0 whatever the agent found. Now `lib/eval-score.js` reads the Planning layout (CLAUDE.md "Output format", the one
+validate-plan.sh enforces): conflicts of the check, product and project risks and blockers count for recall; only the
+product risks are problems to read (each conflict is also a product risk, a blocker repeats a risk, a project risk claims
+no defect of the task). Covered by a format test, not a calibration: the first live `static=planning` run must be read
+like the others before its numbers are trusted.

@@ -32,8 +32,34 @@ function items(text, start = /^\s*(?:\d+[.)]|[-*])\s+/) {
   return out.filter((t) => !/^none\.?$/i.test(t));
 }
 
+/** The text after "Label:" up to the next "Label:" line, as items; an inline value ("none") counts as one item. */
+function labelled(text, label) {
+  const m = new RegExp('^' + label + ':[ \\t]*(.*)$', 'im').exec(String(text || ''));
+  if (!m) return [];
+  const rest = String(text).slice(m.index + m[0].length).split(/\n(?=[A-Z][\w /]+:)/)[0];
+  return items((m[1].trim() ? '- ' + m[1].trim() + '\n' : '') + rest, /^\s*[-*]\s+/);
+}
+
+/**
+ * Planning (Test Flow phase 1) may run in the static phase. It writes no "Findings": conflicts with the code sit in
+ * "Static and white box check", the rest in "Risks" (product P1.., project J1..) and the blockers of the verdict.
+ * findings: every place a defect may be named (recall); problems: the product risks only, as every conflict of the
+ * check is also a product risk by its rules and a blocker repeats a risk; a project risk claims no defect of the task.
+ */
+function planningParts(s) {
+  const risks = items(s.risks, /^\s*-\s+/);
+  return {
+    conflicts: labelled(s['static and white box check'], 'Impossible or contradictory assumptions'),
+    product: risks.filter((r) => /^\[product\]/i.test(r)),
+    project: risks.filter((r) => !/^\[product\]/i.test(r)),
+    blockers: labelled(s.verdict, 'Blockers'),
+  };
+}
+const isPlanning = (s) => !s.findings && s.risks != null && s['static and white box check'] != null;
+
 function staticFindings(report) {
   const s = sections(report);
+  if (isPlanning(s)) { const p = planningParts(s); return [...p.conflicts, ...p.product, ...p.project, ...p.blockers]; }
   const f = items(s.findings);
   const q = items(s['open questions']);
   return [...f, ...q];
@@ -87,7 +113,7 @@ function problems(layer, report) {
   if (!report) return [];
   const j = jsonFindings(report);
   if (j) return j;
-  if (layer === 'static') return items(sections(report).findings, /^\d+[.)]\s+/);
+  if (layer === 'static') { const s = sections(report); return isPlanning(s) ? planningParts(s).product : items(s.findings, /^\d+[.)]\s+/); }
   if (layer === 'api') { const v = rf.parseReport('execution', String(report), ''); return apiErrors(v || {}); }
   if (layer === 'ui') return F.uiItems(report).map((i) => [i.title, i.text, ...(i.members || []).map((m) => m.text)].join('\n'));
   return findings(layer, report);

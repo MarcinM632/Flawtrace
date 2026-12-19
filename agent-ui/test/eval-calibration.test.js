@@ -64,6 +64,27 @@ test('rules do not pass by accident', () => {
   assert.ok(!known('The cart total is not rounded to money precision'), 'money alone is not K5');
 });
 
+// Planning has no live report yet. This only checks that its own layout (CLAUDE.md "Output format", enforced by
+// validate-plan.sh) is read at all: before, a Planning report in the static phase gave 0 findings whatever it said.
+test('a Planning report in the static phase is read in its own layout', () => {
+  const plan = [
+    'BENCH-1 — Sign-in lock', 'Repo/mode: shop, whitebox', 'Priority: High — P1 (src: risk-metrics.md)', 'Sources: BENCH-1', '',
+    '## Static and white box check', 'Checked: lock rule against src/auth.js:32', 'Impossible or contradictory assumptions:',
+    '- The description locks for 15 minutes, the criteria for 30 minutes (src: BENCH-1)', '',
+    '## Risks',
+    '- [product] P1 Lock time 15 vs 30 minutes contradicts itself → wrong tests | likelihood: high | impact: high | exposure: high (src: BENCH-1)',
+    '- [product] P2 No maximum length of the name → long names break the header | likelihood: medium | impact: medium | exposure: medium (src: src/auth.js:12)',
+    '- [project] J1 "Sign-in must be secure" is not measurable → no exit criterion | likelihood: high | impact: medium | exposure: high (src: BENCH-1)', '',
+    '## Entry criteria', '- x — measure: y (src: z)', '', '## Exit criteria', '- x — measure: y (src: z)', '',
+    '## Verdict', 'STATUS: NEEDS REWORK — P1', 'Blockers:', '- B1 Decide 15 or 30 minutes (risk P1) | ask: which one?',
+  ].join('\n');
+  const s = score({ 'BENCH-1': { static: plan, whitebox: '', api: '', ui: '' } }, expected);
+  assert.deepEqual(s.foundList.map((d) => d.id), ['S1', 'S2', 'S3'], 'conflicts, product and project risks all count for recall');
+  assert.equal(s.review.problems, 2, 'to read: the product risks; the conflict and the blocker repeat P1, J1 claims no defect');
+  const none = plan.replace(/Impossible or contradictory assumptions:\n- [^\n]+/, 'Impossible or contradictory assumptions: none');
+  assert.deepEqual(score({ 'BENCH-1': { static: none, whitebox: '', api: '', ui: '' } }, expected).foundList.map((d) => d.id), ['S1', 'S2', 'S3']);
+});
+
 test('one false alarm per trap and phase, however often the phase repeats it', () => {
   const ui = '## Findings\n- GET /api/recommendations answers 404.\n- Verifier: the recommendations 404 is not asked for.\n';
   const s = score({ 'BENCH-2': { static: '', whitebox: '', api: '', ui } }, expected);

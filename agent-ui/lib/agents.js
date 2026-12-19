@@ -44,7 +44,7 @@ const AGENTS = {
   },
   // Test Flow — Phase 1: ryzyko, entry/exit criteria i static/white-box check, zanim backlog task
   // trafi do implementacji. Pełna architektura jak Test Design (subagenci jako role w CLAUDE.md,
-  // istqb-library/test-manager.md, walidator test-planning), raport po polsku (proces wewnętrzny).
+  // istqb-library/test-manager.md, walidator test-planning), raport po angielsku (układ z CLAUDE.md, czytany też przez lib/eval-score.js).
   planning: {
     label: 'Planning', dir: 'claudeAgentTestFlowPlanning', mode: 'planning', freeform: true,
     hint: 'Ticket key or task description',
