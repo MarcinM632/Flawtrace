@@ -83,3 +83,13 @@ phase; its checks are the numbered steps of "## Procedure", not "- " lines in nu
 reported it as unreadable. The scorer now falls back to the procedure steps (Setup and Cleanup are not checks).
 Reading the live run: Implementation checks through the API only (a UI step ends "NOT VERIFIABLE VIA MCP"), so the
 UI defects of BENCH-2 (P5, P6, P7) are expected misses of the agent's scope, not of its quality. Format test only.
+
+## Completion (2026-12-19)
+No live report, and no phase of the benchmark it could take: it writes the closing entry from the phase reports.
+Measured now on what it can get wrong, staying with its sources: `npm run eval -- --completion` runs it after the phases
+of each case with the ticket and the phase reports as files (the way the Test Flow hands a long report over), and
+`completionScore` (lib/eval-score.js) checks the entry: each listed defect is one the run found (not a seeded defect the
+run missed, not a trap), the numbers of "Stan testów" stand in the phase reports, and how many of the defects the run
+found are listed (the skill lists at most 5). `npm run eval:agents` adds it to the qamcp run (about $0.5 more).
+Checked end to end with the fake agent (no cost); the scorer test uses the real API report of BENCH-2 (070256).
+The fake Completion report now uses the real layout (Polish labels of validate-completion.sh), it used made-up headings.

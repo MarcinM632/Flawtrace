@@ -18,3 +18,5 @@ Open items below.
   reads its layout, only a format test so far). Same for `static=analysis` (layout read since 2026-12-19, format test only).
 - Implementation: read the first live `design=implementation` report by hand and freeze it (procedure steps are read as
   design checks since 2026-12-19, format test only). Its UI misses are scope, not quality.
+- Completion: read the first live `--completion` entry by hand against its phase reports and freeze the reading
+  (scorer and run exist since 2026-12-19, tested on the fake agent and a real API report only).

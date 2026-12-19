@@ -64,7 +64,7 @@ const start = async (agent, ticket, extra = {}) => {
 // What each agent's report says (fixtures/fake-claude.js), so a report in the wrong agent's format is caught.
 const MARK = {
   core: /update path/, svc: /update path/, mcp: /update path/, static: /15 minutes in the description/, design: /Password length \[BVA\]/,
-  planning: /\[product\] P1/, analysis: /Coverage matrix/, implementation: /## Procedure/, completion: /How it works/,
+  planning: /\[product\] P1/, analysis: /Coverage matrix/, implementation: /## Procedure/, completion: /Co to jest:/,
   qamcp: /8-character password is rejected/, execution: /8-character password is rejected/, pentest: /8-character password is rejected/,
   uitest: /\[s1\] PASS/, autotest: /writes no files/,
 };

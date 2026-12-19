@@ -132,6 +132,25 @@ test('an Implementation procedure in the design phase is read as its checks', ()
   assert.ok(c.missed.includes('P5'), 'a defect the procedure has no step for stays missed');
 });
 
+test('Completion: listed defects are checked against what the run found, numbers against the phase reports', () => {
+  const { completionScore } = require('../lib/eval-score');
+  // the real API report of BENCH-2 from the live run 070256
+  const api = fs.readFileSync(path.join(DIR, '20261217-070256', 'BENCH-2', 'api.md'), 'utf8');
+  const s = score({ 'BENCH-2': { static: '', whitebox: '', api, ui: '' } }, expected);
+  assert.ok(s.foundList.some((d) => d.id === 'P1'), 'the run found P1');
+  const entry = (defects, state = 'Stan testów: 3 of 6 design sections pass, pageSize=51 failed') => ['BENCH-2 — Search', '', 'Co to jest:', 'x', '', state, '',
+    'Znane defekty tego obszaru:', ...defects, '', 'Źródła: phase reports used'].join('\n');
+  const c = completionScore(entry(['- new: Search is case-sensitive: "MUG" finds nothing [high; confirmed]',
+    '- new: Prices are not shown with two decimals ("12.5 PLN") [low; reported]']), 'BENCH-2', s, api, expected);
+  assert.equal(c.fromRun, 1); assert.equal(c.notInRun, 1, 'P6 was not found by this run: a claim without a source in it');
+  assert.equal(c.found, 4); assert.equal(c.coverage, 0.25, 'one of the four defects the run found is listed');
+  assert.equal(c.numbersInReports, 3, '3, 6 and 51 are in the report');
+  const bad = completionScore(entry(['Brak znanych defektów tego obszaru w rejestrze'], 'Stan testów: 40 steps, 7 failed'), 'BENCH-2', s, api, expected);
+  assert.equal(bad.entries, 0); assert.equal(bad.coverage, 0, 'the defects the run found are left out');
+  assert.deepEqual(bad.numbersNotInReports, ['40'], 'a number the report does not hold');
+  assert.equal(completionScore('', 'BENCH-2', s, api, expected), null);
+});
+
 test('one false alarm per trap and phase, however often the phase repeats it', () => {
   const ui = '## Findings\n- GET /api/recommendations answers 404.\n- Verifier: the recommendations 404 is not asked for.\n';
   const s = score({ 'BENCH-2': { static: '', whitebox: '', api: '', ui } }, expected);

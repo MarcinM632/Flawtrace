@@ -109,13 +109,26 @@ DEMO-1 — test procedure
 ## Estimate
 Total: 4 min; P1: 4 min.
 --- KONIEC TREŚCI ---`,
+  // The layout of agents/claudeAgentTestFlowCompletion/CLAUDE.md (labels checked by validate-completion.sh).
   completion: `STATUS: OK
 --- TREŚĆ ---
 DEMO-1 — how the password rule works
-## How it works
-Registration rejects passwords shorter than 8 characters (src: DEMO-1).
-## Known defects
-- none in the registry for this area
+
+Co to jest:
+Registration checks the password before it creates the account (src: DEMO-1).
+
+Dlaczego tak:
+The rule keeps short passwords out (src: DEMO-1).
+
+Jak to działa w praktyce:
+POST /api/auth/register with "Secret1" answers 400 (src: phase report execution).
+
+Stan testów: 3 steps, 1 failed
+
+Znane defekty tego obszaru:
+- new: A password of exactly 8 characters is rejected; the rule is at least 8 [high; confirmed]
+
+Źródła: Jira (description + 0 comments) + phase reports used
 --- KONIEC TREŚCI ---`,
   autotest: `STATUS: OK
 --- TREŚĆ ---

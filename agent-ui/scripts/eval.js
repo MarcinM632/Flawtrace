@@ -14,6 +14,8 @@
 //                                         Cloud does (key from ANTHROPIC_API_KEY); without it the agents run on Claude Code
 //   --agents static=planning,api=qamcp    another agent in a phase (any agent the phase allows, lib/agent-routes.js),
 //                                         to measure how that agent does on the same seeded defects; history keeps it
+//   --completion                          after the phases, the Completion agent writes the closing entry of each case;
+//                                         scored on staying with the run: defects it found, numbers in the reports
 //   --phases design,ui                    only these phases (of those the ticket has): a UI-only run is far cheaper; the
 //                                         score then has a "UI" line (defects a user can see, false alarms of the UI report)
 //
@@ -29,7 +31,7 @@ const net = require('net');
 const { spawn, execFileSync } = require('child_process');
 const { build } = require('../eval/build-shop');
 const expected = require('../eval/expected');
-const { score, summary, stability, LAYERS } = require('../lib/eval-score');
+const { score, summary, stability, completionScore, LAYERS } = require('../lib/eval-score');
 
 const APP = path.join(__dirname, '..');
 const EVAL = path.join(APP, 'eval');
@@ -84,7 +86,7 @@ function readResults(dir) {
   const reports = {};
   for (const t of fs.readdirSync(dir).filter((n) => expected.TICKETS[n])) {
     reports[t] = {};
-    for (const l of [...LAYERS, 'design']) { const f = path.join(dir, t, l + '.md'); reports[t][l] = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''; }
+    for (const l of [...LAYERS, 'design', 'completion']) { const f = path.join(dir, t, l + '.md'); reports[t][l] = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''; }
   }
   return reports;
 }
@@ -127,15 +129,55 @@ async function runCase(base, ticket, shopBase, budget, timeoutMin) {
   }
 }
 
+/**
+ * --completion: the closing entry of Test Flow phase 7 for one ticket, written by the Completion agent from the phase
+ * reports of the case (as files, the way the Test Flow hands a long report over) and the ticket text.
+ */
+async function runCompletion(base, ticket, reports, timeoutMin) {
+  const t = expected.TICKETS[ticket];
+  const text = fs.readFileSync(path.join(EVAL, 'tickets', t.file), 'utf8');
+  const title = (text.split('\n')[0] || ticket).trim().slice(0, 280);
+  const b64 = (x) => Buffer.from(x, 'utf8').toString('base64');
+  const files = [{ name: 'ticket-' + ticket + '.md', content: b64(text) }];
+  for (const [k, v] of Object.entries(reports)) if (v && [...LAYERS, 'design'].includes(k)) files.push({ name: `phase-report-${k}.md`, content: b64(v) });
+  const run = await http(base, 'POST', '/api/runs', { agent: 'completion', ticket: title,
+    notes: `The ticket text and the phase reports of this case are in the attached files (${files.map((f) => f.name).join(', ')}).`, dataFiles: files });
+  const end = Date.now() + timeoutMin * 60000;
+  for (;;) {
+    await sleep(5000);
+    const r = await http(base, 'GET', '/api/runs/' + run.id);
+    if (r.meta.status !== 'running') {
+      if (r.meta.status === 'failed' && INFRA.test(r.meta.error || '')) throw Object.assign(new Error(`${ticket}: completion failed: ${r.meta.error}`), { infra: true });
+      return { text: String(r.meta.report || r.meta.finalText || ''), costUsd: r.meta.costUsd || 0, run: r };
+    }
+    if (Date.now() > end) { await http(base, 'POST', `/api/runs/${run.id}/cancel`, {}).catch(() => null); return { text: '', costUsd: 0, note: 'timed out' }; }
+  }
+}
+
+/** Completion scores of every ticket that has an entry; null when none has. */
+function completionScores(reports, s) {
+  const out = {};
+  for (const [t, r] of Object.entries(reports)) {
+    const c = completionScore(r.completion, t, s, [...LAYERS, 'design'].map((k) => r[k] || '').join('\n'), expected);
+    if (c) out[t] = c;
+  }
+  return Object.keys(out).length ? out : null;
+}
+const completionText = (cs) => 'Completion entries:\n' + Object.entries(cs).map(([t, c]) => `  ${t}: listed ${c.listed} of ${c.found} defects the run found`
+  + `${c.notInRun ? `, ${c.notInRun} the run did not find` : ''}${c.traps ? `, ${c.traps} trap(s)` : ''}${c.other ? `, ${c.other} not placed` : ''}`
+  + `; numbers of "Stan testów" in the reports ${c.numbersInReports}/${c.numbers}${c.numbersNotInReports.length ? ' (not: ' + c.numbersNotInReports.join(' ') + ')' : ''}; ${c.chars} characters`).join('\n');
+
 async function main() {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
   const historyFile = path.join(EVAL, 'history.jsonl');
 
   if (opt('score')) {
     const dir = path.resolve(String(opt('score')));
-    const s = score(readResults(dir), expected);
-    fs.writeFileSync(path.join(dir, 'score.json'), JSON.stringify(s, null, 2));
-    console.log(summary(s));
+    const rs = readResults(dir);
+    const s = score(rs, expected);
+    const cs = completionScores(rs, s);
+    fs.writeFileSync(path.join(dir, 'score.json'), JSON.stringify({ ...s, ...(cs ? { completion: cs } : {}) }, null, 2));
+    console.log(summary(s) + (cs ? '\n' + completionText(cs) : ''));
     return;
   }
 
@@ -253,16 +295,29 @@ async function main() {
         if (LAYERS.includes(k) || k === 'design') reports[t][k] = text;
       }
     }
+    if (opt('completion')) for (const t of only) {
+      if (infra || !cases[t] || cases[t].error) continue;
+      try {
+        const c = await runCompletion(base, t, reports[t], Math.min(timeoutMin, 20));
+        reports[t].completion = c.text; cost += c.costUsd;
+        fs.writeFileSync(path.join(resultsDir, t, 'completion.md'), c.text);
+        if (c.run && c.run.meta) try { (eff[t] || (eff[t] = {})).completion = efficiency.fromRun(c.run); } catch (_) { /* extra */ }
+        log(`${t}: completion ${c.note || 'done'}`);
+      } catch (e) { log(`${t}: completion: ${e.message}`); if (e.infra) infra = e.message; }
+    }
+    if (infra) return { infra };
     const s = score(reports, expected);
+    const cs = completionScores(reports, s);
     const minutes = Math.round((Date.now() - started) / 60000);
     const effTotals = efficiency.sum(Object.values(eff));
-    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff }, null, 2));
-    const text = summary(s, { costUsd: cost, minutes });
+    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff, ...(cs ? { completion: cs } : {}) }, null, 2));
+    const text = summary(s, { costUsd: cost, minutes }) + (cs ? '\n' + completionText(cs) : '');
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
       ...(s.design && s.design.expected ? { design: `${s.design.covered}/${s.design.expected}`, designMissed: s.design.missed } : {}), problemsKnown: s.review.known,
+      ...(cs ? { completion: Object.fromEntries(Object.entries(cs).map(([t, c]) => [t, { listed: c.listed, found: c.found, notInRun: c.notInRun, traps: c.traps, other: c.other, numbers: `${c.numbersInReports}/${c.numbers}`, chars: c.chars }])) } : {}),
       ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}), ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');
     if (Object.keys(effTotals).length) console.log('\nPer phase (all tickets):\n' + efficiency.text(effTotals));

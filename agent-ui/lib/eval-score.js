@@ -166,6 +166,42 @@ function designCoverage(reports, expected) {
   return { expected: ds.length, covered: covered.length, coverage: Math.round((covered.length / ds.length) * 1000) / 1000, missed, unread };
 }
 
+/**
+ * Completion (Test Flow phase 7) runs in no phase of the benchmark: it writes the closing entry from the phase reports.
+ * What can be checked is that the entry stays with its sources: each listed defect is one the run really found
+ * (not a seeded defect the run missed, nor a trap), the numbers of "Stan testów" stand in the phase reports, and the
+ * defects the run found are listed (the skill lists at most 5, one per cause).
+ * text: the entry; ticket: its benchmark ticket; s: score() of the run; phaseText: the phase reports joined.
+ */
+function completionScore(text, ticket, s, phaseText, expected) {
+  const entry = String(text || '');
+  if (!entry.trim()) return null;
+  const block = (/^Znane defekty tego obszaru:[ \t]*\n([\s\S]*?)(?=^(?:Nie jest defektem|Źródła):|(?![\s\S]))/m.exec(entry) || [])[1] || '';
+  const lines = block.split('\n').map((l) => l.trim()).filter((l) => /^- /.test(l)).map((l) => l.slice(2));
+  const found = new Set(s.foundList.filter((d) => d.ticket === ticket).map((d) => d.id));
+  const of = (list) => list.filter((d) => d.ticket === ticket);
+  const entries = lines.map((l) => {
+    const d = of(expected.DEFECTS).find((x) => matches(x, l));
+    if (d) return { line: l, id: d.id, kind: found.has(d.id) ? 'fromRun' : 'notInRun' };
+    const t = of(expected.TRAPS).find((x) => matches(x, l));
+    if (t) return { line: l, id: t.id, kind: 'trap' };
+    const k = of(expected.KNOWN || []).find((x) => matches(x, l));
+    return k ? { line: l, id: k.id, kind: 'known' } : { line: l, id: null, kind: 'other' };
+  });
+  const listed = new Set(entries.filter((e) => e.kind === 'fromRun').map((e) => e.id));
+  const want = Math.min(found.size, 5);
+  const state = (/^Stan testów:(.*)$/m.exec(entry) || [])[1] || '';
+  const nums = [...new Set(state.match(/\d+(?:[.,]\d+)?/g) || [])];
+  const inReports = nums.filter((n) => new RegExp('(^|[^\\d.,])' + n.replace(/[.,]/g, '[.,]') + '(?![\\d]|[.,]\\d)').test(phaseText));
+  const n = (k) => entries.filter((e) => e.kind === k).length;
+  return {
+    chars: entry.length, entries: entries.length, fromRun: n('fromRun'), notInRun: n('notInRun'), traps: n('trap'), known: n('known'), other: n('other'),
+    listed: listed.size, found: found.size, coverage: want ? Math.round((Math.min(listed.size, want) / want) * 1000) / 1000 : null,
+    numbers: nums.length, numbersInReports: inReports.length, numbersNotInReports: nums.filter((x) => !inReports.includes(x)),
+    list: entries,
+  };
+}
+
 const matches = (rule, text) => rule.match.some((alt) => alt.every((re) => re.test(text))) && !(rule.unless && rule.unless.test(text));
 
 /**
@@ -275,4 +311,4 @@ function stability(scores) {
   };
 }
 
-module.exports = { designChecks, designCoverage, findings, problems, score, summary, stability, matches, LAYERS };
+module.exports = { completionScore, designChecks, designCoverage, findings, problems, score, summary, stability, matches, LAYERS };
