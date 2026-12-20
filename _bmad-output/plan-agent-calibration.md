@@ -129,3 +129,20 @@ Read on the live reports; three faults found and fixed, one measure added.
 - Measure: the report before its correction is kept (`meta.reportBefore`), and the benchmark reports a seeded defect
   the phase found before the correction and not after ("LOST", history `correctionLost`): the verifier must not cost a
   real finding. Needs a live run to give numbers.
+
+## Autotest (2026-12-20)
+
+Problem: nothing measured whether generated tests are good. The app runs them and sends failures back to the agent,
+so a weak or "fixed into the bug" test passes as easily as a good one, and the assertion count does not change.
+
+- Oracle: `eval/shop/fixed` overlay (`buildFixed` in `eval/build-shop.js`) is the shop with every seeded defect
+  fixed. `test/eval-shop-fixed.test.js` proves it: each of the 14 API checks (R1-R5, P1-P4, W1, W3-W7) is false on
+  the defective shop and true on the fixed one. W2 is left out (needs the clock), the UI defects are out of scope.
+- `eval/autotest-check.js <dir> [--json]` runs a pytest folder on both shops (BASE_URL/API_BASE_URL):
+  - catches = fails on the defective shop, passes on the fixed one (with the defect id from the DEFECTS api rules);
+  - wrong = fails on the fixed shop (asserts the bug, or is broken);
+  - weak = passes on both (catches nothing seeded).
+- `npm run eval -- --autotest`: after the phases the Autotests agent automates the API checks of each case's
+  design; its staged tests are kept in `results/<stamp>/<ticket>/autotests` and scored in score.json and history.
+- Verdict: tooling only; tested on a sample suite (1 catch P1, 1 wrong, 1 weak) and the fake agent. The first live
+  `--autotest` run is the calibration.

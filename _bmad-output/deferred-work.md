@@ -22,3 +22,5 @@ Open items below.
   (scorer and run exist since 2026-12-19, tested on the fake agent and a real API report only).
 - Verifier: after the next live run, read `correctionLost` (seeded defects dropped after the report check) and the UI
   doubts; both must stay 0. The 6000-character cuts that caused the one known doubt are fixed (2026-12-19).
+- Autotest: run the first live `npm run eval -- --only BENCH-1 --phases design --autotest` and read the
+  catches/wrong/weak split by hand; "wrong" must be 0. W2 and the UI defects (Playwright) are not covered yet (2026-12-20).

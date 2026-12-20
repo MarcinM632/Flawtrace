@@ -50,7 +50,17 @@ function buildApp(dir) {
   return dir;
 }
 
-module.exports = { build, buildApp, BRANCH };
+/**
+ * The shop as the tickets ask, with every seeded defect fixed (shop/fixed on top of the change): the reference a test
+ * is checked against. A good test of a defect fails on buildApp() and passes here (eval/autotest-check.js).
+ */
+function buildFixed(dir) {
+  buildApp(dir);
+  copyTree(path.join(HERE, 'shop', 'fixed'), dir);
+  return dir;
+}
+
+module.exports = { build, buildApp, buildFixed, BRANCH };
 
 if (require.main === module) {
   const r = build(process.argv[2] ? path.resolve(process.argv[2]) : undefined);

@@ -14,6 +14,8 @@
 //                                         Cloud does (key from ANTHROPIC_API_KEY); without it the agents run on Claude Code
 //   --agents static=planning,api=qamcp    another agent in a phase (any agent the phase allows, lib/agent-routes.js),
 //                                         to measure how that agent does on the same seeded defects; history keeps it
+//   --autotest                            after the phases, the Autotests agent writes API tests from each case's design;
+//                                         they run on the defective and the fixed shop (eval/autotest-check.js)
 //   --completion                          after the phases, the Completion agent writes the closing entry of each case;
 //                                         scored on staying with the run: defects it found, numbers in the reports
 //   --phases design,ui                    only these phases (of those the ticket has): a UI-only run is far cheaper; the
@@ -152,6 +154,32 @@ async function runCompletion(base, ticket, reports, timeoutMin) {
     }
     if (Date.now() > end) { await http(base, 'POST', `/api/runs/${run.id}/cancel`, {}).catch(() => null); return { text: '', costUsd: 0, note: 'timed out' }; }
   }
+}
+
+/**
+ * --autotest: the Autotests agent writes API tests for one case from its test design (the way a tester asks for them),
+ * the app runs them on the shop and sends failures back as it always does; then eval/autotest-check.js runs the
+ * staged tests on the defective shop and on the fixed reference shop: which catch a real defect, which are wrong.
+ */
+async function runAutotest(base, ticket, design, resultsDir, timeoutMin) {
+  const task = `Automate the API checks of this test design of ${ticket} as pytest tests (only what the API shows; leave out page checks):\n\n${design}`.slice(0, 7900);
+  const run = await http(base, 'POST', '/api/runs', { agent: 'autotest', ticket: task, layer: 'api' });
+  const end = Date.now() + timeoutMin * 60000;
+  let r;
+  for (;;) {
+    await sleep(5000);
+    r = await http(base, 'GET', '/api/runs/' + run.id);
+    if (r.meta.status !== 'running' && !(r.meta.verify && r.meta.verify.state === 'running')) break;
+    if (Date.now() > end) { await http(base, 'POST', `/api/runs/${run.id}/cancel`, {}).catch(() => null); return { error: 'timed out', costUsd: 0 }; }
+  }
+  if (r.meta.status === 'failed' && INFRA.test(r.meta.error || '')) throw Object.assign(new Error(`${ticket}: autotest failed: ${r.meta.error}`), { infra: true });
+  const dir = r.meta.staging && r.meta.staging.dir;
+  if (!dir || !fs.existsSync(dir)) return { error: 'no staged tests', costUsd: r.meta.costUsd || 0, run: r };
+  // Keep the tests with the results (the staging copy goes with the temporary data folder).
+  const keep = path.join(resultsDir, ticket, 'autotests');
+  fs.cpSync(dir, keep, { recursive: true, filter: (f) => !/(__pycache__|\.pytest_cache|test-results)/.test(f) });
+  const res = await require('../eval/autotest-check').check(keep);
+  return { ...res, costUsd: r.meta.costUsd || 0, verify: r.meta.verify && r.meta.verify.state, run: r };
 }
 
 /** Completion scores of every ticket that has an entry; null when none has. */
@@ -314,19 +342,32 @@ async function main() {
         log(`${t}: completion ${c.note || 'done'}`);
       } catch (e) { log(`${t}: completion: ${e.message}`); if (e.infra) infra = e.message; }
     }
+    const auto = {};
+    if (opt('autotest')) for (const t of only) {
+      if (infra || !reports[t].design) continue;
+      try {
+        const a = await runAutotest(base, t, reports[t].design, resultsDir, Math.min(timeoutMin, 30));
+        cost += a.costUsd || 0;
+        if (a.run && a.run.meta) try { (eff[t] || (eff[t] = {})).autotest = efficiency.fromRun(a.run); } catch (_) { /* extra */ }
+        delete a.run; auto[t] = a;
+        log(`${t}: ${require('../eval/autotest-check').text(a)}`);
+      } catch (e) { log(`${t}: autotest: ${e.message}`); if (e.infra) infra = e.message; }
+    }
     if (infra) return { infra };
     const s = score(reports, expected);
     const cs = completionScores(reports, s);
     const loss = Object.keys(before).length ? correctionLoss(before, reports, expected) : null;
     const minutes = Math.round((Date.now() - started) / 60000);
     const effTotals = efficiency.sum(Object.values(eff));
-    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff, ...(cs ? { completion: cs } : {}), ...(loss ? { correction: loss } : {}) }, null, 2));
-    const text = summary(s, { costUsd: cost, minutes }) + (cs ? '\n' + completionText(cs) : '') + (loss ? '\n' + lossText(loss) : '');
+    fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff, ...(cs ? { completion: cs } : {}), ...(loss ? { correction: loss } : {}), ...(Object.keys(auto).length ? { autotest: auto } : {}) }, null, 2));
+    const text = summary(s, { costUsd: cost, minutes }) + (cs ? '\n' + completionText(cs) : '') + (loss ? '\n' + lossText(loss) : '')
+      + Object.entries(auto).map(([t, a]) => `\n${t}: ${require('../eval/autotest-check').text(a)}`).join('');
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
       ...(s.design && s.design.expected ? { design: `${s.design.covered}/${s.design.expected}`, designMissed: s.design.missed } : {}), problemsKnown: s.review.known,
+      ...(Object.keys(auto).length ? { autotest: Object.fromEntries(Object.entries(auto).map(([t, a]) => [t, a.error ? { error: a.error } : { tests: a.tests, catches: a.catches, wrong: a.wrong, weak: a.weak, defects: a.defects }])) } : {}),
       ...(loss ? { correctionLost: loss.lost.map((x) => `${x.id}:${x.layer}`), correctionGained: loss.gained.map((x) => `${x.id}:${x.layer}`) } : {}),
       ...(cs ? { completion: Object.fromEntries(Object.entries(cs).map(([t, c]) => [t, { listed: c.listed, found: c.found, notInRun: c.notInRun, traps: c.traps, other: c.other, numbers: `${c.numbersInReports}/${c.numbers}`, chars: c.chars }])) } : {}),
       ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}), ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
