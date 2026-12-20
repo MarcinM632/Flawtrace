@@ -11,7 +11,7 @@ A criterion is good when someone can look at one place and answer yes or no. The
 `<what must be true> — measure: <the number, the state or the artefact that shows it> (src: ...)`
 - The measure is a number, a named state, or a named artefact (a ticket status, a file, a resource on the environment, a build version).
 - The src is where the rule comes from: `how-we-test.md`, the ticket, a page, the code.
-- No vague words: ready, done, stable, sufficient, appropriate, adequate, as needed, enough, good, working, tested. The validator rejects them.
+- No vague words in the criterion itself (the measure and the src may hold them): ready, done, stable, sufficient, appropriate, adequate, as needed, enough, good, working, tested. The validator rejects them.
 
 ## Entry criteria: where to look
 - **Understanding**: the task has no open Critical finding of the static check; open questions to the author are answered or listed. Measure: the number of open questions, the status of the ticket.
@@ -23,7 +23,7 @@ A criterion is good when someone can look at one place and answer yes or no. The
 ## Exit criteria: where to look
 - **Coverage**: the thresholds of the team in `how-we-test.md`; when the team states none, the defaults the Analysis phase uses (high priority 100%, medium at least 80%, low at least 50%) and the criterion says they are defaults.
 - **Acceptance criteria**: every criterion of the ticket has at least one passed check (the team's definition of done in `how-we-test.md`).
-- **Risks**: every risk with exposure `high` (id `Pn`) has been tested and its result is known. Measure: the ids.
+- **Risks**: every risk with exposure `high` (id `Pn`) has at least one executed check with a known result. Measure: the ids.
 - **Defects**: no open defect of the severity the team stops on; every defect found is reported with its key. Measure: the count and the key list.
 - **Regression**: the regression suite named in the sources ran and passed. Measure: the run and its result.
 - **Open questions**: none left that change the expected result.

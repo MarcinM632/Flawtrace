@@ -12,8 +12,10 @@ is ever committed or pushed.
 
 This repo is self-contained: thin tests, a BDD scenario, logic in named helpers below the test.
 It starts as scaffolding (`conftest.py`, `pytest.ini`, `utils/retry.py`, `utils/scenario.py`,
-`utils/imports.py`) and the conventions below; the tests, the HTTP client and the environment
-config of your system are added by the Autotests tab.
+`utils/imports.py`) and the conventions below; the tests and the HTTP client (`utils/http.py`) of your
+system are added by the Autotests tab. A test reads the address of the test environment from `BASE_URL`
+(`API_BASE_URL` is the same address); the app sets both to the API address from Sources when it runs the tests.
+Never write the address into a test.
 
 ## Running
 

@@ -146,3 +146,22 @@ so a weak or "fixed into the bug" test passes as easily as a good one, and the a
   design; its staged tests are kept in `results/<stamp>/<ticket>/autotests` and scored in score.json and history.
 - Verdict: tooling only; tested on a sample suite (1 catch P1, 1 wrong, 1 weak) and the fake agent. The first live
   `--autotest` run is the calibration.
+
+## Prompt review without a live run (2026-12-20)
+
+Read every unmeasured agent's CLAUDE.md, skills, validator and app override (lib/prompts.js) side by side. Fixed what
+was wrong for certain; nothing was tuned on a guess.
+- Autotests (the largest): the app ran generated tests with no address of the environment, and the prompt sent the
+  agent to `utils/http.py`, `utils/methods/` and existing tests, none of which a fresh `autotests/` repo has. Now the
+  app sets BASE_URL / API_BASE_URL from Sources for API runs and suite runs (`pytestEnv`, lib/autotest-repo.js), and
+  the prompt and README say a test reads BASE_URL and the agent creates `utils/http.py` when it is missing.
+- Planning: the validator rejected a criterion whose source is "Definition of Done" (the vague-word check read the
+  whole line), and the skill's own example ("has been tested") broke the same rule. The verdict rule said "any risk"
+  in the override and CLAUDE.md, "product risk" in the skill and validator; the priority of a service with no metrics
+  was "Not enough data" in the skill and "Medium" in the override. All now say the same thing.
+- Implementation: the override asked for Polish priority labels the validator rejects (a lost correction round); the
+  validator found §1.1 inside §1.10 and TC1 inside TC10, so a lost design check could pass.
+- Completion: a defect entry with its (src: ...) at the end, which the rules ask for, was rejected.
+- QA MCP: "you have no Jira tools" contradicted "read the ticket with jira_get_issue when the block is missing".
+- Analysis: nothing wrong found besides a stale comment.
+Each validator fix has a regression test that fails on the old script (test/agent-validators.test.js).

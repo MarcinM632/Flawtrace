@@ -27,7 +27,7 @@ if ! echo "$defs" | grep -Fq 'Brak znanych defektów tego obszaru w rejestrze'; 
   while IFS= read -r l; do
     [ -z "$l" ] && continue
     echo "$l" | grep -Eq '^Oraz [0-9]+ ' && continue
-    echo "$l" | grep -Eq '^- (new|[A-Z][A-Z0-9]*-[0-9]+(, ?[A-Z][A-Z0-9]*-[0-9]+)*|bug:[A-Za-z0-9-]+): .+ \[(critical|high|medium|low|not assessed); (confirmed|reported|suspected)\]$' \
+    echo "$l" | grep -Eq '^- (new|[A-Z][A-Z0-9]*-[0-9]+(, ?[A-Z][A-Z0-9]*-[0-9]+)*|bug:[A-Za-z0-9-]+): .+ \[(critical|high|medium|low|not assessed); (confirmed|reported|suspected)\]( \(src: [^)]*\))?$' \
       || problems+=("defect entry not in the form \"- KEY: sentence [severity; certainty]\": ${l:0:70}")
   done <<< "$defs"
 fi

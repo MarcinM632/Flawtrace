@@ -177,9 +177,24 @@ function slowTests(text) {
   return [...by].map(([test, seconds]) => ({ test, seconds: Math.round(seconds * 10) / 10 })).filter((x) => x.seconds >= SLOW_TEST_S).sort((a, b) => b.seconds - a.seconds).slice(0, 5);
 }
 
+/**
+ * The environment of a pytest run. An API test reads the address of the test environment from BASE_URL (API_BASE_URL
+ * is the same address; the CI export and the mutation check use the same names): without it a generated test could
+ * only hard-code an address. A value set for the app itself wins; a UI run keeps its own page address.
+ */
+function pytestEnv(r, base = process.env) {
+  /** @type {Record<string, string | undefined>} */
+  const env = { ...base, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' };
+  if (r && r.meta && (r.meta.url || r.meta.layer === 'ui')) return env;
+  let url = '';
+  try { url = require('./sources').read().api.baseUrl || ''; } catch (_) { /* no Sources: the test has no address to read */ }
+  if (url) { if (!env.BASE_URL) env.BASE_URL = url; if (!env.API_BASE_URL) env.API_BASE_URL = url; }
+  return env;
+}
+
 /** Uruchamia podane pliki testów. Zwraca liczby i ogon wyjścia (bez poświadczeń). */
 async function runPytest(r, targets, repo) {
-  const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' };
+  const env = pytestEnv(r);
   const total = await countTests(targets, env, repo);
   const limitMs = pytestTimeout(total);
   return new Promise((resolve) => {
@@ -523,6 +538,7 @@ module.exports = {
   failedTests,
   hashTree,
   parseFixNote,
+  pytestEnv,
   saveStaged,
   snapTests,
   stageRepo,

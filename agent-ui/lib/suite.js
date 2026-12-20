@@ -107,7 +107,8 @@ async function startSuiteRun(targets) {
   const id = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '-' + crypto.randomBytes(2).toString('hex');
   const run = { id, status: 'running', startedAt: Date.now(), finishedAt: null, targets, total, results: {}, messages: {}, output: '', proc: null };
   suiteRun = run;
-  const childEnv = { ...process.env, PYTHONUNBUFFERED: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' };
+  // The same address as in the run that verified the tests (lib/autotest-repo.js pytestEnv): BASE_URL / API_BASE_URL.
+  const childEnv = { ...require('./autotest-repo').pytestEnv(null), PYTHONUNBUFFERED: '1' };
   const pytestArgs = (t) => ['-m', 'pytest', '-v', '--tb=short', '--color=no', '-p', 'no:cacheprovider', ...t];
   const proc = spawn('python', pytestArgs(targets), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   run.proc = proc;

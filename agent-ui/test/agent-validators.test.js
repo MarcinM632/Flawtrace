@@ -59,3 +59,35 @@ test('the three whitebox agents carry the same validator and the same shared ski
   const skills = (a) => fs.readdirSync(path.join(AGENTS, a, '.claude', 'skills')).sort();
   assert.deepEqual(skills('claudeAgentB'), skills('claudeAgent')); assert.deepEqual(skills('claudeAgentMcp'), skills('claudeAgent'));
 });
+
+/** The fixture placed, then changed by fn(text) (and, for work files next to it, by the caller). */
+function placeEdit(rel, fn) { const f = place(rel); fs.writeFileSync(f, fn(fs.readFileSync(f, 'utf8'))); return f; }
+
+test('Planning: a vague word counts only in the criterion itself, not in its source or measure', () => {
+  const script = CASES[0][1];
+  const dod = placeEdit('plan.txt', (t) => t.replace('shows the branch commit (src: how-we-test.md)', 'shows the branch commit (src: conf:Definition of Done)'));
+  const ok = run(script, '--plan', dod);
+  assert.equal(ok.status, 0, ok.stdout); // the source title "Definition of Done" was a false rejection
+  const vague = placeEdit('plan.txt', (t) => t.replace('A customer with five open orders exists', 'The test data is ready'));
+  assert.match(run(script, '--plan', vague).stdout, /vague word/);
+});
+
+test('Implementation: a design check or condition is found by its whole id (§1.1 is not inside §1.10)', () => {
+  const script = CASES[4][1];
+  const f = place('implementation/implementation.txt');
+  const inv = path.join(path.dirname(f), 'design-input.md');
+  fs.appendFileSync(inv, '§1.10 A check no step covers\n');
+  const t = fs.readFileSync(f, 'utf8');
+  const first = (t.match(/§1\.1\b(?!\d)/) || [])[0];
+  assert.ok(first, 'the fixture traces §1.1');
+  // Every trace of §1.1 becomes §1.10: before the fix, §1.10 hid the missing §1.1.
+  fs.writeFileSync(f, t.replace(/§1\.1(?!\d)/g, '§1.10'));
+  assert.match(run(script, '--report', f).stdout, /missing in Traceability: §1\.1(\s|$)/);
+});
+
+test('Completion: a defect entry may end with its source', () => {
+  const script = CASES[5][1];
+  const f = placeEdit('completion.txt', (t) => t.replace(' (src: bug:DEMO-88). [high; confirmed]', '. [high; confirmed] (src: bug:DEMO-88)'));
+  const r = run(script, '--report', f);
+  assert.equal(r.status, 0, r.stdout);
+});

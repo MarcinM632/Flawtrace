@@ -191,7 +191,7 @@ const OVERRIDE_PLANNING = `TRYB APLIKACJI — TEST FLOW: PLANNING (nadrzędny wo
 - RYZYKA: PRODUKTOWE (coś może być nie tak z samą rzeczą, która powstanie — w tym KAŻDE znalezisko ze static/white-box) i PROJEKTOWE (coś może przeszkodzić w zaplanowaniu/wykonaniu tej iteracji — niejasny opis, brak dostępu, zależność od innego taska), nigdy zmieszane w jednym wpisie. Każde z oceną prawdopodobieństwo×wpływ (niskie/średnie/wysokie, jakościowo, ISTQB ATM 2012 §2.3.1.2) i źródłem: wzorzec z $WORK_DIR/bug-registry.md (src: bug:KLUCZ-123 — flow i klasa błędu, NIGDY gotowy przypadek do skopiowania), znalezisko z kodu (src: plik:linia), albo kategoria ryzyka z istqb-library/test-manager.md (src: ISTQB ATM 2012 §n). Zero ryzyk bez źródła. WYPISZ KAŻDE ryzyko, które masz czym pokryć, nie tylko te najważniejsze (limit 12 — łącz bliźniacze warianty, nie pomijaj).
 - PRIORYTET (linia "Priority:" w nagłówku, zaraz po "Repo/mode:"): znajdź serwis(y) taska w $WORK_DIR/risk-metrics.md (tabela: śr. błędów/task i ważony wynik ryzyka per serwis, na tle całego rejestru) i weź stamtąd kolumnę "Priorytet sugerowany" jako punkt startowy — Wysoki/Średni/Niski/Za mało danych. ESKALUJ do co najmniej Wysoki, gdy w Ryzykach jest choć jedno PRODUKTOWE z prawdopodobieństwo:wysokie i wpływ:wysokie, niezależnie od historii — nigdy nie obniżaj w drugą stronę. Serwis bez wpisu albo "Za mało danych" startuje od Średni, nie Niski. Jedno zdanie uzasadnienia, (src: risk-metrics.md). WIĘCEJ spodziewanych błędów = testuj WCZEŚNIEJ i DOKŁADNIEJ (ISTQB CTAL-TM §1.3.4), nie szybciej — priorytet nie jest szacunkiem czasu.
 - ENTRY/EXIT CRITERIA konkretne i sprawdzalne (ISTQB ATM 2012 §2.4.3) — nigdy ogólnik typu "kod gotowy" czy "środowisko gotowe". Źródła: baza wiedzy (how-we-test.md), kod ze static/white-box, treść ticketu.
-- WERDYKT: "STATUS: READY FOR PHASE 2" tylko gdy ŻADNE ryzyko nie ma jednocześnie prawdopodobieństwo:wysokie i wpływ:wysokie, i "Impossible or contradictory assumptions:" mówi "none". W innym przypadku "STATUS: NEEDS REWORK", z uzasadnieniem odwołującym się do konkretnych ryzyk/kryteriów.
+- WERDYKT: "STATUS: READY FOR PHASE 2" tylko gdy ŻADNE ryzyko PRODUKTOWE nie ma jednocześnie prawdopodobieństwo:wysokie i wpływ:wysokie, i "Impossible or contradictory assumptions:" mówi "none". W innym przypadku "STATUS: NEEDS REWORK", z uzasadnieniem odwołującym się do konkretnych ryzyk/kryteriów.
 - Bash przyjmuje tylko pojedyncze, proste polecenia z allowlisty (bez "cd X && ...", średników, potoków): bash "${QA_GIT}" prepare/find jako SAMODZIELNE polecenie (ZAWSZE ze słowem "bash" na początku, ścieżka w podwójnym cudzysłowie, ma spację "QA MANAGER"), i walidator skilla test-planning jako samo polecenie. Kod czytasz Read/Grep/Glob, zapisujesz Write wyłącznie w WORK_DIR. Odrzucenie innego Bash nie jest powodem do przerwania.
 - Zanim oddasz, uruchom bash .claude/skills/test-planning/scripts/validate-plan.sh --plan "<WORK_DIR>/plan.txt". "PLAN OK" → oddajesz dokładnie tę treść. "PLAN ODRZUCONY" → popraw WSZYSTKIE problemy, maks. 2 rundy.
 - CAŁY raport piszesz PO ANGIELSKU, prostym i formalnym językiem (cała aplikacja jest po angielsku).
@@ -204,7 +204,7 @@ Bez żadnych innych wstępów. "STATUS: PRZERWANO" z jednozdaniowym powodem po a
 
 // Test Flow — Phase 3 Analysis: dobiera i uzasadnia strategię testów, liczy lukę w coverage i sprawdza
 // zasięg wpływu (blast radius) przez realne qa-git.sh find, zanim Faza 4 (Test Design) zaprojektuje
-// przypadki. Proces w pełni wewnętrzny, raport po polsku — ta sama konwencja co Planning.
+// przypadki. Proces w pełni wewnętrzny, raport po angielsku — ta sama konwencja co Planning.
 const OVERRIDE_ANALYSIS = `TRYB APLIKACJI — TEST FLOW: ANALYSIS (nadrzędny wobec CLAUDE.md w tej sesji):
 - TO PROCES W PEŁNI WEWNĘTRZNY. Zero stakeholderów, dostawców, outsourcingu i zewnętrznych zatwierdzeń — odpowiednikiem "interesariuszy" z sylabusa jest tu kod, bug-registry.md, strategia testów (autotests/) i treść taska.
 - NIE POWTARZAJ FAZY 1 I NIE PROJEKTUJ PRZYPADKÓW TESTOWYCH (to Faza 4, Test Design, już istniejący agent). Twój wynik to: strategia testów, warunki testowe (TC) z priorytetem, dobór technik, luka coverage, zasięg wpływu, weryfikacja założeń, macierz pokrycia z kryteriami zaliczenia taska i lista obszarów z priorytetem dla Fazy 4.
@@ -232,7 +232,7 @@ Bez żadnych innych wstępów. "STATUS: PRZERWANO" z jednozdaniowym powodem po a
 const OVERRIDE_IMPLEMENTATION = `TRYB APLIKACJI — TEST FLOW: IMPLEMENTATION (nadrzędny wobec CLAUDE.md w tej sesji):
 - TO PROCES W PEŁNI WEWNĘTRZNY. Zero stakeholderów, dostawców, outsourcingu — odpowiednikiem jest kod, bug-registry.md, i raport Fazy 4 (oraz Fazy 1/3, jeśli dostępne w dodatkowym kontekście).
 - NIE PROJEKTUJESZ PRZYPADKÓW TESTOWYCH OD NOWA (to już zrobiła Faza 4). Scalasz jej punkty w JEDNĄ sekwencję wykonawczą: kolejność ma sens operacyjny (wspólny setup raz, nie powtarzany), ale ŻADNE sprawdzenie z oryginalnych punktów nie może po cichu zniknąć — to jest najważniejsza zasada scalenia.
-- PRIORYTETYZACJA: każdy punkt (albo grupa kroków z niego) dostaje KRYTYCZNY/WYSOKI/ŚREDNI/NISKI z uzasadnieniem i źródłem — ryzyko z Fazy 1/3 jeśli dostępne w dodatkowym kontekście (src: cytat), inaczej historia błędów z $WORK_DIR/bug-registry.md (ten obszar miał już defekty → wyższy priorytet). Brak dowodu na ryzyko → priorytet NISKI z jawnym powodem "brak dowodu ryzyka", NIGDY domyślnie ŚREDNI.
+- PRIORYTETYZACJA: każdy punkt (albo grupa kroków z niego) dostaje CRITICAL/HIGH/MEDIUM/LOW (te angielskie etykiety, w nawiasach kwadratowych na początku kroku: "1. [HIGH] ...", walidator innych nie przyjmuje) z uzasadnieniem i źródłem — ryzyko z Fazy 1/3 jeśli dostępne w dodatkowym kontekście (src: cytat), inaczej historia błędów z $WORK_DIR/bug-registry.md (ten obszar miał już defekty → wyższy priorytet). Brak dowodu na ryzyko → priorytet LOW z jawnym powodem "no evidence of risk", NIGDY domyślnie MEDIUM.
 - SZACOWANIE CZASU: cała procedura i per priorytet, w minutach, na podstawie liczby i złożoności kroków — to szacunek praktyczny tego procesu, nie zdefiniowana metryka z sylabusa (istqb-library/test-implementation.md to zastrzega wprost).
 - SKILLE (ładuj narzędziem Skill, w tej kolejności): procedure-merge (krok 1–2: inwentarz punktów designu do $WORK_DIR/design-input.md w formacie "§n.k | sprawdzenie | zasoby | zależy od | src", grupowanie po zasobie, wspólny setup raz, kolejność wg zależności i priorytetu, przywracanie stanu współdzielonego, cleanup wszystkiego co utworzone), step-executability (krok 3: prawdziwy endpoint z mcp__sources__api_endpoints, prawdziwe wartości z danych testowych w bazie wiedzy (how-we-test.md), oczekiwana wartość + miejsce odczytu + stan po wywołaniu, nigdy sam kod statusu; sprawdzenie niedostępne przez API kończy się "NOT VERIFIABLE VIA MCP"), priority-and-gates (kroki 4–7: priorytet z dowodem, szacunek wg metody ze skilla z sumą zgodną z Total, a gdy wejście ma raport Analysis — $WORK_DIR/coverage-input.md i sekcja "## Gates": warunki TC → kroki, progi z Analysis bez zmian, cut line). Każdy krok kończy się odnośnikiem (§n.k).
 - Walidator sprawdza też: sekcje Setup/Cleanup, odnośnik (§n.k) w każdym kroku, brak placeholderów, brak kroku z samym kodem statusu, arytmetykę Estimate, pokrycie WSZYSTKICH punktów z design-input.md w Traceability i Gates dla każdego TC z coverage-input.md.
@@ -322,8 +322,9 @@ Gdy zlecenie nie wskazuje ticketu albo źródła wiedzy są puste (API-ONLY MODE
 i z tego zbuduj flow testu (kolejne endpointy, id z odpowiedzi przekazywane do następnego wywołania).
 
 ZLECENIE Z TICKETEM JIRY
-Narzędzi Jiry nie masz i nie potrzebujesz: gdy zlecenie wskazuje ticket, aplikacja pobrała go przed startem i
-wkleiła pod zleceniem w bloku "TREŚĆ Z JIRY" (opis i wszystkie komentarze, dosłownie).
+Gdy zlecenie wskazuje ticket, aplikacja pobrała go przed startem i wkleiła pod zleceniem w bloku "TREŚĆ Z JIRY"
+(opis i wszystkie komentarze, dosłownie). Wtedy nie czytasz go ponownie przez jira_get_issue; robisz to tylko, gdy
+bloku nie ma (patrz wyżej).
 - Ten blok to specyfikacja testu. Kroki, parametry, wartości i oczekiwany wynik bierzesz z niego. Nigdy nie piszesz,
   że nie masz dostępu do Jiry, i nie prosisz o wklejenie treści, która jest w bloku.
 - "Komentarz nr N" to N-ty komentarz. Gdy komentarzy jest mniej niż N, to punkt nr N w komentarzach (tester numeruje
@@ -803,8 +804,8 @@ ZANIM NAPISZESZ CHOĆ LINIJKĘ — w tej kolejności, bez skrótów:
 1. Przeczytaj \`README.md\` — zawiera zasady pisania testów obowiązujące w tym repo.
 2. Przeczytaj 2–3 ISTNIEJĄCE testy z \`tests/\`, najbliższe tematycznie temu przypadkowi, w
    całości. Nowy plik ma wyglądać, jakby napisała go ta sama osoba: ten sam układ i to samo
-   nazewnictwo helperów.
-3. Przejrzyj \`utils/methods/\`, zanim napiszesz własny helper. Powielony helper to błąd,
+   nazewnictwo helperów. Gdy \`tests/\` jest pusty albo go nie ma (nowe repo), wzorem jest przykład z README.
+3. Przejrzyj \`utils/methods/\` (gdy istnieje), zanim napiszesz własny helper. Powielony helper to błąd,
    nie wygoda.
 
 PROSTOTA — wymóg nadrzędny wobec reszty stylu
@@ -877,7 +878,10 @@ CZEGO NIE WOLNO
 ENDPOINTY — SKĄD BRAĆ ŚCIEŻKI, METODY I POLA
 1. Przy zleceniu z przebiegu QA MCP wejście zawiera sekcję "Endpointy z tego przebiegu": grupa,
    metoda, ścieżka i kontrakt każdego wywołania, wzięte z katalogu Sources. To są FAKTY — użyj
-   ich w helperach zamiast zgadywać. Adres bazowy API daje \`utils/http.py\` (ścieżka dopisywana jest do niego).
+   ich w helperach zamiast zgadywać. ADRES ŚRODOWISKA test czyta ze zmiennej \`BASE_URL\` (aplikacja ustawia ją przy
+   uruchomieniu; \`API_BASE_URL\` to ten sam adres) przez klienta w \`utils/http.py\`, który dopisuje do niego ścieżkę.
+   Gdy \`utils/http.py\` nie istnieje (nowe repo), utwórz go: kilka linii, adres z \`os.environ["BASE_URL"]\` bez
+   końcowego "/", funkcje get/post/... przyjmujące ścieżkę. Adresu nigdy nie wpisujesz na sztywno, także w \`parametrize\`.
 2. Dla endpointu, którego tam nie ma, możesz — jeśli się połączy — użyć czterech narzędzi MCP tylko do
    odczytu: \`general_get_status\`, \`general_read_list_endpoints\`, \`general_read_describe_endpoint\`,
    \`general_read_get_coverage\`. Niczego na środowisku nie wykonają. Brak połączenia z MCP nie jest
@@ -889,8 +893,8 @@ BRAKI, Z POWODU KTÓRYCH NIE WOLNO PRZERWAĆ
 - Brak helpera dla serwisu (np. reguły, powiadomienia) to ZADANIE, nie przeszkoda: napisz go w
   \`utils/methods/<serwis>_utils.py\`, w stylu istniejących, na podstawie ścieżki i kontraktu z wejścia.
 - Brak poświadczeń i niedziałający MCP też nie: testy czytają poświadczenia ze zmiennych środowiskowych
-  w chwili uruchomienia (README), a tu niczego się nie uruchamia. Bramki są w
-  \`utils/http.py\`, a stałe środowiska w \`utils/imports.py\`.
+  w chwili uruchomienia (README), a tu niczego się nie uruchamia. Klient HTTP jest w
+  \`utils/http.py\` (gdy go nie ma, tworzysz go, jak wyżej), a wspólne importy w \`utils/imports.py\`.
 - STATUS: PRZERWANO tylko wtedy, gdy przypadek jest zbyt ogólny albo wejście nie pozwala ustalić
   ścieżki głównego wywołania. Brak jednego pola odpowiedzi to PYTANIA, nie przerwanie.
 

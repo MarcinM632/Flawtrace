@@ -13,7 +13,7 @@ The verdict says whether phase 2 can start on this task. It follows from rules, 
 - A verdict that breaks these rules is wrong whatever the reasons say. The validator checks it.
 
 ## Priority line
-The priority starts from `risk-metrics.md` for the service. It is raised to `High` when any product risk has likelihood `high` and impact `high`, and it says so in one sentence. A priority of `Not enough data` stays that when the service is not in the metrics, and the sentence says it. Never lower the priority below what the metrics give without a source.
+The priority starts from `risk-metrics.md` for the service. It is raised to `High` when any product risk has likelihood `high` and impact `high`, and it says so in one sentence. A service that is not in the metrics, or has `Not enough data` there, starts from `Medium`, never `Low`, and the sentence says the metrics give not enough data. Never lower the priority below what the metrics give without a source.
 
 ## When the verdict is `NEEDS REWORK`
 Write the reason and the blockers:

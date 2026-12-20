@@ -37,7 +37,8 @@ if [ -f "$wd/design-input.md" ]; then
   tr=$(sed -n '/^## Traceability/,/^## Gates/p' "$f")
   miss=""
   for id in $(grep -Eo '^§[0-9]+\.[0-9]+' "$wd/design-input.md" | sort -u); do
-    echo "$tr" | grep -Fq "$id" || miss="$miss $id"
+    # whole ids only: §1.1 must not be found inside §1.10
+    echo "$tr" | grep -Eq "${id//./\\.}([^0-9]|$)" || miss="$miss $id"
   done
   [ -z "$miss" ] && true || problems+=("design checks missing in Traceability:$miss")
 else
@@ -47,7 +48,7 @@ fi
 if [ -f "$wd/coverage-input.md" ]; then
   grep -Eq '^## Gates' "$f" || problems+=('missing section "## Gates" (coverage-input.md exists)')
   for tc in $(grep -Eo '\bTC[0-9]+\b' "$wd/coverage-input.md" | sort -u); do
-    sed -n '/^## Gates/,$p' "$f" | grep -Fq "$tc" || problems+=("condition $tc missing in Gates")
+    sed -n '/^## Gates/,$p' "$f" | grep -Eq "\\b$tc\\b" || problems+=("condition $tc missing in Gates")
   done
 fi
 chars=$(wc -c < "$f")

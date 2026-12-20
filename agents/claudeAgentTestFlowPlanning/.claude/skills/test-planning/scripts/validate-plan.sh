@@ -49,7 +49,8 @@ for s in 'Entry criteria' 'Exit criteria'; do
   [ "$n" -le 8 ] || problems+=("\"$s\" has $n criteria, at most 8")
   printf '%s\n' "$body" | grep -E '^- ' | grep -vq 'src:' && problems+=("a criterion in \"$s\" has no (src: ...)")
   printf '%s\n' "$body" | grep -E '^- ' | grep -vq 'measure:' && problems+=("a criterion in \"$s\" has no \"measure: ...\"")
-  printf '%s\n' "$body" | grep -E '^- ' | grep -Eiq '\b(ready|done|stable|sufficient|appropriate|adequate|as needed|enough|good|working|tested)\b' && problems+=("a criterion in \"$s\" uses a vague word (ready, done, stable, sufficient, appropriate, adequate, as needed, enough, good, working, tested): state the measure")
+  # only the criterion itself: a source title ("conf:Definition of Done") or the measure may hold such a word
+  printf '%s\n' "$body" | grep -E '^- ' | sed -E 's/\(src:[^)]*\)//g; s/[[:space:]]*(—|-)?[[:space:]]*measure:.*$//' | grep -Eiq '\b(ready|done|stable|sufficient|appropriate|adequate|as needed|enough|good|working|tested)\b' && problems+=("a criterion in \"$s\" uses a vague word (ready, done, stable, sufficient, appropriate, adequate, as needed, enough, good, working, tested): state the measure")
 done
 # the impossible-assumptions line cites code when a repository is connected
 imp=$(grep -Em1 '^Impossible or contradictory assumptions:' "$f" || true)
