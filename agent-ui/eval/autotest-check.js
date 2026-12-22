@@ -23,7 +23,7 @@ async function startShop(dir) {
   const proc = spawn(process.execPath, [path.join(dir, 'server.js')], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((ok, no) => {
     const t = setTimeout(() => no(new Error('the shop did not start')), 15000);
-    proc.stdout.on('data', (d) => { if (/Shop on/.test(String(d))) { clearTimeout(t); ok(); } });
+    proc.stdout.on('data', (d) => { if (/(Shop|Desk) on/.test(String(d))) { clearTimeout(t); ok(); } });
     proc.on('exit', (c) => { clearTimeout(t); no(new Error('the shop exited with ' + c)); });
   });
   return { proc, base: 'http://127.0.0.1:' + port };
@@ -55,8 +55,11 @@ function runPytest(dir, base, xmlFile) {
   });
 }
 
+/** The seeded defects of an application that an API test can show. */
+const defectsOf = (app) => expected.DEFECTS.filter((d) => expected.appOf(d.ticket) === app && d.layers.includes('api'));
+
 /** Compares the two runs. Pure, for tests: defective and fixed are junit() maps. */
-function classify(defective, fixed, defects = expected.DEFECTS.filter((d) => (d.primary || d.layers[0]) === 'api' || d.layers.includes('api'))) {
+function classify(defective, fixed, defects = defectsOf('shop')) {
   const tests = [];
   for (const id of new Set([...Object.keys(defective), ...Object.keys(fixed)])) {
     const d = defective[id], f = fixed[id];
@@ -71,17 +74,17 @@ function classify(defective, fixed, defects = expected.DEFECTS.filter((d) => (d.
     defects: [...new Set(tests.map((t) => t.defect).filter(Boolean))].sort(), list: tests };
 }
 
-async function check(dir) {
+async function check(dir, app = 'shop') {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'autotest-check-'));
   const shops = [];
   try {
-    const bad = await startShop(buildApp(path.join(tmp, 'defective'))); shops.push(bad);
-    const good = await startShop(buildFixed(path.join(tmp, 'fixed'))); shops.push(good);
+    const bad = await startShop(buildApp(path.join(tmp, 'defective'), app)); shops.push(bad);
+    const good = await startShop(buildFixed(path.join(tmp, 'fixed'), app)); shops.push(good);
     const a = await runPytest(dir, bad.base, path.join(tmp, 'defective.xml'));
     if (a.unavailable) return { error: a.output };
     const b = await runPytest(dir, good.base, path.join(tmp, 'fixed.xml'));
     if (!Object.keys(a.results).length) return { error: 'pytest collected no test: ' + a.output.slice(-500) };
-    return classify(a.results, b.results);
+    return classify(a.results, b.results, defectsOf(app));
   } finally {
     for (const s of shops) s.proc.kill();
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -96,6 +99,6 @@ module.exports = { check, classify, junit, text };
 
 if (require.main === module) {
   const dir = process.argv[2];
-  if (!dir || !fs.existsSync(dir)) { console.error('Usage: node eval/autotest-check.js <folder with the pytest tests> [--json]'); process.exit(1); }
-  check(path.resolve(dir)).then((r) => { console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : text(r)); process.exit(r.error ? 1 : 0); }, (e) => { console.error(e.message); process.exit(1); });
+  if (!dir || !fs.existsSync(dir)) { console.error('Usage: node eval/autotest-check.js <folder with the pytest tests> [--app desk] [--json]'); process.exit(1); }
+  check(path.resolve(dir), process.argv.includes('--app') ? process.argv[process.argv.indexOf('--app') + 1] : 'shop').then((r) => { console.log(process.argv.includes('--json') ? JSON.stringify(r, null, 2) : text(r)); process.exit(r.error ? 1 : 0); }, (e) => { console.error(e.message); process.exit(1); });
 }

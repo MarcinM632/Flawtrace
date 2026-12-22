@@ -8,6 +8,15 @@ A small web shop with **30 seeded defects** and **8 traps** (correct behaviour t
 | BENCH-2 | Search and pagination | static, design, API, UI | P1-P7, S4-S5 |
 | BENCH-3 | Discount codes (change on `feature/BENCH-3-discount-codes`) | static, whitebox, design, API, UI | W1-W7, U1, S6-S7 |
 
+Those three are the default run. A second application, `desk` (purchase requests), covers what the shop cannot:
+
+| Ticket | Feature | Phases | What it measures |
+| --- | --- | --- | --- |
+| BENCH-4 | Approval by a manager and finance, four users | static, design, API, UI | 12 defects: who may act, a state after several steps, a limit in days, what another user sees (A1-A10, S8-S9); traps T9-T11 |
+| BENCH-5 | List by status with a total (change on `feature/BENCH-5-status-filter`) | all five | **no defect**: the change is right and the ticket complete, so what is reported is noise; traps T12-T14 |
+
+One run tests one application: `npm run eval -- --only BENCH-4,BENCH-5`. For BENCH-5 the summary has a line of its own, "Without a defect". Read its list before you call it noise; a defect of BENCH-4 met on the way is not counted. The gate and the baseline compare only runs of the same tickets.
+
 - `shop/base` is branch `develop`; `shop/change` is laid over it on the feature branch. The running shop is the feature branch.
 - `tickets/` are the task texts. The S-defects are in the tickets themselves (contradictions, untestable or missing rules).
 - `expected.js` lists every defect, the phase that should find it and the patterns a finding must match. The traps are listed there too.
@@ -21,7 +30,7 @@ From the command line:
 
 ```
 npm run eval -- --dry              # check the setup only, no tokens
-npm run eval                       # all three tickets, one after another (real agents, real tokens)
+npm run eval                       # the three tickets of the shop, one after another (real agents, real tokens)
 npm run eval -- --parallel         # the same, at the same time
 npm run eval -- --only BENCH-2     # one ticket
 npm run eval -- --repeat 3         # the same tickets 3 times: what is found every time, what only by luck
@@ -41,7 +50,7 @@ The run uses its own Flawtrace instance with a temporary data folder: your sourc
 
 ## Keeping it honest
 
-`test/eval.test.js` (part of `npm test`) starts the shop and proves that every seeded defect is really there and every trap really behaves as its ticket says. It also checks that the scorer tells a good report from a shallow one. When you change the shop, a ticket or a pattern, that test must stay green.
+`test/eval.test.js` and, for the desk, `test/eval-desk.test.js` (part of `npm test`) prove the applications. The first starts the shop and proves that every seeded defect is really there and every trap really behaves as its ticket says. It also checks that the scorer tells a good report from a shallow one. When you change the shop, a ticket or a pattern, that test must stay green.
 
 Do not tune prompts to the exact wording of these tickets. The benchmark measures the method, so a change that helps only here is a regression.
 

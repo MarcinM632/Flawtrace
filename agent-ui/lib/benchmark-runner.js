@@ -6,7 +6,9 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const TICKETS = ['BENCH-1', 'BENCH-2', 'BENCH-3'];
+const TICKETS = ['BENCH-1', 'BENCH-2', 'BENCH-3', 'BENCH-4', 'BENCH-5'];
+/** The tickets of the second application (eval/desk). A run tests one application. */
+const DESK = ['BENCH-4', 'BENCH-5'];
 /** Rough cost of one ticket, USD (the budget pauses a case before it spends more). */
 const PER_TICKET_USD = 3;
 
@@ -15,7 +17,7 @@ function progressOf(log) {
   const lines = String(log || '').split('\n').map((l) => l.trim()).filter(Boolean);
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i].replace(/^\d\d:\d\d:\d\d\s+/, '');
-    if (/^BENCH-\d+:|^Detected|^No score|^Shop on|^Flawtrace \(eval/i.test(l)) return l.slice(0, 200);
+    if (/^BENCH-\d+:|^Detected|^No score|^(Shop|Desk) on|^Flawtrace \(eval/i.test(l)) return l.slice(0, 200);
   }
   return '';
 }
@@ -32,7 +34,7 @@ function create({ app, dataDir, spawnImpl = spawn, now = Date.now }) {
   function state() {
     const log = tail();
     return {
-      running: !!child, tickets: TICKETS, perTicketUsd: PER_TICKET_USD,
+      running: !!child, tickets: TICKETS, desk: DESK, perTicketUsd: PER_TICKET_USD,
       run: run ? { ...run, progress: progressOf(log), ok: !child && run.code === 0 } : null,
       log: child || (run && run.code) ? log.split('\n').slice(-12).join('\n') : '',
     };
@@ -46,6 +48,7 @@ function create({ app, dataDir, spawnImpl = spawn, now = Date.now }) {
     if (child) throw Object.assign(new Error('A benchmark is already running.'), { status: 409 });
     const list = (Array.isArray(tickets) && tickets.length ? tickets : ['BENCH-2']).map((t) => String(t).toUpperCase());
     for (const t of list) if (!TICKETS.includes(t)) throw Object.assign(new Error(`Unknown ticket ${t}. Use: ${TICKETS.join(', ')}.`), { status: 400 });
+    if (list.some((t) => DESK.includes(t)) && !list.every((t) => DESK.includes(t))) throw Object.assign(new Error(`One run tests one application: choose ${DESK.join(' and ')}, or the other tickets.`), { status: 400 });
     const b = Math.min(20, Math.max(1, Number(budget) || PER_TICKET_USD));
     fs.mkdirSync(dir, { recursive: true });
     const out = fs.openSync(logFile, 'w');

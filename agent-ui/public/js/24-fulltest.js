@@ -325,7 +325,9 @@ async function ftLoadAccuracy(){
   const max=Math.max(1,...d.trend.map(w=>w.decided));
   const bars=d.trend.map(w=>`<i title="${esc(w.week)}: ${w.decided?pc(w.precision)+' of '+w.decided:'no decisions'}" style="height:${Math.max(2,Math.round(w.decided/max*28))}px" class="${w.decided?(w.precision>=0.8?'hi':w.precision>=0.5?'mid':'lo'):'none'}"></i>`).join('');
   const conf=Object.entries(d.byConfidence).filter(([k])=>FT_CONF_NAME[k]).map(([k,v])=>`${FT_CONF_NAME[k]} ${pc(v.precision)}`).join(' · ');
-  const bl=b.latest?`Benchmark ${pc(b.latest.recall)} found (${b.latest.found}/${b.latest.total}), ${b.latest.falseAlarms} false alarm${b.latest.falseAlarms===1?'':'s'}${b.baseline?`, baseline ${pc(b.baseline.recall)}`:''}${b.latest.agents?` · agents swapped: ${esc(Object.entries(b.latest.agents).map(([k,v])=>k+'='+v).join(', '))}`:''} · ${esc(String(b.latest.at||'').slice(0,10))}`:'Benchmark not run yet';
+  // a run of other tickets than the baseline (the desk) names its tickets and is not set against it
+  const bt=b.latest&&b.latest.tickets||[],other=!!(b.baseline&&b.baseline.tickets)&&[...bt].sort().join()!==[...b.baseline.tickets].sort().join();
+  const bl=b.latest?`Benchmark ${other?esc(bt.join(', '))+': ':''}${b.latest.total?`${pc(b.latest.recall)} found (${b.latest.found}/${b.latest.total}), `:''}${b.latest.falseAlarms} false alarm${b.latest.falseAlarms===1?'':'s'}${b.latest.clean!=null?`, ${b.latest.clean} reported on the change without a defect`:''}${b.baseline&&!other?`, baseline ${pc(b.baseline.recall)}`:''}${b.latest.agents?` · agents swapped: ${esc(Object.entries(b.latest.agents).map(([k,v])=>k+'='+v).join(', '))}`:''} · ${esc(String(b.latest.at||'').slice(0,10))}`:'Benchmark not run yet';
   box.innerHTML=d.decided?`<div class="acc-row">${kpi('All',d,'Results confirmed as defects, out of all you decided on')}${kpi('API',d.byLayer.api)}${kpi('UI',d.byLayer.ui)}<div class="acc-trend" title="Precision per week, last 8 weeks">${bars}</div></div>
     <div class="acc-foot">${conf?`<span title="Precision by the confidence the app gave the result">${esc(conf)}</span>`:''}<span>${bl}</span></div>`
     :`<div class="acc-foot"><span>No decisions yet: confirm the results of a Full test and precision shows here.</span><span>${bl}</span></div>`;
@@ -365,8 +367,11 @@ async function ftBench(){
   if(FTB.was){FTB.was=false;ftLoadAccuracy();return}
   const last=r&&!r.ok?`<span class="bench-last">${r.stopped?'Last run stopped':r.lost?'Last run was interrupted when the app stopped':'Last run failed'}${r.progress?': '+esc(r.progress):''}</span>`:'';
   const box=t=>`<label class="bench-c"><input type="checkbox" value="${t}" ${FTB.pick.includes(t)?'checked':''}> ${t}</label>`;
-  el.innerHTML=`<div class="bench-row"><span class="bench-t tip-anchor">Benchmark</span><span class="help">Runs the chosen tickets against the shop in agent-ui/eval, which has 30 seeded defects and 8 traps, and scores what the agents report. It uses your AI account: about $${st.perTicketUsd} per ticket at most. BENCH-2 alone takes about 20 minutes.</span>${st.tickets.map(box).join('')}<button type="button" class="btn sm" id="ftBenchGo">Run benchmark</button></div>${last}`;
-  el.querySelectorAll('.bench-c input').forEach(i=>i.onchange=()=>{FTB.pick=[...el.querySelectorAll('.bench-c input:checked')].map(x=>x.value)});
+  el.innerHTML=`<div class="bench-row"><span class="bench-t tip-anchor">Benchmark</span><span class="help">Runs the chosen tickets against an application with known defects and scores what the agents report. BENCH-1 to 3: a shop. BENCH-4: purchase requests with an approval by several users. BENCH-5: a change without a defect, to count false alarms. It uses your AI account: about $${st.perTicketUsd} per ticket at most. BENCH-2 alone takes about 20 minutes.</span>${st.tickets.map(box).join('')}<button type="button" class="btn sm" id="ftBenchGo">Run benchmark</button></div>${last}`;
+  el.querySelectorAll('.bench-c input').forEach(i=>i.onchange=()=>{
+    // one run tests one application: choosing a ticket of the other one clears the rest
+    if(i.checked)el.querySelectorAll('.bench-c input:checked').forEach(x=>{if((st.desk||[]).includes(x.value)!==(st.desk||[]).includes(i.value))x.checked=false});
+    FTB.pick=[...el.querySelectorAll('.bench-c input:checked')].map(x=>x.value)});
   $('#ftBenchGo').onclick=async()=>{
     const t=FTB.pick;if(!t.length)return toast('Choose at least one ticket','err');
     if(!confirm(`Run the benchmark (${t.join(', ')}) on this machine? It uses your AI account, up to about $${t.length*st.perTicketUsd}.`))return;

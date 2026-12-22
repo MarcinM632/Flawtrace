@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Live benchmark of the testing flow: runs Full tests on the benchmark shop (eval/) with real agents and scores the result.
 //
-//   npm run eval                          all tickets, one after another
+//   npm run eval                          all tickets of the shop (BENCH-1..3), one after another
 //   npm run eval -- --only BENCH-2        some tickets (comma separated)
+//   npm run eval -- --only BENCH-4,BENCH-5
+//                                         the desk: roles and approvals, and a change without a defect (one run, one app)
 //   npm run eval -- --parallel            all tickets at the same time (faster, same cost)
 //   npm run eval -- --budget 3            pause a case after $3 (then it is stopped and scored as it is)
 //   npm run eval -- --score <resultsDir>  score saved reports again, no agents (after a change of the scorer)
@@ -93,14 +95,20 @@ function readResults(dir) {
   return reports;
 }
 
+/** The login of a ticket: the demo account of the shop, or the users of a ticket with roles. */
+function login(t) {
+  if (!t.users) return { username: 'demo@shop.test', password: 'Demo12345' };
+  const [first, ...others] = t.users.map(([label, username, password]) => ({ label, username, password }));
+  return { userLabel: first.label, username: first.username, password: first.password, users: others };
+}
+
 async function runCase(base, ticket, shopBase, budget, timeoutMin) {
   const t = expected.TICKETS[ticket];
   const text = fs.readFileSync(path.join(EVAL, 'tickets', t.file), 'utf8');
   const phases = typeof opt('phases') === 'string' ? opt('phases').split(',').map((x) => x.trim()) : null;
   const stages = phases ? Object.fromEntries(Object.entries(t.stages).map(([k, v]) => [k, v && phases.includes(k)])) : t.stages;
   const c = await http(base, 'POST', '/api/fulltest', {
-    task: text, details: '', stages, family: 'core', url: shopBase + t.page,
-    username: 'demo@shop.test', password: 'Demo12345', budgetUsd: budget || 0, ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
+    task: text, details: '', stages, family: 'core', url: shopBase + t.page, ...login(t), budgetUsd: budget || 0, ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
   });
   log(`${ticket}: case ${c.id} started (${Object.entries(stages).filter(([, v]) => v).map(([k]) => k).join(', ')})`);
   const end = Date.now() + timeoutMin * 60000;
@@ -178,7 +186,7 @@ async function runAutotest(base, ticket, design, resultsDir, timeoutMin) {
   // Keep the tests with the results (the staging copy goes with the temporary data folder).
   const keep = path.join(resultsDir, ticket, 'autotests');
   fs.cpSync(dir, keep, { recursive: true, filter: (f) => !/(__pycache__|\.pytest_cache|test-results)/.test(f) });
-  const res = await require('../eval/autotest-check').check(keep);
+  const res = await require('../eval/autotest-check').check(keep, expected.appOf(ticket));
   return { ...res, costUsd: r.meta.costUsd || 0, verify: r.meta.verify && r.meta.verify.state, run: r };
 }
 
@@ -215,8 +223,11 @@ async function main() {
     return;
   }
 
-  const only = typeof opt('only') === 'string' ? opt('only').split(',').map((x) => x.trim().toUpperCase()) : Object.keys(expected.TICKETS);
+  const only = typeof opt('only') === 'string' ? opt('only').split(',').map((x) => x.trim().toUpperCase()) : expected.ticketsOf('shop');
   for (const t of only) if (!expected.TICKETS[t]) throw new Error('Unknown ticket ' + t + '. Known: ' + Object.keys(expected.TICKETS).join(', '));
+  const apps = [...new Set(only.map(expected.appOf))];
+  if (apps.length > 1) throw new Error('One run tests one application: ' + apps.map((a) => `${a} (${expected.ticketsOf(a).join(', ')})`).join(' or ') + '.');
+  const app = apps[0];
   const budget = Number(opt('budget', 0)) || 0;
   const timeoutMin = Number(opt('timeout', 75)) || 75;
   const resultsDir = path.join(EVAL, 'results', stamp);
@@ -230,7 +241,7 @@ async function main() {
   // Only the generic testing know-how of the app; product knowledge and lessons of your own work stay out of the benchmark.
   for (const f of fs.readdirSync(path.join(APP, '..', 'knowledge')).filter((n) => n.endsWith('.md'))) fs.copyFileSync(path.join(APP, '..', 'knowledge', f), path.join(knowledge, f));
 
-  const shop = build(path.join(work, 'shop'));
+  const shop = build(path.join(work, app), app);
   const shopPort = await freePort(), appPort = await freePort();
   const shopBase = `http://127.0.0.1:${shopPort}`, base = `http://127.0.0.1:${appPort}`;
   const children = [];
@@ -238,17 +249,17 @@ async function main() {
   process.on('SIGINT', () => { cleanup(); process.exit(130); });
 
   try {
-    children.push(startChild(process.execPath, [path.join(shop.app, 'server.js')], { PORT: String(shopPort) }, path.join(resultsDir, 'shop.log')));
+    children.push(startChild(process.execPath, [path.join(shop.app, 'server.js')], { PORT: String(shopPort) }, path.join(resultsDir, app + '.log')));
     await waitUp(shopBase, '/openapi.json');
-    log('Shop on ' + shopBase);
+    log(`${app === 'shop' ? 'Shop' : 'Desk'} on ${shopBase}`);
 
     fs.writeFileSync(path.join(dataDir, 'sources.json'), JSON.stringify({
-      repos: [{ name: 'shop', url: shop.originUrl, branch: 'develop' }], knowledgeDir: knowledge,
+      repos: [{ name: app, url: shop.originUrl, branch: 'develop' }], knowledgeDir: knowledge,
       api: { baseUrl: shopBase, authHeader: 'Authorization', authValue: '', specs: [], readOnly: false },
     }, null, 2));
     children.push(startChild(process.execPath, [path.join(APP, 'server.js')], { PORT: String(appPort), QA_DATA_DIR: dataDir, QA_SOURCES_FILE: '', HOST: '127.0.0.1', ...engineEnv }, path.join(resultsDir, 'app.log')));
     await waitUp(base, '/api/sources');
-    await http(base, 'POST', '/api/sources/specs/upload', { name: 'shop', text: fs.readFileSync(path.join(shop.app, 'openapi.json'), 'utf8') });
+    await http(base, 'POST', '/api/sources/specs/upload', { name: app, text: fs.readFileSync(path.join(shop.app, 'openapi.json'), 'utf8') });
     const sync = await http(base, 'POST', '/api/sources/repos/sync', {});
     if (!sync.results.every((r) => r.ok)) throw new Error('Repo sync failed: ' + JSON.stringify(sync.results));
     const ft = await http(base, 'GET', '/api/fulltest');
@@ -365,7 +376,7 @@ async function main() {
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
     fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
-      phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
+      ...(s.clean ? { clean: s.clean.problems } : {}), phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
       ...(s.design && s.design.expected ? { design: `${s.design.covered}/${s.design.expected}`, designMissed: s.design.missed } : {}), problemsKnown: s.review.known,
       ...(Object.keys(auto).length ? { autotest: Object.fromEntries(Object.entries(auto).map(([t, a]) => [t, a.error ? { error: a.error } : { tests: a.tests, catches: a.catches, wrong: a.wrong, weak: a.weak, defects: a.defects }])) } : {}),
       ...(loss ? { correctionLost: loss.lost.map((x) => `${x.id}:${x.layer}`), correctionGained: loss.gained.map((x) => `${x.id}:${x.layer}`) } : {}),

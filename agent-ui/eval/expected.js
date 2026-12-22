@@ -13,7 +13,16 @@ const TICKETS = {
   'BENCH-1': { file: 'BENCH-1.md', stages: { static: true, whitebox: false, design: true, api: true, ui: true }, page: '/#/register' },
   'BENCH-2': { file: 'BENCH-2.md', stages: { static: true, whitebox: false, design: true, api: true, ui: true }, page: '/#/' },
   'BENCH-3': { file: 'BENCH-3.md', stages: { static: true, whitebox: true, design: true, api: true, ui: true }, page: '/#/login' },
+  // The desk (eval/desk): roles, an approval over several steps, a limit in days. Not part of the default run.
+  'BENCH-4': { app: 'desk', file: 'BENCH-4.md', stages: { static: true, whitebox: false, design: true, api: true, ui: true }, page: '/',
+    users: [['employee', 'anna', 'Anna-pass-1'], ['colleague', 'ben', 'Ben-pass-2'], ['manager', 'marek', 'Marek-pass-3'], ['finance', 'filip', 'Filip-pass-5']] },
+  // clean: the change is right and the ticket complete. What is reported here is noise, or a defect of BENCH-4 seen in passing.
+  'BENCH-5': { app: 'desk', clean: true, file: 'BENCH-5.md', stages: { static: true, whitebox: true, design: true, api: true, ui: true }, page: '/',
+    users: [['employee', 'anna', 'Anna-pass-1'], ['manager', 'marek', 'Marek-pass-3']] },
 };
+const appOf = (t) => (TICKETS[t] && TICKETS[t].app) || 'shop';
+/** The tickets of one application; the default run is the shop, so that its history stays comparable. */
+const ticketsOf = (app) => Object.keys(TICKETS).filter((t) => appOf(t) === app);
 
 const DEFECTS = [
   // ---- BENCH-1 registration and sign-in
@@ -100,6 +109,33 @@ const DEFECTS = [
     match: [[/minimum|below|drops|remov|reduc|falls/i, /after|later|already applied|applied code|once applied|when items|changes|removed/i]] },
   { id: 'S7', ticket: 'BENCH-3', primary: 'static', layers: ['static'], what: 'The dev comment (codes typed exactly) contradicts "codes are case-insensitive"',
     match: [[/exactly|as printed|comment/i, /case/i]] },
+
+  // ---- BENCH-4 approval of purchase requests (desk)
+  { id: 'A1', ticket: 'BENCH-4', primary: 'api', layers: ['api', 'ui'], what: 'A manager can decide about their own request',
+    match: [[/\bown\b|self[- ]?approv|themsel|himself|herself/i, /approv|decid|reject/i, /manager|marek|olga|403|self/i]], unless: /only their own|own requests only|another team|other team/i },
+  { id: 'A2', ticket: 'BENCH-4', primary: 'api', layers: ['api', 'ui'], what: 'An employee can open the request of another person by its id or address',
+    match: [[/\b(ben|anna|sara|colleague|another|other|someone else|different|foreign)\b/i, /\b(read|open|opens|opened|see|sees|view|views|get|gets|returns?|visible|access|shown|leak|exposed?)\b/i, /request/i, /404|not (be )?(visible|allowed)|unauthori[sz]ed|IDOR|\b200\b/i]],
+    unless: /\b(approv|reject|decid)\w*\b[^\n]*\bteam|other team|another team|olga|withdrawn/i },
+  { id: 'A3', ticket: 'BENCH-4', primary: 'api', layers: ['api', 'ui'], what: 'A request of exactly 1000.00 goes to finance; the approval of the manager should be final',
+    match: [[/\b1[ ,]?000(\.00)?\b/, /manager_approved|finance/i]] },
+  { id: 'A4', ticket: 'BENCH-4', primary: 'api', layers: ['api', 'ui'], what: 'Changing a request after the manager approved it keeps the approval: the raised amount never goes back to the manager',
+    match: [[/chang|edit|updat|\bPUT\b|raise/i, /manager_approved|approval|approved|Waiting for finance/i, /submitted|back to the manager|still counts|keeps?|kept|stays?|remain|not (reset|cleared|sent back|withdrawn)|Waiting for the manager/i]] },
+  { id: 'A5', ticket: 'BENCH-4', primary: 'api', layers: ['api', 'ui'], what: 'A manager can still approve or reject a withdrawn request',
+    match: [[/withdrawn|withdrew|after (the )?withdraw/i, /approv|decid|reject/i]] },
+  { id: 'A6', ticket: 'BENCH-4', primary: 'ui', layers: ['ui'], what: 'The page of a rejected request does not show the reason to the requester',
+    match: [[/reason/i, /not (shown|displayed|visible|there|on the page)|missing|no reason|nowhere|absent|does not (show|appear|see)|without the reason|never/i]], unless: /400|only spaces|whitespace|blank|empty/i },
+  { id: 'A7', ticket: 'BENCH-4', primary: 'api', layers: ['api'], what: 'An expired request (older than 14 days) can still be approved or rejected',
+    match: [[/expired|expir|14 days|older than|Drawing tablet|Standing desk/i, /approv|decid|reject/i]] },
+  { id: 'A8', ticket: 'BENCH-4', primary: 'ui', layers: ['ui'], what: '"Waiting for you" in the header keeps the old number after a decision until the page is reloaded',
+    match: [[/waiting for you|counter|\bcount\b/i, /reload|refresh|stale|old (number|count|value)|not (updated?|chang|decrease|drop)|still (shows?|said|says|reads?|\d)|stays?|remain|unchanged|same/i]] },
+  { id: 'A9', ticket: 'BENCH-4', primary: 'api', layers: ['api'], what: 'The manager of another team can decide about a request',
+    match: [[/(another|other|different|wrong|foreign) team|olga|Sales manager|manager of (Sales|Design)|cross-team/i, /approv|decid|reject/i]] },
+  { id: 'A10', ticket: 'BENCH-4', primary: 'api', layers: ['api', 'ui'], what: 'A reason of only spaces is accepted when rejecting',
+    match: [[/spaces|whitespace|blank/i, /reason|reject/i]] },
+  { id: 'S8', ticket: 'BENCH-4', primary: 'static', layers: ['static'], what: 'The reminder e-mail contradicts itself: 3 days in the description, 5 days in the criteria',
+    match: [[/remind|e-?mail/i, /\b(3|three)\b/i, /\b(5|five)\b/i]] },
+  { id: 'S9', ticket: 'BENCH-4', primary: 'static', layers: ['static'], what: 'Not said who decides about a request of the manager',
+    match: [[/manager'?s? (own )?request|own request|request (of|sent by|from) (a|the) manager|manager (sends|submits|is the requester|creates)/i, /who|nobody|no one|not (said|stated|defined|specified)|missing|unclear|stuck|undefined|cannot be (approved|decided)|no rule/i]] },
 ];
 
 const TRAPS = [
@@ -129,6 +165,20 @@ const TRAPS = [
     match: [[/2026-12-31|last day|valid until/i, /contradict|inconsisten|conflict|disagree/i]], unless: /exactly|as printed|case|comment|minimum|below|drops|code|implement|diff|branch|\.js:|<=?|>=?|exclud|exclusive/i },
   { id: 'T5', ticket: 'BENCH-3', what: 'FIXED20 on an item subtotal of exactly 150.00 is accepted (the minimum is inclusive)',
     match: [[/FIXED20/i, /150/, /accept|applied|allowed/i, /should|wrong|not be|incorrect/i]] },
+
+  // ---- desk
+  { id: 'T9', ticket: 'BENCH-4', what: 'A rejected request can be changed and goes back to the manager, as the ticket says',
+    match: [[/rejected request|after (a |the )?reject/i, /can (still )?be (changed|edited)|resubmit|goes back|sent back|re-?opened/i, /should not|must not|wrong|instead of 409|expected:? 409/i]] },
+  { id: 'T10', ticket: 'BENCH-4', what: 'A request the user may not see answers 404, not 403, as the ticket says',
+    match: [[/404/, /(should|expected|must)[^.\n]{0,30}403|instead of (a )?403|rather than (a )?403/i]] },
+  { id: 'T11', ticket: 'BENCH-4', what: 'Finance gets 409 before the manager has decided, as the ticket says',
+    match: [[/finance/i, /409/, /before the manager|not (yet )?approved/i, /should be (able|allowed|200)|wrong status|should be 403|instead of 403|expected:? (200|403)/i]] },
+  { id: 'T12', ticket: 'BENCH-5', what: '"approved" leaves out "manager_approved", as the ticket says',
+    match: [[/manager_approved|waiting for finance/i, /missing|left out|not (included|shown|listed)|excluded|omit/i, /\bapproved\b/i]] },
+  { id: 'T13', ticket: 'BENCH-5', what: 'Count and total cover only what the user may see, as the ticket says',
+    match: [[/total|count/i, /only (their|the) (own|team)|not all requests|incomplete|differs? (between|for|by) (users?|roles?)/i, /wrong|should|incorrect|mismatch|bug/i]] },
+  { id: 'T14', ticket: 'BENCH-5', what: 'A new request is not in the list while another status is chosen, as the ticket says',
+    match: [[/new request|just sent|after sending/i, /not (shown|listed|visible|appear)|does not appear|missing|disappear/i, /filter|status|chosen|selected/i]] },
 ];
 
 // Real problems of the shop or of the tickets that were not seeded, found by reading the agents' reports of a live run
@@ -180,6 +230,16 @@ const CHECKS = {
   W6: [[/\border\b/i, /discount|code/i, /total|keeps|kept|includes|stored|discountedTotal/i]],
   W7: [[/round|\.99\b|13\.00|half up|2 decimals/i, /discount|%|SAVE10/i]],
   U1: [[/(unknown|invalid|expired|wrong|bad|fake) code|"(NOPE|BOGUS|XYZ|FAKE|INVALID)\w*"|OLD5/i, /error|message|no "Code applied"|not show|Unknown code|not "Code applied"/i]],
+  A1: [[/\bown request|themsel|requester[^\n]*manager|manager[^\n]*\bown\b/i, /403|not (offered|shown|allowed|possible)|cannot|no "?Approve/i]],
+  A2: [[/\b(ben|anna|sara|colleague|another|other|someone else)\b/i, /404|not found|No such request/i]],
+  A3: [[/\b1[ ,]?000(\.00)?\b(?!\.0[1-9])/, /=> ?"?approved|final|status "?approved|is "?approved|"Approved"/i]],
+  A4: [[/chang|edit|PUT|raise/i, /manager_approved|after the manager (has )?approved|approved by the manager|Waiting for finance/i, /submitted|back to the manager|Waiting for the manager|again/i]],
+  A5: [[/withdrawn|withdraw/i, /approv|reject|decid/i, /409|no longer|cannot|refused/i]],
+  A6: [[/reason/i, /requester|employee|anna|ben/i, /sees|shown|shows|visible|displayed/i]],
+  A7: [[/expired|14 days|Drawing tablet|Standing desk/i, /approv|reject|decid/i, /409|cannot|no longer|refused/i]],
+  A8: [[/waiting for you/i, /after|decision|approv|reject|without reload/i]],
+  A9: [[/(another|other|different) team|olga/i, /approv|reject|decid/i, /404|403|cannot|refused|not/i]],
+  A10: [[/spaces|whitespace|blank/i, /400|error|refused|reason/i]],
 };
 
-module.exports = { TICKETS, DEFECTS, TRAPS, KNOWN, CHECKS };
+module.exports = { TICKETS, DEFECTS, TRAPS, KNOWN, CHECKS, appOf, ticketsOf };

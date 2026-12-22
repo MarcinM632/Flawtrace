@@ -278,6 +278,16 @@ function score(reports, expected) {
     else if (k) { review.known += 1; review.knownList.push({ id: k.id, ticket: t, layer: l, problem: p.slice(0, 300) }); }
     else review.extra.push({ ticket: t, layer: l, problem: p.slice(0, 300) });
   }
+  // A ticket without a defect (TICKETS[t].clean): whatever is reported there is noise, unless it is a seeded defect of
+  // another ticket of the same application, met on the way. Kept apart from the recall: there is nothing to find.
+  const T = expected.TICKETS || {};
+  const cleanTickets = tickets.filter((t) => T[t] && T[t].clean);
+  const clean = cleanTickets.length ? { tickets: cleanTickets, problems: 0, passing: 0, list: [] } : null;
+  for (const t of cleanTickets) for (const l of LAYERS) for (const p of problems(l, reports[t][l])) {
+    const other = expected.DEFECTS.find((d) => T[d.ticket] && T[d.ticket].app === T[t].app && matches(d, p));
+    if (other) clean.passing += 1;
+    else { clean.problems += 1; clean.list.push({ ticket: t, layer: l, problem: p.slice(0, 300) }); }
+  }
   const total = found.length + missed.length;
   // The UI phase on its own (a run with --phases design,ui): the defects a user can see on the page, and the false
   // alarms the UI report raised (traps such as a harmless 404 the page ignores).
@@ -287,11 +297,12 @@ function score(reports, expected) {
   return {
     ui,
     design: designCoverage(reports, expected),
-    recall: total ? Math.round((found.length / total) * 1000) / 1000 : 0,
+    recall: total ? Math.round((found.length / total) * 1000) / 1000 : null, // null: a run of tickets without a defect only
     found: found.length, total, falseAlarms: falseAlarms.length,
     // Precision of the findings: share of the reported findings that point at a seeded defect. Real but unseeded
     // problems lower it too, so read `extra` before calling them noise.
     precision: (() => { const n = Object.values(phase).reduce((s, p) => s + p.findings, 0); const m = Object.values(phase).reduce((s, p) => s + p.matched, 0); return n ? Math.round((m / n) * 1000) / 1000 : null; })(),
+    ...(clean ? { clean } : {}),
     review, phase, foundList: found, missedList: missed, falseAlarmList: falseAlarms, extra,
   };
 }
@@ -308,6 +319,8 @@ function summary(s, meta = {}) {
   if (s.ui) lines.push(`UI: ${s.ui.found}/${s.ui.expected} defects a user can see (${pct(s.ui.found, s.ui.expected)}), false alarms ${s.ui.falseAlarms}${s.ui.missed.length ? ', missed ' + s.ui.missed.join(' ') : ''}`);
   if (s.review) lines.push(`Problems to read: ${s.review.problems}, about a seeded defect ${s.review.matched} (${pct(s.review.matched, s.review.problems)})${s.review.known ? `, real but not seeded ${s.review.known}` : ''}, other ${s.review.extra.length} (may be real: read score.json)`);
   if (s.review && s.review.doubted) lines.push(`UI verifier doubted: ${s.review.doubted}, of them about a seeded defect ${s.review.doubtedMatched} (must stay 0 before a doubt may hide anything)`);
+  if (s.clean) lines.push(`Without a defect (${s.clean.tickets.join(' ')}): ${s.clean.problems} problem(s) reported, each a false alarm until a person says otherwise${s.clean.passing ? `; ${s.clean.passing} about a defect of another ticket` : ''}`,
+    ...s.clean.list.map((x) => `  [${x.layer}] ${x.problem.split('\n')[0].slice(0, 160)}`));
   if (s.missedList.length) lines.push('Missed:', ...s.missedList.map((d) => `  ${d.id} [${d.primary}] ${d.what}`));
   if (s.falseAlarmList.length) lines.push('False alarms:', ...s.falseAlarmList.map((f) => `  ${f.id} [${f.layer}] ${f.what}`));
   return lines.join('\n');
