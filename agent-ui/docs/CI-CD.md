@@ -118,15 +118,24 @@ CI/CD › *Add a repository*: a wizard in three steps (repository → what to ch
 | Check | What it does on the push | Time |
 |---|---|---|
 | Quick change review | the review of section 1 on the pushed diff; can fail the pipeline | seconds |
+| API changes | the pushed OpenAPI / Swagger files (JSON, YAML) against the version before the push; no AI, see below | seconds |
 | Static review | requirements of the tickets named in the commit messages vs the code | minutes |
 | Whitebox | exactly the pushed commits (`before..after`), their callers and risks | minutes |
 | Test design, API tests, UI tests | as in Full tests (API on the environment from Sources, UI on the page address of the rule) | minutes |
+
+**API changes** needs no AI and no budget: it compares the two versions of every specification the push changed and lists
+what breaks the callers: a removed operation or answer field, a changed type, a new required field or parameter, a value
+no longer accepted, a stricter limit, a sign-in where there was none. New optional things are listed apart and break
+nothing. A change in a shared schema is one line with the operations it reaches. The rule *reports* the breaking changes
+(the default), *fails the check* on them, or does not look. The repository must be connected in Sources. A file that cannot
+be read is never counted as passed when the rule fails on breaks. References to other files are not followed; the push says
+so. The same comparison runs in Tools › Rescan for the specifications of Sources.
 
 A rule also runs the **saved autotests** (the tests already accepted into `autotests/`) on every push it matches:
 
 | Autotests | What runs | Where |
 |---|---|---|
-| API autotests | the Python suite in `autotests/tests`: all files, or the files ticked in the rule | the environment selected in the app (same secrets, lock and guards as Test suite › Run) |
+| API autotests | the Python suite in `autotests/tests`: all files, or the files ticked in the rule | the API address of Sources with its authorization header (`BASE_URL`, `API_AUTH_HEADER`, `API_AUTH_VALUE`); same lock and guards as Test suite › Run |
 | UI autotests | the Playwright project `autotests/ts-playwright` | the page address of the rule (`BASE_URL`), with the rule's login |
 
 Autotests test the **deployed** app. A webhook arrives before the deploy, so a rule can wait N minutes (*Wait for the

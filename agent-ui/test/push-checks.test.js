@@ -509,3 +509,34 @@ test('a rule with several users: passwords sealed and never shown, kept on an ed
   assert.throws(() => h.m.saveRule({ ...again, id: v.id, users: [{ label: 'approver', username: 'ola', password: '' }] }), /both a user name and a password/);
   assert.equal('users' in h.m.saveRule({ ...again, id: v.id, users: [] }).rules[0], false);
 });
+
+test('API changes: the pushed specification against the one before, without a model; the rule says whether a break fails the commit', async () => {
+  const fx = repoFixture();
+  const spec = (total, extra = '') => `openapi: 3.0.3\ninfo: {title: Shop, version: "1"}\npaths:\n  /orders:\n    get:\n      responses:\n        '200':\n          description: ok\n          content:\n            application/json:\n              schema:\n                type: object\n                properties:\n                  id: {type: integer}\n                  total: {type: ${total}}\n${extra}`;
+  const commit = (text, msg, file = 'api/openapi.yaml') => { fs.mkdirSync(path.join(fx.up, 'api'), { recursive: true }); fs.writeFileSync(path.join(fx.up, file), text); G(fx.up, 'add', '.'); G(fx.up, 'commit', '-qm', msg); return G(fx.up, 'rev-parse', 'HEAD'); };
+  const first = commit(spec('number'), 'specification');
+  const broken = commit(spec('string'), 'total as text');
+  const unread = commit(spec('string') + '  bad: : x', 'typo');
+  const { m, calls } = harness({ clone: fx.clone });
+  assert.throws(() => m.saveRule({ repo: 'acme/shop-api', checks: {}, apiChanges: 'report' }), /Choose at least one/);
+  const id = m.saveRule({ repo: 'acme/shop-api', checks: {}, apiChanges: 'fail', statusToken: 't' }).rules[0].id;
+  const send = (before, after) => { const raw = Buffer.from(JSON.stringify(ghPush({ before, after }))); return m.webhook('github', { 'x-github-event': 'push', 'x-hub-signature-256': 'sha256=' + crypto.createHmac('sha256', m.view().secret).update(raw).digest('hex') }, raw); };
+  const push = async (before, after) => {
+    await send(before, after);
+    for (let i = 0; i < 200; i++) { await m.tick(); const e = m.events()[0]; if (e && e.after === after && !['running', 'queued'].includes(e.status)) return e; await new Promise((ok) => setTimeout(ok, 20)); }
+    throw new Error('not finished');
+  };
+  let e = await push(first, broken);
+  assert.equal(e.verdict, 'fail'); assert.match(e.summary, /API: 1 breaking change/);
+  assert.deepEqual(e.contract.files.map((f) => [f.file, f.items]), [['api/openapi.yaml', ['GET /orders: "total": the type changed from number to string']]]);
+  assert.equal(calls.statuses.at(-1).body.state, 'failure');
+  // The first version of the file has nothing before it; a push without a specification says so; both pass.
+  e = await push(fx.after, first); assert.equal(e.verdict, 'pass'); assert.match(e.contract.files[0].note, /new specification/);
+  e = await push(fx.before, fx.after); assert.equal(e.verdict, 'pass'); assert.equal(e.contract, null); assert.match(e.summary, /no specification changed/);
+  // A file that cannot be read is no pass.
+  e = await push(broken, unread); assert.equal(e.verdict, 'error'); assert.match(e.contract.files[0].note, /could not be compared: YAML line \d+/);
+  // "Report": the same break is told, the commit is judged by the other checks.
+  m.saveRule({ id, checks: { static: true }, apiChanges: 'report' });
+  await send(broken, commit(spec('boolean'), 'another type'));
+  assert.match(calls.cases[0].details, /Breaking changes of the API[^]*the type changed from string to boolean/);
+});

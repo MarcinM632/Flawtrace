@@ -25,6 +25,11 @@ function tlParams(e){
   }
   return h;
 }
+/** What a new version of an API changes for its callers (lib/api-diff.js). Used here and by Checks on push. */
+function contractHtml(c,label){
+  const rows=(l,n)=>`<ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}${n>l.length?`<li>and ${n-l.length} more</li>`:''}</ul>`;
+  return `<div class="tl-ct">${c.breaking?`<b class="tl-br">${esc(label)}: ${c.breaking} breaking change${c.breaking>1?'s':''} for the callers</b>${rows(c.items,c.breaking)}`:`<b>${esc(label)}: nothing breaks for the callers</b>`}${c.other?`<details><summary>${c.other} other change${c.other>1?'s':''}</summary>${rows(c.others,c.other)}</details>`:''}</div>`;
+}
 function tlReport(){
   const h=TL.data&&TL.data.history[0];
   if(!h)return '';
@@ -33,6 +38,7 @@ function tlReport(){
   s+=h.baseline?'first scan, this is now the reference state':`${h.added.length} new · ${h.changed.length} with changed parameters · ${h.removed.length} removed`;
   s+='</div>';
   if(!h.baseline&&(h.removed.length))s+='<div class="tl-rep bad">Removed: <span class="mono">'+h.removed.map(esc).join(', ')+'</span></div>';
+  s+=f.filter(x=>x.contract&&(x.contract.breaking||x.contract.other)).map(x=>contractHtml(x.contract,x.label)).join('');
   if(bad.length)s+='<div class="tl-rep warn"><b>Not refreshed, the cached copy was kept:</b><ul>'+bad.map(x=>`<li>${esc(x.label)}${x.message?': '+esc(x.message):''}</li>`).join('')+'</ul></div>';
   return s;
 }
@@ -86,7 +92,7 @@ function renderTools(){
     if(!confirm('Download the API specifications again and compare every endpoint with the previous scan? A specification that cannot be downloaded keeps its previous copy.'))return;
     TL.busy=true;renderTools();
     try{TL.data=await api('/api/tools/rescan',{method:'POST'});TL.error=null;const h=TL.data.history[0];
-      toast(h&&!h.baseline?`Scan finished: ${h.added.length} new, ${h.changed.length} changed, ${h.removed.length} removed`:'Scan finished')}
+      toast(h&&!h.baseline?`Scan finished: ${h.added.length} new, ${h.changed.length} changed, ${h.removed.length} removed`+(n=>n?`, ${n} breaking`:'')((h.fetched||[]).reduce((s,x)=>s+(x.contract?x.contract.breaking:0),0)):'Scan finished')}
     catch(err){toast(err.message,'bad')}
     TL.busy=false;renderTools();
   };

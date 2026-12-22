@@ -1205,6 +1205,8 @@ pre.errpre{border-color:color-mix(in srgb,var(--danger) 35%,transparent);backgro
 .tl-rep{padding:6px 20px 12px;font-size:12.5px;color:var(--text-primary)}
 .tl-rep.bad{color:var(--danger)}.tl-rep.warn{color:var(--warning)}
 .tl-rep ul{margin:4px 0 0;padding-left:18px}
+.tl-ct{margin:0 20px 12px;font-size:12.5px;line-height:1.5;color:var(--text-primary)}.tl-ct .tl-br{color:var(--danger)}.tl-ct ul{margin:4px 0 6px;padding-left:18px;overflow-wrap:anywhere}.tl-ct summary{cursor:pointer;color:var(--text-secondary)}
+.cx-results .tl-ct{margin:0;flex-basis:100%}
 .tl-gw{margin-bottom:22px}
 .tl-gw h4{margin:0 0 10px;font-family:var(--sans);font-size:12px;font-weight:500;text-transform:none;color:var(--text-secondary)}
 .tl-grp{border:1px solid var(--border-subtle);border-radius:var(--r-sm);margin-bottom:6px;background:var(--bg-subtle);overflow:hidden;transition:border-color .15s}

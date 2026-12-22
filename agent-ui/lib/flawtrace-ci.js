@@ -401,6 +401,7 @@ async function pushMain(pc) {
       if (STRICT) failed = true;
       continue;
     }
+    for (const f of (e.contract && e.contract.files) || []) for (const x of f.items || []) log(`  API change that breaks callers (${f.file}): ${x}`);
     for (const k of ['api', 'ui']) {
       const p = e.autotests && e.autotests[k];
       if (!p) continue;

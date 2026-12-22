@@ -258,7 +258,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       id: r.id, name: r.name, enabled: r.enabled !== false, provider: r.provider || 'any', repo: r.repo || '', branches: r.branches || '', sourceRepo: r.sourceRepo || '',
       checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, analysis: !!r.checks.analysis, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
       family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, ...(r.users && r.users.length ? { userLabel: r.userLabel || '', users: r.users.map((u) => ({ label: u.label, username: u.username, passwordSet: !!u.password })) } : {}), budgetUsd: r.budgetUsd || 0,
-      failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
+      failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, apiChanges: r.apiChanges || 'report', statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
       autotests: autotestsOf(r), waitFor: r.waitFor || 'review', aiTests: (r.aiTests || []).map((t) => ({ kind: t.kind, target: t.target, tokenSet: !!t.token })),
       notifySet: !!r.notifyUrl, notifyHint: r.notifyUrl ? hostOf(secrets.open(r.notifyUrl)) : '', notifyOn: r.notifyOn || 'problems',
     };
@@ -317,7 +317,8 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
         return out;
       }).filter((t, i, a) => a.findIndex((x) => x.kind === t.kind && x.target === t.target) === i);
     }
-    if (!Object.values(r.checks).some(Boolean) && !(r.autotests && (r.autotests.api || r.autotests.ui)) && !(r.aiTests && r.aiTests.length)) throw err('Choose at least one check, autotests or AI test.');
+    r.apiChanges = ['report', 'fail', 'off'].includes(b.apiChanges) ? b.apiChanges : (old.apiChanges || 'report');
+    if (!Object.values(r.checks).some(Boolean) && r.apiChanges !== 'fail' && !(r.autotests && (r.autotests.api || r.autotests.ui)) && !(r.aiTests && r.aiTests.length)) throw err('Choose at least one check, autotests or AI test.');
     if (b.waitFor !== undefined) r.waitFor = ['review', 'autotests', 'all'].includes(b.waitFor) ? b.waitFor : 'review';
     r.family = ['core', 'svc', 'mcp'].includes(b.family) ? b.family : (old.family || 'core');
     if (b.url !== undefined) {
@@ -416,6 +417,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     const head = e.verdict === 'pass' ? 'Passed' : e.verdict === 'fail' ? 'FAILED' : 'Needs a look';
     const msg = (((e.commits || [])[(e.commits || []).length - 1] || {}).message || '').split('\n')[0];
     const lines = [`Flawtrace: ${head} - ${e.repo || 'repository'} @ ${e.branch} (${String(e.after || '').slice(0, 8)})`, msg ? `"${clip(msg, 140)}"${e.pusher ? ' by ' + clip(e.pusher, 60) : ''}` : '', e.summary];
+    if (e.contract && e.contract.breaking) lines.push(...e.contract.files.flatMap((f) => f.items || []).slice(0, 5).map((x) => '  breaks callers: ' + clip(x, 200)));
     for (const k of ['api', 'ui']) { const p = e.autotests && e.autotests[k]; if (p && p.failures && p.failures.length) lines.push(...p.failures.slice(0, 5).map((f) => `  failed: ${clip(f.test, 120)}${f.why ? ' - ' + clip(f.why, 160) : ''}`)); }
     if (link) lines.push(link);
     const body = chatBody(url, { text: lines.filter(Boolean).join('\n'), head, title: lines[0], lines: lines.slice(1).filter(Boolean), verdict: e.verdict, repo: e.repo, branch: e.branch, commit: e.after, summary: e.summary, rule: e.ruleName, link });
@@ -452,7 +454,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       message: clip(((e.commits || [])[(e.commits || []).length - 1] || {}).message || '', 160).split('\n')[0], pusher: e.pusher, compareUrl: e.compareUrl,
       ruleId: e.ruleId || '', ruleName: e.ruleName || '', status: e.status, note: e.note || '', reviewId: e.reviewId || '', caseId: e.caseId || '',
       verdict: e.verdict || '', summary: e.summary || '', statusNote: e.statusNote || '', notifyNote: e.notifyNote || '', finishedAt: e.finishedAt || null, sourceRepo: e.sourceRepo || '', skipped: e.skipped || [],
-      autotests: e.autotests ? publicAutotests(e.autotests) : null, waitFor: e.waitFor || 'review', impact: e.impact || null,
+      contract: e.contract || null, autotests: e.autotests ? publicAutotests(e.autotests) : null, waitFor: e.waitFor || 'review', impact: e.impact || null,
     };
   }
 
@@ -488,7 +490,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (onPushed) { try { onPushed(ev); } catch (_) { /* the checks of the push do not depend on it */ } }
     const all = cfg().rules.filter((r) => matches(r, ev));
     // A rule with only AI tests has nothing to do on a push: its tests run from the pipeline's ai-tests job.
-    const rules = all.filter((r) => r.checks.review || STAGES.some((k) => r.checks[k]) || wantsAutotests(r));
+    const rules = all.filter((r) => r.checks.review || r.apiChanges === 'fail' || STAGES.some((k) => r.checks[k]) || wantsAutotests(r));
     if (all.length && !rules.length) return { ignored: 'only AI tests are chosen for this repository; they run in the ai-tests job' };
     const base = { at: now(), via: ev.via || 'webhook', provider: ev.provider, repo: ev.repo, branch: ev.branch, before: ev.before || '', after: ev.after, commits: ev.commits, urls: ev.urls || [], webUrl: ev.webUrl || '', compareUrl: ev.compareUrl || '', pusher: ev.pusher || '', projectId: ev.projectId || null, forced: !!ev.forced };
     if (!rules.length) {
@@ -555,6 +557,38 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     return { sources, defs, config: cfgFile, repoInfo: { testFiles, deps } };
   }
 
+  /**
+   * The specification files the push changed, each compared with its version before the push (lib/api-diff.js).
+   * null when it changed none. { files: [{ file, note?, breaking, other, items, others }], breaking, other, unread }
+   */
+  async function contractOf(p, base, after) {
+    const apiDiff = require('./api-diff'), yaml = require('./yaml-lite');
+    const st = await git(['-C', p, 'diff', '--name-status', '-z', '-M', base, after, '--', '*.json', '*.yaml', '*.yml']);
+    if (st.code !== 0) throw new Error('the changed files could not be listed');
+    const parts = st.out.split('\0'), changed = [];
+    for (let i = 0; i < parts.length && parts[i];) { const s = parts[i][0]; if (s === 'R' || s === 'C') { changed.push({ s, from: parts[i + 1], to: parts[i + 2] }); i += 3; } else { changed.push({ s, from: parts[i + 1], to: parts[i + 1] }); i += 2; } }
+    const show = async (rev, f) => { const r = await git(['-C', p, 'show', `${rev}:${f}`]); return r.code === 0 && r.out.length < 8e6 ? r.out : ''; };
+    const looks = (t) => /(^|[{,])\s*["']?(openapi|swagger)["']?\s*:\s*["']?[23]\./m.test(t.slice(0, 20000));
+    const files = [];
+    for (const c of changed.filter((x) => !/(^|\/)(node_modules|vendor|package(-lock)?\.json$)/.test(x.to)).slice(0, 60)) {
+      if (files.length >= 10) break;
+      const [old, now2] = await Promise.all([c.s === 'A' ? '' : show(base, c.from), c.s === 'D' ? '' : show(after, c.to)]);
+      if (!looks(old) && !looks(now2)) continue;
+      const row = { file: c.to, breaking: 0, other: 0, items: [], others: [] };
+      files.push(row);
+      if (!looks(old)) { row.note = 'a new specification, nothing to compare with'; continue; }
+      if (!looks(now2)) { row.note = 'the specification is gone from the repository'; continue; }
+      try {
+        const [a, b] = [yaml.read(old), yaml.read(now2)];
+        Object.assign(row, apiDiff.brief(apiDiff.diff(a, b)));
+        if (/["']?\$ref["']?\s*:\s*["']?[^#"'\s]/.test(now2)) row.note = 'it refers to other files; what is in them is not compared';
+      } catch (x) { row.unread = true; row.note = 'could not be compared: ' + clip(x.message, 200); }
+    }
+    if (!files.length) return null;
+    const sum = (k) => files.reduce((n, f) => n + f[k], 0);
+    return { files, breaking: sum('breaking'), other: sum('other'), unread: files.filter((f) => f.unread).length };
+  }
+
   async function startInner(e, rule, inlineDiff) {
     e.status = 'running'; e.startedAt = now(); e.note = '';
     const src = sourceRepoFor(rule, e);
@@ -589,6 +623,12 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       if (reached && reached.services.length) e.impact = { services: reached.services.map((s) => ({ name: s.name, kind: s.kind, files: s.files.length, endpoints: s.endpoints.slice(0, 20), screens: s.screens.slice(0, 20), whole: !!s.whole })), dependents: reached.dependents.map((d) => ({ name: d.name, kind: d.kind, via: d.via, through: d.through, depth: d.depth })), unmapped: reached.unmapped.length };
       else reached = null; }
 
+    // 0. What the pushed OpenAPI / Swagger files break for the callers of the API (no model).
+    if ((rule.apiChanges || 'report') !== 'off') {
+      if (codeOk) { try { e.contract = await contractOf(src.path, e.base, e.after); } catch (x) { e.skipped.push({ check: 'API changes', why: clip(x.message, 200) }); } }
+      else if (rule.apiChanges === 'fail') e.skipped.push({ check: 'API changes', why: src ? 'the pushed commits are not in the local copy' : 'the repository is not connected in Sources' });
+    }
+
     // 1. Quick change review: the added lines only.
     if (rule.checks.review) {
       if (diff && diff.trim()) {
@@ -607,6 +647,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (STAGES.some((k) => stages[k])) {
       const t = taskFor({ ...e, stat }, codeOk ? src.name : '');
       if (reached) t.details += '\n\n' + require('./service-map').impactMarkdown(reached) + '\nCheck the services that depend on the change too: a broken contract shows up there first.';
+      if (e.contract && e.contract.breaking) t.details += '\n\nBreaking changes of the API found by comparing its specification before and after this push:\n' + e.contract.files.flatMap((f) => f.items || []).slice(0, 15).map((x) => '- ' + clip(x, 300)).join('\n');
       try {
         const c = fullTests.createCase(t.ticket, t.details, { stages, family: rule.family, url: rule.url, budgetUsd: rule.budgetUsd || 0, ...loginOf(rule), commit: e.after || '', waitDeployMin: rule.waitDeployMin != null ? rule.waitDeployMin : 15 });
         e.caseId = c.id;
@@ -634,10 +675,10 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
         }
       }
     }
-    if (!e.reviewId && !e.caseId && !e.autotests) { e.status = 'failed'; e.finishedAt = now(); e.note = e.note || 'Nothing could start: ' + e.skipped.map((s) => `${s.check}: ${s.why}`).join('; '); }
+    if (!e.reviewId && !e.caseId && !e.autotests && !(rule.apiChanges === 'fail' && codeOk)) { e.status = 'failed'; e.finishedAt = now(); e.note = e.note || 'Nothing could start: ' + e.skipped.map((s) => `${s.check}: ${s.why}`).join('; '); }
     saveEvents();
     if (e.autotests) driveAutotests(e, rule);
-    await postStatus(e, e.status === 'failed' ? 'error' : 'pending', e.status === 'failed' ? clip(e.note, 139) : `Checking: ${[e.reviewId ? 'change review' : '', ...STAGES.filter((k) => stages[k]), e.autotests && e.autotests.api ? 'API autotests' : '', e.autotests && e.autotests.ui ? 'UI autotests' : ''].filter(Boolean).join(', ')}`);
+    await postStatus(e, e.status === 'failed' ? 'error' : 'pending', e.status === 'failed' ? clip(e.note, 139) : `Checking: ${[e.contract || rule.apiChanges === 'fail' ? 'API changes' : '', e.reviewId ? 'change review' : '', ...STAGES.filter((k) => stages[k]), e.autotests && e.autotests.api ? 'API autotests' : '', e.autotests && e.autotests.ui ? 'UI autotests' : ''].filter(Boolean).join(', ')}`);
     saveEvents();
   }
 
@@ -696,6 +737,11 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
         if (!reviewDone || !caseDone || !autoDone) continue;
         const parts = [];
         let fail = false, broken = false;
+        if (e.contract || rule.apiChanges === 'fail') {
+          const ct = e.contract || { files: [], breaking: 0, unread: 0 };
+          parts.push(ct.breaking ? `API: ${ct.breaking} breaking change${ct.breaking > 1 ? 's' : ''}` : ct.unread ? 'API: a specification could not be read' : e.contract ? 'API: nothing breaks for the callers' : 'API: no specification changed');
+          if (rule.apiChanges === 'fail') { if (ct.breaking) fail = true; else if (ct.unread || (e.skipped || []).some((s) => s.check === 'API changes')) broken = true; }
+        }
         if (rv) {
           if (rv.status === 'error') { broken = true; parts.push('review failed'); }
           else { const c = rv.result.counts; parts.push(`review ${rv.result.verdict} (${c.critical} critical, ${c.major} major, ${c.minor} minor)`); if (rv.result.verdict === 'fail') fail = true; else if (rv.result.verdict === 'incomplete') broken = true; }

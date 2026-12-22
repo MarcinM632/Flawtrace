@@ -680,21 +680,31 @@ function refreshRepos({ maxAgeMs = 120000 } = {}) {
 const SPEC_GUESSES = ['/v3/api-docs', '/openapi.json', '/swagger.json', '/v2/api-docs', '/swagger/v1/swagger.json', '/api-docs'];
 
 async function fetchSpecDoc(url, headers) {
-  const res = await fetch(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(30000) });
+  const res = await fetch(url, { headers: { Accept: 'application/json, application/yaml;q=0.9, */*;q=0.5', ...headers }, signal: AbortSignal.timeout(30000) });
   const text = await res.text();
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  try { const d = JSON.parse(text); if (d.openapi || d.swagger) return d; } catch (_) { /* maybe the Swagger UI page */ }
+  const asSpec = (t) => { const d = /^\s*</.test(t) ? null : require('./yaml-lite').read(t); return d && (d.openapi || d.swagger) ? d : null; };
+  try { const d = asSpec(text); if (d) return d; } catch (e) { if (/^\s*["']?(openapi|swagger)["']?\s*:/m.test(text)) throw e; /* else maybe the Swagger UI page */ }
   // A Swagger UI page: the document is usually next to it under a well known path.
   const origin = new URL(url).origin;
-  const fromPage = (text.match(/url:\s*["']([^"']+\.json[^"']*)["']/) || [])[1];
+  const fromPage = (text.match(/url:\s*["']([^"']+\.(?:json|ya?ml)[^"']*)["']/) || [])[1];
   const candidates = [...(fromPage ? [new URL(fromPage, url).href] : []), ...SPEC_GUESSES.map((g) => origin + g)];
   for (const u of candidates) {
     try {
       const r = await fetch(u, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(20000) });
-      if (r.ok) { const d = JSON.parse(await r.text()); if (d.openapi || d.swagger) return d; }
+      if (r.ok) { const d = asSpec(await r.text()); if (d) return d; }
     } catch (_) { /* next guess */ }
   }
-  throw new Error('No OpenAPI or Swagger JSON found at this address. Use the address of the JSON document.');
+  throw new Error('No OpenAPI or Swagger document found at this address. Use the address of the JSON or YAML document.');
+}
+
+/** Saves a specification and says what it changed for the callers of the API, against the copy it replaces (lib/api-diff.js). */
+function keepSpec(file, doc) {
+  const apiDiff = require('./api-diff');
+  let contract = null;
+  try { const old = JSON.parse(fs.readFileSync(file, 'utf8')); if (apiDiff.isSpec(old) && apiDiff.isSpec(doc)) contract = apiDiff.brief(apiDiff.diff(old, doc)); } catch (_) { /* the first copy */ }
+  fs.writeFileSync(file, JSON.stringify(doc));
+  return contract;
 }
 
 /** Downloads every configured specification into DATA_DIR/specs. A failed download keeps the previous copy. */
@@ -707,8 +717,8 @@ async function fetchSpecs() {
     try {
       const doc = await fetchSpecDoc(s.url, headers);
       const parsed = openapi.parseSpec(doc, s.name);
-      fs.writeFileSync(path.join(SPECS_DIR, s.name + '.json'), JSON.stringify(doc));
-      results.push({ label: s.name, ok: true, operations: parsed.endpoints.length, message: '' });
+      const contract = keepSpec(path.join(SPECS_DIR, s.name + '.json'), doc);
+      results.push({ label: s.name, ok: true, operations: parsed.endpoints.length, message: '', contract });
     } catch (e) {
       results.push({ label: s.name, ok: false, operations: null, message: e.message });
     }
@@ -722,12 +732,12 @@ async function fetchSpecs() {
 
 /** A specification uploaded as a file instead of downloaded. */
 function uploadSpec(name, text) {
-  const doc = JSON.parse(text);
-  if (!doc.openapi && !doc.swagger) throw new Error('The file is not an OpenAPI or Swagger JSON document');
-  const n = 'upload-' + (safeName(name).replace(/\.json$/, '') || 'api');
+  const doc = require('./yaml-lite').read(text);
+  if (!doc || (!doc.openapi && !doc.swagger)) throw new Error('The file is not an OpenAPI or Swagger document');
+  const n = 'upload-' + (safeName(name).replace(/\.(json|ya?ml)$/, '') || 'api');
   fs.mkdirSync(SPECS_DIR, { recursive: true });
-  fs.writeFileSync(path.join(SPECS_DIR, n + '.json'), JSON.stringify(doc));
-  return { name: n, operations: openapi.parseSpec(doc, n).endpoints.length };
+  const operations = openapi.parseSpec(doc, n).endpoints.length; // before the old copy is replaced
+  return { name: n, operations, contract: keepSpec(path.join(SPECS_DIR, n + '.json'), doc) };
 }
 
 const catalogue = () => openapi.loadFolder(SPECS_DIR);

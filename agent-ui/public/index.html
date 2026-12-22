@@ -645,7 +645,7 @@
         </div>
         <div class="field"><label>Specifications</label>
           <div id="srcSpecs" class="src-rows"></div>
-          <div class="src-acts"><button type="button" class="btn sm" id="srcSpecAdd">Add address</button><button type="button" class="btn sm" id="srcSpecFile">Upload JSON</button><input type="file" id="srcSpecInput" accept=".json,application/json" hidden></div>
+          <div class="src-acts"><button type="button" class="btn sm" id="srcSpecAdd">Add address</button><button type="button" class="btn sm" id="srcSpecFile">Upload file</button><input type="file" id="srcSpecInput" accept=".json,.yaml,.yml,application/json" hidden></div>
         </div>
         <label class="tl-chk"><input type="checkbox" id="srcRO" class="su-cb"> Read only. Agents may only send GET requests.</label>
         <div class="src-save"><button type="button" class="go" id="srcApiSave">Save and import endpoints</button><span class="err" id="srcApiErr"></span></div>
@@ -1009,6 +1009,7 @@
         <div class="cx-gh"><b>Review the change</b><small>seconds · reads only the added lines</small></div>
         <label class="cx-opt"><input type="checkbox" id="cxReview"><span><b>Change review</b><small>Bugs and risks on the changed lines, as notes on the pull request.</small></span></label>
         <div class="cx-inline" id="cxFailRow">Fail the check on <select id="cxFailOn"><option value="critical">critical findings</option><option value="major">major findings and worse</option><option value="minor">any finding</option><option value="never">nothing (only report)</option></select></div>
+        <div class="cx-inline"><label for="cxApiChanges"><b>API changes</b> that break callers, found in the changed OpenAPI or Swagger files:</label> <select id="cxApiChanges"><option value="report">report them</option><option value="fail">fail the check</option><option value="off">do not look</option></select></div>
       </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Run the agents</b><small>minutes · uses the AI budget</small></div>

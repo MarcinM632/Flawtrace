@@ -93,7 +93,7 @@ async function rescan() {
   return getTools();
 }
 
-/** After a specification was uploaded as a file: compare without downloading. */
-async function refresh() { record([]); return getTools(); }
+/** After a specification was uploaded as a file (what uploadSpec returned): compare without downloading. */
+async function refresh(up = null) { record(up ? [{ label: up.name, ok: true, operations: up.operations, message: '', contract: up.contract }] : []); return getTools(); }
 
 module.exports = { diffCatalogues, getTools, refresh, rescan };

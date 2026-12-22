@@ -684,7 +684,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/sources/specs/upload') {
       const b = await body(req, 3e7);
       if (!b || b.__tooLarge) return json(res, 413, { error: 'The file is too large' });
-      try { const r = sources.uploadSpec(b.name, b.text); await toolsLib.refresh(); return json(res, 200, r); } catch (e) { return json(res, 400, { error: e.message }); }
+      try { const r = sources.uploadSpec(b.name, b.text); await toolsLib.refresh(r); return json(res, 200, r); } catch (e) { return json(res, 400, { error: e.message }); }
     }
     if (req.method === 'GET' && p === '/api/sources/knowledge') return json(res, 200, sources.knowledgeFiles());
     if (req.method === 'GET' && p === '/api/sources/app-model') return json(res, 200, sources.appModel());

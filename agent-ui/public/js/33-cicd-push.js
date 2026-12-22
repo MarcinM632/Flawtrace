@@ -13,7 +13,7 @@ const cxVerdict = (e) => e.status === 'done'
   : e.status === 'running' ? ['warn', 'checking'] : e.status === 'queued' ? ['muted', 'waiting'] : e.status === 'failed' ? ['bad', 'could not start'] : ['muted', e.status];
 const cxWhat = (r) => {
   const at = r.autotests || {};
-  return [r.checks.review ? 'Change review' : '', ...CX_AGENTS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' : '', at.ui ? 'UI autotests' : '', ...cxAiNames(r)].filter(Boolean);
+  return [r.checks.review ? 'Change review' : '', r.apiChanges === 'fail' ? 'API changes' : '', ...CX_AGENTS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' : '', at.ui ? 'UI autotests' : '', ...cxAiNames(r)].filter(Boolean);
 };
 const CX_AI_KIND = { mcp: 'MCP server', ai: 'AI assistant', 'mcp-prompts': 'MCP prompts' };
 const cxAiNames = (r) => (r.aiTests || []).map((t) => `${CX_AI_KIND[t.kind] || t.kind}: ${(CX_AI.find((x) => x.kind === t.kind && x.target === t.target) || {}).label || t.target}`);
@@ -134,6 +134,10 @@ function cxAutotests(e) {
     return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail${x.quarantined ? ' cx-dim' : ''}">${x.quarantined ? '○' : '✗'} ${esc(x.test)}${x.kind && CX_KIND[x.kind] ? ` <span class="tg">${CX_KIND[x.kind]}</span>` : ''}${x.quarantined ? ' <span class="tg">QUARANTINED</span>' : ''}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}${p.impact ? `<div class="ci-push-meta">${esc(p.impact)}</div>` : ''}`;
   });
 }
+/** What the pushed specification files change for the callers of the API. */
+function cxContract(c) {
+  return c.files.map((f) => (f.note && !f.breaking && !f.other ? `<div class="tl-ct"><b>${esc(f.file)}</b>: ${esc(f.note)}</div>` : contractHtml(f, f.file) + (f.note ? `<div class="tl-ct cx-dim">${esc(f.note)}</div>` : ''))).join('');
+}
 /** What the push reaches, from the service map: changed services (with endpoints and screens) and those that depend on them. */
 function cxImpact(e) {
   const im = e.impact;
@@ -152,6 +156,7 @@ function cxPushes() {
       e.reviewId ? `<span class="cx-res"><b>Change review</b> <a href="#" data-cip-review="${esc(e.reviewId)}">open</a></span>` : '',
       e.caseId ? `<span class="cx-res"><b>Agents</b> <a href="#" data-cip-case="${esc(e.caseId)}">open the Full test</a></span>` : '',
       ...cxAutotests(e),
+      e.contract ? cxContract(e.contract) : '',
     ].filter(Boolean).join('');
     return `<div class="ci-push">
       <div class="ci-dh"><span class="qt-chip ${cls}">${esc(word)}</span><b>${esc(e.repo)}</b><span>on <b>${esc(e.branch)}</b></span><span class="mono cx-dim">${esc(e.after.slice(0, 8))}</span>
@@ -201,7 +206,7 @@ function cxOpen(r, step = 1) {
   $w('cxBranches').value = r.branches;
   $w('cxApi').value = (r.apiUrl || '').replace(/\/api\/v4$/, '');
   $w('cxReview').checked = !!r.checks.review;
-  $w('cxFailOn').value = r.failOn || 'critical';
+  $w('cxFailOn').value = r.failOn || 'critical'; $w('cxApiChanges').value = r.apiChanges || 'report';
   document.querySelectorAll('#cxWiz [data-ck]').forEach((c) => { c.checked = !!r.checks[c.dataset.ck]; });
   $w('cxBudget').value = r.budgetUsd;
   const at = r.autotests || {};
@@ -286,7 +291,7 @@ function cxBody() {
     id: W.id || undefined, name: $w('cxName').value.trim() || $w('cxRepo').value, provider: W.prov, repo: $w('cxRepo').value,
     branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value,
     budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, userLabel: '', users: [], ...login,
-    apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked,
+    apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked, apiChanges: $w('cxApiChanges').value,
     autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
     aiTests: cxAiBody(),
     ...(password ? { password } : {}),
@@ -303,7 +308,7 @@ $w('cxSave').onclick = async () => {
     ciPushRender();
     cxStep(3);
   } catch (e) { $w('cxMsg2').textContent = e.message; }
-  function missing(x) { return Object.values(x.checks).some(Boolean) || x.autotests.api || x.autotests.ui || x.aiTests.length ? '' : 'Choose at least one thing to check.'; }
+  function missing(x) { return Object.values(x.checks).some(Boolean) || x.autotests.api || x.autotests.ui || x.aiTests.length || x.apiChanges === 'fail' ? '' : 'Choose at least one thing to check.'; }
 };
 
 /* ---- step 3: connect ---- */
