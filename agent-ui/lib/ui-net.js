@@ -34,9 +34,10 @@ async function attach(page, policy) {
   await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
 }
 
-/** A page of a context with the rules on, for it and for every tab it opens. */
+/** A page of a context with the rules on, for it and for every tab it opens. policy.state: the saved session, for its sessionStorage. */
 async function newPage(ctx, policy) {
   const page = await ctx.newPage();
+  await require('./ui-session').seed(page, policy.state);
   await attach(page, policy);
   ctx.on('page', (p) => { attach(p, policy).catch(() => {}); });
   return page;
@@ -45,7 +46,7 @@ async function newPage(ctx, policy) {
 /** The --init-page file of the Playwright MCP server: the same rules in the agent's browser. The policy is a separate
  *  file of the run (it can hold access headers), removed when the run ends. */
 function initPageCode(policyFile) {
-  return `const fs = require('fs');\nmodule.exports = { default: async ({ page }) => { const p = JSON.parse(fs.readFileSync(${JSON.stringify(policyFile)}, 'utf8')); await require(${JSON.stringify(__filename)}).attach(page, p); } };\n`;
+  return `const fs = require('fs');\nmodule.exports = { default: async ({ page }) => { const p = JSON.parse(fs.readFileSync(${JSON.stringify(policyFile)}, 'utf8')); const s = require(${JSON.stringify(require.resolve('./ui-session'))}); await s.seed(page, s.load(s.fileOf(process.argv))); await require(${JSON.stringify(__filename)}).attach(page, p); } };\n`;
 }
 
 module.exports = { attach, initPageCode, newPage };

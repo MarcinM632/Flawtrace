@@ -1,28 +1,23 @@
-# Performance
+# Test wydajności
 
-**Advanced › Performance** answers three questions about the API in Sources, without a model and at no cost:
+**Advanced › Performance** odpowiada na trzy pytania o API ze Sources, bez modelu i bez kosztu:
 
-1. How fast does it answer?
-2. Up to how many users at once does it keep to the goal?
-3. Is it slower than last time?
+1. Jak szybko odpowiada?
+2. Do ilu użytkowników naraz mieści się w celu?
+3. Czy jest wolniejsze niż ostatnio?
 
-## A test
+## Przebieg
 
-Give the paths to load (one per line, real values instead of `{id}`), the highest number of users and the goal: 95 % of
-answers within X ms, at most Y % of errors. The test goes up in steps, for 50 users: 1, 5, 10, 25, 50, the same time on
-each. A user sends the next request when the answer to the last one has come. A short warm-up is not counted.
+Podajesz ścieżki do obciążenia (jedna w wierszu, z prawdziwą wartością zamiast `{id}`), największą liczbę użytkowników i cel: 95 % odpowiedzi w X ms, najwyżej Y % błędów. Test rośnie krokami, dla 50 użytkowników: 1, 5, 10, 25, 50, na każdym tyle samo czasu. Użytkownik wysyła następne żądanie, gdy przyszła odpowiedź na poprzednie. Krótka rozgrzewka nie wchodzi do wyniku.
 
-The result names the highest step that kept to the goal, and shows for each step the requests per second, the time within
-which 50, 95 and 99 % of the answers came, and the errors by kind. Below it: the same per path, slowest first.
+Wynik podaje najwyższy krok, który zmieścił się w celu, a dla każdego kroku: liczbę żądań na sekundę, czas, w którym przyszło 50, 95 i 99 % odpowiedzi, oraz błędy według rodzaju. Niżej to samo dla każdej ścieżki, od najwolniejszej.
 
-A second test with the same address, paths, users and time is compared with the last finished one. A step counts as slower
-only when its 95 % time grew by more than 20 % and by more than 20 ms, and both tests had at least 40 good answers in it.
+Kolejny test z tym samym adresem, ścieżkami, liczbą użytkowników i czasem jest porównywany z ostatnim zakończonym. Krok liczy się jako wolniejszy dopiero wtedy, gdy jego czas dla 95 % odpowiedzi wzrósł o ponad 20 % i o ponad 20 ms, a w obu testach było w nim co najmniej 40 dobrych odpowiedzi.
 
-## Limits
+## Ograniczenia
 
-- GET requests only, to the address in Sources, with its authorization header. At most 100 users, 60 s per step, 20 paths.
-- It stops by itself when almost every request fails (no connection or HTTP 5xx).
-- It holds the environment while it runs: agents and autotests wait, and it does not start while one of them works.
-- The load comes from this computer, in a process of its own. When the computer was too busy to measure well, the result
-  says so. The way to the server is part of every time, so compare tests made from the same place.
-- Use a test environment you are allowed to load. The page does not exist in Flawtrace Cloud.
+- Tylko żądania GET, tylko pod adres ze Sources, z jego nagłówkiem autoryzacji. Najwyżej 100 użytkowników, 60 s na krok, 20 ścieżek.
+- Test zatrzymuje się sam, gdy prawie każde żądanie kończy się błędem (brak połączenia albo HTTP 5xx).
+- Na czas testu zajmuje środowisko: agenci i autotesty czekają, a test nie ruszy, gdy któryś z nich pracuje.
+- Obciążenie wychodzi z tego komputera, z osobnego procesu. Gdy komputer był zbyt zajęty, żeby dobrze zmierzyć, wynik o tym mówi. Droga do serwera jest częścią każdego czasu, więc porównuj testy z tego samego miejsca.
+- Używaj środowiska testowego, które wolno Ci obciążać. W Flawtrace Cloud tej strony nie ma.

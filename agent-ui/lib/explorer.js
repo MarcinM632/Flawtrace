@@ -14,6 +14,8 @@ const path = require('path');
 const guard = require('./net-guard');
 const { loadPlaywright } = require('./pentest-browser');
 const siteLib = require('./ui-site');
+const { settled, watch } = require('./page-settle');
+const uiSession = require('./ui-session');
 
 // Tekst przycisku/linku, którego eksplorator nigdy nie kliknie sam (szkoda, wylogowanie, płatność, wysłanie).
 const DESTRUCTIVE = /\b(delete|remove|destroy|erase|drop|purge|deactivate|close account|cancel (subscription|order|account)|unsubscribe|log ?out|sign ?out|wyloguj|usuń|usun|skasuj|pay|buy|purchase|checkout|order now|place order|zapłać|kup|zamów|submit|send|wyślij|confirm|zatwierdź|transfer|withdraw|reset)\b/i;
@@ -21,19 +23,21 @@ const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** /orders/42/items/3fa8… → /orders/{id}/items/{id} (szablon ścieżki strony i API). */
 const template = (p) => String(p).split('?')[0].split('/').map((s) => (/^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(s) || /^[0-9a-f]{24}$/i.test(s) ? '{id}' : s)).join('/') || '/';
-/** Kształt wartości JSON (typy, bez danych): do specyfikacji z obserwacji. */
-function shape(v, depth = 0) {
+/** Fields whose value is never kept as an example: the map is saved, and a token in it would be a sign-in. */
+const SECRET_FIELD = /pass(word|wd|phrase|code)?$|^p(wd|in)$|secret|token|jwt|bearer|credential|api[_-]?key|authorization|session|cookie|csrf|xsrf|signature|\botp\b/i;
+/** Kształt wartości JSON (typy, bez danych): do specyfikacji z obserwacji. bare: bez przykładów (ruch logowania). */
+function shape(v, depth = 0, bare = false) {
   if (v === null) return { type: 'null' };
-  if (Array.isArray(v)) return { type: 'array', items: v.length && depth < 4 ? shape(v[0], depth + 1) : {} };
+  if (Array.isArray(v)) return { type: 'array', items: v.length && depth < 4 ? shape(v[0], depth + 1, bare) : {} };
   if (typeof v === 'object') {
     if (depth >= 4) return { type: 'object' };
     const props = {};
-    for (const [k, x] of Object.entries(v).slice(0, 60)) props[k] = shape(x, depth + 1);
+    for (const [k, x] of Object.entries(v).slice(0, 60)) props[k] = shape(x, depth + 1, bare || SECRET_FIELD.test(k));
     return { type: 'object', properties: props };
   }
-  if (typeof v === 'number') return { type: Number.isInteger(v) ? 'integer' : 'number', example: v };
+  if (typeof v === 'number') return { type: Number.isInteger(v) ? 'integer' : 'number', ...(bare ? {} : { example: v }) };
   if (typeof v === 'boolean') return { type: 'boolean' };
-  return { type: 'string', ...(String(v).length <= 60 ? { example: v } : {}) };
+  return { type: 'string', ...(!bare && String(v).length <= 60 ? { example: v } : {}) };
 }
 const normUrl = (u) => { const x = new URL(u); x.hash = /^#\//.test(x.hash) ? x.hash : ''; return x.toString(); };
 
@@ -110,7 +114,7 @@ const SIGN_IN = /log ?in|sign ?in|zaloguj/i;
  * the page is past it. With `site` also a form on another domain, and one that asks for the name first and the password next.
  */
 async function signIn(page, { start, login, map, site }) {
-  const settle = (ms) => page.waitForLoadState('networkidle', { timeout: ms }).catch(() => {});
+  const settle = (ms) => settled(page, ms);
   const seen = (sel) => page.locator(sel).locator('visible=true');
   const submitOf = (scope) => scope.locator('button[type=submit], input[type=submit], button:not([type])').locator('visible=true').first();
   await page.goto(start, { waitUntil: 'domcontentloaded', timeout: 20000 });
@@ -198,6 +202,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   if (!launch && !pw) throw new Error('The browser library (Playwright) is not installed on this server.');
   const browser = await require('./ui-context').browserFor({ launch, access: site, pw });
   let phase = 'explore';
+  let signedInSession = [];
   const deadline = () => Date.now() - t0 > timeoutMs;
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', ignoreHTTPSErrors: false, ...(site && site.storageState ? { storageState: site.storageState } : {}) });
@@ -225,7 +230,8 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (guard.hosted()) { try { await guard.assertPublicUrl(u); } catch (e) { return route.abort('blockedbyclient'); } }
       return route.continue();
     });
-    const page = site ? await require('./ui-net').newPage(ctx, { url: start.href, headers: site.headers || {}, hosted: guard.hosted() }) : await ctx.newPage();
+    const page = site ? await require('./ui-net').newPage(ctx, { url: start.href, headers: site.headers || {}, hosted: guard.hosted(), state: site.storageState }) : await ctx.newPage();
+    watch(page);
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     // Błąd należy do strony, na której przeglądarka JEST w chwili błędu (kliknięcie mogło już przejść na inną trasę SPA).
     const here = () => { try { const x = new URL(page.url()); return template(x.pathname) + (/^#\//.test(x.hash) ? x.hash : ''); } catch (_) { return current; } };
@@ -248,6 +254,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     });
     page.on('requestfailed', (r) => { const f = r.failure(); if (f && !/blocked_?by_?client|ERR_ABORTED/i.test(f.errorText) && r.url().startsWith(origin)) map.failed.push({ page: current, url: r.url(), method: r.method(), error: f.errorText }); });
     page.on('response', async (res) => {
+      const signingIn = phase === 'login';
       try {
         const req = res.request();
         const u = new URL(res.url());
@@ -267,10 +274,10 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         const timing = req.timing();
         if (timing && timing.responseEnd > 0 && e.ms.length < 20) e.ms.push(Math.round(timing.responseEnd));
         const body = req.postData();
-        if (body && !e.request) { try { e.request = shape(JSON.parse(body)); } catch (_) { /* nie JSON */ } }
+        if (body && !e.request) { try { e.request = shape(JSON.parse(body), 0, signingIn); } catch (_) { /* nie JSON */ } }
         if (/json/i.test(res.headers()['content-type'] || '') && (!e.response || (res.status() < 300 && e.response.status >= 300))) {
           const txt = await res.text().catch(() => '');
-          if (txt.length < 2e5) { try { e.response = { status: res.status(), schema: shape(JSON.parse(txt)) }; } catch (_) { /* nie JSON */ } }
+          if (txt.length < 2e5) { try { e.response = { status: res.status(), schema: shape(JSON.parse(txt), 0, signingIn) }; } catch (_) { /* nie JSON */ } }
         }
       } catch (_) { /* odpowiedź zamknięta — pomijamy */ }
     });
@@ -295,6 +302,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         await signIn(page, { start: site ? map.start : start.toString(), login, map, site: !!site });
       } catch (e) { map.notes.push('Sign-in failed: ' + String(e.message).split('\n')[0]); }
       phase = 'explore';
+      if (map.login && map.login.ok) signedInSession = await uiSession.read([page], start.href);
     }
 
     /* ---- zwiedzanie: BFS po adresach tego samego pochodzenia ---- */
@@ -324,11 +332,11 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       try {
         const res = await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 });
         status = res ? res.status() : 0;
-        await page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+        await settled(page, 6000);
       } catch (e) { map.pages.push({ url: u, route: tpl, status: 0, error: String(e.message).split('\n')[0] }); continue; }
       const loadMs = Date.now() - t;
       if (new URL(page.url()).origin !== origin) { map.notes.push(`${tpl} redirected outside the application`); continue; }
-      if (site && !map.pages.length) await closeConsent(page).then((c) => { if (c) return page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {}); });
+      if (site && !map.pages.length) await closeConsent(page).then((c) => { if (c) return settled(page, 2000); });
       let scan;
       try { scan = await page.evaluate(PAGE_SCAN); } catch (e) { map.pages.push({ url: u, route: tpl, status, error: 'could not read the page: ' + String(e.message).split('\n')[0] }); continue; }
       let shot = '';
@@ -360,14 +368,14 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         try {
           const before = page.url();
           await page.click(c.selector, { timeout: 3000 });
-          await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+          await settled(page, 3000);
           const after = page.url();
           if (after !== before) {
             // How a user gets there: the page and the button (the UI Tests agent reads it from its site map).
             try { const n = normUrl(after); map.lastFrom = map.lastFrom || {}; if (!map.lastFrom[n]) map.lastFrom[n] = { page: tpl, text: c.text, click: true }; } catch (_) { /* bad address */ }
             enqueue(after, before);
             await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 });
-            await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+            await settled(page, 4000);
           }
         } catch (_) { /* element zniknął albo zasłonięty — następny */ }
       }
@@ -375,7 +383,11 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     if (queue.length && map.pages.length >= maxPages) map.notes.push(`Stopped at ${maxPages} pages; ${queue.length} more address(es) were found but not visited.`);
     if (deadline()) map.notes.push('Stopped at the time limit.');
     // Sesja po zalogowaniu dla testów formularzy — tylko w pamięci, pole nienumerowalne: JSON.stringify jej nie zapisze.
-    if ((map.login && map.login.ok) || (site && site.storageState)) Object.defineProperty(map, 'storageState', { value: await ctx.storageState(site ? { indexedDB: true } : undefined).catch(() => null), enumerable: false });
+    if ((map.login && map.login.ok) || (site && site.storageState)) {
+      const session = await uiSession.read([page], start.href);
+      const value = uiSession.withSession(await ctx.storageState(site ? { indexedDB: true } : undefined).catch(() => null), session.length ? session : signedInSession);
+      Object.defineProperty(map, 'storageState', { value, enumerable: false });
+    }
     await ctx.close();
   } finally { await browser.close().catch(() => {}); }
   map.external = [...map.external];

@@ -13,6 +13,7 @@
 const guard = require('./net-guard');
 const tech = require('./test-techniques');
 const { loadPlaywright } = require('./pentest-browser');
+const { settled, watch } = require('./page-settle');
 
 const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // Prefiks przebiegu z liter a–p (bez cyfr i bez litery dopełnienia "q"): wartości "q<RUN>qqq…<numer dziesiętny>"
@@ -70,8 +71,7 @@ async function submitAndObserve(page, form, origin) {
   const before = page.url();
   const btn = form.submit && form.submit.selector ? page.locator(form.submit.selector).first() : page.locator(`${form.selector} button[type=submit], ${form.selector} input[type=submit], ${form.selector} button:not([type])`).first();
   if (await btn.count()) await btn.click({ timeout: 4000 }).catch(() => {}); else await page.locator(`${form.selector} input`).last().press('Enter').catch(() => {});
-  await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
-  await page.waitForTimeout(300);
+  await settled(page, 8000);
   page.off('response', onRes);
   const state = await page.evaluate(({ sel, ms }) => {
     const f = document.querySelector(sel);
@@ -134,6 +134,8 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
       return route.continue();
     });
     const page = await ctx.newPage();
+    await require('./ui-session').seed(page, storageState);
+    watch(page);
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     for (const form of forms) {
       const fields = tech.formFields(form.html);
@@ -144,7 +146,7 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
       const once = async (target, value, omit) => {
         n++;
         await page.goto(form.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
-        await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+        await settled(page, 5000);
         if (!(await page.locator(form.selector).count())) return { prevented: null, o: null, missing: true };
         let prevented = null;
         for (const f of fields) {

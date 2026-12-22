@@ -28,11 +28,13 @@ Open items below.
 ## From plan-ui-real-sites.md (2026-12-22)
 - Real Cloudflare: check both ways (a window opened by hand, a service token) on a site the user runs, from the user's
   computer; the development container reaches no such site.
-- `sessionStorage` tokens are not carried from the window into the runs.
+- The generated Playwright tests save the login with `storageState`, which leaves out `sessionStorage` (the runs of the
+  app carry it since 2026-12-22): the test writer needs one sentence for such an application, checked on a live run.
 - A live UI benchmark run after this change, to see how many FAIL lines are now reproduced (BENCH-3 had 4 of 22).
 
 ## From plan-ui-several-users.md (2026-12-22)
-- A benchmark scenario with roles and an approval, to measure the agent with several users on a live model.
+- First live run of the desk benchmark, `npm run eval -- --only BENCH-4,BENCH-5` (it exists since 2026-12-22, proved
+  without a model): calibrate the patterns of A1-A10, S8, S9 on the real reports, then accept a baseline of its own.
 
 ## From plan-performance.md (2026-12-22)
 - Load tests with requests that write (POST, PUT, DELETE): they need data made and cleaned up per user.

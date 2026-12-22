@@ -10,6 +10,7 @@ const path = require('path');
 const { sameSite, siteOf, looksLikeSignIn } = require('./ui-site');
 const wall = require('./bot-wall');
 const secrets = require('./secrets');
+const session = require('./ui-session');
 
 const MAX_HEADERS = 4;
 const WAIT_MS = Number(process.env.QA_UI_ACCESS_WAIT_S || 180) * 1000;
@@ -95,7 +96,7 @@ const readWindow = (site, url) => require('./site-browser').withContext(site, as
   return {
     wall: page ? wall.detect({ ...got, status: 0 }) : null,
     signInPage: !!page && (form || !sameSite(page.url(), url)),
-    state: await ctx.storageState({ indexedDB: true }),
+    state: session.withSession(await ctx.storageState({ indexedDB: true }), await session.read(ctx.pages(), url)),
   };
 });
 
@@ -106,8 +107,17 @@ function mergeState(now, saved) {
   const have = new Set(now.cookies.map(cookieKey));
   const t = Date.now() / 1000;
   const origins = new Set(now.origins.map((o) => o.origin));
-  return { cookies: [...now.cookies, ...saved.cookies.filter((c) => !have.has(cookieKey(c)) && (c.expires === -1 || c.expires > t))], origins: [...now.origins, ...saved.origins.filter((o) => !origins.has(o.origin))] };
+  return session.withSession({ cookies: [...now.cookies, ...saved.cookies.filter((c) => !have.has(cookieKey(c)) && (c.expires === -1 || c.expires > t))], origins: [...now.origins, ...saved.origins.filter((o) => !origins.has(o.origin))] }, session.listOf(now).length ? session.listOf(now) : session.listOf(saved));
 }
+/** A reopened window has lost its sessionStorage: puts back the one saved with the sign-in and loads the page again. */
+const restoreWindow = (site, url, saved) => require('./site-browser').withContext(site, async (ctx) => {
+  const page = ctx.pages().find((p) => sameSite(p.url(), url));
+  const at = page && session.listOf(saved).find((o) => o.origin === new URL(page.url()).origin);
+  if (!at) return false;
+  await page.evaluate((items) => { for (const i of items) if (sessionStorage.getItem(i.name) === null) sessionStorage.setItem(i.name, i.value); }, at.items);
+  await page.goto(url, { waitUntil: 'load', timeout: 20000 });
+  return true;
+});
 function readState(dataDir, site) { try { return JSON.parse(secrets.open(JSON.parse(fs.readFileSync(stateFile(dataDir, site), 'utf8')).state)); } catch (_) { return null; } }
 const saveState = (dataDir, site, state) => writePrivate(stateFile(dataDir, site), JSON.stringify({ state: secrets.seal(JSON.stringify(state)) }));
 
@@ -150,7 +160,7 @@ async function forRun({ dataDir, url, runId, hosted = false, signIn = true, stat
   sb.acquire(site, runId);
   out.byHand = true;
   const end = Date.now() + waitMs;
-  let told = false;
+  let told = false, restored = false;
   /** @type {any} */
   let w = null;
   for (;;) {
@@ -160,6 +170,7 @@ async function forRun({ dataDir, url, runId, hosted = false, signIn = true, stat
     if (t === false) {
       w = await readWindow(site, url).catch(() => null);
       if (w && !w.wall && !(signIn && rec.byHand.signIn && w.signInPage)) break;
+      if (w && !w.wall && !restored) { restored = true; if (await restoreWindow(site, url, readState(dataDir, site)).catch(() => false)) continue; }
     } else if (t === null && sb.state(site).open && Date.now() < end) await sb.show({ dataDir, site, url });
     else if (!sb.state(site).open) { out.notes.push('The browser window was closed, so the run starts without the sign-in by hand.'); return { ...out, endpoint: '', byHand: false }; }
     if (Date.now() >= end) break;

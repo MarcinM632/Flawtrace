@@ -153,6 +153,7 @@ async function check({ url, navLines, storageFile = '', device = '', launch = nu
   if (!launch && !pw) return { ...out, stop: 'the browser library (Playwright) is not installed on this server' };
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(url);
   const context = require('./ui-context');
+  const { settled } = require('./page-settle');
   const first = await context.open({ url, access, launch, pw, device, storageFile });
   const { browser } = first;
   try {
@@ -176,7 +177,7 @@ async function check({ url, navLines, storageFile = '', device = '', launch = nu
       try {
         const page = await pageOf(user);
         await page.goto(u, { timeout: 20000 });
-        await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+        await settled(page, 4000);
         let issues;
         if (axe) {
           await page.addScriptTag({ content: axe });

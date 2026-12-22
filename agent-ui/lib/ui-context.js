@@ -32,7 +32,7 @@ async function open({ url, access = null, launch = null, pw, device = '', storag
 /** One more session in a browser: a context with its own cookies, and a page under the site's rules. */
 async function session({ browser, url, access = null, pw, device = '', storageFile = '' }) {
   const ctx = await browser.newContext({ ...deviceOptions(pw, device, access && access.endpoint), serviceWorkers: 'block', ...(storageFile && fs.existsSync(storageFile) ? { storageState: storageFile } : {}) });
-  const page = await net.newPage(ctx, { url, headers: (access && access.headers) || {}, hosted: require('./hosted').HOSTED });
+  const page = await net.newPage(ctx, { url, headers: (access && access.headers) || {}, hosted: require('./hosted').HOSTED, state: require('./ui-session').load(storageFile) });
   return { ctx, page };
 }
 

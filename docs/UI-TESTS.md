@@ -62,7 +62,6 @@ Aplikacja **nie udaje człowieka** i nie rozwiązuje zabezpieczeń: nie podmieni
 Dla właściciela strony: do 4 nagłówków, np. token usługi Cloudflare Access (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) albo własny nagłówek, który przepuszcza reguła WAF. Wartości są zaszyfrowane na dysku i nie trafiają do promptu, raportu ani z powrotem do formularza. Aplikacja wysyła je tylko do tej witryny, także przy przekierowaniach, i nigdy po `http`, gdy testowana strona jest po `https`.
 
 **Ograniczenia**
-- Token trzymany tylko w `sessionStorage` nie przechodzi z okna do przebiegów.
 - Telefon w oknie otwartym ręcznie to rozmiar ekranu i dotyk, bez zmiany nazwy przeglądarki.
 - Działanie sprawdzono na stronie testowej (`agent-ui/test/fixtures/real-site`), nie na prawdziwym Cloudflare. To, czy przepuści ono przebiegi po ręcznym przejściu, zależy od ustawień strony; pewna droga to nagłówek.
 
