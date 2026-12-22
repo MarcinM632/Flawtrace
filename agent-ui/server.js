@@ -297,7 +297,9 @@ require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLi
 // Test mail inbox: the built-in SMTP receiver starts when it is chosen in Settings (never in the hosted version).
 const mailReceiver = require('./lib/mail-inbox').receiver(DATA_DIR, { hosted: require('./lib/hosted').HOSTED });
 mailReceiver.apply().then(() => { const st = mailReceiver.state(); if (st.listening) console.log(`Test mail inbox: SMTP on ${st.address}`); else if (st.error) console.log('Test mail inbox: ' + st.error); });
-require('./routes/performance').register(router, { sources, load: require('./lib/load').create({ dataDir: DATA_DIR, api: () => sources.read().api }) });
+const testData = require('./lib/test-data').instance({ dataDir: DATA_DIR, sources });
+require('./routes/test-data').register(router, { testData });
+require('./routes/performance').register(router, { sources, testData, load: require('./lib/load').create({ dataDir: DATA_DIR, api: () => sources.read().api }) });
 require('./routes/visual').register(router, { dir: path.join(DATA_DIR, 'ui-baselines'), runs, persist });
 require('./routes/ui-access').register(router, { dataDir: DATA_DIR, hosted: require('./lib/hosted').HOSTED });
 require('./routes/mail').register(router, { dataDir: DATA_DIR, mailReceiver, hosted: require('./lib/hosted').HOSTED });

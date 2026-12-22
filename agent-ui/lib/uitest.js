@@ -241,7 +241,7 @@ async function formHints(url, { fetchImpl = fetch, maxLines = 40 } = {}) {
  */
 const dataTag = (runId) => 'ft' + String(runId || '').replace(/[^a-z0-9]/gi, '').slice(0, 6).toLowerCase();
 
-function uiPrompt({ goal, url, username, password, forms = '', signedIn = false, byHand = false, siteMap = '', controls = '', tag = '', baseline = '', mail = false, credentials = null, sessions = [] }) {
+function uiPrompt({ goal, url, username, password, forms = '', signedIn = false, byHand = false, siteMap = '', controls = '', tag = '', baseline = '', mail = false, credentials = null, sessions = [], prepared = '' }) {
   const login = usersLib.list(credentials).length
     ? usersLib.promptText(credentials, { sessions, byHand })
     : signedIn && byHand
@@ -272,7 +272,7 @@ ${controls}
 `
     : '';
   const dataBlock = tag
-    ? `TEST DATA: create your own data; do not rely on records an earlier run may have left. Every value you create that must be unique (a user name, an e-mail, a title, a code you invent) contains the tag ${tag}, e.g. anna_${tag}, ${tag}@example.com, "Order note ${tag}". Values the scenario names exactly are typed as given.\n\n`
+    ? `TEST DATA: create your own data; do not rely on records an earlier run may have left. Every value you create that must be unique (a user name, an e-mail, a title, a code you invent) contains the tag ${tag}, e.g. anna_${tag}, ${tag}@example.com, "Order note ${tag}". Values the scenario names exactly are typed as given.\n\n${prepared ? prepared + '\n\n' : ''}`
     : '';
   const mailBlock = mail
     ? `TEST MAIL INBOX: the e-mails the application sends are in a test inbox you can read (tools mail_address, mail_wait, mail_list, mail_read; they do not use the browser budget).

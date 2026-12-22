@@ -23,8 +23,7 @@ const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** /orders/42/items/3fa8… → /orders/{id}/items/{id} (szablon ścieżki strony i API). */
 const template = (p) => String(p).split('?')[0].split('/').map((s) => (/^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(s) || /^[0-9a-f]{24}$/i.test(s) ? '{id}' : s)).join('/') || '/';
-/** Fields whose value is never kept as an example: the map is saved, and a token in it would be a sign-in. */
-const SECRET_FIELD = /pass(word|wd|phrase|code)?$|^p(wd|in)$|secret|token|jwt|bearer|credential|api[_-]?key|authorization|session|cookie|csrf|xsrf|signature|\botp\b/i;
+const { SECRET_FIELD } = require('./secrets');
 /** Kształt wartości JSON (typy, bez danych): do specyfikacji z obserwacji. bare: bez przykładów (ruch logowania). */
 function shape(v, depth = 0, bare = false) {
   if (v === null) return { type: 'null' };

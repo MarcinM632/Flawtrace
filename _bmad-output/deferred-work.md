@@ -40,3 +40,10 @@ Open items below.
 - Load tests with requests that write (POST, PUT, DELETE): they need data made and cleaned up per user.
 - A scenario of several requests per user (sign in, search, order) instead of single paths.
 - A performance run after each push, with the slowdown as a result of the push check.
+
+## From plan-test-data.md (2026-12-22)
+- A Full test that prepares a data set before its run stages and deletes it at the end.
+- Records left by UI tests and autotests: their requests are not logged by the app.
+- Data sets sent as several users (one authorization per user), for records only another role can make.
+- Undoing changes of records that existed before; data over SQL.
+- A first live QA MCP run with prepared data: check that the agent uses the records and deletes none of them.

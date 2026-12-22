@@ -78,6 +78,7 @@
       <button data-tab="uitest"><svg width="16" height="16"><use href="#i-flask"/></svg><span class="lbl">UI Tests</span><span class="live" id="nb-uitest" hidden></span></button>
       <button data-tab="qamcp"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">QA MCP</span><span class="live" id="nb-qamcp" hidden></span></button>
       <button data-tab="pentest"><svg width="16" height="16"><use href="#i-shield"/></svg><span class="lbl">Pentest</span><span class="live" id="nb-pentest" hidden></span></button>
+      <button data-tab="testdata"><svg width="16" height="16"><use href="#i-inbox"/></svg><span class="lbl">Test data</span><span class="live" id="nb-testdata" hidden></span></button>
       <button data-tab="performance"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Performance</span><span class="live" id="nb-performance" hidden></span></button>
       <button data-tab="structure"><svg width="16" height="16"><use href="#i-layers"/></svg><span class="lbl">Structure</span></button>
       <button data-tab="tools"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">Tools</span></button>
@@ -1220,6 +1221,26 @@
     <section class="struct-detail panel">
       <div id="stDetail" class="struct-detailb"><div class="empty">Pick something on the left.</div></div>
     </section>
+  </div>
+</main>
+
+<main id="view-testdata" class="wide" hidden>
+  <div class="col">
+    <div id="tdMsg" role="status"></div>
+    <section class="panel" id="tdEditBox" hidden>
+      <div class="panel-h"><h2 id="tdEditT">New data set</h2></div>
+      <div class="panel-b">
+        <div class="field"><label for="tdName">Name</label><input id="tdName" maxlength="80" autocomplete="off" placeholder="Customer with open orders"></div>
+        <div class="field"><label>What to create</label><div class="td-res" id="tdRes"></div></div>
+        <div id="tdNotes"></div>
+        <div id="tdSteps"></div>
+        <div class="td-add" id="tdAddRow"><label for="tdAdd">Add a request</label><select id="tdAdd"></select></div>
+        <details class="td-help" id="tdHelp"><summary>Values you can use in a path and in a body</summary><div id="tdHelpB"></div></details>
+        <div class="pf-acts"><button type="button" class="go" id="tdSave">Save</button><button type="button" class="btn" id="tdCancel">Cancel</button><span class="err" id="tdErr" role="alert"></span></div>
+      </div>
+    </section>
+    <section class="panel" id="tdSetsBox"><div class="panel-h"><h2>Data sets</h2><button type="button" class="btn sm" id="tdNew">New data set</button></div><div class="panel-b" id="tdSets"></div></section>
+    <section class="panel" id="tdOnBox"><div class="panel-h"><h2>On the environment</h2></div><div class="panel-b" id="tdOn"></div></section>
   </div>
 </main>
 
@@ -3355,6 +3376,7 @@
 <script src="/js/42-system-map.js"></script>
 <script src="/js/43-system-map-draft.js"></script>
 <script src="/js/44-performance.js"></script>
+<script src="/js/45-test-data.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

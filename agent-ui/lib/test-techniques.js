@@ -520,6 +520,6 @@ function loadModels(workDir) {
 
 module.exports = {
   TECH, build, coverage, render, ciRefs, targetOf, loadDocs, loadModels,
-  endpointFields, findOperation, operations, validValue, range, epSlug, formFields, formItems,
+  endpointFields, flat, findOperation, operations, validValue, range, epSlug, formFields, formItems,
   decisionTable, stateMachine, pairwise, fieldItems,
 };

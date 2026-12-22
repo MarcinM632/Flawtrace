@@ -50,4 +50,7 @@ function mapFields(obj, paths, fn) {
   return out;
 }
 
-module.exports = { PREFIX, enabled, mapFields, open, seal };
+/** Fields whose value is never kept as an example: what is saved must not be a sign-in. */
+const SECRET_FIELD = /pass(word|wd|phrase|code)?$|^p(wd|in)$|secret|token|jwt|bearer|credential|api[_-]?key|authorization|session|cookie|csrf|xsrf|signature|\botp\b/i;
+
+module.exports = { SECRET_FIELD, PREFIX, enabled, mapFields, open, seal };

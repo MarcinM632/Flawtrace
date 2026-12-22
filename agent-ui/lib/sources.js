@@ -741,6 +741,7 @@ function uploadSpec(name, text) {
 }
 
 const catalogue = () => openapi.loadFolder(SPECS_DIR);
+const specDocs = () => require('./test-techniques').loadDocs(SPECS_DIR);
 /** The application model of the imported specifications (see lib/app-model.js). */
 function appModel() { const c = catalogue(); const m = require('./app-model'); const model = m.build(c.endpoints); return { ...model, titles: c.specs.map((s) => s.title).filter(Boolean), markdown: m.markdown(model, c.specs.map((s) => s.title).filter(Boolean).join(', ') || 'the application') }; }
 const apiReady = () => { const c = read(); return !!c.api.baseUrl && catalogue().endpoints.length > 0; };
@@ -881,7 +882,7 @@ function brief(mode) {
 }
 
 module.exports = { atlassianUrl,
-  apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch,
+  apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch, specDocs,
   adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
   knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, gitTokenFor, repoToken, test, uploadSpec, view,
   SPECS_DIR, FILE,

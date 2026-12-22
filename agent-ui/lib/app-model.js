@@ -30,7 +30,8 @@ function kind(e, item) {
   return 'action';
 }
 
-function build(endpoints) {
+/** The resources with their operations, and the search for a resource by a word ("customer" of customerId). */
+function group(endpoints) {
   const res = new Map();
   const get = (collection) => {
     if (!res.has(collection)) res.set(collection, { path: collection, name: label(collection), groups: new Set(), ops: { list: [], create: [], read: [], update: [], delete: [], action: [] }, needs: new Set(), why: [] });
@@ -53,6 +54,11 @@ function build(endpoints) {
     const sw = singular(w);
     return all.find((r) => singular(r.name) === sw) || all.find((r) => singular(r.name).endsWith(sw) || sw.endsWith(singular(r.name)));
   };
+  return { res, all, byWord };
+}
+
+function build(endpoints) {
+  const { res, all, byWord } = group(endpoints);
   // Dependencies: a parent path segment, an {xxxId} in the path, or an xxxId field in a request body.
   for (const r of all) {
     const s = segs(r.path);
@@ -119,4 +125,4 @@ function markdown(model, title = 'the application') {
   return L.join('\n');
 }
 
-module.exports = { build, markdown, shape };
+module.exports = { build, group, isParam, label, markdown, segs, shape, singular, words };

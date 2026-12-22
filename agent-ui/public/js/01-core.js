@@ -360,7 +360,7 @@ wireFileField('flow',{drop:'#flFileDrop',input:'#flFileInput',empty:'#flFileEmpt
 /* Light, dark or auto (follows the system). The saved choice is applied before first paint by the script in <head>; settings (23-settings.js) change it. */
 
 /* ---------- navigation ---------- */
-const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','process','tfmonitor','structure','systemmap','performance','tools','doc','ai','autodoc','testproc','cicd'];
+const VIEWS=['start','quicktest','workspace','sources','onboarding','runs','qamcp','pentest','uitest','autotest','fulltest','flow','runsummary','bugs','risk','process','tfmonitor','structure','systemmap','testdata','performance','tools','doc','ai','autodoc','testproc','cicd'];
 const PAGE={
   start:['Start','Get started',''],
   cicd:['Test Flow','CI/CD','Checks every push and pull request before it is merged.'],
@@ -382,6 +382,7 @@ const PAGE={
   risk:['Metrics','Risk','Which services break most per change, from the bug registry. Weights: critical 5, major 3, minor 1. Fixed bugs count too.'],
   onboarding:['Workspace','Onboarding','Reads your sources and writes down what the agents should know about the product, each statement with its source.'],
   sources:['Workspace','Sources','What the agents learn from, and the environment they test.'],
+  testdata:['Agents','Test data','Creates the records your tests need through the API, and deletes them afterwards. No AI and no cost.'],
   performance:['Agents','Performance','How fast the test environment answers and how many users at once it holds. No AI and no cost.'],
   tools:['Reference','Tools','Endpoints of the test environment, from its API specifications.'],
   doc:['Reference','Manual testing','Test levels, design techniques and how to choose between them.'],
@@ -446,6 +447,7 @@ function showTab(t){
   if(t==='cicd')ciLoad();
   if(t==='runsummary')loadRunSummary();
   if(t==='performance')loadPerformance();
+  if(t==='testdata')loadTestData();
   if(t==='tools')loadTools();
   if(t==='sources')loadSources();
   if(typeof updateSetupBanner==='function')updateSetupBanner();
