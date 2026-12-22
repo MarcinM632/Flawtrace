@@ -78,6 +78,7 @@
       <button data-tab="uitest"><svg width="16" height="16"><use href="#i-flask"/></svg><span class="lbl">UI Tests</span><span class="live" id="nb-uitest" hidden></span></button>
       <button data-tab="qamcp"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">QA MCP</span><span class="live" id="nb-qamcp" hidden></span></button>
       <button data-tab="pentest"><svg width="16" height="16"><use href="#i-shield"/></svg><span class="lbl">Pentest</span><span class="live" id="nb-pentest" hidden></span></button>
+      <button data-tab="performance"><svg width="16" height="16"><use href="#i-gauge"/></svg><span class="lbl">Performance</span><span class="live" id="nb-performance" hidden></span></button>
       <button data-tab="structure"><svg width="16" height="16"><use href="#i-layers"/></svg><span class="lbl">Structure</span></button>
       <button data-tab="tools"><svg width="16" height="16"><use href="#i-term"/></svg><span class="lbl">Tools</span></button>
       <button data-tab="doc"><svg width="16" height="16"><use href="#i-book"/></svg><span class="lbl">Manual testing</span></button>
@@ -1219,6 +1220,28 @@
     <section class="struct-detail panel">
       <div id="stDetail" class="struct-detailb"><div class="empty">Pick something on the left.</div></div>
     </section>
+  </div>
+</main>
+
+<main id="view-performance" class="wide" hidden>
+  <div class="col">
+    <section class="panel">
+      <div class="panel-h"><h2>New test</h2></div>
+      <div class="panel-b">
+        <div class="field"><label for="pfPaths">Paths to load <span class="opt">one per line</span></label>
+          <textarea id="pfPaths" class="mono" rows="4" spellcheck="false" placeholder="/orders?page=1"></textarea>
+          <div class="pf-sg" id="pfSuggest"></div><small class="muted-note" id="pfBase"></small></div>
+        <div class="pf-grid">
+          <div class="field"><label for="pfUsers">Users at once, at most</label><input id="pfUsers" type="number" min="1" max="100" value="10"></div>
+          <div class="field"><label for="pfTime">Seconds per step</label><input id="pfTime" type="number" min="3" max="60" value="10"></div>
+          <div class="field"><label for="pfGoal">95 % of answers within, ms</label><input id="pfGoal" type="number" min="1" value="500"></div>
+          <div class="field"><label for="pfErrors">Errors allowed, %</label><input id="pfErrors" type="number" min="0" max="100" step="0.1" value="1"></div>
+        </div>
+        <div class="pf-acts"><button type="button" class="go" id="pfGo">Start test</button><button type="button" class="btn" id="pfStop" hidden>Stop</button><span class="err" id="pfErr"></span></div>
+      </div>
+    </section>
+    <section class="panel"><div class="panel-h"><h2>Result</h2></div><div class="panel-b" id="pfOut"></div></section>
+    <section class="panel" id="pfHistBox" hidden><div class="panel-h"><h2>Earlier tests</h2></div><div class="panel-b pf-hist" id="pfHist"></div></section>
   </div>
 </main>
 
@@ -3331,6 +3354,7 @@
 <script src="/js/41-build-metric.js"></script>
 <script src="/js/42-system-map.js"></script>
 <script src="/js/43-system-map-draft.js"></script>
+<script src="/js/44-performance.js"></script>
 <script src="/js/10-main.js"></script>
 </body>
 </html>

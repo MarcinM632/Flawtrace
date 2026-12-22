@@ -33,3 +33,8 @@ Open items below.
 
 ## From plan-ui-several-users.md (2026-12-22)
 - A benchmark scenario with roles and an approval, to measure the agent with several users on a live model.
+
+## From plan-performance.md (2026-12-22)
+- Load tests with requests that write (POST, PUT, DELETE): they need data made and cleaned up per user.
+- A scenario of several requests per user (sign in, search, order) instead of single paths.
+- A performance run after each push, with the slowdown as a result of the push check.

@@ -1,0 +1,16 @@
+// Performance test (lib/load.js). Not in Flawtrace Cloud: a shared server must not send load to an address someone typed.
+const { body, json } = require('../lib/http');
+
+function register(router, { load, sources }) {
+  const view = () => {
+    const c = sources.read(), cat = sources.catalogue();
+    return { base: c.api.baseUrl || '', suggestions: load.suggestions(cat.endpoints), runs: load.list() };
+  };
+  router.area('/api/performance', { hosted: false })
+    .get('/api/performance', async (req, res) => json(res, 200, view()))
+    .post('/api/performance', async (req, res) => { load.start(await body(req) || {}); return json(res, 202, view()); })
+    .post('/api/performance/stop', async (req, res) => { load.stop(); return json(res, 200, view()); })
+    .delete('/api/performance/:id(hex12)', async (req, res, { params }) => { load.remove(params.id); return json(res, 200, view()); });
+}
+
+module.exports = { register };
