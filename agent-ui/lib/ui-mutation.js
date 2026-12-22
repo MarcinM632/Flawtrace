@@ -48,7 +48,7 @@ function startMutation(r, creds, { max = Number(process.env.QA_UI_MUTANTS) || 12
   if (active.has(m.id)) throw httpErr(409, 'The mutation check is already running.');
   const dir = runDir(m);
   if (!fs.existsSync(path.join(dir, 'node_modules'))) throw httpErr(409, 'The project is not installed any more. Run the test on the page again first.');
-  const secrets = creds && creds.password ? [creds.password] : [];
+  const secrets = require('./ui-users').passwords(creds);
   const mu = m.mutation = { state: 'running', startedAt: Date.now(), finishedAt: null, done: 0, total: null, score: null, killed: 0, survived: 0, notReached: 0, survivors: {}, verdict: '', error: null, log: '' };
   active.set(m.id, true);
   persist(r);

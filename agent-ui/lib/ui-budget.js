@@ -28,6 +28,8 @@ function budget({ actions, reads, exhausted = '', origin = '', shots = MAX_SHOTS
   let a = 0, r = 0, lastReads = LAST_READS, why = exhausted;
   const refuse = () => ({ ok: false, kind: 'budget', reason: why, text: `${why} ${WRAP_UP}` });
   return {
+    /** Another user acts (lib/ui-users.js): the same action in that browser is not a repetition. */
+    switched() { last = ''; repeat = 0; },
     /** Counts one call. { ok, note } or { ok: false, text }, with a reason only when the whole budget is used up:
      *  a repeated or off-site call is refused alone and the run goes on. A refused call still costs one action.
      *  page: the address the browser is on. On another site that is no sign-in page nothing is clicked or typed. */

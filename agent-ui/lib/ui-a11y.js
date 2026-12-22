@@ -137,27 +137,44 @@ function merge(perPage) {
  * Checks the visited pages. Returns null when there is nothing to check, otherwise
  * { engine, pages: [{ path, issues }], issues: [merged], seconds, stop }.
  */
-async function check({ url, navLines, storageFile = '', device = '', launch = null, deadlineMs = 60000, access = null }) {
-  const pages = pagesOf(navLines, url);
-  if (!pages.length) return null;
+async function check({ url, navLines, storageFile = '', device = '', launch = null, deadlineMs = 60000, access = null, users = [] }) {
+  // Several users (lib/ui-users.js): the pages each one visited, opened in that user's session. A page two users saw is
+  // checked for both: it can show them different things.
+  const { same } = require('./ui-users');
+  const several = users.length > 1;
+  const list = several
+    ? users.filter((u) => (navLines || []).some((l) => same(l.user, u.label))).map((u) => pagesOf((navLines || []).filter((l) => same(l.user, u.label)), url).map((page, i) => ({ page, user: u, i }))).flat().sort((a, b) => a.i - b.i).slice(0, MAX_PAGES)
+    : pagesOf(navLines, url).map((page) => ({ page, user: null }));
+  if (!list.length) return null;
   const t0 = Date.now();
   const axe = axeSource();
   const out = { engine: axe ? 'axe-core' : 'built-in WCAG rules', pages: [], issues: [], seconds: 0, stop: '' };
   const pw = launch ? null : require('./pentest-browser').loadPlaywright();
   if (!launch && !pw) return { ...out, stop: 'the browser library (Playwright) is not installed on this server' };
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(url);
-  const { browser, ctx, page } = await require('./ui-context').open({ url, access, launch, pw, device, storageFile });
+  const context = require('./ui-context');
+  const first = await context.open({ url, access, launch, pw, device, storageFile });
+  const { browser } = first;
   try {
-    await ctx.route('**/*', (route) => {
+    const readOnly = (s) => s.ctx.route('**/*', (route) => {
       const req = route.request();
       // Styles, fonts and scripts come from other hosts too: without them the colours and texts are not the user's.
       if (!/^(GET|HEAD|OPTIONS)$/.test(req.method())) return route.abort();
       return route.continue();
     });
-    for (const u of pages) {
+    await readOnly(first);
+    /** @type {Map<string, any>} */
+    const sessions = new Map([[several ? users[0].label : '', first]]);
+    const pageOf = async (user) => {
+      const label = user ? user.label : '';
+      if (!sessions.has(label)) { const s = await context.session({ browser, url, access, pw, device, storageFile: user.storageFile || '' }); await readOnly(s); sessions.set(label, s); }
+      return sessions.get(label).page;
+    };
+    for (const { page: u, user } of list) {
       if (Date.now() - t0 > deadlineMs) { out.stop = `stopped after ${out.pages.length} page(s): the check took too long`; break; }
-      const p = (() => { const x = new URL(u); return x.pathname + x.search + (x.hash.startsWith('#/') ? x.hash : ''); })();
+      const p = (() => { const x = new URL(u); return x.pathname + x.search + (x.hash.startsWith('#/') ? x.hash : '') + (user ? ` (${user.label})` : ''); })();
       try {
+        const page = await pageOf(user);
         await page.goto(u, { timeout: 20000 });
         await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
         let issues;

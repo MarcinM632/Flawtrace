@@ -2,15 +2,17 @@
 // browser call to <workDir>/ui-nav.jsonl, and this file turns that log into a few numbers. They answer "was the agent
 // fast and did it move sensibly", next to the eval's "did it find the defects".
 // A line: { t, ms, tool, kind: 'action'|'read'|'other', url?, error?, refused?: 'budget'|'offsite'|'repeat', target? }.
+// user: who acted, in a scenario with several users (lib/ui-users.js).
 // Typed values are never written: only the tool, the element description and the address.
 const fs = require('fs');
 const path = require('path');
 const { READ } = require('./ui-budget');
+const { SWITCH } = require('./ui-users');
 
 const FILE = 'ui-nav.jsonl';
 const navFile = (workDir) => path.join(workDir, FILE);
 
-const kindOf = (tool) => (READ.test(tool) || tool === 'browser_tabs' ? 'read' : tool === 'browser_close' ? 'other' : 'action');
+const kindOf = (tool) => (READ.test(tool) || tool === 'browser_tabs' ? 'read' : tool === 'browser_close' || tool === SWITCH ? 'other' : 'action');
 
 /** What the log keeps of a call's arguments: where it went and on what, never the text typed. */
 function describe(tool, input) {
@@ -57,14 +59,17 @@ function metrics(lines, { checks = 0, known = null } = {}) {
   const shots = lines.filter((l) => l.tool === 'browser_take_screenshot' && !l.refused).length;
   // Pages: every distinct address seen; returns: arriving again at a page already left (some are needed, many mean wandering).
   const seen = new Set();
-  let cur = '', returns = 0;
+  let returns = 0;
+  const cur = new Map(); // user -> the page that user's browser is on
   for (const l of lines) {
     if (!l.url) continue;
-    const k = pageKey(l.url);
-    if (k === cur) continue;
-    if (seen.has(k)) returns++;
-    seen.add(k); cur = k;
+    const who = l.user || '', k = pageKey(l.url), mine = who + '\n' + k;
+    if (k === cur.get(who)) continue;
+    if (seen.has(mine)) returns++;
+    seen.add(mine); cur.set(who, k);
   }
+  const pages = new Set([...seen].map((x) => x.slice(x.indexOf('\n') + 1))).size;
+  const switches = lines.filter((l) => l.tool === SWITCH).length;
   const first = lines[0].t, last = lines[lines.length - 1];
   const seconds = Math.round(((last.t + (last.ms || 0)) - first) / 1000);
   const browserSeconds = Math.round(lines.reduce((s, l) => s + (l.ms || 0), 0) / 1000);
@@ -74,11 +79,12 @@ function metrics(lines, { checks = 0, known = null } = {}) {
   const memory = known && known.size ? { used: mem.filter((l) => !l.error).length, failed: mem.filter((l) => l.error).length, known: known.size } : null;
   return {
     ...(memory ? { memory } : {}),
+    ...(switches ? { users: new Set(lines.map((l) => l.user).filter(Boolean)).size, switches } : {}),
     actions: actions.length, reads: reads.length, checks,
     actionsPerCheck: checks ? r1(actions.length / checks) : null,
     readsPerAction: actions.length ? r1(reads.length / actions.length) : null,
     wasted: nRefused + errors + back, refused, errors, back, shots,
-    pages: seen.size, returns, seconds, browserSeconds,
+    pages, returns, seconds, browserSeconds,
     signals: lines.reduce((n, l) => n + (Array.isArray(l.signals) ? l.signals.length : 0), 0),
   };
 }
@@ -91,6 +97,7 @@ function text(m) {
   const ref = Object.values(m.refused).reduce((s, n) => s + n, 0);
   parts.push(`${m.wasted} wasted (${ref} refused, ${m.errors} failed, ${m.back} back)`);
   parts.push(`${m.pages} page${m.pages === 1 ? '' : 's'}, ${m.returns} return${m.returns === 1 ? '' : 's'}`);
+  if (m.switches) parts.push(`${m.users} users, changed ${m.switches} time${m.switches === 1 ? '' : 's'}`);
   if (m.memory && (m.memory.used || m.memory.failed)) parts.push(`${m.memory.used} from remembered controls${m.memory.failed ? ` (${m.memory.failed} no longer matched)` : ''}`);
   if (m.signals) parts.push(`${m.signals} browser signal${m.signals === 1 ? '' : 's'} (failed calls, console errors)`);
   if (m.shots) parts.push(`${m.shots} screenshot${m.shots === 1 ? '' : 's'}`);

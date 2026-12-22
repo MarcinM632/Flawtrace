@@ -185,7 +185,8 @@ function sumNav(list, { parallel = false } = {}) {
   const out = { actions: add('actions'), reads: add('reads'), checks: add('checks'), errors: add('errors'), back: add('back'), wasted: add('wasted'), pages: Math.max(...list.map((n) => n.pages || 0)), returns: add('returns'),
     browserSeconds: add('browserSeconds'), seconds: parallel ? Math.max(...list.map((n) => n.seconds || 0)) : add('seconds'),
     shots: add('shots'),
-    refused: Object.fromEntries(['budget', 'offsite', 'repeat', 'shots'].map((k) => [k, list.reduce((s, n) => s + ((n.refused || {})[k] || 0), 0)])) };
+    refused: Object.fromEntries(['budget', 'offsite', 'repeat', 'shots', 'stale'].map((k) => [k, list.reduce((s, n) => s + ((n.refused || {})[k] || 0), 0)])) };
+  if (add('switches')) { out.switches = add('switches'); out.users = Math.max(...list.map((n) => n.users || 0)); }
   const mems = list.map((n) => n.memory).filter(Boolean);
   if (mems.length) out.memory = { used: mems.reduce((s, m) => s + m.used, 0), failed: mems.reduce((s, m) => s + m.failed, 0), known: Math.max(...mems.map((m) => m.known)) };
   out.actionsPerCheck = out.checks ? Math.round((out.actions / out.checks) * 10) / 10 : null;
@@ -198,10 +199,10 @@ function sumNav(list, { parallel = false } = {}) {
  * wait(childId) -> meta, cancel(childId), cancelled() -> bool, status(text) }.
  * Returns null when the scenario is not split (the caller runs one agent as before), else the merge result plus { parts, plannerCostUsd }.
  */
-async function run({ goal, url, siteMap = '', deps }) {
+async function run({ goal, url, siteMap = '', users = [], deps }) {
   let plan = null, plannerCost = 0;
   try {
-    const input = `PAGE UNDER TEST: ${url}\n\n${siteMap ? 'SITE MAP:\n' + siteMap + '\n\n' : ''}SCENARIO:\n${goal}`;
+    const input = `PAGE UNDER TEST: ${url}\n\n${siteMap ? 'SITE MAP:\n' + siteMap + '\n\n' : ''}${users.length > 1 ? `USERS (every part has all of them, each in a browser of its own): ${users.join(', ')}. Steps that pass from one user to another, such as a request and its approval, stay in one part.\n\n` : ''}SCENARIO:\n${goal}`;
     const r = await deps.complete(PLANNER_SYSTEM, input);
     plannerCost = (r && r.costUsd) || 0;
     plan = parsePlan(r && r.text, { url });

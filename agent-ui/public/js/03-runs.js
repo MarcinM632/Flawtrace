@@ -84,7 +84,7 @@ const GUIDE={
     ['Check the evidence','Every finding cites the call that proved it, with severity and the OWASP/CWE category, and related weaknesses are chained into a real attack path. A confirmed finding is retested before it is reported.'],
   ],
   uitest:[
-    ['Give the page','Enter the page address and what to verify. If the page needs a login, enter the user name and password.'],
+    ['Give the page','Enter the page address and what to verify. If the page needs a login, enter the user name and password. For a scenario with several users, such as a request and its approval, add each of them there.'],
     ['The agent walks the page','It works in its own headless browser, logs in, does the scenario step by step and checks every expected result on the page.'],
     ['Accept the result','Only a fully passed run (every step and check PASS) can be accepted. After you accept it, the agent writes a Playwright test in TypeScript from exactly what it verified.'],
   ],

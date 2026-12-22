@@ -57,7 +57,7 @@ const pathOf = (u) => { try { const x = new URL(u); return x.pathname + (x.hash.
  */
 function recorder({ twice = false } = {}) {
   const points = [];
-  let pending = null, lastUrl = '';
+  let pending = null, lastUrl = '', last = '';
   const take = async (page) => {
     const a = await shot(page);
     if (!twice) return { png: a };
@@ -67,11 +67,12 @@ function recorder({ twice = false } = {}) {
   const commit = () => { if (pending && points.length < MAX_POINTS) points.push(pending); pending = null; };
   return {
     points,
-    async after(page) {
+    /** who: the user whose page it is, in a scenario with several users; each has checkpoints of its own. */
+    async after(page, who = '') {
       const url = page.url();
-      if (lastUrl && pathOf(url) !== pathOf(lastUrl)) commit();
-      lastUrl = url;
-      try { pending = { path: pathOf(url), ...(await take(page)) }; } catch (_) { /* a page that cannot be captured is left out */ }
+      if (lastUrl && (pathOf(url) !== pathOf(lastUrl) || who !== last)) commit();
+      lastUrl = url; last = who;
+      try { pending = { path: pathOf(url) + (who ? ` (${who})` : ''), ...(await take(page)) }; } catch (_) { /* a page that cannot be captured is left out */ }
     },
     async end() { commit(); return points; },
   };

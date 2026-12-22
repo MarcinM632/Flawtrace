@@ -17,6 +17,24 @@ Każdy krok ma przełącznik w zmiennej środowiskowej, domyślnie włączony.
 | Regresja wizualna | w odtworzeniu zaakceptowanego przebiegu | Zrzut ekranu w punktach kontrolnych: stan każdej strony tuż przed jej opuszczeniem oraz stan końcowy, najwyżej 10. Porównanie piksel po pikselu ze wzorcem. Model nie ogląda żadnego zrzutu. Wynik jest osobnym wierszem w widoku runu (wzorzec, teraz, różnica) z przyciskiem „Accept new look” i nie zmienia statusu. | `lib/ui-visual.js`, `lib/png.js` | `QA_UI_VISUAL=0` |
 | Stabilność | po teście Playwright | Zaliczony test idzie jeszcze `--repeat-each=n`. Jeśli choć jedno powtórzenie nie przejdzie, wynik to FLAKY. | `lib/ui-run.js` | `QA_UI_REPEAT=0` (domyślnie 2, najwyżej 10) |
 
+## Kilku użytkowników w jednym scenariuszu
+
+Akceptacje, role, „A wysyła, B widzi”, dwie osoby edytujące ten sam rekord. W formularzu: **Sign in first** → **Add another user** (najwyżej 4 osoby).
+Każda osoba ma nazwę ze scenariusza (np. `employee`, `manager`) i własny login. Osoba bez loginu to niezalogowany gość.
+
+Przykład: „Employee wysyła wniosek o urlop. Manager go zatwierdza. Employee widzi status „approved”, a gość nie widzi żadnego wniosku”.
+
+- **Osobna przeglądarka na osobę.** Każda ma własną sesję, więc nikt się nie wylogowuje, żeby wpuścić drugą osobę. Przeglądarka drugiej i kolejnych osób startuje dopiero, gdy są potrzebne.
+- **Logowanie przed agentem.** Aplikacja loguje wszystkich bez modelu. Wyjątkiem jest scenariusz o samym logowaniu: wtedy wszyscy zaczynają wylogowani.
+- **Zmiana osoby** to narzędzie `browser_switch_user`. Nie zużywa limitu akcji, który jest wspólny dla wszystkich osób. Identyfikator elementu odczytany w jednej przeglądarce jest odrzucany w drugiej, dopóki agent nie przeczyta jej strony, bo wskazywałby inny element.
+- **Raport** podaje przy każdym kroku i checku, kto go wykonał lub zobaczył. Odtworzenie bez modelu wykonuje kroki jako te same osoby, a linię o danej osobie ocenia tylko po tym, co widziała ona sama.
+- **Test Playwright** dostaje loginy w `E2E_USERNAME` / `E2E_PASSWORD`, `E2E_USERNAME_2` / `E2E_PASSWORD_2` i dalej, w kolejności z formularza. Aplikacja pyta o nie przy uruchomieniu testu.
+- **API** (`run_ui_test`): pola `userLabel` i `users: [{ label, username, password }]`.
+- Z runem zapisują się tylko nazwy osób. Hasła są w pamięci runu, a pliki sesji znikają po jego zakończeniu.
+- Sesja zalogowana ręcznie (Site access) należy do pierwszej osoby. Pozostałe logują się swoim loginem.
+
+Jeszcze bez obsługi kilku osób: Full test oraz testy UI uruchamiane regułą po pushu.
+
 ## Dostęp do strony: Cloudflare, SSO, kody jednorazowe
 
 Sekcja **Site access** w formularzu UI Tests, ustawiana osobno dla każdej witryny (domeny rejestrowanej: `www.`, `api.` i `konto.` tej samej domeny to jedna witryna). Używaj tylko na stronach własnych albo takich, które wolno Ci testować.

@@ -22,7 +22,7 @@ function steps(lines, shotsDir) {
   for (const l of lines) {
     if (l.kind !== 'action' || l.refused) continue;
     const shot = l.shot && shotsDir && fs.existsSync(path.join(shotsDir, l.shot)) ? l.shot : null;
-    out.push({ n: out.length + 1, at: Math.round(((l.t || t0) - t0) / 1000), what: `${VERB[l.tool] || l.tool.replace(/^browser_/, '')}${l.target ? ' ' + l.target : ''}`.slice(0, 220), url: l.url || l.from || '', error: !!l.error, shot });
+    out.push({ n: out.length + 1, at: Math.round(((l.t || t0) - t0) / 1000), what: `${l.user ? l.user + ': ' : ''}${VERB[l.tool] || l.tool.replace(/^browser_/, '')}${l.target ? ' ' + l.target : ''}`.slice(0, 220), url: l.url || l.from || '', error: !!l.error, shot });
   }
   return out;
 }

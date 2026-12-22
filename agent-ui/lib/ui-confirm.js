@@ -106,7 +106,9 @@ function parseLine(line) {
 
 /** The recorded code of a run as steps. Stops at the first line it cannot replay. */
 function stepsOf(navLines) {
+  /** @type {any[]} */
   const steps = [];
+  // who: the user who acted, in a run with several users (lib/ui-users.js).
   for (const l of navLines || []) {
     // An e-mail the run read (lib/mail-inbox.js): the replay waits for the same e-mail to its own address and uses its
     // links and codes where the run used the old ones.
@@ -114,7 +116,7 @@ function stepsOf(navLines) {
     if (l.kind !== 'action' || l.error || l.refused) continue;
     if (!l.code) return { steps, stop: `step ${steps.length + 1} (${l.tool}) recorded no code` };
     for (const line of String(l.code).split('\n').map((x) => x.trim()).filter(Boolean)) {
-      try { steps.push({ ...parseLine(line), source: line, target: l.target || l.tool }); } catch (e) { return { steps, stop: `"${line.slice(0, 80)}" cannot be replayed (${e.message})` }; }
+      try { steps.push({ ...parseLine(line), source: line, target: l.target || l.tool, ...(l.user ? { who: l.user } : {}) }); } catch (e) { return { steps, stop: `"${line.slice(0, 80)}" cannot be replayed (${e.message})` }; }
     }
   }
   return { steps, stop: '' };
@@ -151,23 +153,32 @@ async function runStep(page, step, { origin, secrets, timeout, tags, mail = null
 }
 
 /**
- * Replays the recorded actions. Returns { ran, of, stop, texts } where texts are the page texts read after each action.
+ * Replays the recorded actions. Returns { ran, of, stop, texts, who } where texts are the page texts read after each action
+ * and who the user of each ('' with one user).
  * opts.launch: () => browser (tests); otherwise Playwright from the server.
+ * opts.users: [{ label, storageFile }] of a run with several users, the first one first. Each gets a session of its own
+ * in the same browser, and every step runs in the session of the user who did it.
  */
-async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null, visual = null, access = null }) {
+async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null, visual = null, access = null, users = [] }) {
   const tags = tag && tag.length >= 4 ? { run: tag, replay: 'fr' + require('crypto').randomBytes(3).toString('hex') } : null;
   const origin = new URL(url).origin;
   const { steps, stop } = stepsOf(navLines);
-  const out = { ran: 0, of: steps.length, stop, texts: [] };
+  const out = { ran: 0, of: steps.length, stop, texts: [], who: [] };
   if (!steps.length) return out;
+  const { same } = require('./ui-users');
+  const stranger = steps.find((s) => s.who && !users.some((u) => same(u.label, s.who)));
+  if (stranger) return { ...out, stop: `the run acted as "${stranger.who}", and the replay was given no such user` };
   const guard = require('./net-guard');
   if (require('./hosted').HOSTED) await guard.assertPublicUrl(url);
   const pw = launch ? null : require('./pentest-browser').loadPlaywright();
   if (!launch && !pw) return { ...out, stop: 'the browser library (Playwright) is not installed on this server' };
   // The same rules as in the agent's browser (lib/ui-net.js): the site loads what it needs, the tab stays on it.
-  const { browser, page } = await require('./ui-context').open({ url, access, launch, pw, device, storageFile });
+  const context = require('./ui-context');
+  const first = await context.open({ url, access, launch, pw, device, storageFile });
+  const { browser } = first;
   const t0 = Date.now();
-  try {
+  // A page of one user and how to wait until it is quiet.
+  const watched = (page) => {
     // Requests in flight: after a click a page often sends a fetch whose answer changes the text, and the load state
     // ("networkidle") was reached long before, so it does not wait for it. settle() does.
     // Counted one by one: a request that a navigation cut off never reports its end, and one that stays open (a stream, a
@@ -189,24 +200,40 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
       await new Promise((r) => setTimeout(r, 50));
       while (Date.now() < end && (busy() || Date.now() - lastNet < 300)) await new Promise((r) => setTimeout(r, 50));
     };
-    await page.goto(url, { timeout: 30000 }).catch(() => {});
+    return { page, settle };
+  };
+  try {
+    const pages = new Map(); // user -> the page and its settle(), opened when the user first acts
+    const pageOf = async (who) => {
+      const u = users.find((x) => same(x.label, who)) || users[0] || { label: '' };
+      if (!pages.has(u.label)) {
+        const s = u === users[0] || !users.length ? first : await context.session({ browser, url, access, pw, device, storageFile: u.storageFile || '' });
+        const w = watched(s.page);
+        await w.page.goto(url, { timeout: 30000 }).catch(() => {});
+        pages.set(u.label, w);
+      }
+      return { ...pages.get(u.label), who: users.length > 1 ? u.label : '' };
+    };
+    await pageOf('');
     // The test inbox of the replay: only mail that arrives from now on.
     const inbox = mail ? { ...mail, since: Date.now() } : null;
     const subs = new Map(), mailSeen = new Set();
     for (const step of steps) {
       if (Date.now() - t0 > deadlineMs) { out.stop = 'the replay took too long'; break; }
+      const { page, settle, who } = await pageOf(step.who);
       let got;
       try { got = await runStep(page, step, { origin, secrets, timeout, tags, mail: inbox, subs, mailSeen }); } catch (e) { out.stop = `"${step.source.slice(0, 80)}" failed in the replay: ${String(e && e.message || e).split('\n')[0].slice(0, 120)}`; break; }
       out.ran++;
       // Read back as the run's tag, so the evidence of the run can be found in it.
       // (also in capitals: a page may show "ANNA_FR1A2B3C").
       const back = (t) => (tags ? t.split(tags.replay).join(tags.run).split(tags.replay.toUpperCase()).join(tags.run.toUpperCase()) : t);
-      if (step.kind === 'mail') { out.texts.push(back(`${got.subject}\n${got.text}`)); continue; } // the e-mail is evidence too
+      if (step.kind === 'mail') { out.texts.push(back(`${got.subject}\n${got.text}`)); out.who.push(''); continue; } // the e-mail is evidence too
       await page.waitForLoadState('load', { timeout: 3000 }).catch(() => {}); // the network itself: settle()
       await settle();
       out.texts.push(back(await page.locator('body').innerText({ timeout: 3000 }).catch(() => '')));
       out.texts.push(back(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '')));
-      if (visual) await visual.after(page); // checkpoints of the visual check (lib/ui-visual.js)
+      out.who.push(who, who);
+      if (visual) await visual.after(page, who); // checkpoints of the visual check (lib/ui-visual.js)
     }
     if (visual) await visual.end();
   } finally { await browser.close().catch(() => {}); }
@@ -214,16 +241,17 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
 }
 
 /** The verdict per FAIL line: what it quotes that the run's browser showed, and whether the replay showed it again. */
-function judge(report, seen, replayTexts, { stopped = false } = {}) {
+function judge(report, seen, replayTexts, { stopped = false, who = [] } = {}) {
   const { quoted, normText } = require('./uitest');
+  const { textsFor } = require('./ui-users');
   const page = normText((seen || []).join('\n'));
-  const again = normText((replayTexts || []).join('\n'));
   const out = [];
   for (const l of String(report || '').split('\n')) {
     const m = l.match(/^\s*\[([sa]\d+)\]\s*FAIL\b/i);
     if (!m) continue;
     const evidence = quoted(l).filter((q) => page.includes(normText(q)));
     if (!evidence.length) { out.push({ ref: m[1], result: 'no evidence' }); continue; }
+    const again = normText(textsFor(l, replayTexts || [], who).join('\n'));
     const missing = evidence.filter((q) => !again.includes(normText(q)));
     out.push({ ref: m[1], result: missing.length ? (stopped ? 'not reached' : 'not reproduced') : 'reproduced', evidence: evidence.slice(0, 4), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
   }
@@ -232,12 +260,12 @@ function judge(report, seen, replayTexts, { stopped = false } = {}) {
 
 /** The whole check: replay when the report has FAIL lines, then a verdict per line. Never throws. */
 /** @param {any} o0 */
-async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null, access = null }) {
+async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null, access = null, users = [] }) {
   if (!/^\s*\[[sa]\d+\]\s*FAIL\b/im.test(String(report || ''))) return null;
   const t0 = Date.now();
   try {
-    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag, mail, access });
-    const fails = judge(report, seen, r.texts, { stopped: !!r.stop || r.ran < r.of });
+    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag, mail, access, users });
+    const fails = judge(report, seen, r.texts, { stopped: !!r.stop || r.ran < r.of, who: r.who });
     return { ran: r.ran, of: r.of, stop: r.stop || '', seconds: Math.round((Date.now() - t0) / 1000), fails, reproduced: fails.filter((f) => f.result === 'reproduced').length, notReproduced: fails.filter((f) => f.result === 'not reproduced').length, notReached: fails.filter((f) => f.result === 'not reached').length };
   } catch (e) { return { ran: 0, of: 0, stop: String(e && e.message || e).slice(0, 200), fails: [], reproduced: 0, notReproduced: 0, notReached: 0, seconds: Math.round((Date.now() - t0) / 1000) }; }
 }

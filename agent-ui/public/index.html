@@ -340,7 +340,10 @@
         <details class="u-login">
           <summary>Sign in first</summary>
           <p class="help">A test-environment account. The password is used for this run only: it is not stored and is masked in the log and the report.</p>
-          <div class="u-cred"><input type="text" id="uUser" aria-label="User name" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" aria-label="Password" placeholder="Password" autocomplete="new-password"></div>
+          <div class="u-cred" id="uFirst"><input type="text" id="uLabel" class="u-user-name" aria-label="Name in the scenario" placeholder="Name in the scenario, e.g. employee" autocomplete="off" maxlength="30" hidden><input type="text" id="uUser" aria-label="User name" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" aria-label="Password" placeholder="Password" autocomplete="new-password"></div>
+          <div id="uUsers"></div>
+          <button type="button" class="btn sm u-user-add" id="uUserAdd">Add another user</button>
+          <p class="u-user-note" id="uUserNote" hidden>Call each user in the scenario by the name given here. Leave the login empty for a visitor who is not signed in.</p>
         </details>
         <details class="u-login" id="uAccess">
           <summary>Site access <span class="u-acc-tag" id="uAccTag"></span></summary>

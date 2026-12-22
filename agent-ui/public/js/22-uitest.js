@@ -2,6 +2,25 @@
 // The password lives only in the request body of this one run: it is not stored in the browser (no localStorage)
 // and the server keeps it out of the history, the log and the report.
 /* ---------- UI Tests ---------- */
+/* Several users of one scenario (lib/ui-users.js): each acts in a browser of its own. One user has no name field. */
+const U_MORE=3;
+const uRows=()=>[...document.querySelectorAll('#uUsers .u-user')];
+function uUsersShow(){
+  const n=uRows().length;
+  $('#uLabel').hidden=!n;$('#uFirst').classList.toggle('u-cred3',!!n);
+  $('#uUserNote').hidden=!n;$('#uUserAdd').hidden=n>=U_MORE;
+}
+$('#uUserAdd').onclick=()=>{
+  const d=document.createElement('div');d.className='u-cred u-cred3 u-user';
+  d.innerHTML='<input type="text" class="u-user-name" aria-label="Name in the scenario" placeholder="'+(uRows().length?'Name in the scenario':'Name, e.g. manager')+'" autocomplete="off" maxlength="30"><input type="text" class="u-user-login" aria-label="User name" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" class="u-user-pass" aria-label="Password" placeholder="Password" autocomplete="new-password"><button type="button" class="icon-btn sm" aria-label="Remove this user" data-tip="Remove">'+ico('x',13)+'</button>';
+  d.querySelector('button').onclick=()=>{d.remove();uUsersShow();$('#uUserAdd').focus()};
+  $('#uUsers').appendChild(d);uUsersShow();
+  ($('#uLabel').value?d.querySelector('.u-user-name'):$('#uLabel')).focus();
+};
+function uUsersBody(){
+  const rows=uRows();
+  return rows.length?{userLabel:$('#uLabel').value,users:rows.map(d=>({label:d.querySelector('.u-user-name').value,username:d.querySelector('.u-user-login').value,password:d.querySelector('.u-user-pass').value}))}:{};
+}
 $('#uGo').onclick=async()=>{
   const err=$('#uErr');err.textContent='';
   const url=$('#uPage').value.trim(),goal=$('#uGoal').value.trim();
@@ -9,8 +28,8 @@ $('#uGo').onclick=async()=>{
   if(goal.length<10){err.textContent='Describe what to verify in a few words (at least 10 characters).';$('#uGoal').focus();return}
   $('#uGo').disabled=true;
   try{
-    const m=await post('/api/runs',{agent:'uitest',url,ticket:goal,username:$('#uUser').value,password:$('#uPass').value,device:$('#uDevice').value});
-    $('#uPass').value='';   /* the password is not kept in the form after the run starts */
+    const m=await post('/api/runs',{agent:'uitest',url,ticket:goal,username:$('#uUser').value,password:$('#uPass').value,...uUsersBody(),device:$('#uDevice').value});
+    document.querySelectorAll('#view-uitest .u-login input[type=password]').forEach(i=>{if(!i.closest('#uAccess'))i.value=''});   /* no password is kept in the form after the run starts */
     await open(m.id);
   }catch(e){err.textContent=e.message}
   $('#uGo').disabled=false;

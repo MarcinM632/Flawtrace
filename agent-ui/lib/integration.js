@@ -45,6 +45,9 @@ const TOOLS = [
         goal: str('What to check on the page, at least 10 characters.', { minLength: 10, maxLength: 8000 }),
         username: str('Optional login user name.'),
         password: str('Optional login password. Kept in memory of the run only.'),
+        userLabel: str('Name of the first user in the scenario, for a scenario with several users, e.g. "employee".', { maxLength: 30 }),
+        users: { type: 'array', maxItems: 3, description: 'The other users of a scenario with several (a request and its approval, roles, two people editing one record). Each acts in a browser of its own. The goal names them by their labels.',
+          items: { type: 'object', required: ['label'], properties: { label: str('Name of the user in the scenario, e.g. "manager".', { maxLength: 30 }), username: str('Login user name; leave out the login for a visitor who is not signed in.'), password: str('Login password. Kept in memory of the run only.') } } },
       },
     },
   },
@@ -137,7 +140,7 @@ async function local(method, p, payload) {
 
 /** @type {Array<[string, RegExp, Function]>} */
 const ROUTES = [
-  ['POST', /^\/tests\/ui$/, async (b) => local('POST', '/api/runs', { agent: 'uitest', ticket: b.goal, url: b.url, username: b.username, password: b.password }).then(started)],
+  ['POST', /^\/tests\/ui$/, async (b) => local('POST', '/api/runs', { agent: 'uitest', ticket: b.goal, url: b.url, username: b.username, password: b.password, userLabel: b.userLabel, users: b.users }).then(started)],
   ['POST', /^\/tests\/backend$/, async (b) => local('POST', '/api/runs', { agent: 'qamcp', ticket: b.description, scope: b.scope }).then(started)],
   ['POST', /^\/tests\/suite$/, async (b) => local('POST', '/api/suite/run', { targets: b.targets })],
   ['GET', /^\/tests\/suite$/, async () => local('GET', '/api/suite')],

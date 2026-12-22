@@ -26,11 +26,14 @@ async function browserFor({ launch = null, access = null, pw }) {
 /** @param {{ url: string, access?: any, launch?: any, pw: any, device?: string, storageFile?: string }} o */
 async function open({ url, access = null, launch = null, pw, device = '', storageFile = '' }) {
   const browser = await browserFor({ launch, access, pw });
-  try {
-    const ctx = await browser.newContext({ ...deviceOptions(pw, device, access && access.endpoint), serviceWorkers: 'block', ...(storageFile && fs.existsSync(storageFile) ? { storageState: storageFile } : {}) });
-    const page = await net.newPage(ctx, { url, headers: (access && access.headers) || {}, hosted: require('./hosted').HOSTED });
-    return { browser, ctx, page };
-  } catch (e) { await browser.close().catch(() => {}); throw e; }
+  try { return { browser, ...(await session({ browser, url, access, pw, device, storageFile })) }; } catch (e) { await browser.close().catch(() => {}); throw e; }
 }
 
-module.exports = { browserFor, chromiumArgs, deviceOptions, open };
+/** One more session in a browser: a context with its own cookies, and a page under the site's rules. */
+async function session({ browser, url, access = null, pw, device = '', storageFile = '' }) {
+  const ctx = await browser.newContext({ ...deviceOptions(pw, device, access && access.endpoint), serviceWorkers: 'block', ...(storageFile && fs.existsSync(storageFile) ? { storageState: storageFile } : {}) });
+  const page = await net.newPage(ctx, { url, headers: (access && access.headers) || {}, hosted: require('./hosted').HOSTED });
+  return { ctx, page };
+}
+
+module.exports = { browserFor, chromiumArgs, deviceOptions, open, session };

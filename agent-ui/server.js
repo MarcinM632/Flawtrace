@@ -37,6 +37,8 @@ const suiteLib = require('./lib/suite');
 const testMonitor = require('./lib/test-monitor');
 const metricsLib = require('./lib/metrics');
 const workspace = require('./lib/workspace');
+/** The login fields of a request, one user or several (lib/ui-users.js); a wrong set of users is a 400. */
+const loginFor = (b) => { const l = require('./lib/ui-users').parse(b); if (l.error) throw Object.assign(new Error(l.error), { code: 400 }); return l.credentials || { username: '', password: '' }; };
 // Full tests: the whole flow of one task, driven on the server (lib/pipeline.js). Started after loadAll(), so known runs are known.
 const lessonsLib = require('./lib/lessons');
 const onboarding = require('./lib/onboarding').create({ sources, llm: require('./lib/llm'), knowledgeDir: () => sources.knowledgeDir(), dataDir: DATA_DIR, runs: () => [...runs.values()] });
@@ -1038,8 +1040,10 @@ const server = http.createServer(async (req, res) => {
         // The other hosts the page uses are checked one by one before they are allowed (lib/uitest.js playwrightServer).
         if (hostedLib.HOSTED) { try { await require('./lib/net-guard').assertPublicUrl(u.href); } catch (e) { return json(res, 400, { error: e.message }); } }
         extra.url = u.href;
-        const username = String(b.username || '').slice(0, 200), password = String(b.password || '').slice(0, 200);
-        if (username || password) extra.credentials = { username, password };
+        // One user, or several who each act in a browser of their own (lib/ui-users.js).
+        const login = require('./lib/ui-users').parse(b);
+        if (login.error) return json(res, 400, { error: login.error });
+        if (login.credentials) extra.credentials = login.credentials;
         // Mobile: the tester can pick an emulated device for this run (e.g. "iphone"). Empty stays desktop.
         // Unknown values drop to '' via parseDevices, so the picker can never inject an arbitrary engine name.
         extra.device = require('./lib/browsers').parseDevices(b.device)[0] || '';
@@ -1167,8 +1171,7 @@ const server = http.createServer(async (req, res) => {
       try {
         if (req.method === 'DELETE') { uiRun.cancelTestRun(src); return json(res, 200, { ok: true }); }
         const b = await body(req);
-        const creds = { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) };
-        return json(res, 202, uiRun.startTestRun(src, creds));
+        return json(res, 202, uiRun.startTestRun(src, loginFor(b)));
       } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     }
     // UI Tests: does the passing test catch a broken app? Mutation check through a proxy that breaks one API answer at a time.
@@ -1178,7 +1181,7 @@ const server = http.createServer(async (req, res) => {
         const b = await body(req);
         // The Python API autotests run through the proxy in front of the test environment; the Playwright UI tests in front of the page.
         if (src.meta.agent === 'autotest' && !src.meta.stack) return json(res, 202, apiMutation.startApiMutation(src));
-        return json(res, 202, uiMutation.startMutation(src, { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) }));
+        return json(res, 202, uiMutation.startMutation(src, loginFor(b)));
       } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     }
     // UI Tests: repair of a failing test. The agent proposes, the app checks the patch and proves it, the user decides.
@@ -1188,7 +1191,7 @@ const server = http.createServer(async (req, res) => {
         if (m[2] === 'apply') return json(res, 200, uiFix.applyFix(src));
         if (m[2] === 'reject') return json(res, 200, uiFix.rejectFix(src));
         const b = await body(req);
-        return json(res, 202, uiFix.startFix(src, { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) }));
+        return json(res, 202, uiFix.startFix(src, loginFor(b)));
       } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     }
     // Shareable Markdown report of a run (paste into a PR/MR, Slack or e-mail). Deterministic, from the run's meta.
@@ -1228,16 +1231,16 @@ const server = http.createServer(async (req, res) => {
       const orig = src.meta.source && runs.get(src.meta.source);
       const url = (orig && orig.meta.url) || src.meta.url || '';
       const pl = selfHeal.plan(/** @type {any} */ (action), { url, hasSource: !!orig });
-      const username = String(b.username || '').slice(0, 200), password = String(b.password || '').slice(0, 200);
-      if (pl.kind === 'patch') return json(res, 202, uiFix.startFix(src, { username, password }));
+      let login; try { login = loginFor(b); } catch (e) { return json(res, e.code || 500, { error: e.message }); }
+      if (pl.kind === 'patch') return json(res, 202, uiFix.startFix(src, login));
       if (pl.kind === 'redrive') {
         let u; try { u = new URL(url); } catch (_) { return json(res, 409, { error: 'Cannot re-drive: the original page URL is invalid.' }); }
         if (hostedLib.HOSTED) { try { await require('./lib/net-guard').assertPublicUrl(u.href); } catch (e) { return json(res, 400, { error: e.message }); } }
         const goal = String((orig && orig.meta.ticket) || selfHeal.intentFrom(src.meta) || src.meta.ticket || '').slice(0, 300);
         const device = (orig && orig.meta.device) || src.meta.device || '';
-        const extra = { url: u.href, ...(device ? { device } : {}), ...(username || password ? { credentials: { username, password } } : {}) };
+        const extra = { url: u.href, ...(device ? { device } : {}), ...(require('./lib/ui-users').hasLogin(login) ? { credentials: login } : {}) };
         const run = startRun('uitest', goal, '', extra);
-        run.meta.selfHealOf = src.meta.id;
+        run.selfHealOf = src.meta.id; // startRun returns the run's meta
         src.meta.selfHealRun = run.id; persist(src);
         return json(res, 201, run);
       }
@@ -1253,7 +1256,8 @@ const server = http.createServer(async (req, res) => {
       const run = startRun('autotest', src.meta.ticket.slice(0, 300), '', { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, flow, device: src.meta.device || '' });
       // Keep the natural-language intent with the generated test, so a later failure can be self-healed by re-driving
       // from it (the UI changed) instead of only patching the frozen code. See lib/self-heal.js.
-      if (run && run.meta) run.meta.intent = flow;
+      run.intent = flow;
+      if (src.meta.users) run.users = src.meta.users; // the test asks for a login of each of them
       src.meta.accepted = { at: Date.now(), testRun: run.id, intent: flow };
       try { src.meta.accepted.baseline = require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), src.meta); } catch (_) { /* the test is still written */ }
       persist(src);

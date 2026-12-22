@@ -30,3 +30,9 @@ Open items below.
   computer; the development container reaches no such site.
 - `sessionStorage` tokens are not carried from the window into the runs.
 - A live UI benchmark run after this change, to see how many FAIL lines are now reproduced (BENCH-3 had 4 of 22).
+
+## From plan-ui-several-users.md (2026-12-22)
+- Several users in a Full test: the form, the design agent's knowledge of the roles, and the retest of its defects
+  (`lib/ui-access.js` replay signs in one user; a step of another user ends the retest as inconclusive).
+- Several logins in a push rule (`lib/push-autotests.js` gives the UI project one login).
+- A benchmark scenario with roles and an approval, to measure the agent with several users on a live model.

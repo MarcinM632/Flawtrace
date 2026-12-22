@@ -102,7 +102,7 @@ function unexplained(report, signals) {
 }
 
 /** The signals written on the lines of the navigation log (lib/ui-nav.js). */
-const fromNav = (lines) => (lines || []).flatMap((l) => (Array.isArray(l.signals) ? l.signals.map((s) => ({ ...s, after: l.target || l.tool, page: l.url || l.from || '' })) : []));
+const fromNav = (lines) => (lines || []).flatMap((l) => (Array.isArray(l.signals) ? l.signals.map((s) => ({ ...s, ...(l.user ? { user: l.user } : {}), after: l.target || l.tool, page: l.url || l.from || '' })) : []));
 
 /** The report check: one issue when signals are left unexplained. */
 function auditIssues(report, signals) {

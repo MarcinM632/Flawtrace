@@ -7,6 +7,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { persist } = require('./store');
 const { scrub } = require('./uitest');
+const usersLib = require('./ui-users');
 
 const FOLDER = 'ts-playwright';
 const INSTALL_MS = 5 * 60000, BROWSER_MS = 10 * 60000, TEST_MS = Number(process.env.QA_UI_TEST_MIN || 10) * 60000;
@@ -73,9 +74,7 @@ function testEnv(meta, creds, base = process.env) {
   /** @type {any} */
   const env = { ...base, BASE_URL: new URL(meta.url).origin, FORCE_COLOR: '0' };
   delete env.CI;
-  if (creds && creds.username) env.E2E_USERNAME = creds.username;
-  if (creds && creds.password) env.E2E_PASSWORD = creds.password;
-  return env;
+  return Object.assign(env, usersLib.env(creds)); // E2E_USERNAME, E2E_PASSWORD, and _2, _3 ... for the other users
 }
 
 const ANSI = /\x1b\[[0-9;]*m/g;
@@ -128,12 +127,12 @@ function startTestRun(r, creds) {
   if (!project || !fs.existsSync(project)) throw httpErr(410, 'The staged project is gone, so there is nothing to run. Accept the UI run again.');
   if (!m.url) throw httpErr(400, 'This run has no page address.');
   if (active.has(m.id)) throw httpErr(409, 'The test is already running.');
-  const secrets = creds && creds.password ? [creds.password] : [];
+  const secrets = usersLib.passwords(creds);
   if (m.mutation && m.mutation.state === 'running') throw httpErr(409, 'The mutation check is running on this project. Wait until it ends.');
   m.testFix = null; // a new run starts a new question; an older patch no longer belongs to it
   m.mutation = null; // so does an older mutation check: the project may have changed
   /** @type {any} */
-  const tr = m.testRun = { state: 'preparing', startedAt: Date.now(), finishedAt: null, stats: null, tests: [], tail: '', error: null, hasReport: false, withLogin: !!(creds && (creds.username || creds.password)) };
+  const tr = m.testRun = { state: 'preparing', startedAt: Date.now(), finishedAt: null, stats: null, tests: [], tail: '', error: null, hasReport: false, withLogin: usersLib.hasLogin(creds) };
   const entry = { proc: null, cancelled: false };
   active.set(m.id, entry);
   const log = (s) => { tr.tail = scrub((tr.tail + s).replace(ANSI, ''), secrets).slice(-TAIL); };
@@ -176,6 +175,7 @@ function startTestRun(r, creds) {
       try { parsed = parseResults(JSON.parse(fs.readFileSync(path.join(dir, 'flawtrace-results.json'), 'utf8'))); } catch (_) { /* no JSON: the run did not get as far as running tests */ }
       tr.hasReport = fs.existsSync(path.join(reportDir(m), 'index.html'));
       if (!parsed) return fail(t.timedOut ? `The test run timed out after ${TEST_MS / 60000} min.` : 'The tests did not run. See the output.');
+      for (const x of parsed.tests) x.error = scrub(x.error, secrets); // Playwright's call log can quote a typed value
       Object.assign(tr, parsed);
       tr.state = parsed.stats.failed || t.timedOut || !parsed.stats.total ? 'failed' : 'passed';
       // Samonaprawianie: gdy test padł, klasyfikacja awarii doradza odtworzyć z intencji (zmiana UI) albo załatać.
@@ -196,6 +196,7 @@ function startTestRun(r, creds) {
         try { rep = parseResults(JSON.parse(fs.readFileSync(path.join(dir, 'flawtrace-stability.json'), 'utf8'))); } catch (_) { /* below */ }
         if (!rep) tr.stability = { repeats: n, checked: false, note: st.timedOut ? 'The repeats timed out.' : 'The repeats did not run.' };
         else {
+          for (const x of rep.tests) x.error = scrub(x.error, secrets);
           const bad = unstable(rep);
           tr.stability = { repeats: n, checked: true, unstable: bad };
           if (bad.length) { tr.state = 'flaky'; tr.error = `${bad.length} test(s) passed the first time and failed in a repeat: timing, order or data left by an earlier run.`; }
