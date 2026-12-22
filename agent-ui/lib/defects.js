@@ -97,10 +97,13 @@ function judgeApi(steps, replay, evidenceRefs) {
 }
 
 /** The verdict of a UI retest: the evidence texts the page showed when it failed, looked for in the replay. */
-function judgeUi(evidence, replay) {
+function judgeUi(evidence, replay, seenBy = {}) {
   const { normText } = require('./uitest');
-  const page = normText((replay.texts || []).join('\n'));
-  const still = evidence.filter((q) => page.includes(normText(q)));
+  const { same } = require('./ui-users');
+  // Several users: a text one of them saw is looked for on that user's pages only (an e-mail belongs to nobody).
+  const who = replay.who || [], pages = new Map();
+  const page = (user) => { if (!pages.has(user)) pages.set(user, normText((replay.texts || []).filter((_, i) => !user || !who[i] || same(who[i], user)).join('\n'))); return pages.get(user); };
+  const still = evidence.filter((q) => page(seenBy[q] || '').includes(normText(q)));
   if (still.length) return { result: 'reproduces', why: `the page shows again: ${still.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
   if (replay.stop || replay.ran < replay.of) return { result: 'inconclusive', why: `the replay did ${replay.ran} of ${replay.of} action(s)${replay.stop ? ': ' + replay.stop : ''}` };
   return { result: 'not reproduced', why: `the replay did all ${replay.of} action(s) and the page no longer shows ${evidence.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
@@ -145,6 +148,7 @@ function create(deps) {
   try { list = JSON.parse(fs.readFileSync(store, 'utf8')); } catch (_) { /* none yet */ }
   for (const d of list) if (d.state === 'retesting') d.state = d.lastResult || 'open'; // a restart in the middle of a retest
   const save = () => { try { require('./safe-write').safeWrite(store, JSON.stringify(list)); } catch (_) { /* stays in memory */ } };
+  const usersLib = require('./ui-users');
   const creds = new Map(); // defect id -> UI login for retests: only in memory, never on disk
   const busy = new Set();
   let lastPoll = 0;
@@ -193,7 +197,13 @@ function create(deps) {
       if (i.layer === 'ui') {
         const refs = new Set((i.members || []).map((x) => x.ref).concat([String(i.id).replace(/^ui:/, '').replace(/-\d+$/, '')]));
         const fails = (m && m.confirm && m.confirm.fails) || [];
-        d.evidence = [...new Set(fails.filter((f) => refs.has(f.ref)).flatMap((f) => f.evidence || []))].slice(0, 6);
+        const own = fails.filter((f) => refs.has(f.ref));
+        d.evidence = [...new Set(own.flatMap((f) => f.evidence || []))].slice(0, 6);
+        if (m && m.users) {
+          d.users = m.users;
+          const seenBy = Object.fromEntries(own.filter((f) => f.user).flatMap((f) => (f.evidence || []).map((q) => [q, f.user])));
+          if (Object.keys(seenBy).length) d.seenBy = seenBy;
+        }
         // Only texts the replay check found on the page of the run: a quote of the result may be the EXPECTED text.
         d.steps = (deps.uiSteps && runId ? deps.uiSteps(runId) : null) || [];
         // Its failure screenshots are copied to the defect, so the prune of old replays does not take them.
@@ -203,7 +213,7 @@ function create(deps) {
         d.steps = apiSteps(deps.callsOf ? deps.callsOf(runId) : null, d.evidenceRefs);
       }
       list.push(d); added.push(d);
-      if (login && (login.username || login.password)) creds.set(d.id, login);
+      if (login) creds.set(d.id, login);
     }
     if (added.length) save();
     return added.map(view);
@@ -267,15 +277,15 @@ function create(deps) {
     const why = retestable(d);
     if (why) throw Object.assign(new Error('This defect cannot be retested without a model: ' + why + '.'), { status: 409 });
     if (busy.has(id)) throw Object.assign(new Error('A retest of this defect is already running.'), { status: 409 });
-    if (login && (login.username || login.password)) creds.set(id, login);
+    if (login) creds.set(id, login);
     busy.add(id); const before = d.state; d.state = 'retesting'; save();
     const t0 = now();
     let v;
     try {
       if (d.layer === 'ui') {
         const cr = creds.get(id);
-        const r = await deps.replayUi({ url: d.url, navLines: d.steps, secrets: cr && cr.password ? { UI_PASSWORD: cr.password } : {}, credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId) });
-        v = judgeUi(d.evidence, r);
+        const r = await deps.replayUi({ url: d.url, navLines: d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId) });
+        v = judgeUi(d.evidence, r, d.seenBy);
       } else {
         const cfg = deps.sources.read().api || {};
         const r = await replayApi(d.steps, { endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch });
@@ -307,7 +317,7 @@ function create(deps) {
     const ds = all.filter((d) => d.state !== 'fixed' && !retestable(d) && !busy.has(d.id) && d.state !== 'retesting' && !d.pending);
     if (!ds.length) throw Object.assign(new Error('Nothing to retest: each defect of this test is fixed, already queued or being retested, or cannot be replayed without a model.'), { status: 409 });
     for (const d of ds) {
-      if (login && (login.username || login.password)) creds.set(d.id, login);
+      if (login) creds.set(d.id, login);
       d.pending = { reason: 'retest of this test\'s defects', commit: '', since: now(), nextAt: 0 };
     }
     save();

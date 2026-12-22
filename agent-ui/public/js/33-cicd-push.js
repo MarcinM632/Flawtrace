@@ -177,6 +177,7 @@ function cxPushes() {
 async function cipRefresh() { try { const d = await api('/api/cicd'); CI.push = d.push; CI.reviews = d.reviews; ciPushRender(); ciReviews(); } catch (_) { /* next time */ } }
 
 /* =============================================== wizard =============================================== */
+const CX_LOGINS = loginForm('cx');
 const W = { id: '', step: 1, prov: 'github', how: 'webhook' };
 /** @type {(id: string) => any} */
 const $w = (id) => document.getElementById(id);
@@ -211,8 +212,7 @@ function cxOpen(r, step = 1) {
   $w('cxAtUiInfo').textContent = L.ui ? `${L.uiSpecs} saved Playwright file(s), run on the deployed page.` : 'None saved yet. Accept a UI Tests run first.';
   $w('cxAtFiles').innerHTML = L.api.map((p) => `<label class="cx-radio"><input type="checkbox" value="${esc(p)}"${(at.apiFiles || []).includes(p) ? ' checked' : ''}> <span class="mono">${esc(p.replace(/^tests\//, ''))}</span></label>`).join('');
   $w('cxAtFilesBox').hidden = !L.api.length;
-  $w('cxUrl').value = r.url; $w('cxUser').value = r.username;
-  $w('cxPass').value = ''; $w('cxPass').placeholder = r.passwordSet ? 'saved, type to replace' : '';
+  $w('cxUrl').value = r.url; CX_LOGINS.set(r);
   $w('cxDelay').value = at.delayMin || 0;
   $w('cxName').value = r.name && r.name !== r.repo ? r.name : '';
   $w('cxSrc').innerHTML = '<option value="">Found by the address (automatic)</option>' + CI.push.repos.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}${x.ready ? '' : ' (not cloned yet)'}</option>`).join('');
@@ -256,7 +256,7 @@ function cxForm() {
   } else hint.hidden = true;
   const ui = agents.includes('ui') || $w('cxAtUi').checked, auto = $w('cxAtApi').checked || $w('cxAtUi').checked;
   $w('cxEnv').hidden = !(ui || auto);
-  $w('cxUrlRow').hidden = !ui; $w('cxUserRow').hidden = !ui; $w('cxPassRow').hidden = !ui;
+  $w('cxUrlRow').hidden = !ui; $w('cxLoginRow').hidden = !ui;
   const n = document.querySelectorAll('#cxAtFiles input:checked').length;
   $w('cxAtFilesN').textContent = n ? `(${n} chosen)` : '(all of them now)';
   $w('cxAtImpactRow').hidden = !$w('cxAtApi').checked;
@@ -281,15 +281,15 @@ function cxBody() {
   const checks = { review: $w('cxReview').checked };
   document.querySelectorAll('#cxWiz [data-ck]').forEach((c) => { checks[c.dataset.ck] = c.checked; });
   const some = document.querySelector('input[name="cxBr"]:checked').value === 'some';
-  const pass = $w('cxPass').value;
+  const { password, ...login } = CX_LOGINS.body(); // an empty password keeps the saved one
   return {
     id: W.id || undefined, name: $w('cxName').value.trim() || $w('cxRepo').value, provider: W.prov, repo: $w('cxRepo').value,
     branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value,
-    budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, username: $w('cxUser').value,
+    budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, userLabel: '', users: [], ...login,
     apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked,
     autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
     aiTests: cxAiBody(),
-    ...(pass ? { password: pass } : {}),
+    ...(password ? { password } : {}),
   };
 }
 $w('cxSave').onclick = async () => {
@@ -299,7 +299,7 @@ $w('cxSave').onclick = async () => {
   try {
     CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify(b) });
     if (!W.id) W.id = (CI.push.rules.find((r) => !before.has(r.id)) || {}).id || '';
-    $w('cxMsg2').textContent = ''; $w('cxPass').value = '';
+    $w('cxMsg2').textContent = ''; CX_LOGINS.clear();
     ciPushRender();
     cxStep(3);
   } catch (e) { $w('cxMsg2').textContent = e.message; }

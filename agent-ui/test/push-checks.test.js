@@ -489,3 +489,23 @@ test('the service map widens test impact to the services that depend on the chan
   assert.match(h.calls.cases[0].details, /What this change reaches[\s\S]*shop-api\/cart-service\*\* \(API\) calls shop-api\/payments via http/);
   assert.deepEqual(pc.serviceWords('shop/orders-service'), ['orders', 'order']);
 });
+
+test('a rule with several users: passwords sealed and never shown, kept on an edit, given to the UI autotests', async () => {
+  const fx = repoFixture(), at = fakeAutotests(), h = harness({ clone: fx.clone, autotests: at });
+  const rule = { name: 'shop', repo: 'acme/shop-api', checks: { ui: true }, url: 'https://test.example.com', username: 'anna', password: 'pw-a', userLabel: 'employee', users: [{ label: 'manager', username: 'marek', password: 'pw-m' }, { label: 'guest' }], autotests: { ui: true } };
+  assert.throws(() => h.m.saveRule({ ...rule, users: [{ label: 'employee' }] }), /Two users/);
+  const v = h.m.saveRule(rule).rules[0];
+  assert.deepEqual([v.userLabel, v.users], ['employee', [{ label: 'manager', username: 'marek', passwordSet: true }, { label: 'guest', username: '', passwordSet: false }]]);
+  assert.doesNotMatch(JSON.stringify(h.m.view()), /pw-[am]/);
+  // Saved again from the form: nobody typed a password.
+  const { password, ...again } = rule;
+  h.m.saveRule({ ...again, id: v.id, users: [{ label: 'approver', username: 'marek', password: '' }] });
+  await h.m.fromPipeline({ provider: 'github', repo: 'acme/shop-api', branch: 'main', before: fx.before, after: fx.after, commits: [] });
+  await settle(h);
+  const login = { username: 'anna', password: 'pw-a', userLabel: 'employee', users: [{ label: 'approver', username: 'marek', password: 'pw-m' }] };
+  assert.deepEqual(at.calls.ui, [{ url: 'https://test.example.com/', ...login }]);
+  for (const k of Object.keys(login)) assert.deepEqual(h.calls.cases[0].opts[k], login[k]);
+  // Another user name needs its own password; one user again leaves none of the others behind.
+  assert.throws(() => h.m.saveRule({ ...again, id: v.id, users: [{ label: 'approver', username: 'ola', password: '' }] }), /both a user name and a password/);
+  assert.equal('users' in h.m.saveRule({ ...again, id: v.id, users: [] }).rules[0], false);
+});

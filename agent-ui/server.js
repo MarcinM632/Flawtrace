@@ -37,8 +37,9 @@ const suiteLib = require('./lib/suite');
 const testMonitor = require('./lib/test-monitor');
 const metricsLib = require('./lib/metrics');
 const workspace = require('./lib/workspace');
+const { hasLogin } = require('./lib/ui-users');
 /** The login fields of a request, one user or several (lib/ui-users.js); a wrong set of users is a 400. */
-const loginFor = (b) => { const l = require('./lib/ui-users').parse(b); if (l.error) throw Object.assign(new Error(l.error), { code: 400 }); return l.credentials || { username: '', password: '' }; };
+const loginFor = (b) => { const l = require('./lib/ui-users').parse(b); if (l.error) throw Object.assign(new Error(l.error), { code: 400, status: 400 }); return l.credentials || { username: '', password: '' }; };
 // Full tests: the whole flow of one task, driven on the server (lib/pipeline.js). Started after loadAll(), so known runs are known.
 const lessonsLib = require('./lib/lessons');
 const onboarding = require('./lib/onboarding').create({ sources, llm: require('./lib/llm'), knowledgeDir: () => sources.knowledgeDir(), dataDir: DATA_DIR, runs: () => [...runs.values()] });
@@ -100,7 +101,8 @@ const defects = require('./lib/defects').create({ azure: () => tmStore.get('azur
     const dev = o.device ? (require('./lib/browsers').DEVICE_PRESETS[o.device] || {}).device || '' : '';
     const run = runs.get(o.runId);
     return require('./lib/ui-access').replay({ ...o, device: dev, deadlineMs: 180000, mail: process.env.QA_UI_MAIL !== '0' ? require('./lib/mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null },
-      { dataDir: DATA_DIR, hosted: require('./lib/hosted').HOSTED, signedIn: !!(run && run.meta.preflight && run.meta.preflight.signedIn) });
+      { dataDir: DATA_DIR, hosted: require('./lib/hosted').HOSTED, signedIn: !!(run && run.meta.preflight && run.meta.preflight.signedIn),
+        signedInUsers: ((run && run.meta.preflight && run.meta.preflight.users) || []).filter((u) => u.signedIn).map((u) => u.label) });
   },
   endpoints: () => {
     const map = new Map();
@@ -483,7 +485,7 @@ const server = http.createServer(async (req, res) => {
           const b = await body(req, 2 * 1024 * 1024);
           // The draft's steps are copied into the case when it starts: a later change to the draft does not change it.
           const steps = b.draftSteps === true ? draftRunnable().steps : undefined;
-          return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, expectVersion: b.expectVersion, prUrl: b.prUrl, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
+          return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, userLabel: b.userLabel, users: b.users, expectVersion: b.expectVersion, prUrl: b.prUrl, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));
@@ -512,14 +514,14 @@ const server = http.createServer(async (req, res) => {
         // Every open defect of one Full test, replayed one after another (the button above the list of that test).
         if ((m = p.match(/^\/api\/defects\/case\/([\w-]+)\/retest$/)) && req.method === 'POST') {
           const b = await body(req).catch(() => ({}));
-          const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : null;
-          const r = defects.retestCase(m[1], { login }); defectsTick();
+          const login = loginFor(b);
+          const r = defects.retestCase(m[1], { login: hasLogin(login) ? login : null }); defectsTick();
           return json(res, 200, r);
         }
         if ((m = p.match(/^\/api\/defects\/(d[0-9a-f]{8})\/retest$/)) && req.method === 'POST') {
           const b = await body(req).catch(() => ({}));
-          const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : null;
-          return json(res, 200, await defects.retest(m[1], { login, reason: 'by hand' }));
+          const login = loginFor(b);
+          return json(res, 200, await defects.retest(m[1], { login: hasLogin(login) ? login : null, reason: 'by hand' }));
         }
         return json(res, 404, { error: 'Not found' });
       } catch (e) { return json(res, e.status || 500, { error: String((e && e.message) || e) }); }

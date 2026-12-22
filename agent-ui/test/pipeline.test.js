@@ -339,3 +339,36 @@ test('run again from Test analysis runs it even when the earlier test had not se
   assert.ok(lastOf(t, 'analysis'), 'the analysis runs');
   assert.match(pl.analysisDigest('x'.repeat(20000) + 'COVERAGE MATRIX'), /COVERAGE MATRIX/, 'the end of a long analysis reaches the design');
 });
+
+test('several users: names for the design and the UI run, no login on disk, a lost login pauses the test instead of testing as a visitor', () => {
+  const t = rig();
+  const body = { stages: { static: false, whitebox: false, design: true, api: false, ui: true }, url: 'https://app.example.com/', username: 'anna', password: 'Secret-a', userLabel: 'employee', users: [{ label: 'manager', username: 'marek', password: 'Secret-m' }, { label: 'guest' }] };
+  assert.throws(() => t.P.createCase('DEMO-20', '', { ...body, users: [{ label: 'Employee' }] }), (e) => e.status === 400 && /Two users/.test(e.message));
+  const v = t.P.createCase('DEMO-20', '', body);
+  assert.deepEqual([v.options.users, v.options.signIn, v.hasLogin, v.needsLogin], [['employee', 'manager', 'guest'], true, true, false]);
+  const d = lastOf(t, 'design');
+  assert.match(d.notes, /employee, manager, guest \(a visitor, not signed in\)/);
+  assert.doesNotMatch(d.notes, /anna|Secret/);
+  t.finish(d.id, DESIGN); t.P.tick();
+  const ui = lastOf(t, 'uitest');
+  assert.deepEqual(ui.extra.credentials.others.map((u) => u.label), ['manager', 'guest']);
+  assert.doesNotMatch(fs.readFileSync(path.join(t.deps.dir, v.id + '.json'), 'utf8'), /Secret|marek/);
+  t.finish(ui.id, UI_OK, 'VERIFIED'); t.P.tick();
+
+  // The app restarts: the case is read from disk, the logins are gone.
+  const after = pl.create(t.deps); after.start(1e9); after.stopTimer();
+  assert.equal(after.view(after.get(v.id)).needsLogin, true);
+  const again = after.rerun(v.id, 'execute');
+  assert.deepEqual([again.status, again.pause.stage], ['paused', 'login']);
+  const n = t.started.length;
+  assert.throws(() => after.act(again.id, 'retry', { users: [{ label: 'x', username: 'only' }] }), /both a user name and a password/);
+  const { stages, url, ...login } = body;
+  assert.equal(after.act(again.id, 'retry', login).status, 'running');
+  assert.equal(t.started.length, n + 1);
+  assert.deepEqual(lastOf(t, 'uitest').extra.credentials.others.map((u) => u.username), ['marek', '']);
+  // Or go on without them, knowingly.
+  const third = pl.create(t.deps); third.start(1e9); third.stopTimer();
+  const c3 = third.rerun(v.id, 'execute');
+  third.act(c3.id, 'continue');
+  assert.equal(lastOf(t, 'uitest').extra.credentials, undefined);
+});

@@ -90,6 +90,12 @@ test('check: down, 5xx, page not found; no version reported is only a warning; t
     const signIn = await ec.check({ ui: { url: s.url + '/' }, login: { username: 'qa', password: 'pw' }, loginCheck: async (x) => { asked = x; return { ok: false, note: 'the password field is still on the page' }; } });
     assert.equal(asked.username, 'qa');
     assert.equal(signIn.status, 'failed'); assert.match(signIn.reason, /UI: sign-in: the password field is still on the page/);
+    // Several users: every one with a login is tried, at the same time, and the check names who cannot sign in.
+    let now = 0, most = 0;
+    const four = await ec.check({ ui: { url: s.url + '/' }, login: { label: 'employee', username: 'anna', password: 'a', others: [{ label: 'manager', username: 'marek', password: 'm' }, { label: 'guest', username: '', password: '' }] },
+      loginCheck: async (x) => { most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, 30)); now--; return x.username === 'anna' ? { ok: true } : { ok: false, note: 'wrong password' }; } });
+    assert.equal(most, 2);
+    assert.deepEqual(four.checks.slice(-2).map((c) => [c.name, c.ok]), [['UI: sign-in of employee', true], ['UI: sign-in of manager', false]]);
     const noForm = await ec.check({ ui: { url: s.url + '/' }, login: { username: 'qa', password: 'pw' }, loginCheck: async () => ({ warn: true, note: 'no sign-in form' }) });
     assert.equal(noForm.status, 'ok');
   } finally { await s.close(); }

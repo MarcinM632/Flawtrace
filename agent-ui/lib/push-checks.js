@@ -249,12 +249,15 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
   const secretOf = () => secrets.open(cfg().secret);
   const hookUrl = (provider) => `${publicUrl()}/api/ci/hook/${workspaceId}/${provider}`;
 
+  /** The saved login of a rule, one user or several, as the fields of a request. */
+  const loginOf = (r) => ({ username: r.username || '', password: r.password ? secrets.open(r.password) : '',
+    ...(r.users && r.users.length ? { userLabel: r.userLabel || '', users: r.users.map((u) => ({ label: u.label, username: u.username, password: u.password ? secrets.open(u.password) : '' })) } : {}) });
   function publicRule(r) {
     const tok = r.statusToken ? secrets.open(r.statusToken) : '';
     return {
       id: r.id, name: r.name, enabled: r.enabled !== false, provider: r.provider || 'any', repo: r.repo || '', branches: r.branches || '', sourceRepo: r.sourceRepo || '',
       checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, analysis: !!r.checks.analysis, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
-      family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, budgetUsd: r.budgetUsd || 0,
+      family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, ...(r.users && r.users.length ? { userLabel: r.userLabel || '', users: r.users.map((u) => ({ label: u.label, username: u.username, passwordSet: !!u.password })) } : {}), budgetUsd: r.budgetUsd || 0,
       failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
       autotests: autotestsOf(r), waitFor: r.waitFor || 'review', aiTests: (r.aiTests || []).map((t) => ({ kind: t.kind, target: t.target, tokenSet: !!t.token })),
       notifySet: !!r.notifyUrl, notifyHint: r.notifyUrl ? hostOf(secrets.open(r.notifyUrl)) : '', notifyOn: r.notifyOn || 'problems',
@@ -325,6 +328,16 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     if (b.username !== undefined) r.username = clip(String(b.username || ''), 200);
     if (typeof b.password === 'string' && b.password) r.password = secrets.seal(b.password.slice(0, 200));
     if (b.password === null) delete r.password;
+    if (Array.isArray(b.users)) {
+      // Several users of the UI tests (lib/ui-users.js). An empty password keeps the saved one of the same user name.
+      const saved = (u) => (old.users || []).find((x) => u && x.username && x.username === String(u.username || '').slice(0, 200) && x.password);
+      const rows = b.users.map((u) => (u && !u.password && saved(u) ? { ...u, password: secrets.open(saved(u).password) } : u));
+      const l = require('./ui-users').parse({ username: r.username, password: r.password ? secrets.open(r.password) : '', userLabel: b.userLabel, users: rows });
+      if (l.error) throw err(l.error);
+      const others = (l.credentials && l.credentials.others) || [];
+      delete r.users; delete r.userLabel;
+      if (others.length) { r.userLabel = l.credentials.label; r.users = others.map((u) => ({ label: u.label, username: u.username, ...(u.password ? { password: secrets.seal(u.password) } : {}) })); }
+    }
     if (b.budgetUsd !== undefined) r.budgetUsd = Math.max(0, Math.min(500, Number(b.budgetUsd) || 0));
     r.failOn = ['critical', 'major', 'minor', 'never'].includes(b.failOn) ? b.failOn : (old.failOn || 'critical');
     r.failOnProblems = b.failOnProblems === undefined ? old.failOnProblems !== false : !!b.failOnProblems;
@@ -595,7 +608,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       const t = taskFor({ ...e, stat }, codeOk ? src.name : '');
       if (reached) t.details += '\n\n' + require('./service-map').impactMarkdown(reached) + '\nCheck the services that depend on the change too: a broken contract shows up there first.';
       try {
-        const c = fullTests.createCase(t.ticket, t.details, { stages, family: rule.family, url: rule.url, budgetUsd: rule.budgetUsd || 0, username: rule.username || '', password: rule.password ? secrets.open(rule.password) : '', commit: e.after || '', waitDeployMin: rule.waitDeployMin != null ? rule.waitDeployMin : 15 });
+        const c = fullTests.createCase(t.ticket, t.details, { stages, family: rule.family, url: rule.url, budgetUsd: rule.budgetUsd || 0, ...loginOf(rule), commit: e.after || '', waitDeployMin: rule.waitDeployMin != null ? rule.waitDeployMin : 15 });
         e.caseId = c.id;
       } catch (x) { e.skipped.push({ check: 'agents', why: clip(x.message, 200) }); }
     }
@@ -640,7 +653,6 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     }
     if (now() < a.notBefore) return;
     a.state = 'running'; a.startedAt = now(); autoRunning.add(e.id); saveEvents();
-    const password = rule.password ? secrets.open(rule.password) : '';
     (async () => {
       for (const k of ['api', 'ui']) {
         const part = a[k];
@@ -650,7 +662,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
         let r;
         try {
           for (;;) {
-            r = k === 'api' ? await autotests.runApi(part.files || []) : await autotests.runUi({ url: rule.url || '', username: rule.username || '', password });
+            r = k === 'api' ? await autotests.runApi(part.files || []) : await autotests.runUi({ url: rule.url || '', ...loginOf(rule) });
             if (!r || !r.busy) break;
             if (now() > giveUp) { r = { state: 'error', text: `${k.toUpperCase()} autotests: waited an hour for a free environment (${r.busy})` }; break; }
             part.note = 'waiting: ' + clip(r.busy, 160); saveEvents();

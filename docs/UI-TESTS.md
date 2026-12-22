@@ -33,7 +33,13 @@ Przykład: „Employee wysyła wniosek o urlop. Manager go zatwierdza. Employee 
 - Z runem zapisują się tylko nazwy osób. Hasła są w pamięci runu, a pliki sesji znikają po jego zakończeniu.
 - Sesja zalogowana ręcznie (Site access) należy do pierwszej osoby. Pozostałe logują się swoim loginem.
 
-Jeszcze bez obsługi kilku osób: Full test oraz testy UI uruchamiane regułą po pushu.
+Tak samo w **Full test** (Options → Sign in) i w regule **Checks on push** (Login):
+
+- Agent projektujący testy dostaje nazwy osób (bez loginów) i rozpisuje sprawdzenia na role. To kilka zdań w poleceniu, bez dodatkowej tury.
+- Kontrola środowiska loguje wszystkich naraz i mówi, kto nie może się zalogować, zanim zacznie się płatna faza.
+- Ponowne sprawdzenie defektu loguje tylko osoby, które biorą udział w jego krokach, a cytat z błędu szuka na stronach osoby, która go widziała.
+- Loginy Full testu są tylko w pamięci. Po restarcie aplikacji test zatrzymuje się i prosi o nie ponownie, zamiast sprawdzać aplikację jako gość.
+- W regule po pushu hasła są zapisane zaszyfrowane i nie wracają do przeglądarki.
 
 ## Dostęp do strony: Cloudflare, SSO, kody jednorazowe
 

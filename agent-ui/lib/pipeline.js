@@ -119,6 +119,15 @@ function apiProcedure(design) {
     + 'A check that needs the web page is not yours: list it as NOT VERIFIABLE VIA MCP and go on. One pass, no repeats. ' + ownRecords('api') + '\n\n' + String(design || ''), 8000);
 }
 /** The task for the UI track: the design, restricted to what is visible on the page. */
+/** What the design agent is told about the users of a scenario (lib/ui-users.js): names and who has no account, never a login. */
+function usersNote(cred) {
+  const all = require('./ui-users').list(cred);
+  if (!all.length) return '';
+  return `The UI track acts as these users in one scenario, each signed in separately: ${all.map((u) => u.label + (u.username ? '' : ' (a visitor, not signed in)')).join(', ')}. `
+    + 'Where the task depends on who acts or who sees the result (roles, approval, sharing, two people changing one record), design the check across them and start each step with the name of the user who does it. '
+    + 'Include what a user must not see or do. Use no other users. The API track has one identity only.';
+}
+
 function uiProcedure(design) {
   return clip('Verify on the page only the checks of this test design that can be observed in the web interface (visible texts, controls, states, flows). '
     + 'A check is yours when its result shows on the page, also when the design writes it as an endpoint call: do it the way a user does '
@@ -264,7 +273,26 @@ function create(deps) {
   const agentLabel = (k) => (AGENTS[k] && AGENTS[k].label) || k;
   const newId = () => new Date(now()).toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + '-' + crypto.randomBytes(2).toString('hex');
 
-  /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', agents: { phase: agent }, analysis, api, ui, url, budgetUsd, username, password, commit, expectVersion, waitDeployMin, prUrl } */
+  const usersLib = require('./ui-users');
+  /** The login fields of a request, one user or several; null without a login. */
+  function loginOf(b) {
+    const l = usersLib.parse(b);
+    if (l.error) throw Object.assign(new Error(l.error), { status: 400 });
+    return l.credentials;
+  }
+  /** Keeps the login of a case in memory. The case itself keeps only the users' names, and that there was a login: after a restart the app can ask for it. */
+  function setLogin(c, login) {
+    if (!login) return;
+    creds.set(c.id, login);
+    const { users, signIn, ...o } = c.options;
+    const names = usersLib.labels(login);
+    c.options = { ...o, ...(names.length ? { users: names } : {}), ...(usersLib.hasLogin(login) ? { signIn: true } : {}) };
+  }
+
+  const LOGIN_MSG = 'The logins of this test were kept only in memory and are gone since the app restarted. Enter them again and retry, or continue without signing in.';
+  const needsLogin = (c) => !!c.options.ui && !!(c.options.signIn || c.options.users) && !creds.has(c.id);
+
+  /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', agents: { phase: agent }, analysis, api, ui, url, budgetUsd, username, password, userLabel, users, commit, expectVersion, waitDeployMin, prUrl } */
   function createCase(task, details, opts = {}) {
     const raw = String(task || '').trim();
     if (raw.length < 3) throw Object.assign(new Error('Enter a ticket key or a task description (at least 3 characters).'), { status: 400 });
@@ -279,6 +307,7 @@ function create(deps) {
       if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw Object.assign(new Error('Use an http(s) address without a user name or password in it.'), { status: 400 });
       url = u.href;
     }
+    const login = url ? loginOf(opts) : null;
     // The agents: chosen by hand for this test, else the ones saved for its address, else the defaults.
     const route = !opts.agents && url && deps.routes ? deps.routes.resolve(url) : null;
     const agents = cleanAgents(opts.agents || (route && route.agents) || {}, AGENTS);
@@ -303,7 +332,7 @@ function create(deps) {
     if (steps.length) /** @type {any} */ (c.options).steps = steps;
     c.stages = planStages(c);
     c.steps = planSteps(c);
-    if (url && (opts.username || opts.password)) creds.set(id, { username: String(opts.username || '').slice(0, 200), password: String(opts.password || '').slice(0, 200) });
+    setLogin(c, login);
     cases.set(id, c); save(c);
     advance(c);
     return view(c);
@@ -338,6 +367,7 @@ function create(deps) {
     if (!RERUN_KEEP[from]) throw Object.assign(new Error('Choose the phase to run again from: static, whitebox, analysis, design or execute.'), { status: 400 });
     if (o.status === 'running' || [...STAGE_KEYS.map((k) => o.stages[k]), ...Object.values(o.steps || {})].some((s) => s && s.status === 'running')) throw Object.assign(new Error('This test is still running. Stop it first, or wait until it ends.'), { status: 409 });
     const keep = RERUN_KEEP[from];
+    const login = loginOf(b) || creds.get(o.id);
     for (const k of keep) {
       const s = o.stages[k];
       if (!OPTIONAL.has(k) && !['done', 'skipped'].includes(s.status)) throw Object.assign(new Error(`${PHASE_NAME[k]} did not finish in that test, so there is nothing to build on: run again from ${PHASE_NAME[k]}.`), { status: 409 });
@@ -359,17 +389,18 @@ function create(deps) {
       if (was && (x.slot === 'start' ? keep.length : keep.includes(x.slot)) && (was.status === 'done' || (was.acked && was.status === 'failed'))) c.steps[x.id] = { ...was, reused: o.id };
     }
     if (keep.includes('static') && o.static) c.static = { ...o.static };
-    const login = b.username || b.password ? { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) } : creds.get(o.id);
-    if (login) creds.set(c.id, login);
+    setLogin(c, login);
     cases.set(c.id, c); save(c);
     advance(c);
     return view(c);
   }
 
+  /** @param {any} [extra] for startRun; notes: a line for the agent beside the task */
   function begin(c, key, agentKey, ticketText, extra = {}) {
+    const { notes = '', ...rest } = extra;
     const s = c.stages[key];
     try {
-      const m = startRun(agentKey, ticketText, '', { source: 'fulltest:' + c.id, ...extra });
+      const m = startRun(agentKey, ticketText, notes, { source: 'fulltest:' + c.id, ...rest });
       s.runId = m.id; s.status = 'running'; s.startedAt = now(); s.note = '';
     } catch (e) { s.status = 'failed'; s.note = 'Could not start: ' + clip((e && e.message) || e, 200); s.finishedAt = now(); }
   }
@@ -564,7 +595,7 @@ function create(deps) {
     if (st.design.status !== 'skipped') {
       if (st.design.status === 'pending') {
         if (overBudget(c)) { pause(c, 'design', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
-        begin(c, 'design', agentFor(c, 'design'), c.ticket, { dataFiles: files(
+        begin(c, 'design', agentFor(c, 'design'), c.ticket, { notes: st.ui.status === 'pending' ? usersNote(creds.get(c.id)) : '', dataFiles: files(
           sm ? { name: 'static-review.md', text: staticDigest(sm.report, { requirements: true }) } : null,
           wm && usable(wm) ? { name: 'whitebox-findings.md', text: whiteboxDigest(wm.report, parseAnalysis) } : null,
           anm && usable(anm) ? { name: 'test-analysis.md', text: analysisDigest(anm.report) } : null,
@@ -584,6 +615,8 @@ function create(deps) {
     // 4. Execution: both tracks together, one run each.
     if (st.api.status === 'pending' || st.ui.status === 'pending') {
       if (overBudget(c)) { pause(c, 'execute', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
+      // The logins are kept in memory only: after a restart of the app the UI track would run as a visitor.
+      if (st.ui.status === 'pending' && needsLogin(c) && !c.ack.login) { pause(c, 'login', LOGIN_MSG, ['retry', 'continue', 'stop']); save(c); return; }
       // 4a. Is the environment ready (up, the sign-in and the key work, the right version deployed)? Seconds, no model.
       if (!envReady(c)) { save(c); return; }
       if (st.api.status === 'pending') {
@@ -632,6 +665,7 @@ function create(deps) {
       if (c.status !== 'paused') throw Object.assign(new Error('Nothing is waiting for a decision.'), { status: 409 });
       if (c.pause && c.pause.stage === 'static' && c.static) c.ack.static = true;
       if (c.pause && c.pause.stage === 'env') c.ack.env = true;
+      if (c.pause && c.pause.stage === 'login') c.ack.login = true;
       if (c.pause && c.pause.reason === BUDGET_MSG) c.ack.budget = (c.ack.budget || 0) + (c.options.budgetUsd || 0);
       const ps = c.pause && /^step:/.test(c.pause.stage) ? (c.steps || {})[c.pause.stage.slice(5)] : null;
       if (ps && ps.status === 'waiting') { ps.status = 'done'; ps.note = 'You decided to go on.'; ps.finishedAt = now(); }
@@ -639,7 +673,8 @@ function create(deps) {
       c.status = 'running'; c.pause = null; advance(c); return view(c);
     }
     if (action === 'retry') {
-      if (c.status !== 'paused' || !c.pause || !(['static', 'design', 'whitebox', 'execute', 'env'].includes(c.pause.stage) || /^step:/.test(c.pause.stage))) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
+      const login = loginOf(b);
+      if (c.status !== 'paused' || !c.pause || !(['static', 'design', 'whitebox', 'execute', 'env', 'login'].includes(c.pause.stage) || /^step:/.test(c.pause.stage))) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
       if (/^step:/.test(c.pause.stage)) {
         const id = c.pause.stage.slice(5), x = ((c.options && c.options.steps) || []).find((y) => y.id === id);
         if (!x || x.kind === 'human' || !c.pause.actions.includes('retry')) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
@@ -647,12 +682,12 @@ function create(deps) {
         c.steps[id] = again(c.steps[id]);
         c.status = 'running'; c.pause = null; advance(c); return view(c);
       }
-      const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : c.pause.stage === 'env' ? [] : [c.pause.stage];
+      const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : ['env', 'login'].includes(c.pause.stage) ? [] : [c.pause.stage];
       if (c.pause.stage === 'env') c.env = null;
       refresh(c); // the cost of the failed tries as it stands now, before their runs are let go
       for (const k of keys) if (['failed', 'cancelled'].includes(c.stages[k].status)) c.stages[k] = again(c.stages[k]);
       if (c.pause.stage === 'static') c.static = null;
-      if (b.username || b.password) creds.set(c.id, { username: String(b.username || '').slice(0, 200), password: String(b.password || '').slice(0, 200) });
+      setLogin(c, login);
       c.status = 'running'; c.pause = null; advance(c); return view(c);
     }
     if (action === 'confirm') {
@@ -712,6 +747,7 @@ function create(deps) {
     const blocker = deps.uiTest.acceptBlocker(src.meta);
     if (blocker) throw Object.assign(new Error('UI autotests are written only from a fully passed run. ' + blocker), { status: 409 });
     const m = startRun('autotest', String(src.meta.ticket).slice(0, 300), note, { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, flow: deps.uiTest.buildFlow(src.meta, src.events) });
+    if (src.meta.users) m.users = src.meta.users; // running the test asks for a login of each of them
     src.meta.accepted = { at: now(), testRun: m.id }; if (deps.onUiAccepted) src.meta.accepted.baseline = !!deps.onUiAccepted(src.meta); if (deps.persistRun) deps.persistRun(src);
     c.autotests.ui = { state: 'started', runId: m.id, error: '', at: now() }; save(c);
     return view(c);
@@ -782,7 +818,7 @@ function create(deps) {
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
       ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
-      hasLogin: creds.has(c.id),
+      hasLogin: creds.has(c.id), needsLogin: needsLogin(c),
     };
   }
   // The history needs a few fields: no view() per case, whose comparison with earlier runs scans every case again.
@@ -802,4 +838,4 @@ function create(deps) {
   return { createCase, rerun, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
 }
 
-module.exports = { STAGE_KEYS, STEP_SLOTS, create, stepVerdict, stepNotes, cleanSteps, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, docModel, docMarkdown, docHtml };
+module.exports = { STAGE_KEYS, STEP_SLOTS, create, stepVerdict, stepNotes, cleanSteps, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, usersNote, docModel, docMarkdown, docHtml };

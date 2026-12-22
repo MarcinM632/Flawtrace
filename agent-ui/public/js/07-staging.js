@@ -64,10 +64,9 @@ function tsRunBlock(m){
       +'<div class="stg-act"><button class="btn sm" id="trCancel">Cancel</button></div>';
   }else{
     const us=m.users||[];
-    if(us.length>1)h+='<div class="tr-users">'+us.map((u,i)=>'<div class="u-cred" data-tr-user="'+esc(u)+'"><span class="tr-who">'+esc(u)+'</span><input type="text" aria-label="User name of '+esc(u)+'"'+(i?'':' id="trUser"')+' placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" aria-label="Password of '+esc(u)+'"'+(i?'':' id="trPass"')+' placeholder="Password" autocomplete="new-password"></div>').join('')+'</div>'
-      +'<div class="hint">Each login is given to the tests for this run only (E2E_USERNAME and E2E_PASSWORD, then E2E_USERNAME_2 and E2E_PASSWORD_2, in this order). It is not saved. Leave a visitor without a login empty.</div>';
-    else h+='<div class="u-cred"><input type="text" id="trUser" placeholder="User name (if the page has a login)" autocomplete="off" spellcheck="false"><input type="password" id="trPass" placeholder="Password" autocomplete="new-password"></div>'
-      +'<div class="hint">The login is given to the tests as E2E_USERNAME and E2E_PASSWORD for this run only. It is not saved.</div>';
+    h+=loginRows('tr',us)+'<div class="hint">'+(us.length>1
+      ?'Each login is given to the tests for this run only (E2E_USERNAME and E2E_PASSWORD, then E2E_USERNAME_2 and E2E_PASSWORD_2, in this order). It is not saved. Leave a visitor without a login empty.'
+      :'Only if the page has a login. It is given to the tests as E2E_USERNAME and E2E_PASSWORD for this run only. It is not saved.')+'</div>';
     h+='<div class="stg-act"><button class="btn" id="trRun">'+ico('play',13)+' '+(tr?'Run again':'Run the test')+'</button></div>';
   }
   if(tr&&!busy){
@@ -134,12 +133,7 @@ function fixBlock(m){
   return h;
 }
 let trTimer=null;
-/** The logins typed for the tests: one user, or each user of the scenario by name. */
-function trLogin(){
-  const one={username:$('#trUser')?$('#trUser').value:'',password:$('#trPass')?$('#trPass').value:''};
-  const rows=[...document.querySelectorAll('[data-tr-user]')].map(d=>({label:d.dataset.trUser,username:d.querySelector('input[type=text]').value,password:d.querySelector('input[type=password]').value}));
-  return rows.length?{...one,userLabel:rows[0].label,users:rows.slice(1)}:one;
-}
+const trLogin=()=>{const u=$('#trUser');return u?loginTyped(u.closest('[data-logins]').parentElement):{}};
 function bindTsRun(m){
   const busy=(!!m.testRun&&TR_BUSY.includes(m.testRun.state))||(!!m.testFix&&['analyzing','verifying'].includes(m.testFix.state))||(!!m.mutation&&m.mutation.state==='running');
   const fx=(url,body)=>post('/api/runs/'+m.id+url,body||{}).then(()=>reload(m.id)).catch(e=>{toast(e.message,'bad');reload(m.id)});

@@ -243,7 +243,8 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
 /** The verdict per FAIL line: what it quotes that the run's browser showed, and whether the replay showed it again. */
 function judge(report, seen, replayTexts, { stopped = false, who = [] } = {}) {
   const { quoted, normText } = require('./uitest');
-  const { textsFor } = require('./ui-users');
+  const { lineUser, textsFor } = require('./ui-users');
+  const names = [...new Set(who.filter(Boolean))];
   const page = normText((seen || []).join('\n'));
   const out = [];
   for (const l of String(report || '').split('\n')) {
@@ -253,7 +254,7 @@ function judge(report, seen, replayTexts, { stopped = false, who = [] } = {}) {
     if (!evidence.length) { out.push({ ref: m[1], result: 'no evidence' }); continue; }
     const again = normText(textsFor(l, replayTexts || [], who).join('\n'));
     const missing = evidence.filter((q) => !again.includes(normText(q)));
-    out.push({ ref: m[1], result: missing.length ? (stopped ? 'not reached' : 'not reproduced') : 'reproduced', evidence: evidence.slice(0, 4), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
+    out.push({ ref: m[1], result: missing.length ? (stopped ? 'not reached' : 'not reproduced') : 'reproduced', evidence: evidence.slice(0, 4), ...(lineUser(l, names) ? { user: lineUser(l, names) } : {}), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
   }
   return out;
 }

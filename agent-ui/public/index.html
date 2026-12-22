@@ -340,10 +340,7 @@
         <details class="u-login">
           <summary>Sign in first</summary>
           <p class="help">A test-environment account. The password is used for this run only: it is not stored and is masked in the log and the report.</p>
-          <div class="u-cred" id="uFirst"><input type="text" id="uLabel" class="u-user-name" aria-label="Name in the scenario" placeholder="Name in the scenario, e.g. employee" autocomplete="off" maxlength="30" hidden><input type="text" id="uUser" aria-label="User name" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" aria-label="Password" placeholder="Password" autocomplete="new-password"></div>
-          <div id="uUsers"></div>
-          <button type="button" class="btn sm u-user-add" id="uUserAdd">Add another user</button>
-          <p class="u-user-note" id="uUserNote" hidden>Call each user in the scenario by the name given here. Leave the login empty for a visitor who is not signed in.</p>
+          <div id="uLogins"></div>
         </details>
         <details class="u-login" id="uAccess">
           <summary>Site access <span class="u-acc-tag" id="uAccTag"></span></summary>
@@ -480,10 +477,7 @@
           </div>
           <div class="field"><label for="ftVersion">Expected version <span class="opt">optional: a commit or version the environment must report before execution</span></label><input id="ftVersion" placeholder="e.g. 3f2a9c1 or 2.14.0" autocomplete="off"></div>
           <div id="ftUiBox" hidden>
-            <div class="ft-grid">
-              <div class="field"><label for="ftUser">User name <span class="opt">optional</span></label><input id="ftUser" autocomplete="off"></div>
-              <div class="field"><label for="ftPass">Password <span class="opt">optional, kept only in memory</span></label><input id="ftPass" type="password" autocomplete="new-password"></div>
-            </div>
+            <div class="field"><label for="ftUser">Sign in <span class="opt">optional, kept only in memory</span></label><div id="ftLogins"></div></div>
           </div>
         </details>
         <button class="go" id="ftGo"><svg width="13" height="13"><use href="#i-play"/></svg> Run full test</button>
@@ -1047,10 +1041,9 @@
         <div class="cx-gh"><b>Where is the change deployed?</b><small>UI tests and autotests run against the deployed app</small></div>
         <div class="cx-grid">
           <div class="cx-field" id="cxUrlRow"><span class="cx-lbl">Page address</span><input id="cxUrl" placeholder="https://test.example.com"></div>
-          <div class="cx-field" id="cxUserRow"><span class="cx-lbl">Login <small>optional</small></span><input id="cxUser" placeholder="user name" autocomplete="off"></div>
-          <div class="cx-field" id="cxPassRow"><span class="cx-lbl">Password</span><input id="cxPass" type="password" autocomplete="new-password"></div>
           <div class="cx-field"><span class="cx-lbl">Start the tests after <small>minutes, for the deploy</small></span><input id="cxDelay" type="number" min="0" max="60" value="0"></div>
         </div>
+        <div class="cx-field cx-logins" id="cxLoginRow"><span class="cx-lbl">Login <small>optional</small></span><div id="cxLogins"></div></div>
       </div>
       <details class="cx-more"><summary>More options</summary>
         <div class="cx-grid">
@@ -3302,6 +3295,7 @@
 <script src="/js/02-doc.js"></script>
 <script src="/js/03-runs.js"></script>
 <script src="/js/04-jobs.js"></script>
+<script src="/js/05-logins.js"></script>
 <script src="/js/06-suite.js"></script>
 <script src="/js/07-staging.js"></script>
 <script src="/js/08-bugs.js"></script>

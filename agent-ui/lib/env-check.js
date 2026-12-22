@@ -106,13 +106,17 @@ async function check(opts = {}) {
       add('UI: the page answers', true, `${statusText(r)} in ${r.ms} ms${html ? '' : ', but the answer is not an HTML page'}`, !html);
       note(r, 'the start page');
     }
-    if (checks[checks.length - 1].ok && login && login.username && login.password && loginCheck) {
-      try {
-        const l = await loginCheck({ url: ui.url, username: login.username, password: login.password });
-        if (l && l.warn) add('UI: sign-in', true, l.note || 'could not be checked', true);
-        else add('UI: sign-in', !!(l && l.ok), l && l.ok ? 'the test user signs in' : (l && l.note) || 'the sign-in did not succeed with the given user: the password field is still on the page');
-      } catch (e) { add('UI: sign-in', true, 'could not be checked: ' + clip((e && e.message) || e, 160), true); }
-    }
+    // Every user of the scenario (lib/ui-users.js) at the same time: four sign-ins take as long as the slowest one.
+    const several = require('./ui-users').list(login);
+    const signIns = checks[checks.length - 1].ok && loginCheck ? (several.length ? several : [login]).filter((u) => u && u.username && u.password) : [];
+    /** @type {any[]} */
+    const answers = await Promise.all(signIns.map((u) => Promise.resolve().then(() => loginCheck({ url: ui.url, username: u.username, password: u.password })).then((l) => ({ l }), (e) => ({ e }))));
+    answers.forEach(({ l, e }, i) => {
+      const name = several.length ? `UI: sign-in of ${signIns[i].label}` : 'UI: sign-in';
+      if (e) add(name, true, 'could not be checked: ' + clip((e && e.message) || e, 160), true);
+      else if (l && l.warn) add(name, true, l.note || 'could not be checked', true);
+      else add(name, !!(l && l.ok), l && l.ok ? 'the test user signs in' : (l && l.note) || 'the sign-in did not succeed with the given user: the password field is still on the page');
+    });
   }
 
   if (api && api.baseUrl) {

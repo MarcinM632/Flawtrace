@@ -180,22 +180,35 @@ const headersFor = (dataDir, url) => headersOf(readAll(dataDir).sites[siteOf(url
 /**
  * Replays recorded actions the way the run itself got in (the retest of a defect): through the site access, and signed
  * in before the first step when the run started signed in. Its steps then hold no sign-in of their own.
+ * signedInUsers: in a run with several users (lib/ui-users.js), those the app had signed in.
  */
-async function replay(o, { dataDir, hosted = false, signedIn = false }) {
+async function replay(o, { dataDir, hosted = false, signedIn = false, signedInUsers = [] }) {
   const { credentials, runId, ...rest } = o;
+  const usersLib = require('./ui-users');
+  const names = [...new Set((o.navLines || []).map((l) => l.user).filter(Boolean))];
+  const all = usersLib.list(credentials);
+  const unknown = names.filter((n) => !all.some((u) => usersLib.same(u.label, n)));
+  if (unknown.length) return { ran: 0, of: 0, texts: [], stop: `the run had several users (${names.join(', ')}), so the retest needs the login of each` };
+  // Signed in before the replay: the users who act in it and whose run started signed in. The others start as the run did.
+  const acts = (u) => names.some((n) => usersLib.same(n, u.label)) && signedInUsers.some((n) => usersLib.same(n, u.label));
+  const others = all.length ? { ...credentials, others: credentials.others.map((u) => (acts(u) ? u : { ...u, username: '', password: '' })) } : null;
   const id = 'retest-' + runId, site = siteOf(o.url);
   const access = await forRun({ dataDir, url: o.url, runId: id, hosted, signIn: signedIn });
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ui-retest-'));
   try {
     if (access.wall) return { ran: 0, of: 0, texts: [], stop: wallText(access.wall, { site, hosted, byHand: access.byHand }) };
+    const pre = require('./ui-preflight');
     let storageFile = '';
-    if (signedIn || access.storageState) {
-      const p = await require('./ui-preflight').preflight({ url: o.url, credentials, workDir: dir, cacheDir: '', map: false, access });
+    const [p, rest2] = await Promise.all([signedIn || access.storageState ? pre.preflight({ url: o.url, credentials: signedIn ? credentials : null, workDir: dir, cacheDir: '', map: false, access }) : null,
+      others ? pre.preflightOthers({ url: o.url, credentials: others, workDir: dir, access }) : []]);
+    const out = rest2.find((u) => !u.signedIn && acts(u));
+    if (p) {
       if (p.wall) return { ran: 0, of: 0, texts: [], stop: wallText(p.wall, { site, hosted }) };
       if (signedIn && !p.signedIn) return { ran: 0, of: 0, texts: [], stop: credentials && credentials.password ? 'the sign-in before the replay did not work' : 'the run started signed in, so the retest needs the user name and password' };
       storageFile = p.storageFile;
     }
-    return await require('./ui-confirm').replay({ ...rest, storageFile, access });
+    if (out) return { ran: 0, of: 0, texts: [], stop: `the sign-in of ${out.label} before the replay did not work` };
+    return await require('./ui-confirm').replay({ ...rest, storageFile, access, users: all.length ? [{ label: all[0].label, storageFile }, ...rest2] : [] });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); require('./site-browser').release(site, id); }
 }
 

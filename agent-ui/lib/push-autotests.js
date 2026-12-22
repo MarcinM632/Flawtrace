@@ -65,21 +65,22 @@ function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s, quar
 
   /** The Playwright UI project on the rule's page. One at a time. */
   let uiBusy = false;
-  async function runUi({ url, username, password }) {
+  async function runUi({ url, ...login }) {
     if (!list().ui) return { state: 'error', passed: 0, failed: 0, total: 0, text: `there is no saved UI test project in autotests/${UI_FOLDER}` };
     if (!url) return { state: 'error', passed: 0, failed: 0, total: 0, text: 'UI autotests need the page address in the rule' };
     if (uiBusy) return { busy: 'another push is running the UI autotests' };
     uiBusy = true;
     const dir = path.join(dataDir, 'ci', 'ui-suite');
     let tail = '';
-    const secretsList = password ? [password] : [];
+    const usersLib = require('./ui-users');
+    const creds = usersLib.parse(login).credentials, secretsList = usersLib.passwords(creds);
     const log = (s) => { tail = scrub((tail + s).replace(/\x1b\[[0-9;]*m/g, ''), secretsList).slice(-4000); };
     try {
       fs.mkdirSync(dir, { recursive: true });
       for (const f of fs.readdirSync(dir)) if (f !== 'node_modules') fs.rmSync(path.join(dir, f), { recursive: true, force: true });
       for (const f of fs.readdirSync(uiProject())) if (!SKIP_COPY.has(f)) fs.cpSync(path.join(uiProject(), f), path.join(dir, f), { recursive: true, force: true });
       fs.writeFileSync(path.join(dir, 'flawtrace.config.ts'), uiRun.configSource(['chromium']));
-      const env = uiRun.testEnv({ url }, { username, password });
+      const env = uiRun.testEnv({ url }, creds);
       const base = { cwd: dir, env, onData: log };
       if (!fs.existsSync(path.join(dir, 'node_modules'))) {
         const i = await uiRun.exec('npm', ['install', '--no-audit', '--no-fund'], { ...base, ms: 5 * 60000 });
@@ -92,7 +93,7 @@ function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s, quar
       try { parsed = uiRun.parseResults(JSON.parse(fs.readFileSync(path.join(dir, 'flawtrace-results.json'), 'utf8'))); } catch (_) { /* below */ }
       if (!parsed) return { state: 'error', passed: 0, failed: 0, total: 0, text: t.timedOut ? 'the UI autotests timed out' : 'the UI autotests did not run', tail };
       const s = parsed.stats;
-      const failures = parsed.tests.filter((x) => x.status !== 'passed' && x.status !== 'skipped').slice(0, 10).map((x) => ({ test: x.title, why: String(x.error || x.status).split('\n')[0].slice(0, 300) }));
+      const failures = parsed.tests.filter((x) => x.status !== 'passed' && x.status !== 'skipped').slice(0, 10).map((x) => ({ test: x.title, why: scrub(String(x.error || x.status), secretsList).split('\n')[0].slice(0, 300) }));
       if (!s.total) return { state: 'error', passed: 0, failed: 0, total: 0, text: 'no UI test was found to run', tail };
       return { state: s.failed || t.timedOut ? 'failed' : 'passed', passed: s.passed, failed: s.failed, total: s.total, text: `UI autotests: ${s.passed} passed, ${s.failed} failed${s.flaky ? `, ${s.flaky} flaky` : ''}`, failures };
     } catch (e) {

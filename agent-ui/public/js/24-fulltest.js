@@ -12,6 +12,7 @@ const FT_STAGES=[
 ];
 const FT_PILL={queued:['p-queued','Queued'],running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
 const FT_STAGE_OF={step:'Your step',env:'Environment check',static:'Static review',whitebox:'Whitebox',analysis:'Test analysis',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
+const FT_LOGINS=loginForm('ft');
 let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null,defects:[],jira:false,share:null,shareMsg:null,prDraft:''};
 const ftPill=s=>{const [c,l]=FT_PILL[s]||FT_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
 const ftMoney=n=>n?'$'+Number(n).toFixed(2):'$0';
@@ -97,8 +98,8 @@ async function ftStart(){
   try{
     ftSaveOpts();
     const agents=arChosen();if(['core','svc','mcp'].includes(agents.whitebox))$('#ftFam').value=agents.whitebox;
-    const v=await post('/api/fulltest',{draftSteps:!!(FT.draftOn&&(FT.draft||{steps:[]}).steps.length),task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,agents,stages,url:$('#ftUrl').value,username:$('#ftUser').value,password:$('#ftPass').value,budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value});
-    $('#ftTask').value='';$('#ftDetails').value='';$('#ftPass').value='';
+    const v=await post('/api/fulltest',{draftSteps:!!(FT.draftOn&&(FT.draft||{steps:[]}).steps.length),task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,agents,stages,url:$('#ftUrl').value,...FT_LOGINS.body(),budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value});
+    $('#ftTask').value='';$('#ftDetails').value='';FT_LOGINS.clear();
     if($('#ftRemember').checked&&!$('#ftRememberBox').hidden)arRemember(agents);
     FT.sel=v.id;FT.decisions={};FT.docs=null;await ftRefresh(true);
   }catch(e){$('#ftErr').textContent=e.message}
@@ -239,6 +240,13 @@ function ftDocsHtml(v){
 /* Run again from a phase (lib/pipeline.js rerun): a new test that keeps the phases before it and runs the rest anew. */
 const FT_FROM_NAME={static:'Static review',whitebox:'Whitebox',analysis:'Test analysis',design:'Test design',execute:'Execution'};
 const FT_FROM_KEEP={static:[],whitebox:['static'],analysis:['static','whitebox'],design:['static','whitebox','analysis'],execute:['static','whitebox','analysis','design']};
+/* The logins live only in the server's memory: after a restart they are asked for again, before the phases that need them. */
+function ftLoginHtml(v){
+  if(!v.needsLogin||v.sample)return '';
+  if(v.pause&&v.pause.stage==='login')return `<div class="ft-logins" id="ftLost">${loginRows('ftLost',v.options.users)}</div>`; // the pause says why
+  return `<div class="ft-logins" id="ftLost">${loginRows('ftLost',v.options.users)}<p class="hint">The app restarted and logins are not saved. Enter ${v.options.users?'them':'the login'} again to retry, run again or retest a UI defect.</p></div>`;
+}
+const ftLogin=()=>loginTyped($('#ftLost'));
 function ftRerunHtml(v){
   const ok=f=>FT_FROM_KEEP[f].every(k=>k==='whitebox'||k==='analysis'||!v.stages[k]||['done','skipped'].includes(v.stages[k].status));
   const froms=Object.keys(FT_FROM_NAME).filter(ok);
@@ -273,12 +281,13 @@ function ftRenderDetail(){
   const busy=!v.sample&&['running','paused','waiting'].includes(v.status);
   const pst=v.pause&&/^step:/.test(v.pause.stage)?((v.options.steps||[]).find(x=>x.id===v.pause.stage.slice(5))||null):null;
   const pname=pst?pst.name:(FT_STAGE_OF[v.pause&&v.pause.stage]||'Flow');
-  const pause=v.pause?`<div class="ft-pause"><b>${esc(pname)}</b>: ${esc(v.pause.reason)}
+  const pause=v.pause&&v.pause.stage==='login'?`<div class="ft-pause"><b>Sign-in</b>: ${esc(v.pause.reason)}${ftLoginHtml(v)}
+    <div class="ft-actions"><button class="go" data-ft-act="retry">Sign in and go on</button><button class="btn" data-ft-act="continue">Go on without a login</button></div></div>`:v.pause?`<div class="ft-pause"><b>${esc(pname)}</b>: ${esc(v.pause.reason)}
     <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':pst&&pst.kind==='human'?'Go on':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':pst?'Retry this step':'Retry this phase'}</button>`:''}</div></div>`:'';
   const origin=v.options.rerunOf?`<div class="ft-sub ft-origin">Run again from ${esc(FT_FROM_NAME[v.options.rerunOf.from]||v.options.rerunOf.from)}. The earlier phases are kept from <button class="linkish" data-ft-go="${esc(v.options.rerunOf.id)}">the earlier test</button>.</div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(enS(v.static.verdict))}</span>`:'';
   box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}${v.costUsd&&(FT.defects||[]).length?' · '+ftMoney(v.costUsd/FT.defects.length)+' per confirmed defect':''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
-  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}${origin}
+  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}${v.pause&&v.pause.stage==='login'?'':ftLoginHtml(v)}${origin}
     <h5 class="ft-h">1 · Run ${gate}</h5>${ftStepRows(v,'start')}${ftRowsWith(v,FT_STAGES.slice(0,3))}${ftEnvRow(v)}${ftRowsWith(v,FT_STAGES.slice(3,4))}${FT_STAGES.slice(4).map(s=>ftStageRow(v,s)).join('')}${ftStepRows(v,'execute')}
 ${!busy&&!v.sample?ftRerunHtml(v):''}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}${ftStepRows(v,'confirm')}
@@ -380,10 +389,10 @@ async function ftAct(a,body){
       const r=await post('/api/fulltest/'+id+'/publish',{});toast('Published: '+r.url);
     }else if(a==='rerun'){
       const from=($('#ftFrom')||{}).value||'execute';
-      const n=await post('/api/fulltest/'+id+'/rerun',{from});
+      const n=await post('/api/fulltest/'+id+'/rerun',{from,...ftLogin()});
       FT.sel=n.id;FT.decisions={};FT.docs=null;FT.sig='';toast('Running again from '+FT_FROM_NAME[from]+'.');
     }else if(a==='retest-all'){
-      const r=await post('/api/defects/case/'+id+'/retest',{});
+      const r=await post('/api/defects/case/'+id+'/retest',ftLogin());
       toast(r.queued+' defect(s) queued for a retest'+(r.left?', '+r.left+' left out':'')+'.');
     }else if(a==='share-jira'||a==='share-pr'){
       const jira=a==='share-jira',pr=jira?'':(($('#ftPrUrl')||{}).value||'').trim();
@@ -394,7 +403,7 @@ async function ftAct(a,body){
       if(one&&one.ok)toast(jira?'Posted to '+one.key+'.':(one.edited?'The comment on the pull request was updated.':'Posted to the pull request.'));
     }else if(a==='confirm'){
       await post('/api/fulltest/'+id+'/confirm',{decisions:FT.decisions,note:($('#ftNote')||{}).value||''});FT.decisions={};
-    }else await post('/api/fulltest/'+id+'/'+a,body||{});
+    }else await post('/api/fulltest/'+id+'/'+a,body||(a==='retry'?ftLogin():{}));
   }catch(e){toast(e.message,'err')}
   await ftRefresh(true);
 }
@@ -512,7 +521,7 @@ $('#ftDetail').onclick=async e=>{
     const id=df.dataset.dfFile||df.dataset.dfRetest,retest=!!df.dataset.dfRetest;
     if(!retest&&!confirm('Create a Bug in Jira with the steps and the evidence of this defect?'))return;
     df.disabled=true;df.textContent=retest?'Retesting…':'Filing…';
-    try{const d=await post('/api/defects/'+id+'/'+(retest?'retest':'file'),{});toast(retest?'Retest: '+((d.retests[0]||{}).result||d.state):'Filed: '+d.jira.key)}catch(err){toast(err.message,'err')}
+    try{const d=await post('/api/defects/'+id+'/'+(retest?'retest':'file'),retest?ftLogin():{});toast(retest?'Retest: '+((d.retests[0]||{}).result||d.state):'Filed: '+d.jira.key)}catch(err){toast(err.message,'err')}
     await ftRefresh(true);return;
   }
   const dec=e.target.closest('[data-ft-dec] button');

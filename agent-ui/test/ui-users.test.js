@@ -175,3 +175,27 @@ test('the planner of a long scenario is told who the users are', async () => {
   await require('../lib/ui-split').run({ goal: 'g', url: 'http://x.test/', users: ['employee', 'manager'], deps: { complete: async (_s, i) => { input = i; return { text: '{}' }; }, status: () => {}, cancelled: () => false } });
   assert.match(input, /USERS .*: employee, manager\. .*stay in one part/);
 });
+
+test('the retest of a defect: only the users who act are signed in, each quote is looked for on the page of its own user', { skip, timeout: 120000 }, async () => {
+  const D = require('../lib/defects'), access = require('../lib/ui-access');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-users-'));
+  const app = await approvals.start({ bugs: ['silent'] });
+  const cred = users.parse({ username: 'anna', password: 'Secret-anna-1', userLabel: 'employee', users: [{ label: 'manager', username: 'marek', password: 'Secret-marek-2' }, { label: 'idle', username: 'anna', password: 'wrong' }, { label: 'guest' }] }).credentials;
+  try {
+    const got = [];
+    const s = D.create({ dataDir: dir, sources: { read: () => ({}), jiraRest: () => null, jiraProjectKeys: () => [] }, uiSteps: () => walk(app.url),
+      runMeta: () => ({ id: 'r1', url: app.url, users: ['employee', 'manager', 'idle', 'guest'], confirm: { fails: [{ ref: 'a1', result: 'reproduced', evidence: ['Trip ftabc123: waiting'], user: 'employee' }] } }),
+      replayUi: async (o) => { const r = await access.replay(o, { dataDir: dir, signedIn: true, signedInUsers: ['employee', 'manager', 'idle'] }); got.push(r); return r; } });
+    const c = { id: 'c1', ticket: 'T-1', options: { url: app.url }, stages: { ui: { runId: 'r1' } }, confirm: { items: [{ id: 'ui:a1', layer: 'ui', title: 'Not told', members: [{ ref: 'a1', text: 'x' }], decision: 'defect' }] } };
+    const d = s.fromCase(c)[0];
+    assert.deepEqual([d.seenBy, d.users.length], [{ 'Trip ftabc123: waiting': 'employee' }, 4]);
+    const none = await s.retest(d.id);
+    assert.match(none.retests[0].why, /needs the login of each/);
+    const r = await s.retest(d.id, { login: cred });
+    assert.equal(r.retests[0].result, 'reproduces', r.retests[0].why);
+    assert.equal(got[1].ran, 6, got[1].stop);
+    assert.equal(app.log.filter((l) => /POST \/login/.test(l)).length, 2, 'the user who does nothing is not signed in');
+    // The manager saw "waiting" on the way as well: with the fault repaired that is no sign of it.
+    assert.equal(D.judgeUi(['Trip: waiting'], { ran: 2, of: 2, texts: ['Trip: waiting', 'Trip: approved'], who: ['manager', 'employee'] }, { 'Trip: waiting': 'employee' }).result, 'not reproduced');
+  } finally { await app.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
