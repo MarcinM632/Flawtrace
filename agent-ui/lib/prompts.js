@@ -881,7 +881,9 @@ ENDPOINTY — SKĄD BRAĆ ŚCIEŻKI, METODY I POLA
    ich w helperach zamiast zgadywać. ADRES ŚRODOWISKA test czyta ze zmiennej \`BASE_URL\` (aplikacja ustawia ją przy
    uruchomieniu; \`API_BASE_URL\` to ten sam adres) przez klienta w \`utils/http.py\`, który dopisuje do niego ścieżkę.
    Gdy \`utils/http.py\` nie istnieje (nowe repo), utwórz go: kilka linii, adres z \`os.environ["BASE_URL"]\` bez
-   końcowego "/", funkcje get/post/... przyjmujące ścieżkę. Adresu nigdy nie wpisujesz na sztywno, także w \`parametrize\`.
+   końcowego "/", funkcje get/post/... przyjmujące ścieżkę. Nagłówek autoryzacji dodaje klient, nie test: nazwa
+   z \`API_AUTH_HEADER\`, wartość z \`API_AUTH_VALUE\`, tylko gdy są ustawione i tylko pod \`BASE_URL\`; \`auth=False\` wysyła
+   żądanie bez niego (test braku dostępu). Wartości nie wypisujesz ani nie wstawiasz do asercji. Adresu nigdy nie wpisujesz na sztywno, także w \`parametrize\`.
 2. Dla endpointu, którego tam nie ma, możesz — jeśli się połączy — użyć czterech narzędzi MCP tylko do
    odczytu: \`general_get_status\`, \`general_read_list_endpoints\`, \`general_read_describe_endpoint\`,
    \`general_read_get_coverage\`. Niczego na środowisku nie wykonają. Brak połączenia z MCP nie jest

@@ -15,7 +15,9 @@ It starts as scaffolding (`conftest.py`, `pytest.ini`, `utils/retry.py`, `utils/
 `utils/imports.py`) and the conventions below; the tests and the HTTP client (`utils/http.py`) of your
 system are added by the Autotests tab. A test reads the address of the test environment from `BASE_URL`
 (`API_BASE_URL` is the same address); the app sets both to the API address from Sources when it runs the tests.
-Never write the address into a test.
+Never write the address into a test. When Sources has an authorization header for the API, the client reads it from
+`API_AUTH_HEADER` (its name) and `API_AUTH_VALUE` and sends it only to `BASE_URL`; the app removes the value from what
+the tests print.
 
 ## Running
 

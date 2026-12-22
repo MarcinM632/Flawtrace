@@ -43,11 +43,13 @@ function startApiMutation(r, deps = {}) {
       release = await lock.acquire(`Mutation check ${m.id}`, () => { mu.log = 'Waiting for the environment: another run is using it.\n'; });
       const work = path.join(RUNS_DIR, 'work', m.id);
       fs.mkdirSync(work, { recursive: true });
+      const { pytestEnv, scrubAuth } = require('./autotest-repo');
+      const env = pytestEnv(null); // the address becomes the proxy's; the authorization goes through it
       const res = await runner({
         target: origin, cwd: m.staging.dir, max: Number(process.env.QA_API_MUTANTS) || 20, timeoutMs: Number(process.env.QA_PYTEST_MIN || 15) * 60000,
         cmd: 'python -m pytest -q --tb=no --color=no -p no:cacheprovider ' + files.map((f) => JSON.stringify(f)).join(' '),
-        envFor: (proxyUrl) => ({ ...process.env, BASE_URL: proxyUrl, API_BASE_URL: proxyUrl, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' }),
-        log: (line) => { mu.log = (mu.log + line + '\n').slice(-4000); if (/^M\d+\s/.test(line)) mu.done += 1; const t = line.match(/(\d+) mutant\(s\)/); if (t) mu.total = Number(t[1]); },
+        envFor: (proxyUrl) => ({ ...env, BASE_URL: proxyUrl, API_BASE_URL: proxyUrl }),
+        log: (line) => { mu.log = (mu.log + scrubAuth(line, env) + '\n').slice(-4000); if (/^M\d+\s/.test(line)) mu.done += 1; const t = line.match(/(\d+) mutant\(s\)/); if (t) mu.total = Number(t[1]); },
       });
       if (res.error) { mu.state = 'error'; mu.error = res.error; return; }
       Object.assign(mu, { score: res.score, killed: res.killed, survived: res.survived, notReached: res.notReached, survivors: res.survivors || {}, endpoints: res.baseline.endpoints });

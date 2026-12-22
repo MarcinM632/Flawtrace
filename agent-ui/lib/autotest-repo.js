@@ -181,15 +181,30 @@ function slowTests(text) {
  * The environment of a pytest run. An API test reads the address of the test environment from BASE_URL (API_BASE_URL
  * is the same address; the CI export and the mutation check use the same names): without it a generated test could
  * only hard-code an address. A value set for the app itself wins; a UI run keeps its own page address.
+ * The authorization header of the API goes with it (API_AUTH_HEADER, API_AUTH_VALUE), only when the tests call the very
+ * API it was saved for. The agent never gets it: what pytest prints is cleaned by scrubAuth() first.
  */
 function pytestEnv(r, base = process.env) {
   /** @type {Record<string, string | undefined>} */
   const env = { ...base, PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' };
   if (r && r.meta && (r.meta.url || r.meta.layer === 'ui')) return env;
-  let url = '';
-  try { url = require('./sources').read().api.baseUrl || ''; } catch (_) { /* no Sources: the test has no address to read */ }
+  let url = '', api = null;
+  try { api = require('./sources').read().api; url = api.baseUrl || ''; } catch (_) { /* no Sources: the test has no address to read */ }
   if (url) { if (!env.BASE_URL) env.BASE_URL = url; if (!env.API_BASE_URL) env.API_BASE_URL = url; }
+  const origin = (u) => { try { return new URL(u).origin; } catch (_) { return ''; } };
+  if (api && api.authValue && origin(url) && origin(env.BASE_URL) === origin(url)) { env.API_AUTH_HEADER = api.authHeader || 'Authorization'; env.API_AUTH_VALUE = api.authValue; }
   return env;
+}
+
+/** Text of a test run without the authorization value of the run (also without its "Bearer " and in base64). */
+function scrubAuth(text, env) {
+  const v = String((env && env.API_AUTH_VALUE) || '').trim();
+  if (!v) return text;
+  const token = v.replace(/^[A-Za-z]+\s+/, '');
+  let out = String(text);
+  for (const s of new Set([v, token, Buffer.from(v).toString('base64').replace(/=+$/, ''), Buffer.from(token).toString('base64').replace(/=+$/, '')])) if (s.length >= 6) out = out.split(s).join('***');
+  if (/^Basic\s/i.test(v)) { const [, p] = Buffer.from(token, 'base64').toString('utf8').split(/:(.*)/s); if (p && p.length >= 6) out = out.split(p).join('***'); }
+  return out;
 }
 
 /** Uruchamia podane pliki testów. Zwraca liczby i ogon wyjścia (bez poświadczeń). */
@@ -209,7 +224,7 @@ async function runPytest(r, targets, repo) {
     proc.on('error', () => { clearTimeout(timer); resolve({ ok: null, unavailable: true, output: 'Python is not available' }); });
     proc.on('close', (code) => {
       clearTimeout(timer);
-      const text = out.trim();
+      const text = scrubAuth(out.trim(), env);
       const n = (re) => Number((text.match(re) || [])[1] || 0);
       const partial = timedOut ? progressCounts(text) : null;
       const passed = partial ? partial.passed : n(/(\d+) passed/);
@@ -538,7 +553,7 @@ module.exports = {
   failedTests,
   hashTree,
   parseFixNote,
-  pytestEnv,
+  pytestEnv, scrubAuth,
   saveStaged,
   snapTests,
   stageRepo,

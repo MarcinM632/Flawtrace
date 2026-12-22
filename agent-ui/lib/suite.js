@@ -108,7 +108,8 @@ async function startSuiteRun(targets) {
   const run = { id, status: 'running', startedAt: Date.now(), finishedAt: null, targets, total, results: {}, messages: {}, output: '', proc: null };
   suiteRun = run;
   // The same address as in the run that verified the tests (lib/autotest-repo.js pytestEnv): BASE_URL / API_BASE_URL.
-  const childEnv = { ...require('./autotest-repo').pytestEnv(null), PYTHONUNBUFFERED: '1' };
+  const repoLib = require('./autotest-repo');
+  const childEnv = { ...repoLib.pytestEnv(null), PYTHONUNBUFFERED: '1' };
   const pytestArgs = (t) => ['-m', 'pytest', '-v', '--tb=short', '--color=no', '-p', 'no:cacheprovider', ...t];
   const proc = spawn('python', pytestArgs(targets), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   run.proc = proc;
@@ -123,7 +124,7 @@ async function startSuiteRun(targets) {
   };
   const onData = (chunk) => {
     const text = chunk.toString('utf8');
-    run.output = (run.output + text).slice(-60000);
+    run.output = repoLib.scrubAuth(run.output + text, childEnv).slice(-60000);
     buf += text;
     let i;
     while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }

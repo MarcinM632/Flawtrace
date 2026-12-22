@@ -19,3 +19,23 @@ test('an API test run gets BASE_URL and API_BASE_URL from Sources; a UI run and 
     if (saved === undefined) delete process.env.API_BASE_URL; else process.env.API_BASE_URL = saved;
   }
 });
+
+test('the authorization of the API goes to the tests of that API only, and never into what they print', () => {
+  const { scrubAuth } = require('../lib/autotest-repo');
+  const saved = { u: process.env.API_BASE_URL, v: process.env.API_AUTH_VALUE };
+  process.env.API_BASE_URL = 'http://127.0.0.1:9/api'; process.env.API_AUTH_VALUE = 'Bearer s3cr3t-token-1';
+  try {
+    const env = pytestEnv({ meta: { layer: 'api' } }, {});
+    assert.deepEqual([env.API_AUTH_HEADER, env.API_AUTH_VALUE], ['Authorization', 'Bearer s3cr3t-token-1']);
+    // Another address set for the app, or a UI run: not the API the value was saved for.
+    assert.equal(pytestEnv(null, { BASE_URL: 'http://other:1' }).API_AUTH_VALUE, undefined);
+    assert.equal(pytestEnv({ meta: { layer: 'ui' } }, {}).API_AUTH_VALUE, undefined);
+    const shown = scrubAuth(`E headers={'Authorization': 'Bearer s3cr3t-token-1'} token s3cr3t-token-1 ${Buffer.from('s3cr3t-token-1').toString('base64')}`, env);
+    assert.ok(!/s3cr3t|czNjcjN0/.test(shown), shown); assert.match(shown, /'Authorization': '\*\*\*'/);
+    assert.equal(scrubAuth('plain', {}), 'plain');
+    const basic = 'Basic ' + Buffer.from('qa:pass-word-9').toString('base64');
+    assert.equal(scrubAuth('login failed for pass-word-9', { API_AUTH_VALUE: basic }), 'login failed for ***');
+  } finally {
+    for (const [k, v] of [['API_BASE_URL', saved.u], ['API_AUTH_VALUE', saved.v]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});
