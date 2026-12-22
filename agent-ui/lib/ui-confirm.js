@@ -6,13 +6,14 @@
 //   reproduced      every piece of evidence is on the page again: the defect does not depend on timing or luck
 //   not reproduced  some evidence did not come back: a flaky or timing-dependent result, OR data the first run left
 //                   behind (an account that now "already exists"); shown to the tester, nothing is hidden or changed
+//   not reached     the replay stopped before the end and the evidence had not come up: it cannot judge the line
 //   no evidence     the line quotes nothing the browser showed: the replay cannot judge it
 // Data: the run put its tag (lib/uitest.dataTag) into every value it created; the replay types a fresh tag instead, so
 // it does not run into the data the run left ("already exists"), and reads it back as the run's tag before comparing.
 // The code is never evaluated: it is parsed into a short list of allowed Playwright calls with literal arguments
 // (strings, numbers, { name: 'x', exact: true }). Anything else stops the replay at that step, and only the page under
 // test is reachable. QA_UI_CONFIRM=0 turns it off.
-const fs = require('fs');
+const { sameSite } = require('./ui-site');
 
 const LOCATORS = new Set(['getByRole', 'getByText', 'getByLabel', 'getByPlaceholder', 'getByTestId', 'getByTitle', 'getByAltText', 'locator', 'first', 'last', 'nth', 'filter', 'contentFrame']);
 const ACTIONS = new Set(['click', 'dblclick', 'fill', 'press', 'pressSequentially', 'type', 'check', 'uncheck', 'setChecked', 'selectOption', 'hover', 'clear', 'focus', 'blur', 'tap']);
@@ -139,7 +140,7 @@ async function runStep(page, step, { origin, secrets, timeout, tags, mail = null
   const swap = (v) => (typeof v === 'string' && subs.has(v) ? subs.get(v) : v);
   const args = step.call.args.map((a) => retag(withSecrets(swap(a), secrets), tags));
   if (step.kind === 'page') {
-    if (step.call.name === 'goto' && new URL(args[0], origin).origin !== origin) throw new Error('another site');
+    if (step.call.name === 'goto' && !sameSite(new URL(args[0], origin).href, origin)) throw new Error('another site');
     return page[step.call.name](...(step.call.name === 'goto' ? [new URL(args[0], origin).href, { timeout: 30000 }] : [{ timeout: 30000 }]));
   }
   if (step.kind === 'keyboard') return page.keyboard[step.call.name](...args);
@@ -153,7 +154,7 @@ async function runStep(page, step, { origin, secrets, timeout, tags, mail = null
  * Replays the recorded actions. Returns { ran, of, stop, texts } where texts are the page texts read after each action.
  * opts.launch: () => browser (tests); otherwise Playwright from the server.
  */
-async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null, visual = null }) {
+async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null, visual = null, access = null }) {
   const tags = tag && tag.length >= 4 ? { run: tag, replay: 'fr' + require('crypto').randomBytes(3).toString('hex') } : null;
   const origin = new URL(url).origin;
   const { steps, stop } = stepsOf(navLines);
@@ -163,24 +164,30 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
   if (require('./hosted').HOSTED) await guard.assertPublicUrl(url);
   const pw = launch ? null : require('./pentest-browser').loadPlaywright();
   if (!launch && !pw) return { ...out, stop: 'the browser library (Playwright) is not installed on this server' };
-  const browser = launch ? await launch() : await pw.chromium.launch({ headless: true, executablePath: process.env.QA_CHROME_PATH || undefined, args: process.env.QA_PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox'] : [] });
+  // The same rules as in the agent's browser (lib/ui-net.js): the site loads what it needs, the tab stays on it.
+  const { browser, page } = await require('./ui-context').open({ url, access, launch, pw, device, storageFile });
   const t0 = Date.now();
   try {
-    const dev = device && pw && pw.devices && pw.devices[device];
-    const ctx = await browser.newContext({ ...(dev || { viewport: { width: 1280, height: 720 } }), serviceWorkers: 'block', ...(storageFile && fs.existsSync(storageFile) ? { storageState: storageFile } : {}) });
-    // Only the page under test, as in the agent's browser (--allowed-origins).
-    await ctx.route('**/*', (route) => { let o = ''; try { o = new URL(route.request().url()).origin; } catch (_) { /* data: */ } return o && o !== origin && /^https?:/.test(o) ? route.abort() : route.continue(); });
-    const page = await ctx.newPage();
     // Requests in flight: after a click a page often sends a fetch whose answer changes the text, and the load state
     // ("networkidle") was reached long before, so it does not wait for it. settle() does.
-    let inflight = 0, lastNet = Date.now();
-    page.on('request', () => { inflight++; lastNet = Date.now(); });
-    const done = () => { inflight = Math.max(0, inflight - 1); lastNet = Date.now(); };
+    // Counted one by one: a request that a navigation cut off never reports its end, and one that stays open (a stream, a
+    // long poll) is no answer to wait for. Either kept a plain counter above zero, so each later step waited its whole limit.
+    const open = new Map();
+    let lastNet = Date.now(), leaving = false;
+    page.on('request', (q) => {
+      if (/^(eventsource|websocket|ping|media)$/.test(q.resourceType())) return;
+      try { if (q.isNavigationRequest() && q.frame() === page.mainFrame()) leaving = true; } catch (_) { /* a frame that is gone */ }
+      open.set(q, Date.now()); lastNet = Date.now();
+    });
+    const done = (q) => { if (open.delete(q)) lastNet = Date.now(); };
     page.on('requestfinished', done); page.on('requestfailed', done);
+    // A new document: what the old one was still loading is over. (An address change inside a single-page app is not one.)
+    page.on('framenavigated', (f) => { if (f === page.mainFrame() && leaving) { leaving = false; open.clear(); } });
+    const busy = () => { const t = Date.now(); for (const at of open.values()) if (t - at < 3000) return true; return false; };
     const settle = async (maxMs = 3000) => {
       const end = Date.now() + maxMs;
       await new Promise((r) => setTimeout(r, 50));
-      while (Date.now() < end && (inflight > 0 || Date.now() - lastNet < 300)) await new Promise((r) => setTimeout(r, 50));
+      while (Date.now() < end && (busy() || Date.now() - lastNet < 300)) await new Promise((r) => setTimeout(r, 50));
     };
     await page.goto(url, { timeout: 30000 }).catch(() => {});
     // The test inbox of the replay: only mail that arrives from now on.
@@ -195,7 +202,7 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
       // (also in capitals: a page may show "ANNA_FR1A2B3C").
       const back = (t) => (tags ? t.split(tags.replay).join(tags.run).split(tags.replay.toUpperCase()).join(tags.run.toUpperCase()) : t);
       if (step.kind === 'mail') { out.texts.push(back(`${got.subject}\n${got.text}`)); continue; } // the e-mail is evidence too
-      await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
+      await page.waitForLoadState('load', { timeout: 3000 }).catch(() => {}); // the network itself: settle()
       await settle();
       out.texts.push(back(await page.locator('body').innerText({ timeout: 3000 }).catch(() => '')));
       out.texts.push(back(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '')));
@@ -207,7 +214,7 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
 }
 
 /** The verdict per FAIL line: what it quotes that the run's browser showed, and whether the replay showed it again. */
-function judge(report, seen, replayTexts) {
+function judge(report, seen, replayTexts, { stopped = false } = {}) {
   const { quoted, normText } = require('./uitest');
   const page = normText((seen || []).join('\n'));
   const again = normText((replayTexts || []).join('\n'));
@@ -218,28 +225,28 @@ function judge(report, seen, replayTexts) {
     const evidence = quoted(l).filter((q) => page.includes(normText(q)));
     if (!evidence.length) { out.push({ ref: m[1], result: 'no evidence' }); continue; }
     const missing = evidence.filter((q) => !again.includes(normText(q)));
-    out.push({ ref: m[1], result: missing.length ? 'not reproduced' : 'reproduced', evidence: evidence.slice(0, 4), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
+    out.push({ ref: m[1], result: missing.length ? (stopped ? 'not reached' : 'not reproduced') : 'reproduced', evidence: evidence.slice(0, 4), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
   }
   return out;
 }
 
 /** The whole check: replay when the report has FAIL lines, then a verdict per line. Never throws. */
 /** @param {any} o0 */
-async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null }) {
+async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null, access = null }) {
   if (!/^\s*\[[sa]\d+\]\s*FAIL\b/im.test(String(report || ''))) return null;
   const t0 = Date.now();
   try {
-    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag, mail });
-    const fails = judge(report, seen, r.texts);
-    return { ran: r.ran, of: r.of, stop: r.stop || '', seconds: Math.round((Date.now() - t0) / 1000), fails, reproduced: fails.filter((f) => f.result === 'reproduced').length, notReproduced: fails.filter((f) => f.result === 'not reproduced').length };
-  } catch (e) { return { ran: 0, of: 0, stop: String(e && e.message || e).slice(0, 200), fails: [], reproduced: 0, notReproduced: 0, seconds: Math.round((Date.now() - t0) / 1000) }; }
+    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag, mail, access });
+    const fails = judge(report, seen, r.texts, { stopped: !!r.stop || r.ran < r.of });
+    return { ran: r.ran, of: r.of, stop: r.stop || '', seconds: Math.round((Date.now() - t0) / 1000), fails, reproduced: fails.filter((f) => f.result === 'reproduced').length, notReproduced: fails.filter((f) => f.result === 'not reproduced').length, notReached: fails.filter((f) => f.result === 'not reached').length };
+  } catch (e) { return { ran: 0, of: 0, stop: String(e && e.message || e).slice(0, 200), fails: [], reproduced: 0, notReproduced: 0, notReached: 0, seconds: Math.round((Date.now() - t0) / 1000) }; }
 }
 
 /** One line for the run log. */
 function text(c) {
   if (!c) return '';
   const parts = [`Replay without the model: ${c.ran} of ${c.of} action(s) in ${c.seconds} s`];
-  if (c.fails.length) parts.push(`${c.reproduced} FAIL line(s) reproduced${c.notReproduced ? `, ${c.notReproduced} not reproduced (flaky, timing, or data left by the first run)` : ''}`);
+  if (c.fails.length) parts.push(`${c.reproduced} FAIL line(s) reproduced${c.notReproduced ? `, ${c.notReproduced} not reproduced (flaky, timing, or data left by the first run)` : ''}${c.notReached ? `, ${c.notReached} not reached (the replay stopped first)` : ''}`);
   if (c.stop) parts.push(`stopped: ${c.stop}`);
   return parts.join('; ');
 }

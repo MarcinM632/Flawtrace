@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const guard = require('./net-guard');
 const { loadPlaywright } = require('./pentest-browser');
+const siteLib = require('./ui-site');
 
 // Tekst przycisku/linku, którego eksplorator nigdy nie kliknie sam (szkoda, wylogowanie, płatność, wysłanie).
 const DESTRUCTIVE = /\b(delete|remove|destroy|erase|drop|purge|deactivate|close account|cancel (subscription|order|account)|unsubscribe|log ?out|sign ?out|wyloguj|usuń|usun|skasuj|pay|buy|purchase|checkout|order now|place order|zapłać|kup|zamów|submit|send|wyślij|confirm|zatwierdź|transfer|withdraw|reset)\b/i;
@@ -89,19 +90,103 @@ const PAGE_SCAN = () => {
   };
 };
 
+/** Is this the page of a bot protection? A check that clears by itself in a few seconds is waited for. */
+async function wallOf(page, res, waitMs = 8000) {
+  const { detect, IN_PAGE } = require('./bot-wall');
+  const first = { status: res ? res.status() : 0, headers: res ? res.headers() : {} };
+  const now = async (r) => detect({ ...r, ...(await page.evaluate(IN_PAGE).catch(() => ({}))) });
+  let wall = await now(first);
+  let last = first;
+  page.on('response', (r) => { try { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) last = { status: r.status(), headers: r.headers() }; } catch (_) { /* closed */ } });
+  for (const end = Date.now() + waitMs; wall && Date.now() < end;) { await page.waitForTimeout(500); wall = await now(last); }
+  return wall;
+}
+
+const USER_FIELD = 'input[type=email], input[autocomplete=username], input[name*=user i], input[name*=login i], input[name*=email i], input[id*=user i], input[id*=email i], input[type=text]';
+const CODE_FIELD = 'input[autocomplete=one-time-code], input[name*=otp i], input[name*=code i][inputmode=numeric], input[id*=otp i], input[name*=totp i]';
+const SIGN_IN = /log ?in|sign ?in|zaloguj/i;
+/**
+ * Signs in as a user does: finds the form (a link leads to it when the start page has none), fills it and waits until
+ * the page is past it. With `site` also a form on another domain, and one that asks for the name first and the password next.
+ */
+async function signIn(page, { start, login, map, site }) {
+  const settle = (ms) => page.waitForLoadState('networkidle', { timeout: ms }).catch(() => {});
+  const seen = (sel) => page.locator(sel).locator('visible=true');
+  const submitOf = (scope) => scope.locator('button[type=submit], input[type=submit], button:not([type])').locator('visible=true').first();
+  await page.goto(start, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await settle(5000);
+  if (!(await page.$('input[type=password]')) && !(site && siteLib.looksLikeSignIn(page.url()) && await seen(USER_FIELD).count())) {
+    if (site) await closeConsent(page);
+    const entry = page.locator('a, button').filter({ hasText: SIGN_IN }).first();
+    if (await entry.count()) { await entry.click({ timeout: 5000 }).catch(() => {}); await settle(5000); }
+  }
+  // An SPA draws the form after the route change, a moment after the click: wait for the field, not for the network.
+  await page.locator(site ? 'input[type=password], input[type=email], input[autocomplete=username]' : 'input[type=password]').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+  if (site && !(await seen('input[type=password]').count()) && await seen(USER_FIELD).count()) {
+    // Name first, password on the next screen (Google, Microsoft, Okta, Auth0 …).
+    const user = seen(USER_FIELD).first();
+    await user.fill(String(login.username));
+    const form = user.locator('xpath=ancestor::form[1]');
+    const next = submitOf((await form.count()) ? form : page);
+    if (await next.count()) await next.click({ timeout: 5000 }).catch(() => {}); else await user.press('Enter');
+    await seen('input[type=password]').first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+  }
+  const pass = site ? seen('input[type=password]').first() : page.locator('input[type=password]').first();
+  if (!(await pass.count())) { map.notes.push('No sign-in form was found from the start page: the map shows what an anonymous user sees.'); return; }
+  const form = pass.locator('xpath=ancestor::form[1]');
+  const scope = (await form.count()) ? form : page;
+  const user = site ? scope.locator(USER_FIELD).locator('visible=true').first() : scope.locator(USER_FIELD).first();
+  if (await user.count()) await user.fill(String(login.username));
+  await pass.fill(String(login.password));
+  const before = page.url();
+  const submit = submitOf(scope);
+  if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => {}); else await pass.press('Enter');
+  await settle(8000);
+  // Signed in = the page left the form (another address, or the password field is gone); an SPA does it after its own call.
+  await page.waitForFunction((b) => location.href !== b || !document.querySelector('input[type=password]'), before, { timeout: 8000 }).catch(() => {});
+  if (!site) {
+    const still = await page.locator('input[type=password]').count();
+    map.login.ok = !still || page.url() !== before;
+    if (!map.login.ok) map.notes.push('Sign-in did not succeed (the password field is still on the page): the map shows what an anonymous user sees.');
+    return;
+  }
+  // On a real site the address changes also after a wrong password, and a sign-in on another domain needs a moment to come back.
+  for (const end = Date.now() + 8000; Date.now() < end && !siteLib.sameSite(page.url(), start) && !(await seen('input[type=password]').count()) && !(await seen(CODE_FIELD).count());) await page.waitForTimeout(300);
+  await settle(3000);
+  const code = await seen(CODE_FIELD).count() > 0;
+  const back = siteLib.sameSite(page.url(), start);
+  const still = await seen('input[type=password]').count() > 0;
+  map.login.ok = back && !still && !code;
+  if (map.login.ok) return;
+  if (code) { map.login.code = true; map.notes.push('Sign-in stopped at a one-time code, which only a person can enter: the map shows what an anonymous user sees.'); } else map.notes.push(still ? 'Sign-in did not succeed (the password field is still on the page): the map shows what an anonymous user sees.' : `Sign-in did not come back to the site (it stopped at ${new URL(page.url()).origin}): the map shows what an anonymous user sees.`);
+}
+
+/** Closes a cookie banner that lies over the page, with the choice that accepts the least. */
+async function closeConsent(page) {
+  for (const re of [/^(only (necessary|essential|required)|necessary only|reject( all)?|decline( all)?|refuse( all)?|tylko niezb[eę]dne|odrzu[cć]( wszystkie)?|odmawiam)\b/i, /^(accept( all)?|i agree|agree|got it|ok|akceptuj[eę]?( wszystkie)?|zgadzam si[eę]|rozumiem)\b/i]) {
+    const b = page.locator('[role=dialog], [role=alertdialog], [id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i]').locator('button, a[role=button], [role=button]').filter({ hasText: re }).locator('visible=true').first();
+    if (await b.count()) { await b.click({ timeout: 3000 }).catch(() => {}); return true; }
+  }
+  return false;
+}
+
 /**
  * @param {object} o
  *   url            adres startowy (pochodzenie = zakres)
  *   login          { username, password } — opcjonalnie; eksplorator sam znajdzie formularz logowania
  *   allowWrites    false (domyślnie): tryb bezpieczny, żadne POST/PUT/PATCH/DELETE nie wychodzi poza logowaniem
+ *   site           UI Tests on a real site (lib/ui-access.js): { headers, endpoint, storageState, probe }. The site is then
+ *                  the whole domain (example.com, www., api.), the sign-in may live on another domain, a bot check is
+ *                  reported as map.wall, and storageState starts the browser with a saved session.
  *   maxPages, maxClicksPerPage, timeoutMs, screenshotDir, onProgress, launch (dla testów)
  * @returns {Promise<object>} mapa aplikacji
  */
-async function explore({ url, login = null, allowWrites = false, maxPages = 25, maxClicksPerPage = 8, timeoutMs = 4 * 60000, screenshotDir = '', onProgress = () => {}, launch = null } = {}) {
+async function explore({ url, login = null, allowWrites = false, maxPages = 25, maxClicksPerPage = 8, timeoutMs = 4 * 60000, screenshotDir = '', onProgress = () => {}, launch = null, site = null } = {}) {
   const start = new URL(url);
   if (!/^https?:$/.test(start.protocol)) throw new Error('Only http(s) addresses can be explored.');
   if (guard.hosted()) await guard.assertPublicUrl(start.toString());
-  const origin = start.origin;
+  let origin = start.origin; // with `site` it follows a redirect inside the site (example.com -> www.example.com)
+  const own = (u, o) => o === origin || (!!site && siteLib.sameSite(u, start.href));
   const t0 = Date.now();
   /** @type {any} */
   const map = {
@@ -111,14 +196,11 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   };
   const pw = launch ? null : loadPlaywright();
   if (!launch && !pw) throw new Error('The browser library (Playwright) is not installed on this server.');
-  const browser = launch ? await launch() : await pw.chromium.launch({
-    headless: true, executablePath: process.env.QA_CHROME_PATH || undefined,
-    args: [...(process.env.QA_PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox'] : []), ...String(process.env.QA_BROWSER_ARGS || '').split(' ').filter(Boolean)],
-  });
+  const browser = await require('./ui-context').browserFor({ launch, access: site, pw });
   let phase = 'explore';
   const deadline = () => Date.now() - t0 > timeoutMs;
   try {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', ignoreHTTPSErrors: false });
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', ignoreHTTPSErrors: false, ...(site && site.storageState ? { storageState: site.storageState } : {}) });
     let current = '';
     await ctx.route('**/*', async (route) => {
       const req = route.request();
@@ -126,12 +208,15 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (/^(data|blob|about):/.test(u)) return route.continue();
       let o;
       try { o = new URL(u).origin; } catch (_) { return route.abort('blockedbyclient'); }
-      if (o !== origin) {
+      // The site's own bot check runs its script and answers it; it is no write to the application.
+      const check = !!site && (/^\/cdn-cgi\/challenge-platform\//.test(new URL(u).pathname) || new URL(u).hostname === 'challenges.cloudflare.com');
+      if (!own(u, o)) {
         map.external.add(o);
-        // Obce pochodzenie: tylko zasoby GET (czcionki, CDN) — nigdy nawigacja i nigdy zapis.
-        if (req.isNavigationRequest() || req.method() !== 'GET') return route.abort('blockedbyclient');
+        // Obce pochodzenie: tylko zasoby GET (czcionki, CDN) — nigdy nawigacja i nigdy zapis. Logowanie w innej domenie
+        // (SSO, usługa logowania) jest wyjątkiem, ale tylko na czas samego logowania.
+        if ((req.isNavigationRequest() || req.method() !== 'GET') && !(site && phase === 'login') && !check) return route.abort('blockedbyclient');
       }
-      if (WRITE.has(req.method()) && !allowWrites && phase !== 'login') {
+      if (WRITE.has(req.method()) && !allowWrites && phase !== 'login' && !check) {
         let pg = current || phase;
         try { const fu = new URL(req.frame().url()); if (fu.origin === origin) pg = template(fu.pathname) + (/^#\//.test(fu.hash) ? fu.hash : ''); } catch (_) { /* bez ramki */ }
         map.blockedWrites.push({ method: req.method(), path: template(new URL(u).pathname), page: pg });
@@ -140,7 +225,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (guard.hosted()) { try { await guard.assertPublicUrl(u); } catch (e) { return route.abort('blockedbyclient'); } }
       return route.continue();
     });
-    const page = await ctx.newPage();
+    const page = site ? await require('./ui-net').newPage(ctx, { url: start.href, headers: site.headers || {}, hosted: guard.hosted() }) : await ctx.newPage();
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     // Błąd należy do strony, na której przeglądarka JEST w chwili błędu (kliknięcie mogło już przejść na inną trasę SPA).
     const here = () => { try { const x = new URL(page.url()); return template(x.pathname) + (/^#\//.test(x.hash) ? x.hash : ''); } catch (_) { return current; } };
@@ -190,43 +275,31 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       } catch (_) { /* odpowiedź zamknięta — pomijamy */ }
     });
 
+    /* ---- pierwsze wejście na prawdziwą stronę: przekierowanie w obrębie witryny i kontrola antybotowa ---- */
+    if (site) {
+      try {
+        const res = await page.goto(start.toString(), { waitUntil: 'domcontentloaded', timeout: 30000 });
+        map.wall = await wallOf(page, res);
+        const at = new URL(page.url());
+        if (siteLib.sameSite(at.href, start.href) && at.origin !== origin) { map.notes.push(`${start.origin} answers from ${at.origin}`); origin = at.origin; map.origin = origin; map.start = at.href; }
+        map.signInPage = !map.wall && (!siteLib.sameSite(at.href, start.href) || (!login && await page.locator('input[type=password]:visible').count() > 0)) ? at.origin : '';
+      } catch (e) { map.notes.push('The start page did not open: ' + String(e.message).split('\n')[0].slice(0, 160)); }
+      if (map.wall) { map.external = [...map.external]; map.api = []; map.finishedAt = new Date().toISOString(); return map; }
+    }
+
     /* ---- logowanie (opcjonalne) ---- */
     if (login && login.username && login.password) {
       phase = 'login';
       onProgress({ step: 'login', text: 'Signing in' });
       try {
-        await page.goto(start.toString(), { waitUntil: 'domcontentloaded', timeout: 20000 });
-        await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
-        if (!(await page.$('input[type=password]'))) {
-          const entry = page.locator('a, button').filter({ hasText: /log ?in|sign ?in|zaloguj/i }).first();
-          if (await entry.count()) { await entry.click({ timeout: 5000 }).catch(() => {}); await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {}); }
-        }
-        // An SPA draws the form after the route change, a moment after the click: wait for the field, not for the network.
-        await page.locator('input[type=password]').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-        const pass = page.locator('input[type=password]').first();
-        if (await pass.count()) {
-          const form = pass.locator('xpath=ancestor::form[1]');
-          const scope = (await form.count()) ? form : page;
-          const user = scope.locator('input[type=email], input[name*=user i], input[name*=login i], input[name*=email i], input[id*=user i], input[type=text]').first();
-          if (await user.count()) await user.fill(String(login.username));
-          await pass.fill(String(login.password));
-          const before = page.url();
-          const submit = scope.locator('button[type=submit], input[type=submit], button:not([type])').first();
-          if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => {}); else await pass.press('Enter');
-          await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
-          // Signed in = the page left the form (another address, or the password field is gone); an SPA does it after its own call.
-          await page.waitForFunction((b) => location.href !== b || !document.querySelector('input[type=password]'), before, { timeout: 8000 }).catch(() => {});
-          const still = await page.locator('input[type=password]').count();
-          map.login.ok = !still || page.url() !== before;
-          if (!map.login.ok) map.notes.push('Sign-in did not succeed (the password field is still on the page): the map shows what an anonymous user sees.');
-        } else map.notes.push('No sign-in form was found from the start page: the map shows what an anonymous user sees.');
+        await signIn(page, { start: site ? map.start : start.toString(), login, map, site: !!site });
       } catch (e) { map.notes.push('Sign-in failed: ' + String(e.message).split('\n')[0]); }
       phase = 'explore';
     }
 
     /* ---- zwiedzanie: BFS po adresach tego samego pochodzenia ---- */
     const skip = (pg, text, why) => { if (!map.skippedClicks.some((x) => x.text === text)) map.skippedClicks.push({ page: pg, text, why }); };
-    const queue = [normUrl(start.toString())];
+    const queue = [normUrl(site ? map.start : start.toString())];
     const seen = new Set();
     const tplSeen = new Map(); // szablon trasy → ile stron o tym szablonie odwiedzono (/products/1, /products/2 … to ta sama strona)
     const enqueue = (u, from) => {
@@ -255,6 +328,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       } catch (e) { map.pages.push({ url: u, route: tpl, status: 0, error: String(e.message).split('\n')[0] }); continue; }
       const loadMs = Date.now() - t;
       if (new URL(page.url()).origin !== origin) { map.notes.push(`${tpl} redirected outside the application`); continue; }
+      if (site && !map.pages.length) await closeConsent(page).then((c) => { if (c) return page.waitForLoadState('networkidle', { timeout: 2000 }).catch(() => {}); });
       let scan;
       try { scan = await page.evaluate(PAGE_SCAN); } catch (e) { map.pages.push({ url: u, route: tpl, status, error: 'could not read the page: ' + String(e.message).split('\n')[0] }); continue; }
       let shot = '';
@@ -301,7 +375,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     if (queue.length && map.pages.length >= maxPages) map.notes.push(`Stopped at ${maxPages} pages; ${queue.length} more address(es) were found but not visited.`);
     if (deadline()) map.notes.push('Stopped at the time limit.');
     // Sesja po zalogowaniu dla testów formularzy — tylko w pamięci, pole nienumerowalne: JSON.stringify jej nie zapisze.
-    if (map.login && map.login.ok) Object.defineProperty(map, 'storageState', { value: await ctx.storageState().catch(() => null), enumerable: false });
+    if ((map.login && map.login.ok) || (site && site.storageState)) Object.defineProperty(map, 'storageState', { value: await ctx.storageState(site ? { indexedDB: true } : undefined).catch(() => null), enumerable: false });
     await ctx.close();
   } finally { await browser.close().catch(() => {}); }
   map.external = [...map.external];

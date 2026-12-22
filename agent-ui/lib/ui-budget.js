@@ -14,10 +14,13 @@ const MAX_SHOTS = 6; // screenshots in one run: each one is an image the model r
 const WRAP_UP = 'Do not call the browser again. Write the report now from what you really did and saw: every performed step and check as PASS or FAIL, '
   + 'and every planned check you did not perform under "## Not checked" (not as PASS or FAIL). STATUS is FAILED when something failed, otherwise BLOCKED.';
 
+const { sameSite, strayed } = require('./ui-site');
+const LEAVES = /^browser_(navigate|navigate_back|tabs)$/; // the ways back from another site
 /** Origin of another site this call would open, or ''. */
 const offSite = (input, origin) => {
   if (!origin || !input || !input.url) return '';
-  try { const o = new URL(input.url).origin; return o === origin ? '' : o; } catch (_) { return ''; }
+  // The site is the whole domain (lib/ui-site.js): example.com, www.example.com and app.example.com are one.
+  try { const u = new URL(input.url); return u.origin === origin || sameSite(u.href, origin) ? '' : u.origin; } catch (_) { return ''; }
 };
 
 function budget({ actions, reads, exhausted = '', origin = '', shots = MAX_SHOTS }) {
@@ -26,8 +29,9 @@ function budget({ actions, reads, exhausted = '', origin = '', shots = MAX_SHOTS
   const refuse = () => ({ ok: false, kind: 'budget', reason: why, text: `${why} ${WRAP_UP}` });
   return {
     /** Counts one call. { ok, note } or { ok: false, text }, with a reason only when the whole budget is used up:
-     *  a repeated or off-site call is refused alone and the run goes on. A refused call still costs one action. */
-    take(tool, input) {
+     *  a repeated or off-site call is refused alone and the run goes on. A refused call still costs one action.
+     *  page: the address the browser is on. On another site that is no sign-in page nothing is clicked or typed. */
+    take(tool, input, page = '') {
       if (READ.test(tool)) {
         const fail = /take_screenshot$/.test(tool) ? failShot(input) : '';
         if (fail && !why && ++nFail > MAX_FAIL_SHOTS) return { ok: false, kind: 'shots', text: `[app] Refused, NOT performed: the ${MAX_FAIL_SHOTS} failure screenshots of this run are used. Describe the failure in text and go on.` };
@@ -45,6 +49,8 @@ function budget({ actions, reads, exhausted = '', origin = '', shots = MAX_SHOTS
       a++;
       const site = offSite(input, origin);
       if (site) return { ok: false, kind: 'offsite', text: `[app] Refused, NOT performed: ${site} is outside the page under test. Stay on ${origin} and go on with the other checks.` };
+      const other = LEAVES.test(tool) ? '' : strayed(page, origin);
+      if (other) return { ok: false, kind: 'offsite', text: `[app] Refused, NOT performed: the browser is on ${other}, which is not the site under test. Go back with browser_navigate_back or open an address of ${origin}.` };
       const key = tool + JSON.stringify(input || {});
       repeat = key === last ? repeat + 1 : 1; last = key;
       if (repeat > MAX_REPEAT) return { ok: false, kind: 'repeat', text: `[app] Refused, NOT performed: the same action (${tool}) was already done ${MAX_REPEAT} times in a row. Take a snapshot to see what the page really did. If it did not react, report that; do not count this refusal as a FAIL.` };

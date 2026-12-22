@@ -342,6 +342,11 @@
           <p class="help">A test-environment account. The password is used for this run only: it is not stored and is masked in the log and the report.</p>
           <div class="u-cred"><input type="text" id="uUser" aria-label="User name" placeholder="User name" autocomplete="off" spellcheck="false"><input type="password" id="uPass" aria-label="Password" placeholder="Password" autocomplete="new-password"></div>
         </details>
+        <details class="u-login" id="uAccess">
+          <summary>Site access <span class="u-acc-tag" id="uAccTag"></span></summary>
+          <p class="help">For a site that stops the test browser with a bot check (Cloudflare and others), or whose sign-in needs you: a one-time code, a company account.</p>
+          <div id="uAccBody"></div>
+        </details>
         <div class="field">
           <label for="uGoal">Scenario</label>
           <p class="help">Steps a user takes and what must be true at the end. The agent follows them in its own browser. Only a run where every step and check passed can be accepted, and only then is the Playwright test written.</p>

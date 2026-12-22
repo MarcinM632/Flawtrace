@@ -8,13 +8,39 @@ Każdy krok ma przełącznik w zmiennej środowiskowej, domyślnie włączony.
 |---|---|---|---|---|
 | Najpierw zaakceptowany przebieg | przed agentem | Jeśli ten scenariusz (ta sama strona, ten sam cel, to samo urządzenie) ma zaakceptowany przebieg, aplikacja odtwarza jego akcje w świeżej przeglądarce i szuka dowodu każdej linii PASS. Gdy wszystko się zgadza, run kończy się jako VERIFIED w kilka sekund i agent nie startuje. Gdy coś się zmieniło, agent dostaje informację, gdzie odtworzenie się urwało i które checki straciły dowód. | `lib/ui-baseline.js` | `QA_UI_BASELINE=0` |
 | Ograniczenia formularzy | przed agentem | Klasy równoważności i wartości brzegowe (EP/BVA) z formularzy, które pre-flight znalazł na mapie strony, tak jak wyrenderowała je przeglądarka. Dotyczy to też formularzy budowanych w JS (SPA), formularzy za logowaniem i pól poza `<form>`. Gdy mapy brak, źródłem jest HTML strony startowej z serwera. | `lib/ui-preflight.js` (`formsText`) | `QA_UI_FORM_HINTS=0` |
-| Pre-flight | przed agentem | Logowanie bez modelu i mapa strony (w pamięci podręcznej). | `lib/ui-preflight.js` | `QA_UI_PREFLIGHT=0` |
+| Dostęp do strony | przed agentem | Nagłówki dostępu i sesja zalogowana ręcznie, osobno dla każdej witryny (opis niżej). Blokada dla botów na stronie startowej kończy run jako BLOCKED za 0 $, z podpowiedzią, co zrobić. | `lib/ui-access.js`, `lib/site-browser.js`, `lib/bot-wall.js` | — |
+| Pre-flight | przed agentem | Logowanie bez modelu (także dwuetapowe i przez inną domenę) i mapa strony (w pamięci podręcznej). | `lib/ui-preflight.js` | `QA_UI_PREFLIGHT=0` |
 | Izolacja danych | w promptcie | Znacznik runu (`ft…`) w każdej unikalnej wartości. Odtworzenia podmieniają go na świeży. | `lib/uitest.js` (`dataTag`) | — |
 | Sygnały przeglądarki | po każdej akcji | Konsola i nieudane żądania sieciowe, dopisane do odpowiedzi akcji. Kontrola raportu pyta o te, których raport nie wyjaśnia. | `lib/ui-signals.js` | `QA_UI_SIGNALS=0` |
-| Potwierdzenie FAIL | po agencie | Odtworzenie akcji bez modelu. Każda linia FAIL dostaje werdykt: odtworzona, nieodtworzona albo bez dowodu. | `lib/ui-confirm.js` | `QA_UI_CONFIRM=0` |
+| Potwierdzenie FAIL | po agencie | Odtworzenie akcji bez modelu. Każda linia FAIL dostaje werdykt: odtworzona, nieodtworzona albo bez dowodu; „not reached” znaczy, że odtworzenie zatrzymało się przed tym sprawdzeniem i nic o nim nie mówi. Części scenariusza na wspólnym koncie są odtwarzane dopiero po ostatniej z nich. | `lib/ui-confirm.js` | `QA_UI_CONFIRM=0` |
 | Dostępność | po agencie | Odwiedzone strony (najwyżej 8) w przeglądarce tylko do odczytu. Silnikiem jest axe-core, jeśli jest zainstalowany (`npm i axe-core` albo `QA_AXE_PATH`); bez niego działają wbudowane reguły WCAG: lang, title, alt, etykiety, nazwy przycisków i linków, zdublowane id, kolejność nagłówków, kontrast 1.4.3. Wynik jest osobną sekcją i nie zmienia statusu raportu. | `lib/ui-a11y.js` | `QA_UI_A11Y=0` |
 | Regresja wizualna | w odtworzeniu zaakceptowanego przebiegu | Zrzut ekranu w punktach kontrolnych: stan każdej strony tuż przed jej opuszczeniem oraz stan końcowy, najwyżej 10. Porównanie piksel po pikselu ze wzorcem. Model nie ogląda żadnego zrzutu. Wynik jest osobnym wierszem w widoku runu (wzorzec, teraz, różnica) z przyciskiem „Accept new look” i nie zmienia statusu. | `lib/ui-visual.js`, `lib/png.js` | `QA_UI_VISUAL=0` |
 | Stabilność | po teście Playwright | Zaliczony test idzie jeszcze `--repeat-each=n`. Jeśli choć jedno powtórzenie nie przejdzie, wynik to FLAKY. | `lib/ui-run.js` | `QA_UI_REPEAT=0` (domyślnie 2, najwyżej 10) |
+
+## Dostęp do strony: Cloudflare, SSO, kody jednorazowe
+
+Sekcja **Site access** w formularzu UI Tests, ustawiana osobno dla każdej witryny (domeny rejestrowanej: `www.`, `api.` i `konto.` tej samej domeny to jedna witryna). Używaj tylko na stronach własnych albo takich, które wolno Ci testować.
+
+Aplikacja **nie udaje człowieka** i nie rozwiązuje zabezpieczeń: nie podmienia odcisku przeglądarki, nie klika Turnstile ani CAPTCHA. Są dwie drogi.
+
+**1. Ręcznie (tylko instalacja lokalna)**
+1. Zaznacz, że wolno Ci testować stronę, i kliknij **Open browser window**. Otworzy się zwykłe okno Chrome z osobnym profilem tej witryny.
+2. Przejdź zabezpieczenie i zaloguj się jak zwykle: hasło, SSO, kod jednorazowy.
+3. Kliknij **I am signed in**. Kolejne przebiegi startują z tej sesji, w tej samej przeglądarce, każdy w osobnym oknie sesji.
+
+- Gdy zabezpieczenie wróci, run czeka na Ciebie do 180 s (`QA_UI_ACCESS_WAIT_S`), a potem kończy się jako BLOCKED.
+- Okno zamyka się po 5 minutach bez przebiegu (`QA_UI_WINDOW_IDLE_MIN`). Zapisana sesja zostaje.
+- **Forget this session** usuwa sesję razem z profilem przeglądarki.
+- Okno ma port debugowania na `127.0.0.1`. Póki jest otwarte, może się z nim połączyć inny program na tym komputerze, dlatego loguj się kontem testowym.
+
+**2. Nagłówek dostępu (lokalnie i w chmurze)**
+
+Dla właściciela strony: do 4 nagłówków, np. token usługi Cloudflare Access (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) albo własny nagłówek, który przepuszcza reguła WAF. Wartości są zaszyfrowane na dysku i nie trafiają do promptu, raportu ani z powrotem do formularza. Aplikacja wysyła je tylko do tej witryny, także przy przekierowaniach, i nigdy po `http`, gdy testowana strona jest po `https`.
+
+**Ograniczenia**
+- Token trzymany tylko w `sessionStorage` nie przechodzi z okna do przebiegów.
+- Telefon w oknie otwartym ręcznie to rozmiar ekranu i dotyk, bez zmiany nazwy przeglądarki.
+- Działanie sprawdzono na stronie testowej (`agent-ui/test/fixtures/real-site`), nie na prawdziwym Cloudflare. To, czy przepuści ono przebiegi po ręcznym przejściu, zależy od ustawień strony; pewna droga to nagłówek.
 
 ## Zaakceptowany przebieg jako baseline
 

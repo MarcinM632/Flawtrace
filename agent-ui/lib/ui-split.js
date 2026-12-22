@@ -214,7 +214,7 @@ async function run({ goal, url, siteMap = '', deps }) {
     if (deps.cancelled()) return;
     const c = children[k];
     const before = plan.shared ? handoff(children.slice(0, k).filter((x) => x.meta)) : '';
-    c.id = deps.start(partGoal(plan.parts[k], k + 1, n, before), plan.parts[k].start, k + 1);
+    c.id = deps.start(partGoal(plan.parts[k], k + 1, n, before), plan.parts[k].start, k + 1, plan.shared);
     deps.status(`Part ${k + 1} started (run ${c.id}): ${c.title}`);
     c.meta = await deps.wait(c.id);
     deps.status(`Part ${k + 1} finished: ${(c.meta && (c.meta.reportStatus || c.meta.status)) || 'unknown'}`);

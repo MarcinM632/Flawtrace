@@ -274,7 +274,7 @@ function create(deps) {
     try {
       if (d.layer === 'ui') {
         const cr = creds.get(id);
-        const r = await deps.replayUi({ url: d.url, navLines: d.steps, secrets: cr && cr.password ? { UI_PASSWORD: cr.password } : {}, device: d.device, tag: require('./uitest').dataTag(d.runId) });
+        const r = await deps.replayUi({ url: d.url, navLines: d.steps, secrets: cr && cr.password ? { UI_PASSWORD: cr.password } : {}, credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId) });
         v = judgeUi(d.evidence, r);
       } else {
         const cfg = deps.sources.read().api || {};

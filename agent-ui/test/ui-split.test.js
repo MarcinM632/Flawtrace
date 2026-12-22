@@ -74,7 +74,7 @@ test('run: parts that share data run one after another, others at once; a failed
     let live = 0, maxLive = 0;
     const deps = {
       complete: async () => ({ text: JSON.stringify({ shared, parts: [{ title: 'A', goal: 'Check part A of the scenario', start: '/a' }, { title: 'B', goal: 'Check part B of the scenario' }] }), costUsd: 0.01 }),
-      start: (goal, url, k) => { log.push({ goal, url, k }); live++; maxLive = Math.max(maxLive, live); return 'c' + k; },
+      start: (goal, url, k, shared) => { log.push({ goal, url, k, shared }); live++; maxLive = Math.max(maxLive, live); return 'c' + k; },
       wait: async (id) => { await new Promise((r) => setTimeout(r, 20)); live--; return { finishedAt: 1, reportStatus: 'VERIFIED', costUsd: 0.1, report: '## Steps\n[s1] PASS — x\n## Checks\n[a1] PASS — "y" shown\n## Findings\nNone' }; },
       cancel: () => {}, cancelled: () => false, status: () => {},
     };
@@ -86,6 +86,7 @@ test('run: parts that share data run one after another, others at once; a failed
   assert.equal(r1.status, 'VERIFIED');
   assert.equal(r1.costUsd, 0.21, 'the planner is paid too');
   assert.equal(seq.log[0].url, 'http://s.test/a');
+  assert.deepEqual([seq.log[0].shared, seq.log[1].shared], [true, true], 'a part knows it shares the account, so its replay waits for the last part');
   assert.match(seq.log[1].goal, /part 2 of 2/);
   const par = mk(false);
   await split.run({ goal: 'long', url: 'http://s.test/', deps: par.deps });

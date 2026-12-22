@@ -1,5 +1,8 @@
 const test = require('node:test');
+const { after } = test;
 const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
 const ui = require('../lib/uitest');
 
 const REPORT = `[s1] PASS — open the page → heading "Login"
@@ -137,21 +140,34 @@ test('the prompt carries the login only when it was given', () => {
   assert.doesNotMatch(none, /password:/);
 });
 
-test('playwright server is fast and bounded: images on request only, timeouts, one origin, secrets file', () => {
-  const s = ui.playwrightServer({ origin: 'https://t.example.com', workDir: 'w', secretsFile: 'w/secrets.env' });
+const W = fs.mkdtempSync(path.join(require('os').tmpdir(), 'uitest-w-'));
+after(() => fs.rmSync(W, { recursive: true, force: true }));
+
+test('playwright server is fast and bounded: images on request only, timeouts, one site, secrets file', () => {
+  const s = ui.playwrightServer({ origin: 'https://t.example.com', workDir: W, secretsFile: 'w/secrets.env' });
   const a = s.args.join(' ');
   assert.match(a, /--image-responses allow/); // images only for a requested screenshot, capped by the proxy
   assert.match(a, /--timeout-action 8000/);
-  assert.match(a, /--allowed-origins https:\/\/t\.example\.com/);
+  // The network rules of the site run inside the browser server (lib/ui-net.js); only the cloud adds a list of hosts.
+  assert.match(a, /--init-page \S*ui-policy\.js/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(W, 'ui-policy.json'), 'utf8')).url, 'https://t.example.com');
+  assert.doesNotMatch(a, /--allowed-origins/);
+  const hosted = require('../lib/hosted');
+  hosted.HOSTED = true;
+  try { assert.match(ui.playwrightServer({ origin: 'https://t.example.com', workDir: W, allowed: ['https://cdn.other.net'] }).args.join(' '), /--allowed-origins https:\/\/t\.example\.com;https:\/\/cdn\.other\.net/); } finally { hosted.HOSTED = false; }
+  // A site entered by hand: a session of its own in that browser window, never the profile itself; the access header stays off the command line.
+  const w = ui.playwrightServer({ origin: 'https://t.example.com', workDir: W, device: 'iPhone 13', access: { endpoint: 'http://127.0.0.1:9', headers: { 'x-key': 'top-secret' } } }).args.join(' ');
+  assert.match(w, /--cdp-endpoint http:\/\/127\.0\.0\.1:9 --isolated/);
+  assert.doesNotMatch(w, /--headless|--device|top-secret/);
   assert.match(a, /--secrets w[\\/]secrets\.env/);
-  assert.doesNotMatch(ui.playwrightServer({ origin: 'https://t.example.com', workDir: 'w' }).args.join(' '), /--secrets/);
+  assert.doesNotMatch(ui.playwrightServer({ origin: 'https://t.example.com', workDir: W }).args.join(' '), /--secrets/);
 });
 
 test('mobile: a device emulates a phone (sets --device, drops the desktop viewport); default stays desktop', () => {
-  const mobile = ui.playwrightServer({ origin: 'https://t.example.com', workDir: 'w', device: 'iPhone 13' }).args.join(' ');
+  const mobile = ui.playwrightServer({ origin: 'https://t.example.com', workDir: W, device: 'iPhone 13' }).args.join(' ');
   assert.match(mobile, /--device iPhone 13/);
   assert.doesNotMatch(mobile, /--viewport-size/);
-  const desktop = ui.playwrightServer({ origin: 'https://t.example.com', workDir: 'w' }).args.join(' ');
+  const desktop = ui.playwrightServer({ origin: 'https://t.example.com', workDir: W }).args.join(' ');
   assert.match(desktop, /--viewport-size 1280x720/);
   assert.doesNotMatch(desktop, /--device/);
 });
@@ -313,7 +329,7 @@ test('screenshots: allowed on request, a few per run, then refused alone without
   assert.equal(no.kind, 'shots');
   assert.equal(no.reason, undefined, 'not the end of the budget');
   assert.equal(b.take('browser_snapshot').ok, true);
-  const s = ui.playwrightServer({ origin: 'http://s.test', workDir: 'w' });
+  const s = ui.playwrightServer({ origin: 'http://s.test', workDir: W });
   assert.equal(s.args[s.args.indexOf('--image-responses') + 1], 'allow');
   assert.match(ui.OVERRIDE_UITEST, /boxes: true/);
   assert.match(ui.OVERRIDE_UITEST, /browser_find/, 'cheaper reads: a part of the page or one control');

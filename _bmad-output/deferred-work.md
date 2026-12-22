@@ -24,3 +24,9 @@ Open items below.
   doubts; both must stay 0. The 6000-character cuts that caused the one known doubt are fixed (2026-12-19).
 - Autotest: run the first live `npm run eval -- --only BENCH-1 --phases design --autotest` and read the
   catches/wrong/weak split by hand; "wrong" must be 0. W2 and the UI defects (Playwright) are not covered yet (2026-12-20).
+
+## From plan-ui-real-sites.md (2026-12-22)
+- Real Cloudflare: check both ways (a window opened by hand, a service token) on a site the user runs, from the user's
+  computer; the development container reaches no such site.
+- `sessionStorage` tokens are not carried from the window into the runs.
+- A live UI benchmark run after this change, to see how many FAIL lines are now reproduced (BENCH-3 had 4 of 22).

@@ -4,7 +4,9 @@
 //    (start page /login or /register, or a short goal about signing in) starts signed out, as before.
 // 2. A site map: pages, their headings and forms and the link that leads there, read by lib/explorer.js in its safe mode
 //    (no writes). It is kept per site and user for a day, so the crawl runs once and later runs start knowing the site.
-// Both are best effort: when the sign-in or the crawl fails, the agent works as it did without them.
+// 3. The way in (lib/ui-access.js, `access`): a session made by hand or the access headers of the site. When the site
+//    answers with a bot check, `wall` says so and the caller ends the run before the agent starts.
+// The first two are best effort: when the sign-in or the crawl fails, the agent works as it did without them.
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -28,7 +30,7 @@ const mapKey = (origin, user) => crypto.createHash('sha256').update(origin + '\n
 /** What the agent needs of the explorer's map: address, title, headings, forms, how a user gets there. No page text. */
 function compact(map) {
   return {
-    at: Date.now(), origin: map.origin, signedIn: !!(map.login && map.login.ok),
+    at: Date.now(), hosts: (map.external || []).slice(0, 60), origin: map.origin, signedIn: !!(map.login && map.login.ok),
     pages: (map.pages || []).filter((p) => !p.error && (!p.status || p.status < 400)).map((p) => ({
       url: p.url, route: p.route, title: p.title || '',
       headings: (p.headings || []).filter((h) => h.level <= 2).map((h) => h.text).filter(Boolean).slice(0, 3),
@@ -81,38 +83,50 @@ function readCache(dir, key, now) {
 }
 
 /**
- * @returns {Promise<{ storageFile: string, signedIn: boolean, map: string, notes: string[] }>}
+ * @returns {Promise<{ storageFile: string, signedIn: boolean, byHand: boolean, map: string, forms: string, notes: string[], wall: any, hosts: string[] }>}
+ *   hosts: the other origins the site's pages asked for (the cloud allows those, checked to be public)
  *   storageFile: the session for the agent's browser ('' when none); it holds cookies, so the caller deletes it after the run.
  */
-async function preflight({ url, credentials = null, goal = '', workDir, cacheDir, explore = null, now = Date.now(), map: wantMap = true }) {
-  const out = { storageFile: '', signedIn: false, map: '', forms: '', notes: [] };
+async function preflight({ url, credentials = null, goal = '', workDir, cacheDir, explore = null, now = Date.now(), map: wantMap = true, access = null }) {
+  /** @type {any} */
+  const out = { storageFile: '', signedIn: false, byHand: false, map: '', forms: '', notes: [], wall: null, hosts: [] };
+  const keep = (state) => { out.storageFile = path.join(workDir, 'ui-session.json'); fs.writeFileSync(out.storageFile, JSON.stringify(state), { mode: 0o600 }); };
+  const session = (access && access.storageState) || null;
+  if (session) keep(session); // also when the pre-flight browser fails below
+  out.signedIn = out.byHand = !!(access && access.signedIn);
   const origin = new URL(url).origin;
   const login = credentials && credentials.username && credentials.password ? credentials : null;
-  const signIn = !!login && !aboutLogin(goal, url);
-  if (login && !signIn) out.notes.push('The scenario is about signing in, so the browser starts signed out.');
-  const key = mapKey(origin, signIn ? login.username : '');
+  const signIn = !!login && !out.byHand && !aboutLogin(goal, url);
+  if (login && !signIn && !out.byHand) out.notes.push('The scenario is about signing in, so the browser starts signed out.');
+  const key = mapKey(origin, signIn ? login.username : out.byHand ? '(by hand)' : '');
   const cached = wantMap ? readCache(cacheDir, key, now) : null;
   const needMap = wantMap && !cached;
-  if (!signIn && !needMap) { out.map = mapText(cached); out.forms = formsText(cached); if (cached) out.notes.push(`Site map from an earlier run (${cached.pages.length} pages).`); return out; }
   const run = explore || require('./explorer').explore;
   let result;
   try {
     result = await run({
       url, login: signIn ? { username: login.username, password: login.password } : null, allowWrites: false,
       maxPages: needMap ? MAP_PAGES : 0, maxClicksPerPage: 4, timeoutMs: MAP_TIMEOUT_MS,
+      site: { headers: (access && access.headers) || {}, endpoint: (access && access.endpoint) || '', storageState: session },
     });
   } catch (e) {
     out.notes.push('Pre-flight browser failed (' + String(e && e.message || e).split('\n')[0].slice(0, 160) + '); the agent starts without it.');
     out.map = mapText(cached); out.forms = formsText(cached);
     return out;
   }
+  if (result.wall) { out.wall = result.wall; return out; }
+  out.hosts = [...new Set([...((cached && cached.hosts) || []), ...(result.external || [])])];
+  for (const n of (result.notes || []).filter((x) => / answers from |did not open/.test(x))) out.notes.push(n);
+  if (!signIn && !out.signedIn && result.signInPage) out.notes.push(`The page asks for a sign-in${result.signInPage === origin ? '' : ' at ' + result.signInPage}.`);
   if (signIn) {
     if (result.login && result.login.ok && result.storageState) {
-      out.storageFile = path.join(workDir, 'ui-session.json');
-      fs.writeFileSync(out.storageFile, JSON.stringify(result.storageState), { mode: 0o600 });
+      keep(result.storageState);
       out.signedIn = true;
       out.notes.push(`Signed in as ${login.username} before the run; the agent's browser starts with that session.`);
-    } else out.notes.push(`Sign-in before the run did not work${(result.notes || []).length ? ' (' + result.notes[result.notes.length - 1] + ')' : ''}; the agent signs in itself.`);
+    } else {
+      const why = (result.notes || []).filter((n) => /sign-in|redirected outside/i.test(n)).pop() || '';
+      out.notes.push(`Sign-in before the run did not work${why ? ' (' + why + ')' : ''}; ${result.login && result.login.code ? 'sign in by hand under Site access to test behind it.' : 'the agent signs in itself.'}`);
+    }
   }
   if (needMap) {
     const m = compact(result);

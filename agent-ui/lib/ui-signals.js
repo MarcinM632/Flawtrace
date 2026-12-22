@@ -22,6 +22,8 @@ function parseNetwork(text) {
   for (const l of String(text || '').split('\n')) {
     const m = l.match(/^\s*(\d+)\.\s*\[([A-Z]+)\]\s+(\S+)\s+=>\s+\[([^\]]+)\]\s*(.*)$/);
     if (!m) continue;
+    // Refused by the app itself (another site, lib/ui-net.js) or given up by the page: not a failure of the page.
+    if (/ERR_BLOCKED_BY_CLIENT|ERR_ABORTED/.test(m[4])) continue;
     const status = Number(m[4]);
     if (Number.isFinite(status) && status < 400) continue;
     out.push({ n: Number(m[1]), method: m[2], url: m[3].slice(0, 300), status: Number.isFinite(status) ? status : m[4], statusText: m[5].trim().slice(0, 80) });
@@ -33,12 +35,16 @@ function parseNetwork(text) {
  * Keeps track of what was already reported, so each signal is reported once, after the action that caused it.
  * Network entries carry a growing number; the console list starts again on each page, so it is compared per page.
  */
-function tracker() {
+function tracker(base = '') {
+  // Reads from other sites (analytics, advertising, fonts) fail for many reasons that are not the page's; a refused
+  // write to another site, or a failed one, is kept: an application often has its API there.
+  const { sameSite } = require('./ui-site');
+  const noise = (r) => !!base && !sameSite(r.url, base) && (r.method === 'GET' || r.method === 'HEAD' || TRACKERS.test(r.url));
   const seenNet = new Set();
   let page = '', consoleSeen = [];
   return {
     fresh(url, consoleText, networkText) {
-      const net = parseNetwork(networkText).filter((r) => !seenNet.has(r.n));
+      const net = parseNetwork(networkText).filter((r) => !seenNet.has(r.n) && !noise(r));
       net.forEach((r) => seenNet.add(r.n));
       const all = parseConsole(consoleText).map((c) => c.text);
       if (url !== page) { page = url; consoleSeen = []; }
@@ -47,15 +53,17 @@ function tracker() {
       const con = prefix ? all.slice(consoleSeen.length) : all.filter((t) => !consoleSeen.includes(t));
       consoleSeen = all;
       return [
-        ...net.map((r) => ({ type: 'http', method: r.method, url: r.url, status: r.status, text: r.statusText })),
+        ...net.map((r) => ({ type: 'http', method: r.method, url: r.url, status: r.status, text: r.statusText, ...(base && !sameSite(r.url, base) ? { host: hostOf(r.url) } : {}) })),
         ...con.map((t) => ({ type: 'console', text: t })),
       ];
     },
   };
 }
 
+const TRACKERS = /google-analytics|googletagmanager|analytics\.google|doubleclick|facebook\.com\/tr|connect\.facebook|hotjar|clarity\.ms|segment\.(io|com)|mixpanel|amplitude\.com|sentry\.io|datadoghq|newrelic|nr-data|fullstory|cloudflareinsights|matomo|plausible\.io|bat\.bing|linkedin\.com\/li|tiktok\.com/i;
+const hostOf = (u) => { try { return new URL(u).host; } catch (_) { return ''; } };
 const pathOf = (u) => { try { const x = new URL(u); return x.pathname + x.search; } catch (_) { return String(u); } };
-const line = (s) => (s.type === 'http' ? `HTTP ${s.status} ${s.method} ${pathOf(s.url)}${s.text ? ' (' + s.text + ')' : ''}` : `console error: ${s.text}`);
+const line = (s) => (s.type === 'http' ? `HTTP ${s.status} ${s.method} ${s.host || ''}${pathOf(s.url)}${s.text ? ' (' + s.text + ')' : ''}` : `console error: ${s.text}`);
 
 /** The text added to the answer of the action, for the agent. */
 function note(signals) {

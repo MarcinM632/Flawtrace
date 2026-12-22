@@ -137,29 +137,23 @@ function merge(perPage) {
  * Checks the visited pages. Returns null when there is nothing to check, otherwise
  * { engine, pages: [{ path, issues }], issues: [merged], seconds, stop }.
  */
-async function check({ url, navLines, storageFile = '', device = '', launch = null, deadlineMs = 60000 }) {
+async function check({ url, navLines, storageFile = '', device = '', launch = null, deadlineMs = 60000, access = null }) {
   const pages = pagesOf(navLines, url);
   if (!pages.length) return null;
   const t0 = Date.now();
-  const origin = new URL(url).origin;
   const axe = axeSource();
   const out = { engine: axe ? 'axe-core' : 'built-in WCAG rules', pages: [], issues: [], seconds: 0, stop: '' };
   const pw = launch ? null : require('./pentest-browser').loadPlaywright();
   if (!launch && !pw) return { ...out, stop: 'the browser library (Playwright) is not installed on this server' };
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(url);
-  const browser = launch ? await launch() : await pw.chromium.launch({ headless: true, executablePath: process.env.QA_CHROME_PATH || undefined, args: process.env.QA_PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox'] : [] });
+  const { browser, ctx, page } = await require('./ui-context').open({ url, access, launch, pw, device, storageFile });
   try {
-    const dev = device && pw && pw.devices && pw.devices[device];
-    const ctx = await browser.newContext({ ...(dev || { viewport: { width: 1280, height: 720 } }), serviceWorkers: 'block', ...(storageFile && fs.existsSync(storageFile) ? { storageState: storageFile } : {}) });
     await ctx.route('**/*', (route) => {
       const req = route.request();
-      let o = '';
-      try { o = new URL(req.url()).origin; } catch (_) { /* data: */ }
-      if (o && o !== origin && /^https?:/.test(o)) return route.abort();
+      // Styles, fonts and scripts come from other hosts too: without them the colours and texts are not the user's.
       if (!/^(GET|HEAD|OPTIONS)$/.test(req.method())) return route.abort();
       return route.continue();
     });
-    const page = await ctx.newPage();
     for (const u of pages) {
       if (Date.now() - t0 > deadlineMs) { out.stop = `stopped after ${out.pages.length} page(s): the check took too long`; break; }
       const p = (() => { const x = new URL(u); return x.pathname + x.search + (x.hash.startsWith('#/') ? x.hash : ''); })();

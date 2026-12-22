@@ -92,3 +92,17 @@ test('the CI/CD area moved to routes/ci.js with every route it had', () => {
   assert.equal(have.length, 42, 'route count: 13 in /api/ci, 6 in /api/demo, 23 in /api/cicd (update when routes are added)');
   for (const x of r.list()) assert.equal(x.hosted, true, `${x.pattern} is available in the cloud, as before`);
 });
+
+test('site access in the cloud: the state of a site can be read, a browser window cannot be opened there', async () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ui-acc-'));
+  try {
+    const r = createRouter();
+    require('../routes/ui-access').register(r, { dataDir: dir, hosted: true });
+    for (const p of ['/api/ui-access/open', '/api/ui-access/save']) {
+      const a = await call(r, 'POST', p, { hosted: true });
+      assert.equal(a.status, 409, p);
+      assert.match(a.body.error, /access header/);
+    }
+    assert.equal(require('../lib/ui-access').view(dir, 'https://shop.example.com/', { hosted: true }).hosted, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

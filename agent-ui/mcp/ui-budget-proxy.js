@@ -26,7 +26,7 @@ const sep = argv.indexOf('--');
 const [limitFile, actions, reads, origin, shots, replay, signals, mailFile] = argv.slice(0, sep);
 const REPLAY = Math.max(0, Number(replay) || 0);
 const SIGNALS = signals === '1';
-const sig = require('../lib/ui-signals').tracker();
+const sig = require('../lib/ui-signals').tracker(origin);
 const sigNote = require('../lib/ui-signals').note;
 const held = new Map(); // "fxs-<n>" -> { m, entry, url, console, network }: an action answer waiting for the browser's signals
 let sigN = 0;
@@ -74,7 +74,7 @@ input.on('line', (line) => {
   }
   if (m && m.method === 'tools/call' && m.params) {
     const tool = String(m.params.name || '');
-    const t = b.take(tool, m.params.arguments);
+    const t = b.take(tool, m.params.arguments, lastUrl);
     const a = m.params.arguments || {};
     // sel: a locator the agent passed as the target (not a run-local ref), so the memory of controls can forget one that fails.
     const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, a), from: lastUrl || undefined, sel: typeof a.target === 'string' && !/^(f\d+)?e\d+$/.test(a.target) ? a.target.slice(0, 300) : undefined };

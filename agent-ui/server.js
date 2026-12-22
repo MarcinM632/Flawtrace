@@ -96,7 +96,9 @@ const defects = require('./lib/defects').create({ azure: () => tmStore.get('azur
   shotFile: (runId, name) => require('./lib/ui-replay').file(path.join(DATA_DIR, 'replays'), path.join(RUNS_DIR, 'work', runId), runId, name),
   replayUi: (o) => {
     const dev = o.device ? (require('./lib/browsers').DEVICE_PRESETS[o.device] || {}).device || '' : '';
-    return require('./lib/ui-confirm').replay({ ...o, device: dev, deadlineMs: 180000, mail: process.env.QA_UI_MAIL !== '0' ? require('./lib/mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null });
+    const run = runs.get(o.runId);
+    return require('./lib/ui-access').replay({ ...o, device: dev, deadlineMs: 180000, mail: process.env.QA_UI_MAIL !== '0' ? require('./lib/mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null },
+      { dataDir: DATA_DIR, hosted: require('./lib/hosted').HOSTED, signedIn: !!(run && run.meta.preflight && run.meta.preflight.signedIn) });
   },
   endpoints: () => {
     const map = new Map();
@@ -150,7 +152,8 @@ async function fullTestEnvCheck({ url, tracks, expect, login }) {
     // A registration page has a password field too: filling it is no sign-in, so its "failure" says nothing.
     let where = ''; try { const x = new URL(u); where = x.pathname + x.hash; } catch (_) { /* the explorer reports a bad address */ }
     if (/register|sign-?up|create-?account|registration/i.test(where)) return { warn: true, note: 'the start page is a registration form, so the sign-in was not checked here' };
-    const m = await require('./lib/explorer').explore({ url: u, login: { username, password }, maxPages: 1, maxClicksPerPage: 0, timeoutMs: 60000 });
+    const m = await require('./lib/explorer').explore({ url: u, login: { username, password }, maxPages: 1, maxClicksPerPage: 0, timeoutMs: 60000, site: { headers: require('./lib/ui-access').headersFor(DATA_DIR, u) } });
+    if (m.wall) return { ok: false, note: require('./lib/ui-access').wallText(m.wall, { site: require('./lib/ui-site').siteOf(u), hosted: require('./lib/hosted').HOSTED }) };
     if (m.login && m.login.ok) return { ok: true };
     const n = (m.notes || []).find((x) => /sign-in|sign in/i.test(x)) || '';
     return /No sign-in form/i.test(n) ? { warn: true, note: 'no sign-in form found from the start page, so the login could not be checked' } : { ok: false, note: n || 'the sign-in did not succeed with the given user' };
@@ -291,6 +294,7 @@ require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLi
 const mailReceiver = require('./lib/mail-inbox').receiver(DATA_DIR, { hosted: require('./lib/hosted').HOSTED });
 mailReceiver.apply().then(() => { const st = mailReceiver.state(); if (st.listening) console.log(`Test mail inbox: SMTP on ${st.address}`); else if (st.error) console.log('Test mail inbox: ' + st.error); });
 require('./routes/visual').register(router, { dir: path.join(DATA_DIR, 'ui-baselines'), runs, persist });
+require('./routes/ui-access').register(router, { dataDir: DATA_DIR, hosted: require('./lib/hosted').HOSTED });
 require('./routes/mail').register(router, { dataDir: DATA_DIR, mailReceiver, hosted: require('./lib/hosted').HOSTED });
 
 const server = http.createServer(async (req, res) => {
@@ -1031,7 +1035,7 @@ const server = http.createServer(async (req, res) => {
         let u; try { u = new URL(String(b.url || '').trim()); } catch (_) { return json(res, 400, { error: 'Enter the address of the page to test, for example https://test.example.com/login.' }); }
         if (!/^https?:$/.test(u.protocol) || u.username || u.password) return json(res, 400, { error: 'Use an http(s) link without a user name or password in it. Type the login in the fields below.' });
         // Hosted: the agent's browser must not be pointed at the cloud metadata service or the internal network.
-        // Its Playwright MCP stays on this origin (--allowed-origins), so checking the origin here covers the run.
+        // The other hosts the page uses are checked one by one before they are allowed (lib/uitest.js playwrightServer).
         if (hostedLib.HOSTED) { try { await require('./lib/net-guard').assertPublicUrl(u.href); } catch (e) { return json(res, 400, { error: e.message }); } }
         extra.url = u.href;
         const username = String(b.username || '').slice(0, 200), password = String(b.password || '').slice(0, 200);

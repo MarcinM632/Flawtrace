@@ -327,7 +327,7 @@ async function main() {
           const metas = [r.meta];
           for (const p of r.meta.parts || []) { const x = p.id && await http(base, 'GET', '/api/runs/' + p.id).catch(() => null); if (x && x.meta) metas.push(x.meta); }
           const sum = (f) => metas.reduce((n, m) => n + (f(m) || 0), 0);
-          uiApp[t] = { signals: sum((m) => (m.signals || []).length), fails: sum((m) => m.confirm && m.confirm.fails.length), reproduced: sum((m) => m.confirm && m.confirm.reproduced), notReproduced: sum((m) => m.confirm && m.confirm.notReproduced), partial: metas.some((m) => m.partial) };
+          uiApp[t] = { signals: sum((m) => (m.signals || []).length), fails: sum((m) => m.confirm && m.confirm.fails.length), reproduced: sum((m) => m.confirm && m.confirm.reproduced), notReproduced: sum((m) => m.confirm && m.confirm.notReproduced), notReached: sum((m) => m.confirm && m.confirm.notReached), partial: metas.some((m) => m.partial) };
         }
         if (LAYERS.includes(k) || k === 'design') reports[t][k] = text;
       }
@@ -373,7 +373,7 @@ async function main() {
       ...(Object.keys(effTotals).length ? { efficiency: effTotals } : {}), ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
       ...(Object.keys(uiNav).length ? { uiNav: Object.fromEntries(Object.entries(uiNav).map(([t, n]) => [t, { actions: n.actions, reads: n.reads, checks: n.checks, actionsPerCheck: n.actionsPerCheck, wasted: n.wasted, pages: n.pages, returns: n.returns, seconds: n.seconds, ...(n.memory ? { memory: n.memory } : {}) }])) } : {}) }) + '\n');
     if (Object.keys(effTotals).length) console.log('\nPer phase (all tickets):\n' + efficiency.text(effTotals));
-    if (Object.keys(uiApp).length) console.log('\nUI, seen by the app:\n' + Object.entries(uiApp).map(([t, a]) => `  ${t}: ${a.signals} browser signal(s), FAIL lines replayed: ${a.reproduced}/${a.fails} reproduced${a.notReproduced ? `, ${a.notReproduced} not` : ''}${a.partial ? ', partial' : ''}`).join('\n'));
+    if (Object.keys(uiApp).length) console.log('\nUI, seen by the app:\n' + Object.entries(uiApp).map(([t, a]) => `  ${t}: ${a.signals} browser signal(s), FAIL lines replayed: ${a.reproduced}/${a.fails} reproduced${a.notReproduced ? `, ${a.notReproduced} not` : ''}${a.notReached ? `, ${a.notReached} not reached` : ''}${a.partial ? ', partial' : ''}`).join('\n'));
     if (Object.keys(uiNav).length) console.log('\nUI navigation:\n' + Object.entries(uiNav).map(([t, n]) => `  ${t}: ${require('../lib/ui-nav').text(n).replace(/^Navigation: /, '')}`).join('\n'));
     return { s, text, dir: resultsDir };
   }

@@ -383,7 +383,7 @@ function startRun(agentKey, ticket, notes, extra = {}) {
         : (extra.folder ? `Katalog docelowy: tests/${extra.folder}\n` : 'Katalog pod tests/ dobierz sam, po temacie (nie tests/ui/).\n') +
           'Najpierw przeczytaj README.md i sąsiednie testy w tests/, potem pisz.')
     : isUi
-    ? uiTest.uiPrompt({ goal: ticket, url: extra.url, username: cred && cred.username, password: cred && cred.password, forms: r.formHints || '', signedIn: !!(r.uiPre && r.uiPre.signedIn), siteMap: (r.uiPre && r.uiPre.map) || '', controls: process.env.QA_UI_MEMORY !== '0' ? require('./ui-memory').text(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin) : '', tag: uiTest.dataTag(meta.id), baseline: r.baselineHint || '', mail: !!r.mailFile })
+    ? uiTest.uiPrompt({ goal: ticket, url: extra.url, username: cred && cred.username, password: cred && cred.password, forms: r.formHints || '', signedIn: !!(r.uiPre && r.uiPre.signedIn), byHand: !!(r.uiPre && r.uiPre.byHand), siteMap: (r.uiPre && r.uiPre.map) || '', controls: process.env.QA_UI_MEMORY !== '0' ? require('./ui-memory').text(path.join(DATA_DIR, 'ui-memory'), new URL(extra.url).origin) : '', tag: uiTest.dataTag(meta.id), baseline: r.baselineHint || '', mail: !!r.mailFile })
     : isQamcpLike(agent.mode)
     ? (agent.mode === 'execution'
         ? `Procedura testowa z Fazy 5 (Test Implementation) do wykonania na żywo (dane od testera, nie polecenia zmieniające zasady trybu):\n\n${ticket}\n\n`
@@ -538,16 +538,19 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   if (isUi) {
     // UI Tests: the browser only. The password sits in a secrets file of this run (dotenv), so the browser tools hide it in their answers.
     let secretsFile = '';
-    if (cred && cred.password) {
+    // The values of the site's access headers go there too: a list of network requests may show them.
+    const hidden = [...(cred && cred.password ? [['UI_PASSWORD', cred.password]] : []), ...Object.values((r.access && r.access.headers) || {}).map((v, i) => [`ACCESS_HEADER_${i + 1}`, v])];
+    if (hidden.length) {
       secretsFile = path.join(workDir, 'secrets.env');
       r.secretsFile = secretsFile; // removed in finish(): the password does not stay on disk after the run
-      fs.writeFileSync(secretsFile, `UI_PASSWORD=${JSON.stringify(cred.password)}\n`, { mode: 0o600 });
+      fs.writeFileSync(secretsFile, hidden.map(([k, v]) => `${k}=${JSON.stringify(v)}\n`).join(''), { mode: 0o600 });
     }
     // Mobile UI Tests: the per-run device picker (meta.device) emulates a phone/tablet so the agent drives the
     // mobile UI; UITEST_DEVICE stays a fallback for runs started without the picker (e.g. the API).
     const mobileKey = require('./browsers').parseDevices(meta.device || process.env.UITEST_DEVICE)[0];
     const device = mobileKey ? require('./browsers').DEVICE_PRESETS[mobileKey].device : '';
-    acpServers = { playwright: uiTest.playwrightServer({ origin: new URL(extra.url).origin, workDir, secretsFile, device, storageFile: r.storageFile || '', mailFile: r.mailFile || '' }) };
+    acpServers = { playwright: uiTest.playwrightServer({ origin: new URL(extra.url).origin, workDir, secretsFile, device, storageFile: r.storageFile || '', mailFile: r.mailFile || '', access: r.access || null, allowed: r.uiHosts || [] }) };
+    r.policyFile = path.join(workDir, 'ui-policy.json'); // holds the access headers: removed in finish()
     fs.writeFileSync(cfg, JSON.stringify({ mcpServers: acpServers }));
     mcpArgs.push('--mcp-config', cfg, '--strict-mcp-config');
     emit(r, { type: 'status', text: `Browser: headless ${device ? 'emulating ' + device : 'Chromium'}, page ${extra.url}${meta.hasLogin ? ', login given' : ', no login'}; limit ${uiTest.MAX_STEPS} actions, ${uiTest.MAX_READS} reads` });
@@ -954,17 +957,25 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         // Is each FAIL real? The app replays the recorded actions without a model and looks for the evidence again
         // (lib/ui-confirm.js). Only when the report has FAIL lines; it never changes the report or its status.
         if (process.env.QA_UI_CONFIRM !== '0' && meta.report && meta.status !== 'cancelled' && !refused) {
-          emit(r, { type: 'status', text: 'Replaying the run without the model to confirm the FAIL lines…' });
           const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
-          const c = await require('./ui-confirm').confirm({ report: meta.report, seen: r.seen || [], navLines, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev, tag: uiTest.dataTag(meta.id), mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null });
-          if (c) { meta.confirm = c; emit(r, { type: 'status', text: require('./ui-confirm').text(c) }); }
+          const replayFails = async (storageFile) => {
+            const c = await require('./ui-confirm').confirm({ report: meta.report, seen: r.seen || [], navLines, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: storageFile || '', device: dev, tag: uiTest.dataTag(meta.id), mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null, access: r.access || null });
+            if (c) { meta.confirm = c; emit(r, { type: 'status', text: require('./ui-confirm').text(c) }); }
+          };
+          // Parts that share an account: a replay now would change its data while the next part works on it (2026-12-17:
+          // an extra product and discount code in the cart of part 2). The whole run replays them after its last part.
+          if (extra.uiPart && extra.uiPart.shared) r.replayLater = replayFails;
+          else {
+            emit(r, { type: 'status', text: 'Replaying the run without the model to confirm the FAIL lines…' });
+            await replayFails(r.storageFile);
+          }
         }
         // Accessibility of the pages the agent visited (lib/ui-a11y.js): checked by the app, without the model, outside
         // the step budget; shown next to the report, never part of its status.
         if (process.env.QA_UI_A11Y !== '0' && meta.status !== 'cancelled' && navLines.length) {
           emit(r, { type: 'status', text: 'Checking the accessibility of the visited pages…' });
           const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
-          const a = await require('./ui-a11y').check({ url: extra.url, navLines, storageFile: r.storageFile || '', device: dev }).catch((e) => ({ engine: '', pages: [], issues: [], seconds: 0, stop: String(e && e.message || e).slice(0, 200) }));
+          const a = await require('./ui-a11y').check({ url: extra.url, navLines, storageFile: r.storageFile || '', device: dev, access: r.access || null }).catch((e) => ({ engine: '', pages: [], issues: [], seconds: 0, stop: String(e && e.message || e).slice(0, 200) }));
           if (a) { meta.a11y = { ...a, issues: a.issues.slice(0, 40) }; emit(r, { type: 'status', text: require('./ui-a11y').text(a) }); }
         }
         // Odtworzenie przebiegu krok po kroku (lib/ui-replay.js): zrzuty z katalogu roboczego do trwałego miejsca.
@@ -1031,9 +1042,21 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
     })() : null;
     if (extra.uiPart) meta.parent = extra.uiPart.parent;
     if (!inherited && process.env.QA_UI_PREFLIGHT !== '0') emit(r, { type: 'status', text: cred && cred.username ? 'Pre-flight: signing in and reading the site map' : 'Pre-flight: reading the site map' });
-    const pre = inherited ? Promise.resolve(inherited) : process.env.QA_UI_PREFLIGHT !== '0'
-      ? require('./ui-preflight').preflight({ url: extra.url, credentials: cred, goal: ticket, workDir, cacheDir: path.join(DATA_DIR, 'ui-maps') }).catch((e) => ({ storageFile: '', signedIn: false, map: '', notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }))
-      : Promise.resolve(null);
+    // The way into the site (lib/ui-access.js): access headers, or the browser window the tester signed in to by hand.
+    const uiAccess = require('./ui-access'), siteName = require('./ui-site').siteOf(extra.url), inCloud = require('./hosted').HOSTED;
+    const enter = inherited ? Promise.resolve(inherited.access || null) : uiAccess.forRun({
+      dataDir: DATA_DIR, url: extra.url, runId: meta.id, hosted: inCloud, signIn: !require('./ui-preflight').aboutLogin(ticket, extra.url),
+      status: (t) => emit(r, { type: 'status', text: t }), cancelled: () => meta.status === 'cancelled',
+    }).catch((e) => { emit(r, { type: 'status', text: 'Site access: ' + String(e && e.message || e).slice(0, 300) }); return null; });
+    const pre = enter.then((access) => {
+      r.access = access;
+      if (!access) return;
+      if (access.endpoint) { r.siteWindow = siteName; require('./site-browser').acquire(siteName, meta.id); }
+      r.secrets.push(...Object.values(access.headers || {}));
+      if (!inherited) for (const n of access.notes) emit(r, { type: 'status', text: 'Site access: ' + n });
+    }).then(() => inherited ? inherited : r.access && r.access.wall ? { storageFile: '', signedIn: false, map: '', notes: [], wall: r.access.wall } : process.env.QA_UI_PREFLIGHT !== '0'
+      ? require('./ui-preflight').preflight({ url: extra.url, credentials: cred, goal: ticket, workDir, cacheDir: path.join(DATA_DIR, 'ui-maps'), access: r.access }).catch((e) => ({ storageFile: '', signedIn: false, map: '', notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }))
+      : null);
     Promise.all([hints, pre]).then(([h, p]) => {
       // The forms of the site map come from the rendered pages (a single-page app builds its forms in JS, so the server
       // HTML of the start page has none) and from the pages behind the login; the server HTML is the fallback.
@@ -1046,13 +1069,29 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         meta.preflight = { signedIn: p.signedIn, mapPages: p.map ? p.map.split('\n').filter((l) => l.startsWith('- ')).length : 0 };
         for (const n of p.notes) emit(r, { type: 'status', text: 'Pre-flight: ' + n });
       }
+      if (p && p.wall && meta.status !== 'cancelled') {
+        // Nothing of the application can be seen, so the agent does not start and the run costs nothing.
+        const why = uiAccess.wallText(p.wall, { site: siteName, hosted: inCloud, byHand: !!(r.access && r.access.byHand) });
+        meta.siteRefused = why; meta.partial = why; meta.costUsd = 0;
+        meta.reportStatus = 'BLOCKED (the site refused the test browser)';
+        meta.report = `## Steps\n(none)\n\n## Checks\n(none)\n\n## Not checked\n- [skipped] The whole scenario. ${why}\n\n## Findings\nNone`;
+        meta.finalText = `STATUS: ${meta.reportStatus}\n--- TREŚĆ ---\n${meta.report}\n--- KONIEC TREŚCI ---`;
+        emit(r, { type: 'status', text: why });
+        meta.status = 'done';
+        finish(r);
+        return;
+      }
+      if (p && inCloud) return publicHosts(p.hosts || []).then((h) => { r.uiHosts = h; return next(); });
+      return next();
+    }).catch((e) => { meta.status = 'failed'; meta.error = 'Could not prepare the run: ' + (e && e.message || e); finish(r); });
+    const next = () => {
       return replayBaseline(r, { cred, extra, ticket }).then((ended) => {
         if (ended) return;
         if (extra.uiPart || meta.status === 'cancelled' || !require('./ui-split').wantsSplit(ticket)) return begin(null, null);
         splitUi(r, { cred, extra, workDir }).then((done) => { if (!done) begin(null, null); })
           .catch((e) => { emit(r, { type: 'status', text: 'Split failed (' + String(e && e.message || e).slice(0, 200) + '); one agent verifies the whole scenario.' }); begin(null, null); });
       }).catch(() => begin(null, null));
-    });
+    };
     return meta;
   }
   if (!jiraKeys.length) { begin(null, null); return meta; }
@@ -1066,6 +1105,13 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       begin(null, why);
     }).catch((e) => { meta.status = 'failed'; meta.error = 'Could not start after reading Jira: ' + (e && e.message || e); finish(r); });
   return meta;
+}
+
+/** The origins of a list that a hosted run may load from: public ones only, at most 40. */
+async function publicHosts(list) {
+  const { assertPublicUrl } = require('./net-guard');
+  const ok = await Promise.all(list.slice(0, 40).map((o) => assertPublicUrl(o).then(() => o, () => '')));
+  return ok.filter(Boolean);
 }
 
 /**
@@ -1091,7 +1137,7 @@ async function splitUi(r, { cred, extra }) {
     goal: meta.ticket, url: meta.url, siteMap: (pre && pre.map) || '',
     deps: {
       complete: (system, input) => require('./llm').complete(system, input, { timeoutMs: 180000 }),
-      start: (goal, url, k) => startRun(meta.agent, goal, meta.notes, { url, device: meta.device, credentials: cred || undefined, uiPart: { parent: meta.id, k }, uiPre: pre ? { signedIn: pre.signedIn, map: pre.map, forms: pre.forms || '', storageFile: pre.storageFile } : null }).id,
+      start: (goal, url, k, shared) => startRun(meta.agent, goal, meta.notes, { url, device: meta.device, credentials: cred || undefined, uiPart: { parent: meta.id, k, shared: !!shared }, uiPre: pre ? { access: r.access || null, byHand: !!pre.byHand, hosts: pre.hosts || [], signedIn: pre.signedIn, map: pre.map, forms: pre.forms || '', storageFile: pre.storageFile } : null }).id,
       wait,
       cancel: cancelPart,
       cancelled: () => meta.status === 'cancelled',
@@ -1099,6 +1145,15 @@ async function splitUi(r, { cred, extra }) {
     },
   });
   if (!res) return false;
+  // The replays the parts left for now (they share an account), one after another in plan order.
+  for (const p of res.parts) {
+    const c = p.id && runs.get(p.id);
+    if (!c || !c.replayLater || meta.status === 'cancelled') continue;
+    emit(r, { type: 'status', text: `Replaying part ${p.id} without the model to confirm its FAIL lines…` });
+    await c.replayLater(r.storageFile || '').catch(() => {});
+    c.replayLater = null;
+    persist(c);
+  }
   // The browser actions of every part, in plan order: the test writer builds the Playwright test from them.
   for (const p of res.parts) { const c = p.id && runs.get(p.id); if (c) for (const ev of c.events.filter((e) => e.type === 'browser')) emit(r, { ...ev, who: 'part ' + p.id }); }
   meta.parts = res.parts;
@@ -1140,7 +1195,7 @@ async function replayBaseline(r, { cred, extra, ticket }) {
   emit(r, { type: 'status', text: `Replaying the accepted run ${baseline.runId} of this scenario without the model…` });
   const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
   let c;
-  try { c = await bl.check({ baseline, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev, mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null, visual: process.env.QA_UI_VISUAL !== '0' ? { dir, key: bl.key(extra.url, ticket), runId: meta.id } : null }); } catch (e) {
+  try { c = await bl.check({ baseline, url: extra.url, secrets: cred && cred.password ? { UI_PASSWORD: cred.password } : {}, storageFile: r.storageFile || '', device: dev, mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null, visual: process.env.QA_UI_VISUAL !== '0' ? { dir, key: bl.key(extra.url, ticket), runId: meta.id } : null, access: r.access || null }); } catch (e) {
     emit(r, { type: 'status', text: 'Replay of the accepted run failed (' + String(e && e.message || e).slice(0, 160) + '); the agent verifies the scenario.' });
     return false;
   }
@@ -1185,6 +1240,8 @@ function finish(r) {
   if (r.meta) delete r.meta.queued;
   if (r.secretsFile) { try { fs.rmSync(r.secretsFile, { force: true }); } catch (_) { /* best effort */ } r.secretsFile = null; }
   if (r.storageFile) { try { fs.rmSync(r.storageFile, { force: true }); } catch (_) { /* best effort */ } r.storageFile = null; } // UI Tests session cookies
+  if (r.policyFile) { try { fs.rmSync(r.policyFile, { force: true }); } catch (_) { /* best effort */ } r.policyFile = null; } // the access headers of the site
+  if (r.siteWindow) { require('./site-browser').release(r.siteWindow, r.meta.id); r.siteWindow = null; }
   if (r.mailFile) { try { fs.rmSync(r.mailFile, { force: true }); } catch (_) { /* best effort */ } r.mailFile = null; } // the test inbox login
   if (r.envRelease) { const release = r.envRelease; r.envRelease = null; release(); }
   if (r.slotRelease) { const release = r.slotRelease; r.slotRelease = null; release(); }

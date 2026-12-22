@@ -2164,7 +2164,7 @@ ul.lint .tg{margin-right:4px}
 .wz-card:focus-visible{outline:2px solid var(--focus-ring,var(--text-primary));outline-offset:2px}
 .wz-t{display:flex;align-items:center;gap:8px;justify-content:space-between;font-weight:600;font-size:14px}
 .wz-d{font-size:12.5px;line-height:1.5;color:var(--text-secondary)}
-.wz-st{font-size:12px;color:var(--text-tertiary,var(--text-secondary));margin-top:auto;padding-top:4px}
+.wz-st{font-size:12px;color:var(--text-tertiary);margin-top:auto;padding-top:4px}
 .wz-st.ok{color:var(--success-text,var(--success))}
 .wz-st.bad{color:var(--danger-text,var(--danger))}
 .wz-form{margin-top:6px}
@@ -2197,6 +2197,20 @@ ul.lint .tg{margin-right:4px}
 .u-login[open]>summary::before{transform:rotate(45deg)}
 .u-login>summary:hover{color:var(--text-primary)}
 .u-login .u-cred{margin-top:10px;max-width:520px}
+.u-acc-empty{margin:10px 0 0;font-size:12.5px;color:var(--text-secondary)}
+.u-acc-tag{font-size:12px;font-weight:400;color:var(--text-tertiary)}
+.u-acc{max-width:620px;margin-top:10px;border:1px solid var(--border-subtle);border-radius:var(--r)}
+.u-acc>div{padding:12px 14px}
+.u-acc>div+div{border-top:1px solid var(--border-subtle)}
+.u-acc h4{margin:0 0 4px;font-size:13px;font-weight:600}
+.u-acc p{margin:0 0 10px;font-size:12.5px;line-height:1.5;color:var(--text-secondary)}
+.u-acc .u-acc-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.u-acc label.u-acc-ok{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;font-weight:400;margin:0 0 10px;cursor:pointer}
+.u-acc label.u-acc-ok input{margin:2px 0 0;width:auto}
+.u-acc-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.u-acc .err{margin:8px 0 0}
+.u-acc .err:empty{display:none}
+@media(max-width:560px){.u-acc-row{grid-template-columns:1fr}}
 #view-uitest .u-login+.field{margin-top:14px}
 .composer-bar{display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:8px 8px 8px 12px;border-top:1px solid var(--border-subtle);background:var(--bg-subtle);border-radius:0 0 var(--r-sm) var(--r-sm)}
 #view-uitest .composer{display:block}
@@ -2230,7 +2244,7 @@ ul.lint .tg{margin-right:4px}
 .ob-svc-t tr:last-child td{border-bottom:0}
 .ob-svc-t .num{text-align:right;font-variant-numeric:tabular-nums}
 .ob-gap{font-size:11.5px;padding:1px 7px;border-radius:99px;border:1px solid var(--border-default);color:var(--text-secondary);cursor:help}
-.ob-ok{font-size:11.5px;color:var(--text-tertiary,var(--text-secondary))}
+.ob-ok{font-size:11.5px;color:var(--text-tertiary)}
 .ob-svc-h .grow,.ob-head .grow{flex:1}
 #obProgress .ft-main .pill{display:inline-flex;width:auto;justify-self:start;align-self:start;margin:4px 0 2px}
 /* time and cost before a run */

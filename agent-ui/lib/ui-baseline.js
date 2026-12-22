@@ -70,7 +70,7 @@ function judgePasses(report, replayTexts) {
  * Replays the baseline and judges its checks. allHeld is true only when every action ran and every PASS line has
  * evidence that came back: a check without a quote cannot be confirmed by a machine, so the agent runs then.
  */
-async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null, mail = null, visual = null }) {
+async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null, mail = null, visual = null, access = null }) {
   const t0 = Date.now();
   const { replay } = require('./ui-confirm');
   const { dataTag } = require('./uitest');
@@ -81,7 +81,7 @@ async function check({ baseline, url, secrets = {}, storageFile = '', device = '
   const rec = vis ? vis.recorder({ twice: making }) : null;
   let r;
   try {
-    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail, visual: rec });
+    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail, visual: rec, access });
   } catch (e) { r = { ran: 0, of: (baseline.steps || []).length, stop: String(e && e.message || e).slice(0, 200), texts: [] }; }
   const checks = judgePasses(baseline.report, r.texts);
   const held = checks.filter((c) => c.result === 'held').length;
