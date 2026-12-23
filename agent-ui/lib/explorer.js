@@ -123,7 +123,7 @@ async function signIn(page, { start, login, map, site }) {
   await page.goto(start, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await settle(5000);
   if (!(await page.$('input[type=password]')) && !(site && siteLib.looksLikeSignIn(page.url()) && await seen(USER_FIELD).count())) {
-    if (site) await closeConsent(page);
+    if (site) await dismissOverlays(page);
     const entry = page.locator('a, button').filter({ hasText: SIGN_IN }).first();
     if (await entry.count()) { await entry.click({ timeout: 5000 }).catch(() => {}); await settle(5000); }
   }
@@ -175,6 +175,51 @@ async function closeConsent(page) {
     if (await b.count()) { await b.click({ timeout: 3000 }).catch(() => {}); return true; }
   }
   return false;
+}
+
+// Zamyka okno modalne / powitalne, które leży NAD stroną (to nie baner cookie — tym zajmuje się closeConsent), ale tylko
+// przyciskiem, który je zamyka. Nigdy akcją niszczącą ani znaczącą (strażnik DESTRUCTIVE), więc okno powitalne przestaje
+// blokować kliknięcia, których eksplorator potrzebuje, a „Delete”, „Log out”, „Buy”, „Subscribe” zostają nietknięte.
+const MODAL_CLOSE = '^(dismiss|close|got it|no,? th(?:anks|ank you)|skip( for now)?|maybe later|not now|continue|ok(ay)?|get started|zamknij|pomi[nń]|rozumiem|p[oó][zź]niej|nie teraz|dalej|kontynuuj|zaczynaj)\\b';
+// Nakładkę rozpoznajemy po geometrii, nie po klasie: element nad środkiem strony, który leży na niej (fixed/absolute,
+// z-index) i zakrywa większość widoku. To działa niezależnie od frameworka (div bez klasy, mat-dialog, React-portal).
+// Zamykamy go tylko kontrolką zamykającą (tekst „Dismiss/Close/…” albo aria-label/title „close/dismiss”, też „×”),
+// nigdy akcją niszczącą (DESTRUCTIVE) ani znaczącą — jeśli takiej kontrolki nie ma, nie dotykamy niczego.
+async function closeModal(page) {
+  const sel = await page.evaluate(({ closeWords, destr }) => {
+    const vw = innerWidth, vh = innerHeight;
+    const at = document.elementFromPoint(Math.round(vw / 2), Math.round(vh / 2));
+    if (!at) return null;
+    let overlay = null;
+    for (let e = at; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const s = getComputedStyle(e), r = e.getBoundingClientRect();
+      const floats = s.position === 'fixed' || (s.position === 'absolute' && (parseInt(s.zIndex, 10) || 0) >= 1);
+      if (floats && r.width >= vw * 0.6 && r.height >= vh * 0.6) overlay = e;
+    }
+    if (!overlay) return null; // środek strony to treść aplikacji, nie nakładka — nic nie robimy
+    const closeRe = new RegExp(closeWords, 'i'), destrRe = new RegExp(destr, 'i');
+    const txt = (b) => (b.innerText || b.value || '').trim();
+    const cand = [...overlay.querySelectorAll('button, a, [role=button]')].filter((b) => {
+      const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0;
+    });
+    const pick = cand.find((b) => closeRe.test(txt(b)) && !destrRe.test(txt(b)))
+      || cand.find((b) => /\bclose\b|\bdismiss\b/i.test((b.getAttribute('aria-label') || b.title || '').trim()));
+    if (!pick) return null;
+    pick.setAttribute('data-ft-close', '1');
+    return '[data-ft-close="1"]';
+  }, { closeWords: MODAL_CLOSE, destr: DESTRUCTIVE.source }).catch(() => null);
+  if (!sel) return false;
+  await page.click(sel, { timeout: 3000 }).catch(() => {});
+  await page.evaluate(() => { const e = document.querySelector('[data-ft-close="1"]'); if (e) e.removeAttribute('data-ft-close'); }).catch(() => {});
+  return true;
+}
+
+/** Zamyka to, co leży na stronie, zanim eksplorator ją odczyta i klika: baner cookie i/lub okno powitalne/modalne. */
+async function dismissOverlays(page) {
+  let any = false;
+  try { if (await closeConsent(page)) any = true; } catch (_) { /* brak banera */ }
+  try { if (await closeModal(page)) any = true; } catch (_) { /* brak okna */ }
+  return any;
 }
 
 /**
@@ -347,7 +392,8 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       } catch (e) { map.pages.push({ url: u, route: tpl, status: 0, error: String(e.message).split('\n')[0] }); continue; }
       const loadMs = settledMs;
       if (new URL(page.url()).origin !== origin) { map.notes.push(`${tpl} redirected outside the application`); continue; }
-      if (site && !map.pages.length) await closeConsent(page).then((c) => { if (c) return settled(page, 2000); });
+      // Pierwsza strona: zamknij baner cookie i okno powitalne/modalne, zanim ją odczytamy, zrzutujemy i zaczniemy klikać.
+      if (!map.pages.length) { const closed = await dismissOverlays(page); if (closed) await settled(page, 1500); }
       let scan;
       try { scan = await page.evaluate(PAGE_SCAN); } catch (e) { map.pages.push({ url: u, route: tpl, status, error: 'could not read the page: ' + String(e.message).split('\n')[0] }); continue; }
       let shot = '';
@@ -378,7 +424,12 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         clicks++;
         try {
           const before = page.url();
-          await page.click(c.selector, { timeout: 3000 });
+          try { await page.click(c.selector, { timeout: 3000 }); }
+          catch (err) {
+            // Kliknięcie zasłonięte przez okno modalne/powitalne: zamknij je i spróbuj raz jeszcze.
+            if (/intercept|outside the viewport|not stable|timeout/i.test(String((err && err.message) || '')) && await dismissOverlays(page)) { await settled(page, 800); await page.click(c.selector, { timeout: 3000 }); }
+            else throw err;
+          }
           await settled(page, 3000);
           const after = page.url();
           if (after !== before) {

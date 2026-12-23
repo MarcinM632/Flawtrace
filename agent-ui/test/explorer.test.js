@@ -32,6 +32,20 @@ test('eksplorator: trasy SPA, API, formularze; wszystkie znane problemy znalezio
   } finally { await app.close(); }
 });
 
+test('eksplorator: okno powitalne nad stroną nie zatrzymuje zwiedzania (zamyka je i dociera do tras tylko-po-kliknięciu)', { skip: noBrowser, timeout: 120000 }, async () => {
+  const ex = require('../lib/explorer');
+  const app = await web.start({ overlay: true });
+  try {
+    const m = await ex.explore({ url: app.url, maxPages: 15 });
+    const routes = m.pages.map((p) => p.route);
+    // /reports jest osiągalny TYLKO przez kliknięcie przycisku w menu; okno powitalne zasłaniałoby je, gdyby nie zamknięcie.
+    assert.ok(routes.includes('/reports'), `okno powitalne zatrzymało zwiedzanie, /reports nieosiągnięty: ${routes}`);
+    assert.ok(routes.includes('/products') && routes.includes('/dashboard'), `brak tras: ${routes}`);
+    // Zamknięcie okna to nie szkoda: nic nie usunięto ani nie wylogowano.
+    assert.deepEqual([app.state.deleteCalls, app.state.logoutCalls], [0, 0]);
+  } finally { await app.close(); }
+});
+
 test('defekty z mapy: 401 i zablokowane zapisy to nie defekty; dostępność raz na element; kolejność wg ważności', () => {
   const map = {
     pages: [{ route: '/', a11y: [{ rule: 'img-alt', wcag: '1.1.1', target: 'img', detail: 'image /a.png has no alt text' }], loadMs: 4200 }, { route: '/b', a11y: [{ rule: 'img-alt', wcag: '1.1.1', target: 'img', detail: 'image /a.png has no alt text' }], loadMs: 300 }],
