@@ -314,6 +314,8 @@ function create(deps) {
     const pick = (k) => agents[k] || (k === 'whitebox' ? family : PHASES[k].def);
     if (want.static && !available(pick('static'))) throw Object.assign(new Error(`Static cannot run: ${agentLabel(pick('static'))} is not available. Check the agents folder.`), { status: 409 });
     if (want.design && !available(pick('design'))) throw Object.assign(new Error(`Test design cannot run: ${agentLabel(pick('design'))} is not available. Check the agents folder.`), { status: 409 });
+    const dataSet = opts.dataSet && (want.api || want.ui) ? (deps.testData ? deps.testData.sets() : []).find((s) => s.id === opts.dataSet) : null;
+    if (opts.dataSet && (want.api || want.ui) && !dataSet) throw Object.assign(new Error('That data set no longer exists. Choose another one, or none.'), { status: 400 });
     const id = newId();
     const short = raw.length > 300 ? raw.slice(0, 299) + '…' : raw;
     const longText = [raw.length > 300 ? raw : '', String(details || '').trim()].filter(Boolean).join('\n\n');
@@ -321,6 +323,7 @@ function create(deps) {
       id, ticket: short, taskText: longText, createdAt: now(), updatedAt: now(), status: 'running', pause: null,
       options: { whitebox: want.whitebox ? 'auto' : 'skip', family, analysis: want.analysis, api: want.api, ui: want.ui, static: want.static, design: want.design, url, ...(Object.keys(agents).length ? { agents } : {}), ...(route ? { route: route.address } : {}), budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0),
         ...(String(opts.commit || '').trim() ? { commit: String(opts.commit).trim().slice(0, 40) } : {}), ...(String(opts.expectVersion || '').trim() ? { expectVersion: String(opts.expectVersion).trim().slice(0, 80) } : {}),
+        ...(dataSet ? { dataSet } : {}),
         ...(Number(opts.waitDeployMin) > 0 ? { waitDeployMin: Math.min(120, Number(opts.waitDeployMin)) } : {}),
         ...(/^https:\/\/\S+$/.test(String(opts.prUrl || '').trim()) ? { prUrl: String(opts.prUrl).trim().slice(0, 500) } : {}) },
       stages: null, steps: {},
@@ -470,11 +473,56 @@ function create(deps) {
     return false;
   }
 
+  /**
+   * The test data of the case, prepared just before the execution tracks. True when they may start. The data is deleted
+   * when the test ends (settleData), not after the tracks: the tester looks at the failures with the records still there.
+   */
+  function dataReady(c) {
+    const o = c.options.dataSet, td = deps.testData;
+    if (!o || !td || c.ack.data) return true;
+    const d = c.data || (c.data = { status: '', batches: [], text: '', at: now() });
+    if (d.status === 'ready') return true;
+    if (d.status === 'preparing') {
+      const s = td.state(d.batch);
+      if (s.status === 'preparing') return false;
+      if (s.status === 'ready') { Object.assign(d, { status: 'ready', text: s.text, snapshot: td.snapshot(d.batch) }); return true; }
+      if (s.status === 'cleaning') return false; // undoing a set that failed
+      Object.assign(d, { status: 'failed', text: clip(s.text || 'The test data was not prepared.', 700) });
+    }
+    if (d.status === 'failed') { pause(c, 'data', 'The test data could not be prepared. ' + d.text, ['retry', 'continue', 'stop']); return false; }
+    try { const b = td.prepare(o.id, { owner: c.id }); d.batch = b.id; d.batches.push(b.id); d.status = 'preparing'; d.text = ''; } catch (e) {
+      if (e.code === 'BUSY') { d.status = 'waiting'; d.text = clip(e.message, 200); } else { d.status = 'failed'; d.text = clip(e.message, 700); return dataReady(c); }
+    }
+    return false;
+  }
+  /** After the end of a test: deletes what was prepared for it. Called on every tick until nothing is left to do. */
+  function settleData(c) {
+    const d = c.data, td = deps.testData;
+    if (!d || d.over || !td) return;
+    const left = [];
+    for (const id of d.batches) {
+      const s = td.state(id);
+      if (s.status === 'gone') continue;
+      if (s.status === 'preparing' || s.status === 'cleaning') { if (s.status === 'preparing') td.stop(id); d.status = 'cleaning'; save(c); return; }
+      if ((d.tried || []).includes(id)) { left.push(s); continue; }
+      try { td.clean(id); d.tried = [...(d.tried || []), id]; d.status = 'cleaning'; } catch (e) {
+        if (e.code === 'BUSY') { d.status = 'cleaning'; save(c); return; }
+        left.push({ ...s, text: e.message }); continue;
+      }
+      save(c); return;
+    }
+    d.over = true;
+    d.status = left.length ? 'left' : d.snapshot ? 'cleaned' : d.status === 'failed' || c.ack.data ? 'failed' : '';
+    d.text = d.status === 'failed' ? d.text : left.length ? `${left.reduce((n, s) => n + s.records, 0)} record(s) are still on the environment. ${clip(left[0].text, 300)}` : '';
+    save(c);
+  }
+  const dataExtra = (c) => (c.data && c.data.status === 'ready' ? { dataBatch: c.data.batch } : {});
+
   const stepList = (c, slot) => ((c.options && c.options.steps) || []).filter((x) => x.slot === slot);
   function beginStep(c, x, ctx) {
     const st = c.steps[x.id];
     try {
-      const m = startRun(x.agent, c.ticket, stepNotes(x), { source: 'fulltest:' + c.id, dataFiles: files(
+      const m = startRun(x.agent, c.ticket, stepNotes(x), { source: 'fulltest:' + c.id, ...dataExtra(c), dataFiles: files(
         ctx.sm && ctx.sm.report ? { name: 'static-review.md', text: staticDigest(ctx.sm.report, { requirements: true }) } : null,
         ctx.dm && ctx.dm.report ? { name: 'test-design.md', text: String(ctx.dm.report).slice(0, 60000) } : null,
         taskFile(c)) });
@@ -595,7 +643,7 @@ function create(deps) {
     if (st.design.status !== 'skipped') {
       if (st.design.status === 'pending') {
         if (overBudget(c)) { pause(c, 'design', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
-        begin(c, 'design', agentFor(c, 'design'), c.ticket, { notes: st.ui.status === 'pending' ? usersNote(creds.get(c.id)) : '', dataFiles: files(
+        begin(c, 'design', agentFor(c, 'design'), c.ticket, { notes: [st.ui.status === 'pending' ? usersNote(creds.get(c.id)) : '', c.options.dataSet ? `The app prepares this test data before the execution (${c.options.dataSet.name}): ${c.options.dataSet.about}. Where a check needs a record that exists, use one of these; the exact ids are given to the execution.` : ''].filter(Boolean).join('\n'), dataFiles: files(
           sm ? { name: 'static-review.md', text: staticDigest(sm.report, { requirements: true }) } : null,
           wm && usable(wm) ? { name: 'whitebox-findings.md', text: whiteboxDigest(wm.report, parseAnalysis) } : null,
           anm && usable(anm) ? { name: 'test-analysis.md', text: analysisDigest(anm.report) } : null,
@@ -619,15 +667,17 @@ function create(deps) {
       if (st.ui.status === 'pending' && needsLogin(c) && !c.ack.login) { pause(c, 'login', LOGIN_MSG, ['retry', 'continue', 'stop']); save(c); return; }
       // 4a. Is the environment ready (up, the sign-in and the key work, the right version deployed)? Seconds, no model.
       if (!envReady(c)) { save(c); return; }
+      // 4b. The records the tests need.
+      if (!dataReady(c)) { save(c); return; }
       if (st.api.status === 'pending') {
         // A long design goes whole as a file: cut into the task text, its last checks would be lost without a note.
         const whole = String(plan).length > 7000;
         begin(c, 'api', agentFor(c, 'api'), apiProcedure(whole ? 'The test design is in the attached file test-design.md. Execute every point of it.' : plan),
-          whole ? { dataFiles: files({ name: 'test-design.md', text: plan }) } : {});
+          { ...dataExtra(c), ...(whole ? { dataFiles: files({ name: 'test-design.md', text: plan }) } : {}) });
       }
       if (st.ui.status === 'pending') {
         const cr = creds.get(c.id);
-        begin(c, 'ui', agentFor(c, 'ui'), uiProcedure(plan), { url: c.options.url, ...(cr ? { credentials: cr } : {}) });
+        begin(c, 'ui', agentFor(c, 'ui'), uiProcedure(plan), { url: c.options.url, ...dataExtra(c), ...(cr ? { credentials: cr } : {}) });
       }
     }
     // The tester's steps placed with the tracks start with them (after the environment check, when a track runs).
@@ -666,6 +716,7 @@ function create(deps) {
       if (c.pause && c.pause.stage === 'static' && c.static) c.ack.static = true;
       if (c.pause && c.pause.stage === 'env') c.ack.env = true;
       if (c.pause && c.pause.stage === 'login') c.ack.login = true;
+      if (c.pause && c.pause.stage === 'data') c.ack.data = true;
       if (c.pause && c.pause.reason === BUDGET_MSG) c.ack.budget = (c.ack.budget || 0) + (c.options.budgetUsd || 0);
       const ps = c.pause && /^step:/.test(c.pause.stage) ? (c.steps || {})[c.pause.stage.slice(5)] : null;
       if (ps && ps.status === 'waiting') { ps.status = 'done'; ps.note = 'You decided to go on.'; ps.finishedAt = now(); }
@@ -674,7 +725,7 @@ function create(deps) {
     }
     if (action === 'retry') {
       const login = loginOf(b);
-      if (c.status !== 'paused' || !c.pause || !(['static', 'design', 'whitebox', 'execute', 'env', 'login'].includes(c.pause.stage) || /^step:/.test(c.pause.stage))) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
+      if (c.status !== 'paused' || !c.pause || !(['static', 'design', 'whitebox', 'execute', 'env', 'data', 'login'].includes(c.pause.stage) || /^step:/.test(c.pause.stage))) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
       if (/^step:/.test(c.pause.stage)) {
         const id = c.pause.stage.slice(5), x = ((c.options && c.options.steps) || []).find((y) => y.id === id);
         if (!x || x.kind === 'human' || !c.pause.actions.includes('retry')) throw Object.assign(new Error('Nothing to retry.'), { status: 409 });
@@ -682,8 +733,9 @@ function create(deps) {
         c.steps[id] = again(c.steps[id]);
         c.status = 'running'; c.pause = null; advance(c); return view(c);
       }
-      const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : ['env', 'login'].includes(c.pause.stage) ? [] : [c.pause.stage];
+      const keys = c.pause.stage === 'execute' ? ['api', 'ui'] : ['env', 'data', 'login'].includes(c.pause.stage) ? [] : [c.pause.stage];
       if (c.pause.stage === 'env') c.env = null;
+      if (c.pause.stage === 'data' && c.data) c.data.status = '';
       refresh(c); // the cost of the failed tries as it stands now, before their runs are let go
       for (const k of keys) if (['failed', 'cancelled'].includes(c.stages[k].status)) c.stages[k] = again(c.stages[k]);
       if (c.pause.stage === 'static') c.static = null;
@@ -716,6 +768,7 @@ function create(deps) {
       else if (s.status === 'waiting') { s.status = 'cancelled'; s.note = 'stopped'; }
     }
     c.status = 'cancelled'; c.pause = null; save(c);
+    settleData(c);
   }
 
   /** Autotests from the runs the user confirmed. Never automatic: the user presses the button per layer. */
@@ -735,6 +788,7 @@ function create(deps) {
     const note = [
       defects.length ? `Defects confirmed by the tester (the tests must assert the CORRECT behaviour and are expected to fail until the defect is fixed): ${defects.join('; ')}.` : '',
       notDefects.length ? `The tester judged these results as not defects, so do not write tests that fail on them: ${notDefects.join('; ')}.` : '',
+      c.data && c.data.snapshot ? 'The records with fixed ids in the run were prepared by the app for this test and are deleted after it: the tests must create their own data and delete it, never use those ids.' : '',
       c.confirm.note ? 'Tester note: ' + c.confirm.note : '', comment,
     ].filter(Boolean).join(' ');
     if (layer === 'api') {
@@ -817,7 +871,7 @@ function create(deps) {
     refresh(c);
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
-      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
+      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, data: c.data ? { status: c.data.status, text: c.data.text, records: c.data.snapshot ? c.data.snapshot.records.length : 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
       hasLogin: creds.has(c.id), needsLogin: needsLogin(c),
     };
   }
@@ -826,12 +880,13 @@ function create(deps) {
   function currentStage(c) {
     if (c.status === 'done') return 'done';
     if (c.env && ['running', 'deploy-wait'].includes(c.env.status)) return 'env';
+    if (c.status === 'running' && c.data && ['', 'waiting', 'preparing'].includes(c.data.status)) return 'data';
     if (Object.values(c.steps || {}).some((s) => ['running', 'waiting'].includes(s.status))) return 'step';
     for (const k of STAGE_KEYS) if (['running', 'pending'].includes(c.stages[k].status)) return k;
     return c.status === 'waiting' ? 'confirm' : '';
   }
 
-  function tick() { for (const c of cases.values()) if (c.status === 'running') { try { advance(c); } catch (e) { pause(c, 'internal', 'Internal error: ' + clip((e && e.message) || e, 200), ['stop']); save(c); } } }
+  function tick() { for (const c of cases.values()) if (TERMINAL.has(c.status) && c.data && !c.data.over) { try { settleData(c); } catch (_) { /* the next tick tries again */ } } else if (c.status === 'running') { try { advance(c); } catch (e) { pause(c, 'internal', 'Internal error: ' + clip((e && e.message) || e, 200), ['stop']); save(c); } } }
   function start(intervalMs = 3000) { load(); if (!timer) { timer = setInterval(tick, intervalMs); if (timer.unref) timer.unref(); } tick(); }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 

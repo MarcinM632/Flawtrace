@@ -32,6 +32,8 @@ function readSteps(dir, runId) { try { return JSON.parse(fs.readFileSync(stepsFi
 function accept(dir, meta) {
   // Only a fully passed run is a baseline: the actions of failed runs are kept too, for the retest of defects.
   if (!/^VERIFIED\b/i.test(meta.reportStatus || '') || meta.partial) return false;
+  // Its records are deleted after the test, so a replay without them would fail for no reason of the page.
+  if (meta.dataBatch) return false;
   let steps;
   try { steps = JSON.parse(fs.readFileSync(stepsFile(dir, meta.id), 'utf8')); } catch (_) { return false; }
   if (!meta.url || !meta.ticket || !steps.length) return false;

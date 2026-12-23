@@ -177,5 +177,6 @@ document.addEventListener('click',e=>{
 });
 function toast(msg,kind){
   const t=document.createElement('div');t.className='toast'+(kind?' '+kind:'');t.textContent=msg;t.setAttribute('role','status');
-  document.body.appendChild(t);setTimeout(()=>t.remove(),6000);
+  let box=$('#toasts');if(!box){box=document.createElement('div');box.id='toasts';document.body.appendChild(box)}
+  box.appendChild(t);setTimeout(()=>t.remove(),6000);
 }

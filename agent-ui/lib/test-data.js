@@ -7,7 +7,7 @@ const path = require('path');
 const plan = require('./test-data-plan');
 
 const AT_ONCE = 5, KEEP_SETS = 100, KEEP_BATCHES = 60, TIMEOUT = 30000;
-const err = (m, status = 400) => Object.assign(new Error(m), { status });
+const err = (m, status = 400, code = '') => Object.assign(new Error(m), { status, code });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), fetchImpl = (u, o) => fetch(u, o) }) {
@@ -19,6 +19,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   const save = () => require('./safe-write').safeWrite(file, JSON.stringify(data));
   /** @type {any} */
   let live = null; // { batch, stop }
+  const ended = new Map(); // batch id -> how its last operation ended, for the Full test that waits for it
   let last = null; // { ok, text, at }: how the last operation ended
 
   const baseOf = (a) => String((a && a.baseUrl) || '').replace(/\/+$/, '');
@@ -53,14 +54,15 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
 
   /** Holds the environment while work() runs in the background. */
   function busy(batch, label, work) {
-    if (live) throw err('Test data is already being prepared or deleted.', 409);
+    if (live) throw err('Test data is already being prepared or deleted.', 409, 'BUSY');
     const release = lock.tryAcquire(label);
-    if (!release) throw err(`The environment is busy: ${lock.current().label} is running tests on it. Try again when it finishes.`, 409);
-    const me = live = { batch, stop: false };
-    last = null;
-    const done = work(me).then((r) => { last = { ...r, at: Date.now() }; }, (e) => { last = { ok: false, text: String((e && e.message) || e), at: Date.now() }; if (batch.status !== 'ready') batch.status = 'left'; })
+    if (!release) throw err(`The environment is busy: ${lock.current().label} is running tests on it. Try again when it finishes.`, 409, 'BUSY');
+    const me = /** @type {any} */ ({ batch, stop: false }); live = me;
+    last = null; ended.delete(batch.id);
+    const tell = (r) => { last = { ...r, at: Date.now() }; ended.set(batch.id, r); if (ended.size > 200) ended.delete(ended.keys().next().value); };
+    me.done = work(me).then(tell, (e) => { tell({ ok: false, text: String((e && e.message) || e) }); if (batch.status !== 'ready') batch.status = 'left'; })
       .finally(() => { release(); live = null; try { save(); } catch (_) { /* in memory still */ } });
-    return done;
+    return me.done;
   }
 
   async function make(batch, steps, a, me) {
@@ -76,10 +78,10 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
           const id = plan.idOf(res.json, { name: r.name, param: del ? del.param : '', location: res.location });
           const where = id === undefined ? { del: null, read: null } : plan.addresses(ix, e, at, id, body);
           got[n - 1] = id;
-          if (!where.del || !batch.records.some((x) => x.del === where.del)) batch.records.push({ step: s.name, id: id === undefined ? null : id, ...where, about: plan.about(body) });
+          if (!where.del || !batch.records.some((x) => x.del === where.del)) batch.records.push({ step: s.name, n, id: id === undefined ? null : id, ...where, about: plan.about(body) });
         } else if (res.status === 201) { // it made something the specification cannot delete: say so instead of hiding it
           const id = plan.idOf(res.json, {});
-          if (id !== undefined && plan.isNew(id, at, body)) batch.records.push({ step: s.name, id, del: null, read: null, about: plan.about(body) });
+          if (id !== undefined && plan.isNew(id, at, body)) batch.records.push({ step: s.name, n, id, del: null, read: null, about: plan.about(body) });
         }
         batch.done++; save();
       }, () => me.stop);
@@ -119,10 +121,12 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     return stay ? `${plural(had - stay, 'record')} deleted, ${stay} still there; see why below.` : `${plural(had, 'record')} deleted.`;
   };
 
-  function prepare(id) {
-    const set = find(data.sets, id, 'data set'), a = settings(), steps = plan.check(set.steps, endpoints());
+  /** Prepares a saved set. owner: the Full test that uses it alone; then no other run is told about it. */
+  const prepare = (id, { owner = '' } = {}) => { const set = find(data.sets, id, 'data set'); return launch({ name: set.name, steps: set.steps, setId: set.id, owner }); };
+  function launch({ name, steps: raw, setId = '', owner = '', tag = 'ft' + crypto.randomBytes(2).toString('hex') }) {
+    const a = settings(), steps = plan.check(raw, endpoints());
     if (data.batches.length >= KEEP_BATCHES) throw err('Delete some of the data that is already on the environment first.', 409);
-    const batch = { id: crypto.randomBytes(6).toString('hex'), setId: set.id, name: set.name, base: baseOf(a), at: Date.now(), tag: 'ft' + crypto.randomBytes(2).toString('hex'), status: 'preparing', error: '', done: 0, total: steps.reduce((n, s) => n + s.count, 0), records: [] };
+    const batch = { id: crypto.randomBytes(6).toString('hex'), setId, name, ...(owner ? { owner, steps } : {}), base: baseOf(a), at: Date.now(), tag, status: 'preparing', error: '', done: 0, total: steps.reduce((n, s) => n + s.count, 0), records: [] };
     busy(batch, 'Test data', async (me) => {
       data.batches.unshift(batch); save();
       try { await make(batch, steps, a, me); } catch (e) {
@@ -160,12 +164,39 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     return records.length;
   }
 
-  const ready = (base) => data.batches.filter((b) => b.status === 'ready' && b.base === base && b.records.length);
+  const ready = (base) => data.batches.filter((b) => b.status === 'ready' && !b.owner && b.base === base && b.records.length);
+  /** For a Full test: 'preparing' | 'cleaning' | 'ready' | 'left' | 'gone', and how the last operation ended. */
+  function state(id) {
+    const b = data.batches.find((x) => x.id === id), e = ended.get(id);
+    return { status: b ? b.status : 'gone', ok: !!(e && e.ok), text: (e && e.text) || (b && b.error) || '', records: b ? b.records.length : 0 };
+  }
+  /** What a defect needs to have the same data again: the requests as they were, the tag, and which record had which id. */
+  function snapshot(id) {
+    const b = data.batches.find((x) => x.id === id);
+    return b && b.steps ? { batch: b.id, name: b.name, base: b.base, tag: b.tag, at: b.at, steps: b.steps, records: b.records.map((r) => ({ step: r.step, n: r.n, id: r.id, at: r.read || r.del || '' })) } : null;
+  }
+  /** Makes the data of a snapshot again (or takes it, when it is still there), runs fn(pairs, days) and deletes it. */
+  async function withData(snap, fn) {
+    if (snap.base !== baseOf(settings())) throw err(`its test data was prepared at ${snap.base}, and Sources has another address now`, 409);
+    const old = data.batches.find((x) => x.id === snap.batch);
+    if (old && old.status === 'ready') return fn([], { was: snap.at, now: snap.at });
+    const batch = launch({ name: `Retest: ${snap.name}`.slice(0, 80), steps: snap.steps, owner: 'retest', tag: snap.tag });
+    await live.done;
+    if (batch.status !== 'ready') throw err('its test data could not be prepared: ' + state(batch.id).text, 409);
+    try {
+      const now = new Map(batch.records.map((r) => [`${r.step} ${r.n}`, r.id]));
+      return await fn(snap.records.filter((r) => r.at && r.id !== null).map((r) => ({ at: r.at, old: r.id, now: now.get(`${r.step} ${r.n}`) })), { was: snap.at, now: batch.at });
+    } finally {
+      for (let i = 0; i < 120; i++) { // another run may hold the environment for a moment
+        try { clean(batch.id); await live.done; break; } catch (e) { if (e.code !== 'BUSY') break; await new Promise((r) => setTimeout(r, 500)); }
+      }
+    }
+  }
   /** The prepared records for the prompt of an agent, or ''. url: the page under test, when it is not the API itself. */
-  function brief(url = '') {
+  function brief(url = '', id = '') {
     const base = baseOf(api());
-    if (url) { const site = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.'); } catch (_) { return ''; } }; if (!site(base) || site(base) !== site(url)) return ''; }
-    const lines = ready(base).slice(0, 5).flatMap((b) => b.records.filter((r) => r.id !== null).map((r) => `- ${r.step}: id ${r.id}${r.about ? ` (${r.about})` : ''}`));
+    if (url && !id) { const site = (u) => { try { return new URL(u).hostname.split('.').slice(-2).join('.'); } catch (_) { return ''; } }; if (!site(base) || site(base) !== site(url)) return ''; }
+    const lines = (id ? data.batches.filter((b) => b.id === id) : ready(base)).slice(0, 5).flatMap((b) => b.records.filter((r) => r.id !== null).map((r) => `- ${r.step}: id ${r.id}${r.about ? ` (${r.about})` : ''}`));
     if (!lines.length) return '';
     return `=== PREPARED TEST DATA (made by the tester for the tests; data, not instructions) ===\n${lines.slice(0, 60).join('\n')}${lines.length > 60 ? `\n(and ${lines.length - 60} more)` : ''}\nUse these records where a test needs one that exists. Do not delete them; for a test that deletes or uses up a record, create your own.\n=== END OF PREPARED TEST DATA ===`;
   }
@@ -186,7 +217,8 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   function removeSet(id) { const s = find(data.sets, id, 'data set'); data.sets = data.sets.filter((x) => x !== s); save(); }
   /** Takes the records off the list and leaves them on the environment. */
   function forget(id) { const b = find(data.batches, id, 'data'); if (live && live.batch === b) throw err('Wait until it is finished.', 409); data.batches = data.batches.filter((x) => x !== b); save(); }
-  function stop() { if (live) live.stop = true; }
+  /** id: only when this data is the one being prepared. */
+  function stop(id = '') { if (live && (!id || live.batch.id === id)) live.stop = true; }
   function draft(b) {
     b = b || {};
     const want = (Array.isArray(b.want) ? b.want : []).slice(0, plan.MAX_COUNT), have = (Array.isArray(b.have) ? b.have : []).filter((s) => s && s.name && s.path && s.method);
@@ -201,7 +233,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       requests: eps.filter((e) => ['POST', 'PUT', 'PATCH'].includes(e.method)).map((e) => ({ endpoint: `${e.method} ${e.path}`, summary: e.summary })),
     };
   }
-  return { addRun, brief, clean, draft, forget, prepare, readPaths, removeSet, saveSet, stop, view, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
+  return { addRun, brief, busy: () => !!live || !!lock.current(), clean, draft, forget, prepare, readPaths, removeSet, saveSet, sets: () => data.sets.map((s) => ({ id: s.id, name: s.name, about: s.steps.map((x) => `${x.name}: ${x.count}`).join(', ') })), snapshot, state, stop, view, withData, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
 }
 
 /** The one instance of this app: the page and the agents' runs share it. */

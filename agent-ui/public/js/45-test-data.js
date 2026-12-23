@@ -22,7 +22,7 @@ function tdRender(){
 }
 function tdBatch(b){
   const d=TD.d,busy=b.status==='preparing'||b.status==='cleaning',other=b.base!==d.base;
-  const chip=busy?['',b.status==='preparing'?`creating ${b.done} of ${b.total}`:'deleting']:b.status==='ready'?['ok','ready']:['warn',b.run?'left by a run':'not deleted'];
+  const chip=busy?['',b.status==='preparing'?`creating ${b.done} of ${b.total}`:'deleting']:b.status==='ready'?['ok',b.owner?'in use by a test':'ready']:['warn',b.run?'left by a run':'not deleted'];
   const why=b.records.some(r=>r.why);
   return `<div class="td-item"><div><h3>${esc(b.name)} <span class="qt-chip ${chip[0]}">${chip[1]}</span></h3><p>${esc(fmt(b.at))}${b.records.length?' · '+esc(tdCount(b.records)):''}${other?` · at ${esc(b.base)}`:''}</p>${b.error&&!busy?`<p>${esc(b.error)}</p>`:''}</div>
     <div class="td-acts">${busy?(b.status==='preparing'?'<button type="button" class="btn sm" data-td-stop>Stop</button>':''):`<button type="button" class="btn sm" data-td-clean="${b.id}"${d.live||other||d.readOnly?' disabled':''}${other?` title="Set ${esc(b.base)} in Sources to delete this data"`:''}>Delete data</button><button type="button" class="btn sm" data-td-forget="${b.id}">Take off the list</button>`}</div>
@@ -79,7 +79,7 @@ function tdEditor(){
     else if(k.tdDel){if(confirm('Remove this data set? Records already created stay on the list below.'))act(()=>api('/api/test-data/sets/'+k.tdDel,{method:'DELETE'}))}
     else if(k.tdMake){const s=TD.d.sets.find(x=>x.id===k.tdMake);if(confirm(`Create the data of "${s.name}" at ${TD.d.base}?`))act(()=>post(`/api/test-data/sets/${s.id}/prepare`,{}))}
     else if(k.tdStop!==undefined)act(()=>post('/api/test-data/stop',{}));
-    else if(k.tdClean){const x=TD.d.batches.find(y=>y.id===k.tdClean);if(confirm(`Delete ${tdN(x.records.length,'record')} (${tdCount(x.records)}) at ${x.base}? This cannot be undone.`))act(()=>post(`/api/test-data/batches/${x.id}/clean`,{}))}
+    else if(k.tdClean){const x=TD.d.batches.find(y=>y.id===k.tdClean);if(confirm(`Delete ${tdN(x.records.length,'record')} (${tdCount(x.records)}) at ${x.base}? This cannot be undone.${x.owner&&x.status==='ready'?'\n\nA Full test is using this data and deletes it by itself when it ends.':''}`))act(()=>post(`/api/test-data/batches/${x.id}/clean`,{}))}
     else if(k.tdForget){if(confirm('Take this off the list? The records stay on the environment, and Flawtrace will no longer be able to delete them.'))act(()=>api('/api/test-data/batches/'+k.tdForget,{method:'DELETE'}))}
   });
 })();

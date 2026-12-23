@@ -92,7 +92,8 @@ function callsOf(runId) {
   return out;
 }
 // Defects confirmed in Full tests: filed in Jira with the evidence, retested without a model after the fix (lib/defects.js).
-const defects = require('./lib/defects').create({ azure: () => tmStore.get('azure'), linear: () => tmStore.get('linear'),
+const testData = require('./lib/test-data').instance({ dataDir: DATA_DIR, sources });
+const defects = require('./lib/defects').create({ testData, azure: () => tmStore.get('azure'), linear: () => tmStore.get('linear'),
   dataDir: DATA_DIR, sources, callsOf,
   runMeta: (id) => { const r = runs.get(id); return r ? r.meta : null; },
   uiSteps: (runId) => require('./lib/ui-baseline').readSteps(path.join(DATA_DIR, 'ui-baselines'), runId),
@@ -121,6 +122,7 @@ const benchmark = require('./lib/benchmark-runner').create({ app: __dirname, dat
 // Notifications to the tester: the page, a team chat, e-mail (the cloud's gateway, or the team's own SMTP server) (lib/notify.js).
 const notify = require('./lib/notify').create({ dataDir: DATA_DIR, publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || '').replace(/\/+$/, '') });
 const fullTests = require('./lib/pipeline').create({
+  testData,
   callsOf, routes: agentRoutes,
   onStatus: (c, prev) => notify.fromCase(c, prev),
   onConfirmed: (c, login) => defects.fromCase(c, login),
@@ -297,7 +299,6 @@ require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLi
 // Test mail inbox: the built-in SMTP receiver starts when it is chosen in Settings (never in the hosted version).
 const mailReceiver = require('./lib/mail-inbox').receiver(DATA_DIR, { hosted: require('./lib/hosted').HOSTED });
 mailReceiver.apply().then(() => { const st = mailReceiver.state(); if (st.listening) console.log(`Test mail inbox: SMTP on ${st.address}`); else if (st.error) console.log('Test mail inbox: ' + st.error); });
-const testData = require('./lib/test-data').instance({ dataDir: DATA_DIR, sources });
 require('./routes/test-data').register(router, { testData });
 require('./routes/performance').register(router, { sources, testData, load: require('./lib/load').create({ dataDir: DATA_DIR, api: () => sources.read().api }) });
 require('./routes/visual').register(router, { dir: path.join(DATA_DIR, 'ui-baselines'), runs, persist });
@@ -477,7 +478,7 @@ const server = http.createServer(async (req, res) => {
           // The draft's runnable steps, for "Add my draft steps" in the form. A broken draft never breaks the list.
           let draft = { steps: [], designOnly: [] };
           try { const r = draftRunnable(); draft = { steps: r.steps.map(({ id, name, kind, agent, slot, stopsOnFail }) => ({ id, name, kind, agent, slot, stopsOnFail })), designOnly: r.designOnly }; } catch (_) { /* no draft */ }
-          return json(res, 200, { cases: fullTests.list(), confluence: sources.confluencePublishTarget(), agents: { whitebox: ['core', 'svc', 'mcp'].filter((k) => agentAvailable(AGENTS[k])), api: agentAvailable(AGENTS.execution), ui: agentAvailable(AGENTS.uitest), analysis: !!AGENTS.analysis && agentAvailable(AGENTS.analysis) }, draft });
+          return json(res, 200, { cases: fullTests.list(), confluence: sources.confluencePublishTarget(), agents: { whitebox: ['core', 'svc', 'mcp'].filter((k) => agentAvailable(AGENTS[k])), api: agentAvailable(AGENTS.execution), ui: agentAvailable(AGENTS.uitest), analysis: !!AGENTS.analysis && agentAvailable(AGENTS.analysis) }, draft, dataSets: testData.sets() });
         }
         // Is the task ready to be tested? Plain rules, no model, nothing spent (lib/readiness.js).
         if (req.method === 'POST' && p === '/api/fulltest/readiness') {
@@ -488,7 +489,7 @@ const server = http.createServer(async (req, res) => {
           const b = await body(req, 2 * 1024 * 1024);
           // The draft's steps are copied into the case when it starts: a later change to the draft does not change it.
           const steps = b.draftSteps === true ? draftRunnable().steps : undefined;
-          return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, userLabel: b.userLabel, users: b.users, expectVersion: b.expectVersion, prUrl: b.prUrl, agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
+          return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, userLabel: b.userLabel, users: b.users, expectVersion: b.expectVersion, prUrl: b.prUrl, dataSet: String(b.dataSet || ''), agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));

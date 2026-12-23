@@ -11,7 +11,7 @@ const FT_STAGES=[
   ['ui','UI Tests','Runs the checks that are visible on the page',v=>ftAg(v,'ui','uitest')],
 ];
 const FT_PILL={queued:['p-queued','Queued'],running:['p-running','Running'],done:['p-done','Done'],failed:['p-failed','Failed'],cancelled:['p-cancelled','Cancelled'],skipped:['p-cancelled','Skipped'],pending:['p-cancelled','Waiting'],paused:['p-failed','Needs you'],waiting:['p-failed','Needs you']};
-const FT_STAGE_OF={step:'Your step',env:'Environment check',static:'Static review',whitebox:'Whitebox',analysis:'Test analysis',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
+const FT_STAGE_OF={step:'Your step',env:'Environment check',data:'Test data',static:'Static review',whitebox:'Whitebox',analysis:'Test analysis',design:'Test design',execute:'Execution',confirm:'Confirmation',done:'Finished'};
 const FT_LOGINS=loginForm('ft');
 let FT={cases:[],sel:null,view:null,sig:'',conf:null,ag:null,decisions:{},docs:null,timer:null,defects:[],jira:false,share:null,shareMsg:null,prDraft:''};
 const ftPill=s=>{const [c,l]=FT_PILL[s]||FT_PILL.pending;return `<span class="pill ${c}"><span class="d"></span>${l}</span>`};
@@ -52,6 +52,7 @@ function ftRenderForm(){
   }).join('');
   $('#ftPresets').innerHTML='<span class="muted-note">Presets</span>'+FT_PRESETS.map(([id,label,keys])=>`<button type="button" class="chip${keys.filter(k=>!ftBlocked(k)).length===FT.pick.length&&keys.filter(k=>!ftBlocked(k)).every(k=>on.has(k))?' on':''}" data-preset="${id}">${label}</button>`).join('');
   $('#ftUiBox').hidden=!on.has('ui');
+  ftRenderData(on);
   ftRenderDraft();
   arFormAgents();
   const names=Object.fromEntries(FT_STAGES.map(s=>[s[0],s[1]]));
@@ -60,6 +61,15 @@ function ftRenderForm(){
   $('#ftGo').disabled=!plan.length;
   ftEstimate(plan.length>0);
 }
+/* The data sets of the Test data page; the choice is kept for the next test. */
+function ftRenderData(on){
+  const sets=FT.dataSets||[],e=$('#ftData');
+  $('#ftDataBox').hidden=!sets.length||!(on.has('api')||on.has('ui'));
+  if(FT.dataSet===undefined)try{FT.dataSet=localStorage.getItem('ft.data')||''}catch(_){FT.dataSet=''}
+  if(!sets.some(s=>s.id===FT.dataSet))FT.dataSet='';
+  e.innerHTML='<option value="">None</option>'+sets.map(s=>`<option value="${esc(s.id)}"${s.id===FT.dataSet?' selected':''}>${esc(s.name)}</option>`).join('');
+}
+$('#ftData').onchange=()=>{FT.dataSet=$('#ftData').value;try{localStorage.setItem('ft.data',FT.dataSet)}catch(_){}};
 /* The estimate beside Run: the picked phases, and the agent steps of the draft when it is added. */
 function ftEstimate(any=true){
   if(!any)return;
@@ -98,7 +108,7 @@ async function ftStart(){
   try{
     ftSaveOpts();
     const agents=arChosen();if(['core','svc','mcp'].includes(agents.whitebox))$('#ftFam').value=agents.whitebox;
-    const v=await post('/api/fulltest',{draftSteps:!!(FT.draftOn&&(FT.draft||{steps:[]}).steps.length),task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,agents,stages,url:$('#ftUrl').value,...FT_LOGINS.body(),budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value});
+    const v=await post('/api/fulltest',{draftSteps:!!(FT.draftOn&&(FT.draft||{steps:[]}).steps.length),task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,agents,stages,url:$('#ftUrl').value,...FT_LOGINS.body(),budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value,dataSet:$('#ftDataBox').hidden?'':$('#ftData').value});
     $('#ftTask').value='';$('#ftDetails').value='';FT_LOGINS.clear();
     if($('#ftRemember').checked&&!$('#ftRememberBox').hidden)arRemember(agents);
     FT.sel=v.id;FT.decisions={};FT.docs=null;await ftRefresh(true);
@@ -134,7 +144,7 @@ function ftRelated(i){
 function ftRenderList(){
   $('#ftListCount').textContent=FT.cases.length?String(FT.cases.length):'';
   $('#ftList').innerHTML=FT.cases.length?FT.cases.map(c=>`<div class="item ${c.id===FT.sel?'on':''}" data-ft="${c.id}" title="${esc(c.ticket)}">
-    <div class="top"><span class="tk">${esc(String(c.ticket).slice(0,70))}</span>${c.sample?'<span class="ft-tag">Sample</span>':''}${ftPill(c.status)}</div>
+    <div class="top"><span class="tk">${esc(String(c.ticket).length>70?String(c.ticket).slice(0,69).trimEnd()+"…":c.ticket)}</span>${c.sample?'<span class="ft-tag">Sample</span>':''}${ftPill(c.status)}</div>
     <small>${esc(FT_STAGE_OF[c.stage]||'')}${c.stage?' · ':''}${new Date(c.createdAt).toLocaleString()} · ${ftMoney(c.costUsd)}</small></div>`).join('')
     :'<div class="list-empty">No full tests yet. Run the first one above.</div>';
   /* Test Flow is inside Full test now; the runs of its earlier chains stay readable from here. */
@@ -171,6 +181,13 @@ function ftEnvRow(v){
   const ver=e.version?` · reports ${esc(e.version.value)}`:'';
   return `<div class="ft-row"><div class="ft-main"><b>Environment check</b> <span class="pill ${c}"><span class="d"></span>${l}</span><div class="ft-sub">${exp?'Expected '+esc(exp)+ver+'. ':ver?'Version'+ver+'. ':''}${esc(e.status==='deploy-wait'?String(e.reason||'').replace(/\.?$/,'.'):'')}${wait}</div>${lines?`<ul class="ft-list">${lines}</ul>`:''}</div></div>`;
 }
+/* The test data of this test: created before execution, deleted when the test ends (lib/pipeline.js dataReady, settleData). */
+const FT_DATA={'':['p-cancelled','Waiting'],waiting:['p-queued','Queued'],preparing:['p-running','Creating'],ready:['p-done','Ready'],failed:['p-failed','Not created'],cleaning:['p-running','Deleting'],cleaned:['p-done','Deleted'],left:['p-failed','Not all deleted']};
+function ftDataRow(v){
+  const o=v.options.dataSet,d=v.data;if(!o||((!d||!d.status)&&['done','cancelled','failed'].includes(v.status)))return '';
+  const [c,l]=FT_DATA[d?d.status:'']||FT_DATA[''];
+  return `<div class="ft-row"><div class="ft-main"><b class="tip-anchor">Test data</b><span class="help">Created before execution and deleted when the test ends, after you confirm the results. No model call.</span> <span class="pill ${c}"><span class="d"></span>${l}</span><div class="ft-sub">${esc(o.name)} (${esc(o.about)})${d&&d.text?'. '+esc(d.text):''}${d&&d.status==='left'?' <a href="#testdata" data-tab-link="testdata">Open Test data</a>':''}</div></div></div>`;
+}
 /* ---- the same ticket tested before (lib/pipeline.js compare) ---- */
 const FT_SEEN={new:['New',''],again:['Still there','bad'],rejected:['Rejected last time','warn']};
 function ftSeenTag(v,i){const m=v.compare&&v.compare.marks[i.id],t=m&&FT_SEEN[m];return t?`<span class="ft-tag ${t[1]}" title="Compared with the run of ${esc(new Date(v.compare.prevAt).toLocaleString())}">${t[0]}</span>`:''}
@@ -204,7 +221,7 @@ function ftDefectsHtml(){
   return `<div class="ft-actions"><button class="btn sm" data-ft-act="retest-all" ${can?'':'disabled'} title="${can?'':'Nothing to retest: each defect is fixed, queued, or cannot be replayed without a model.'}">Retest open defects</button></div>`
     +'<div class="ft-sub">Confirmed defects. A retest replays the steps of the run without a model (API calls over HTTP, browser actions in a fresh browser) and looks for the same faulty behaviour. It also runs by itself when the Jira issue moves to a done status, or when a push names the issue and its commit is deployed.</div>'
     +ds.map(d=>{const [st,cl]=FT_DSTATE[d.state]||[d.state,''];const last=d.retests[0];
-      return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="chk ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}${d.azure?` <a href="${esc(d.azure.url)}" target="_blank" rel="noopener">Azure #${esc(d.azure.id)}</a>`:''}${d.linear?` <a href="${esc(d.linear.url)}" target="_blank" rel="noopener">${esc(d.linear.id)}</a>`:''}</div>
+      return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="ft-tag ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}${d.azure?` <a href="${esc(d.azure.url)}" target="_blank" rel="noopener">Azure #${esc(d.azure.id)}</a>`:''}${d.linear?` <a href="${esc(d.linear.url)}" target="_blank" rel="noopener">${esc(d.linear.id)}</a>`:''}</div>
         <b>${esc(d.title)}</b>${ftShots(d.shots,f=>'/api/defects/'+encodeURIComponent(d.id)+'/shots/'+encodeURIComponent(f))}${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
         ${d.pending?`<div class="ft-sub">Retest queued: ${esc(d.pending.reason)}${d.pending.note?', '+esc(d.pending.note):''}</div>`:''}${d.retestable?`<div class="ft-sub">No retest without a model: ${esc(d.retestable)}.</div>`:''}</div>
         <div class="ft-side"><button class="btn sm" data-df-file="${esc(d.id)}" ${d.jira||!FT.jira?'disabled':''} title="${FT.jira?'':'Connect Jira with a token under Sources'}">${d.jira?'Filed':'File in Jira'}</button>
@@ -283,12 +300,12 @@ function ftRenderDetail(){
   const pname=pst?pst.name:(FT_STAGE_OF[v.pause&&v.pause.stage]||'Flow');
   const pause=v.pause&&v.pause.stage==='login'?`<div class="ft-pause"><b>Sign-in</b>: ${esc(v.pause.reason)}${ftLoginHtml(v)}
     <div class="ft-actions"><button class="go" data-ft-act="retry">Sign in and go on</button><button class="btn" data-ft-act="continue">Go on without a login</button></div></div>`:v.pause?`<div class="ft-pause"><b>${esc(pname)}</b>: ${esc(v.pause.reason)}
-    <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':pst&&pst.kind==='human'?'Go on':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':pst?'Retry this step':'Retry this phase'}</button>`:''}</div></div>`:'';
+    <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':v.pause.stage==='data'?'Go on without data':pst&&pst.kind==='human'?'Go on':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':v.pause.stage==='data'?'Try again':pst?'Retry this step':'Retry this phase'}</button>`:''}</div></div>`:'';
   const origin=v.options.rerunOf?`<div class="ft-sub ft-origin">Run again from ${esc(FT_FROM_NAME[v.options.rerunOf.from]||v.options.rerunOf.from)}. The earlier phases are kept from <button class="linkish" data-ft-go="${esc(v.options.rerunOf.id)}">the earlier test</button>.</div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(enS(v.static.verdict))}</span>`:'';
   box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}${v.costUsd&&(FT.defects||[]).length?' · '+ftMoney(v.costUsd/FT.defects.length)+' per confirmed defect':''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
   <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}${v.pause&&v.pause.stage==='login'?'':ftLoginHtml(v)}${origin}
-    <h5 class="ft-h">1 · Run ${gate}</h5>${ftStepRows(v,'start')}${ftRowsWith(v,FT_STAGES.slice(0,3))}${ftEnvRow(v)}${ftRowsWith(v,FT_STAGES.slice(3,4))}${FT_STAGES.slice(4).map(s=>ftStageRow(v,s)).join('')}${ftStepRows(v,'execute')}
+    <h5 class="ft-h">1 · Run ${gate}</h5>${ftStepRows(v,'start')}${ftRowsWith(v,FT_STAGES.slice(0,4))}${ftEnvRow(v)}${ftDataRow(v)}${FT_STAGES.slice(4).map(s=>ftStageRow(v,s)).join('')}${ftStepRows(v,'execute')}
 ${!busy&&!v.sample?ftRerunHtml(v):''}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}${ftStepRows(v,'confirm')}
     <h5 class="ft-h">3 · Autotests</h5>${ftAutotestsHtml(v)}
@@ -299,13 +316,13 @@ ${!busy&&!v.sample?ftRerunHtml(v):''}
 /* ---- data ---- */
 async function ftRefresh(force){
   let d;try{d=await api('/api/fulltest')}catch(e){return}
-  FT.cases=d.cases;FT.conf=d.confluence;FT.ag=d.agents;FT.draft=d.draft||null;
+  FT.cases=d.cases;FT.conf=d.confluence;FT.ag=d.agents;FT.draft=d.draft||null;FT.dataSets=d.dataSets||[];
   if(!FT.sel&&FT.cases.length)FT.sel=FT.cases[0].id;
   ftRenderList();
   if(FT.sel){
     try{
       const v=await api('/api/fulltest/'+FT.sel);
-      const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.analysis&&v.stages.analysis.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status,v.env&&v.env.status,v.env&&v.env.at,Object.values(v.steps||{}).map(x=>x.status+(x.note||''))]);
+      const sig=JSON.stringify([v.status,v.updatedAt,v.costUsd,v.docs,v.autotests,v.pause,v.stages.static.status,v.stages.whitebox.status,v.stages.analysis&&v.stages.analysis.status,v.stages.design.status,v.stages.api.status,v.stages.ui.status,v.confirm.status,v.env&&v.env.status,v.env&&v.env.at,v.data&&v.data.status+v.data.text,Object.values(v.steps||{}).map(x=>x.status+(x.note||''))]);
       FT.view=v;await ftDefects();await ftShareLoad();
       const dsig=JSON.stringify([(FT.defects||[]).map(d=>[d.state,d.jira&&d.jira.key,d.jira&&d.jira.status,d.retests.length,!!d.pending]),FT.share&&FT.share.posted]);
       if(force||sig+dsig!==FT.sig){FT.sig=sig+dsig;ftRenderDetail()}
@@ -313,7 +330,7 @@ async function ftRefresh(force){
   }else ftRenderDetail();
   if(force)ftRenderForm();
 }
-async function loadFullTests(){await ftRefresh(true);ftPoll();ftLoadAccuracy()}
+async function loadFullTests(){arLoad();await ftRefresh(true);ftPoll();ftLoadAccuracy()}
 /* Accuracy: precision from the tester's decisions (per layer, per confidence, per week) and the benchmark (lib/accuracy.js). */
 const FT_CONF_NAME={confirmed:'Repeated',likely:'Not repeated',check:'Check by hand'};
 async function ftLoadAccuracy(){

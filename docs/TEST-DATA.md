@@ -26,9 +26,21 @@ Lista **On the environment** pokazuje wszystko, co powstało i nie zostało usun
 
 Po każdym przebiegu QA MCP trafiają tu także rekordy, które agent utworzył i zostawił.
 
+## Dane w Full teście
+
+W opcjach Full testu wybierz zestaw w polu **Test data**. Pole pojawia się, gdy masz zapisany zestaw i wybrany test API albo UI.
+
+1. Dane powstają tuż przed wykonaniem testów, po sprawdzeniu środowiska.
+2. Zostają do końca testu, żeby przy potwierdzaniu wyników można było obejrzeć te same rekordy.
+3. Znikają, gdy potwierdzisz wyniki albo zatrzymasz test. Jeśli coś zostanie, test to pokaże.
+
+Gdy danych nie da się utworzyć, test staje i podaje odpowiedź serwera. Możesz spróbować ponownie, iść dalej bez danych albo przerwać.
+
+Retest potwierdzonego błędu tworzy te same dane od nowa, podstawia nowe id w nagranych krokach i na końcu usuwa rekordy.
+
 ## Kto korzysta z danych
 
-- QA MCP i testy UI dostają listę gotowych rekordów (testy UI, gdy strona jest w tej samej domenie co API).
+- QA MCP i testy UI dostają listę gotowych rekordów (testy UI, gdy strona jest w tej samej domenie co API). Dane przygotowane dla jednego Full testu widzi tylko ten test.
 - Test wydajności podpowiada ścieżki z ich prawdziwymi id.
 
 ## Zasady bezpieczeństwa
@@ -43,4 +55,3 @@ Po każdym przebiegu QA MCP trafiają tu także rekordy, które agent utworzył 
 - Gdy API nie ma żądania DELETE dla jakiegoś rekordu, Flawtrace go nie usunie i napisze o tym na liście.
 - Skutki uboczne, np. zmniejszony stan magazynu albo wysłany e-mail, nie są cofane.
 - Tego, co zostawiły testy UI i autotesty, lista nie obejmuje.
-- Przygotowania i sprzątania nie robi jeszcze sam Full test: oba przyciski klika tester.
