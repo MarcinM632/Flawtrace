@@ -75,8 +75,10 @@ function renderSources(){
   updateSetupBanner();
   $('#srcApiMeta').textContent=s.endpoints?s.endpoints+' endpoints':'';
   $('#srcRepoMeta').textContent=s.reposTotal?s.repos+' of '+s.reposTotal+' ready':'';
-  $('#srcSpecs').innerHTML=SRC.specs.length?SRC.specs.map((x,i)=>`<div class="src-row" data-i="${i}"><input data-k="name" value="${esc(x.name||'')}" placeholder="Name" aria-label="Name"><input data-k="url" value="${esc(x.url||'')}" placeholder="https://test.example.com/v3/api-docs" aria-label="Address of the OpenAPI or Swagger JSON"><button type="button" class="btn icon" data-del title="Remove"><svg width="13" height="13"><use href="#i-x"/></svg></button></div>`).join('')
-    :'<div class="muted-note">No specification yet. Add the address of an OpenAPI or Swagger document (JSON or YAML), or of a Swagger UI page.</div>';
+  const files=SRC.data.specFiles||[];
+  $('#srcSpecs').innerHTML=(SRC.specs.length?SRC.specs.map((x,i)=>`<div class="src-row" data-i="${i}"><input data-k="name" value="${esc(x.name||'')}" placeholder="Name" aria-label="Name"><input data-k="url" value="${esc(x.url||'')}" placeholder="https://test.example.com/v3/api-docs" aria-label="Address of the OpenAPI or Swagger JSON"><button type="button" class="btn icon" data-del title="Remove"><svg width="13" height="13"><use href="#i-x"/></svg></button></div>`).join('')
+    :files.length?'':'<div class="muted-note">No specification yet. Add the address of an OpenAPI or Swagger document (JSON or YAML), or of a Swagger UI page.</div>')
+    +files.map(f=>`<div class="src-file"><span class="src-file-n">${esc(f.title||f.name)}</span><span class="src-file-k">${f.observed?'seen by a Quick test':'uploaded file'} · ${f.operations} endpoint${f.operations===1?'':'s'}</span><button type="button" class="btn sm" data-spec-rm="${esc(f.name)}" aria-label="Remove ${esc(f.title||f.name)}">Remove</button></div>`).join('');
   $('#srcRepos').innerHTML=SRC.repos.length?SRC.repos.map((x,i)=>`<div class="src-row repo" data-i="${i}"><input data-k="name" value="${esc(x.name||'')}" placeholder="Name" aria-label="Name"><input data-k="url" value="${esc(x.url||'')}" placeholder="https://git.example.com/team/service.git or a local folder" aria-label="Clone address or local folder"><input data-k="branch" value="${esc(x.branch||'')}" placeholder="Branch" aria-label="Branch"><button type="button" class="btn icon" data-del title="Remove"><svg width="13" height="13"><use href="#i-x"/></svg></button></div>`).join('')
     :'<div class="muted-note">No repository yet.</div>';
 }
@@ -142,6 +144,11 @@ $('#srcApiSave').onclick=async()=>{
   }catch(e){$('#srcApiErr').textContent=e.message}
   srcBusy(b,false,'Save and import endpoints');
 };
+$('#srcSpecs').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-spec-rm]');if(!b)return;
+  if(!confirm('Remove this specification? The agents will no longer see its endpoints.'))return;
+  try{await api('/api/sources/specs/'+encodeURIComponent(b.dataset.specRm),{method:'DELETE'});SRC.data=await api('/api/sources');renderSources();refreshAvailability()}catch(err){$('#srcApiErr').textContent=err.message}
+});
 $('#srcSpecFile').onclick=()=>$('#srcSpecInput').click();
 $('#srcSpecInput').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;

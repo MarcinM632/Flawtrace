@@ -58,7 +58,7 @@ function qtRender(j) {
     ${j.error ? `<div class="chk bad">${esc(j.error)}</div>` : ''}
     ${cards.length ? `<div class="qt-cards">${cards.map(([k, v, c]) => `<div class="qt-card ${c || ''}"><b>${v}</b><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
     ${m && (m.notes || []).length ? `<div class="qt-notes">${m.notes.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
-    ${j.spec || j.kb ? `<div class="qt-notes">The rest of Flawtrace can now use this application: ${j.spec ? `observed API saved as <b class="mono">${esc(j.spec)}</b>` : ''}${j.spec && j.kb ? ', ' : ''}${j.kb ? `knowledge base <b class="mono">${esc(j.kb)}</b>` : ''} — Test design, QA MCP and the knowledge base read them like an uploaded specification.</div>` : ''}
+    ${j.spec || j.kb ? `<div class="qt-notes"><div>The rest of Flawtrace can now use this application: ${j.spec ? `observed API saved as <b class="mono">${esc(j.spec)}</b>` : ''}${j.spec && j.kb ? ', ' : ''}${j.kb ? `knowledge base <b class="mono">${esc(j.kb)}</b>` : ''} — Test design, QA MCP and the knowledge base read them like an uploaded specification.</div></div>` : ''}
     ${(j.aiChats || []).length ? `<div class="chk ai-found">An AI assistant / chat is on ${j.aiChats.map((c) => `<b>${esc(c.route)}</b>`).join(', ')} (${esc(j.aiChats[0].hint)}). <button class="btn sm" type="button" data-ai-from="${esc(j.aiChats[0].url)}">Test the assistant</button></div>` : ''}
     ${m ? `<div class="qt-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-v="${k}" aria-selected="${QT_VIEW === k}">${esc(l)}</button>`).join('')}</div><div class="qt-body">${qtBody(j)}</div>` : ''}
   </div>`;

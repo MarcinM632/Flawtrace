@@ -690,6 +690,7 @@ const server = http.createServer(async (req, res) => {
       if (!b || b.__tooLarge) return json(res, 413, { error: 'The file is too large' });
       try { const r = sources.uploadSpec(b.name, b.text); await toolsLib.refresh(r); return json(res, 200, r); } catch (e) { return json(res, 400, { error: e.message }); }
     }
+    { const sm = p.match(/^\/api\/sources\/specs\/([A-Za-z0-9._-]+)$/); if (sm && req.method === 'DELETE') try { sources.removeSpec(sm[1]); await toolsLib.refresh(); return json(res, 200, { ok: true }); } catch (e) { return json(res, e.status || 500, { error: e.message }); } }
     if (req.method === 'GET' && p === '/api/sources/knowledge') return json(res, 200, sources.knowledgeFiles());
     if (req.method === 'GET' && p === '/api/sources/app-model') return json(res, 200, sources.appModel());
     // Jednolita baza wiedzy per serwis (knowledge-base.js): status, pojedynczy dokument, ręczna (prze)budowa.

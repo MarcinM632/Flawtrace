@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const { encode, howOf, withBody } = require('./schema');
 const { learn, same: sameAnswer, translator } = require('./retest-data');
 
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -64,10 +65,9 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(ids.value(a.query || {}))) { if (Array.isArray(v)) v.forEach((x) => qs.append(k, String(x))); else if (v != null) qs.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v)); }
     const h = { Accept: 'application/json', ...headers, ...(a.headers || {}) };
-    let body;
-    if (a.body !== undefined && !['GET', 'HEAD'].includes(e.method)) { body = typeof a.body === 'string' ? a.body : JSON.stringify(ids.value(a.body)); h['Content-Type'] = h['Content-Type'] || 'application/json'; }
+    const enc = encode(['GET', 'HEAD'].includes(e.method) || a.body === undefined ? undefined : typeof a.body === 'string' ? a.body : ids.value(a.body), howOf(e), a.headers);
     try {
-      const res = await fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: h, body, signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: withBody(h, enc), body: enc.body, signal: AbortSignal.timeout(timeoutMs) });
       const text = await res.text();
       let data = text; try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
       if (res.ok && s.status >= 200 && s.status < 300) learn(ids, e, was, s.body, data);

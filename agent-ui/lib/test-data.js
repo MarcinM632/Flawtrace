@@ -4,6 +4,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { encode, howOf, withBody } = require('./schema');
 const plan = require('./test-data-plan');
 
 const AT_ONCE = 5, KEEP_SETS = 100, KEEP_BATCHES = 60, TIMEOUT = 30000;
@@ -30,10 +31,11 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   const hide = (a, s) => [a.authValue, ...String(a.authValue || '').split(/\s+/).slice(1)].filter((x) => x && x.length > 3).reduce((t, x) => t.split(x).join('***'), String(s));
 
   /** One request. Redirects are not followed: the authorization must not leave the environment. */
-  async function call(a, method, p, body) {
-    const headers = { Accept: 'application/json', ...(a.authValue ? { [a.authHeader || 'Authorization']: a.authValue } : {}), ...(body === null || body === undefined ? {} : { 'Content-Type': 'application/json' }) };
+  async function call(a, method, p, body, e) {
+    const headers = { Accept: 'application/json', ...(a.authValue ? { [a.authHeader || 'Authorization']: a.authValue } : {}) };
+    const enc = encode(body === null ? undefined : body, howOf(e));
     try {
-      const res = await fetchImpl(baseOf(a) + p, { method, headers, body: body === null || body === undefined ? undefined : JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT) });
+      const res = await fetchImpl(baseOf(a) + p, { method, headers: withBody(headers, enc), body: enc.body, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT) });
       const text = await res.text();
       let json = null; try { json = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
       const say = hide(a, text).replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -72,7 +74,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       const del = r && ix.item(r, 'delete'), got = /** @type {any[]} */ ([]);
       await pool(Array.from({ length: s.count }, (_, i) => i + 1), async (n) => {
         const at = plan.fill(s.path, { n, tag: batch.tag, ids }, true), body = plan.fill(s.body, { n, tag: batch.tag, ids });
-        const res = await call(a, s.method, at, body);
+        const res = await call(a, s.method, at, body, e);
         if (!res.ok) throw new Error(`Step "${s.name}": ${s.method} ${at.slice(0, 120)} answered ${res.say}`.replace('answered no answer', 'got no answer'));
         if (r) {
           const id = plan.idOf(res.json, { name: r.name, param: del ? del.param : '', location: res.location });
@@ -95,7 +97,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   async function wipe(batch, a) {
     const one = async (r) => {
       r.why = '';
-      if (!r.del) { r.why = 'The API has no way to delete it.'; if (r.read) { const g = await call(a, 'GET', r.read); if (g.status === 404 || g.status === 410) r.gone = true; } return; }
+      if (!r.del) { r.why = r.id === null ? 'The answer to its creation had no id, so it cannot be deleted from here.' : 'The API has no way to delete it.'; if (r.read) { const g = await call(a, 'GET', r.read); if (g.status === 404 || g.status === 410) r.gone = true; } return; }
       const d = await call(a, 'DELETE', r.del);
       const absent = d.status === 404 || d.status === 410;
       if (!d.ok && !absent) { r.why = `DELETE answered ${d.say}`; return; }

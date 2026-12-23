@@ -2,45 +2,37 @@
 // Used by the Tools tab (catalogue and change tracking) and by the API MCP server (calls on the test environment).
 const fs = require('fs');
 const path = require('path');
+const { alternatives, deref, flat, requestBody, wire } = require('./schema');
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
 
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'api';
 const ident = (s) => String(s || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase();
 
-/** Follows a local $ref such as "#/components/schemas/Order". External references are left as they are. */
-function deref(doc, node, seen = new Set()) {
-  if (!node || typeof node !== 'object' || !node.$ref || typeof node.$ref !== 'string' || !node.$ref.startsWith('#/')) return node;
-  if (seen.has(node.$ref)) return {};
-  seen.add(node.$ref);
-  const target = node.$ref.slice(2).split('/').reduce((o, k) => (o ? o[k.replace(/~1/g, '/').replace(/~0/g, '~')] : undefined), doc);
-  return deref(doc, target || {}, seen);
-}
-
 /** A short type label for a schema, for example "string", "integer", "Order", "array of Order". */
 function typeOf(doc, schema) {
   if (!schema) return 'any';
   if (schema.$ref) return schema.$ref.split('/').pop();
-  const s = deref(doc, schema);
+  const s = flat(doc, schema);
   if (s.type === 'array') return 'array of ' + typeOf(doc, s.items);
   return s.type || (s.properties ? 'object' : 'any');
 }
 
 /** Expands a schema into a compact example-like outline (depth limited), so an agent can build a request body. */
 function outline(doc, schema, depth = 0) {
-  const s = deref(doc, schema);
-  if (!s || depth > 4) return typeOf(doc, schema);
+  if (!schema || depth > 4) return typeOf(doc, schema);
+  const s = flat(doc, schema);
   if (s.enum) return s.enum.slice(0, 20).join(' | ');
   if (s.type === 'array') return [outline(doc, s.items, depth + 1)];
-  const all = s.allOf ? s.allOf.map((x) => deref(doc, x)) : [s];
-  const props = Object.assign({}, ...all.map((x) => x.properties || {}));
-  if (!Object.keys(props).length) return s.type || 'any';
-  const req = new Set(all.flatMap((x) => x.required || []));
+  const props = s.properties || {}, alts = alternatives(doc, s);
+  if (!Object.keys(props).length) return alts.length > 1 && depth < 4 ? { 'one of': alts.slice(0, 6).map((x) => outline(doc, x.raw, depth + 1)) } : s.type || 'any';
+  const req = new Set(s.required || []);
   const out = {};
   for (const [k, v] of Object.entries(props)) out[k + (req.has(k) ? '' : '?')] = outline(doc, v, depth + 1);
   return out;
 }
 
+/** @typedef {{ name: string, method: string, path: string, group: string, groupLabel: string, source: string, summary: string, read: boolean, params: any[], body: any, contentType?: string, deep?: string[], files?: string[] }} Endpoint */
 /**
  * Parses one specification. `source` names the specification (shown as the group of its endpoints when an
  * operation has no tag). Returns { title, version, servers, endpoints }.
@@ -50,9 +42,10 @@ function parseSpec(doc, source) {
   const servers = v2
     ? (doc.host ? [(doc.schemes && doc.schemes[0] ? doc.schemes[0] : 'https') + '://' + doc.host + (doc.basePath || '')] : [])
     : (doc.servers || []).map((s) => s.url).filter(Boolean);
-  const endpoints = [];
+  const endpoints = /** @type {Endpoint[]} */ ([]);
   const used = new Set();
-  for (const [p, item] of Object.entries(doc.paths || {})) {
+  for (const [p, raw] of Object.entries(doc.paths || {})) {
+    const item = deref(doc, raw);
     const shared = (item && item.parameters) || [];
     for (const m of METHODS) {
       const op = item && item[m];
@@ -61,25 +54,12 @@ function parseSpec(doc, source) {
       for (const raw of [...shared, ...(op.parameters || [])]) {
         const q = deref(doc, raw);
         if (!q || !q.name) continue;
-        if (q.in === 'body') {
-          params.push({ name: 'body', in: 'body', required: !!q.required, type: typeOf(doc, q.schema) });
-          continue;
-        }
+        if (q.in === 'body' || q.in === 'formData') continue; // below, as the request body
         const sch = q.schema ? deref(doc, q.schema) : q;
         params.push({ name: q.name, in: q.in, required: !!q.required, type: typeOf(doc, sch), ...(sch.enum ? { enum: sch.enum.slice(0, 30) } : {}) });
       }
-      let body = null;
-      if (op.requestBody) {
-        const rb = deref(doc, op.requestBody);
-        const ct = rb.content && (rb.content['application/json'] || Object.values(rb.content)[0]);
-        if (ct) {
-          body = outline(doc, ct.schema);
-          params.push({ name: 'body', in: 'body', required: !!rb.required, type: typeOf(doc, ct.schema) });
-        }
-      } else {
-        const b = (op.parameters || []).map((x) => deref(doc, x)).find((x) => x && x.in === 'body');
-        if (b) body = outline(doc, b.schema);
-      }
+      const rb = requestBody(doc, op, shared);
+      if (rb) params.push({ name: 'body', in: 'body', required: rb.required, type: rb.schema ? typeOf(doc, rb.schema) : 'any' });
       const tag = (op.tags && op.tags[0]) || source;
       let name = ident(op.operationId || (m + '_' + p));
       if (!name) name = ident(m + '_' + p);
@@ -96,15 +76,25 @@ function parseSpec(doc, source) {
         summary: String(op.summary || op.description || '').split('\n')[0].slice(0, 200),
         read: m === 'get' || m === 'head' || m === 'options',
         params,
-        body,
+        body: rb && rb.schema ? outline(doc, rb.schema) : null,
+        ...wire(rb),
       });
     }
   }
   return { title: (doc.info && doc.info.title) || source, version: (doc.info && doc.info.version) || '', servers, endpoints };
 }
 
-/** Loads every *.json specification in a folder. A file that does not parse is reported, not thrown. */
+const read = new Map(); // folder -> { sign, cat }: several specifications of a few MB take a second to read, and pages ask often
+/** Loads every *.json specification in a folder, again only when a file changed. A file that does not parse is reported, not thrown. */
 function loadFolder(dir) {
+  let sign = '';
+  try { sign = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'sources.json').sort().map((f) => { const s = fs.statSync(path.join(dir, f), { bigint: true }); return `${f} ${s.size} ${s.mtimeNs} ${s.ctimeNs} ${s.ino}`; }).join('\n'); } catch (_) { sign = ''; }
+  const old = read.get(dir);
+  let cat = old && sign && old.sign === sign ? old.cat : null;
+  if (!cat) { cat = readFolder(dir); if (read.size > 20) read.clear(); read.set(dir, { sign, cat }); }
+  return { specs: [...cat.specs], errors: [...cat.errors], endpoints: [...cat.endpoints] };
+}
+function readFolder(dir) {
   const specs = [];
   const errors = [];
   let files = [];
@@ -113,6 +103,14 @@ function loadFolder(dir) {
     const source = f.replace(/\.json$/, '');
     try { specs.push({ source, ...parseSpec(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')), source) }); }
     catch (e) { errors.push({ source, error: e.message }); }
+  }
+  // Two specifications may use one operation name (list_users): the later one gets the name of its specification added,
+  // so a name always means one endpoint.
+  const names = new Set();
+  for (const s of specs) for (const e of s.endpoints) {
+    const own = e.name; let n = own;
+    for (let i = 1; names.has(n); i++) n = `${own}_${ident(s.source)}${i > 1 ? '_' + i : ''}`;
+    e.name = n; names.add(n);
   }
   return { specs, errors, endpoints: specs.flatMap((s) => s.endpoints) };
 }

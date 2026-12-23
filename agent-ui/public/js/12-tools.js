@@ -61,8 +61,8 @@ function renderTools(){
       if(!eps.length&&(TL.q||TL.changed))continue;
       shown+=eps.length;
       const open=TL.open.has(g.key)||((TL.q||TL.changed)&&eps.length>0);
-      const marks=g.endpoints.filter(e=>e.mark).length;
-      gh+=`<div class="tl-grp"><button class="tl-gh" data-g="${esc(g.key)}" aria-expanded="${open}"><span class="tl-car">${open?'▾':'▸'}</span><span class="tl-gn">${esc(g.label)}</span><span class="mono tl-gk">${esc(g.key)}</span>${marks?`<span class="tl-mk changed">${marks} changed</span>`:''}<span class="su-n">${g.endpoints.length}</span></button>`;
+      const fresh=g.endpoints.filter(e=>e.mark&&e.mark.kind==='new').length,marks=g.endpoints.filter(e=>e.mark&&e.mark.kind!=='new').length;
+      gh+=`<div class="tl-grp"><button class="tl-gh" data-g="${esc(g.key)}" aria-expanded="${open}"><span class="tl-car">${open?'▾':'▸'}</span><span class="tl-gn">${esc(g.label)}</span><span class="mono tl-gk">${esc(g.key)}</span>${fresh?`<span class="tl-mk new">${fresh} new</span>`:''}${marks?`<span class="tl-mk changed">${marks} changed</span>`:''}<span class="su-n">${g.endpoints.length}</span></button>`;
       if(open){
         gh+='<div class="tl-eps">'+eps.map(e=>{
           const k=e.name,op=TL.ep.has(k);

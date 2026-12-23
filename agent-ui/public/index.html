@@ -777,7 +777,7 @@
           </div>
           <div class="row2">
             <div class="field"><label for="tmTrKey">API key</label><input id="tmTrKey" type="password" autocomplete="new-password"></div>
-            <div class="field"><label for="tmTrProject">Project id <span class="opt">and suite id, if the project has suites</span></label><div class="tm-pair"><input id="tmTrProject" placeholder="12" autocomplete="off"><input id="tmTrSuite" placeholder="suite" autocomplete="off"></div></div>
+            <div class="field"><label for="tmTrProject">Project id <span class="opt">and suite id, if the project has suites</span></label><div class="tm-pair"><input id="tmTrProject" placeholder="12" autocomplete="off"><input id="tmTrSuite" aria-label="Suite id" placeholder="suite" autocomplete="off"></div></div>
           </div>
           <div class="src-save"><button type="button" class="btn" data-tm-save="testrail">Save</button><button type="button" class="btn" data-tm-check="testrail">Check</button><button type="button" class="btn danger-t" data-tm-clear="testrail">Remove</button><span class="tm-out" id="tmTestrailOut"></span></div>
         </details>
@@ -842,8 +842,8 @@
         <p class="help">The password is used only during this test and is never saved.</p>
       </details>
       <fieldset class="qt-mode">
-        <label><input type="radio" name="qtMode" value="safe" checked> <b>Safe</b> — explore and find defects; nothing is sent to the application (every write is blocked)</label>
-        <label><input type="radio" name="qtMode" value="test"> <b>Test environment</b> — also test the forms with boundary values; <em>this submits data</em></label>
+        <label><input type="radio" name="qtMode" value="safe" checked> <span><b>Safe</b> — explore and find defects; nothing is sent to the application (every write is blocked)</span></label>
+        <label><input type="radio" name="qtMode" value="test"> <span><b>Test environment</b> — also test the forms with boundary values; <em>this submits data</em></span></label>
         <label class="qt-confirm" hidden><input type="checkbox" id="qtConfirm"> This address is a test environment, data may be created there</label>
       </fieldset>
       <button class="btn" type="submit" id="qtGo"><svg width="14" height="14"><use href="#i-play"/></svg> Test this application</button>
@@ -1112,12 +1112,12 @@
     <details class="cx-more"><summary>Send generated tests to a repository as a pull request</summary>
       <p class="help">A new branch with one commit in the folder you choose, and a pull/merge request. Nothing on an existing branch changes.</p>
       <form id="ciPub" class="cx-grid" autocomplete="off">
-        <div class="cx-field"><span class="cx-lbl">Where</span><select id="ciPubProv"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></div>
-        <div class="cx-field"><span class="cx-lbl">Repository</span><input id="ciPubRepo" placeholder="owner/name"></div>
-        <div class="cx-field"><span class="cx-lbl">Folder</span><input id="ciPubFolder" placeholder="tests/flawtrace"></div>
-        <div class="cx-field"><span class="cx-lbl">Target branch</span><input id="ciPubBase" placeholder="the default branch"></div>
-        <div class="cx-field ci-gl" hidden><span class="cx-lbl">GitLab address</span><input id="ciPubApi" placeholder="https://gitlab.com"></div>
-        <div class="cx-field"><span class="cx-lbl">Access token</span><input id="ciPubTok" type="password" autocomplete="new-password"></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciPubProv">Where</label><select id="ciPubProv"><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciPubRepo">Repository</label><input id="ciPubRepo" placeholder="owner/name"></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciPubFolder">Folder</label><input id="ciPubFolder" placeholder="tests/flawtrace"></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciPubBase">Target branch</label><input id="ciPubBase" placeholder="the default branch"></div>
+        <div class="cx-field ci-gl" hidden><label class="cx-lbl" for="ciPubApi">GitLab address</label><input id="ciPubApi" placeholder="https://gitlab.com"></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciPubTok">Access token</label><input id="ciPubTok" type="password" autocomplete="new-password"></div>
         <label class="cx-opt cx-full"><input type="checkbox" id="ciPubPipe" checked><span><b>Add a pipeline that runs them</b><small>GitHub: <code>.github/workflows/flawtrace-tests.yml</code>. GitLab: a file to include, so your .gitlab-ci.yml is not touched.</small></span></label>
         <small class="cx-hint cx-full" id="ciPubHelp"></small>
         <div class="cx-inline cx-full"><button class="btn sm" type="submit">Save</button><button class="btn sm" type="button" id="ciPubTest">Check access</button><button class="btn sm" type="button" id="ciSendSaved">Send all saved tests</button><span id="ciPubMsg" class="ci-msg"></span></div>
@@ -1127,21 +1127,21 @@
     <details class="cx-more"><summary>CI tokens <span id="ciToksN"></span></summary>
       <p class="help">A pipeline file uses a token to reach Flawtrace. Each token is shown once; revoke one to cut a pipeline off.</p>
       <div id="ciToks" class="ci-toks"></div>
-      <div class="cx-inline"><input id="ciTokName" placeholder="Name, for example GitHub shop-api" maxlength="60"><button class="btn sm" id="ciTokGo" type="button">Create token</button></div>
+      <div class="cx-inline"><input id="ciTokName" aria-label="Name of the token" placeholder="Name, for example GitHub shop-api" maxlength="60"><button class="btn sm" id="ciTokGo" type="button">Create token</button></div>
       <div id="ciTokNew" hidden></div>
     </details>
     <details class="cx-more" id="ciAiBox"><summary>AI use of change reviews <span id="ciAiUsed" class="cx-dim"></span></summary>
       <p class="help">Change reviews count towards the workspace's daily token budget (Settings › AI provider). Past a limit here, a review runs only the automatic checks (secrets, vulnerable dependencies) and says so on the pull request.</p>
       <form id="ciAi" class="cx-grid" autocomplete="off">
-        <div class="cx-field"><span class="cx-lbl">Model for reviews</span><input id="ciAiModel" placeholder="the model set in Settings › AI provider"></div>
-        <div class="cx-field"><span class="cx-lbl">Tokens per review at most</span><input id="ciAiMax" type="number" min="5000" step="1000"></div>
-        <div class="cx-field"><span class="cx-lbl">Tokens per day for reviews (0 = no limit)</span><input id="ciAiDay" type="number" min="0" step="10000"></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciAiModel">Model for reviews</label><input id="ciAiModel" placeholder="the model set in Settings › AI provider"></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciAiMax">Tokens per review at most</label><input id="ciAiMax" type="number" min="5000" step="1000"></div>
+        <div class="cx-field"><label class="cx-lbl" for="ciAiDay">Tokens per day for reviews (0 = no limit)</label><input id="ciAiDay" type="number" min="0" step="10000"></div>
         <div class="ci-row"><button class="btn sm" type="submit">Save</button><span id="ciAiMsg" class="ci-msg"></span></div>
       </form>
     </details>
     <details class="cx-more" id="ciOtherBox"><summary>Other CI systems: Jenkins, Bitbucket, Azure DevOps</summary>
       <p class="help">The same change review in another CI. The findings appear as one comment on the pull request, kept up to date (Bitbucket and Azure Repos, and Jenkins building a GitHub or Bitbucket pull request, with the token the file names), in the CI's test results (<code>test-results/flawtrace-review.xml</code>), in the job log and in <code>flawtrace-review.md</code>. Comments on single lines are for GitHub and GitLab only. Create a CI token above and store it as the secret the file names.</p>
-      <div class="cx-inline"><select id="ciOtherProv"><option value="jenkins">Jenkins</option><option value="bitbucket">Bitbucket Pipelines</option><option value="azure">Azure Pipelines</option></select><code id="ciOtherPath"></code><button class="btn sm" type="button" id="ciOtherCopy">Copy</button></div>
+      <div class="cx-inline"><select id="ciOtherProv" aria-label="CI system"><option value="jenkins">Jenkins</option><option value="bitbucket">Bitbucket Pipelines</option><option value="azure">Azure Pipelines</option></select><code id="ciOtherPath"></code><button class="btn sm" type="button" id="ciOtherCopy">Copy</button></div>
       <pre id="ciOther" class="ci-pre"></pre>
     </details>
     <details class="cx-more"><summary>Webhook secret</summary>

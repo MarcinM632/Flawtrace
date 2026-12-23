@@ -19,13 +19,15 @@ function findings(map) {
     const bad = Object.keys(a.statuses || {}).filter((s) => +s >= 500);
     if (!bad.length) continue;
     const pg = a.pages && a.pages[0];
-    add({ kind: 'server-error', severity: 'Critical', title: `${a.method} ${a.path} answers ${bad.join('/')}`, where: `${a.method} ${a.path}`, detail: `Called by ${a.pages.join(', ') || 'the application'}; statuses seen: ${JSON.stringify(a.statuses)}`, evidence: a.response ? JSON.stringify(a.response.schema).slice(0, 300) : '', screenshot: pg && pageOf(pg) && pageOf(pg).screenshot });
+    add({ kind: 'server-error', severity: 'Critical', title: `${a.method} ${a.origin || ''}${a.path} answers ${bad.join('/')}`, where: `${a.method} ${a.origin || ''}${a.path}`, detail: `Called by ${a.pages.join(', ') || 'the application'}; statuses seen: ${JSON.stringify(a.statuses)}`, evidence: a.response ? JSON.stringify(a.response.schema).slice(0, 300) : '', screenshot: pg && pageOf(pg) && pageOf(pg).screenshot });
   }
   // 3. Martwe linki (dokument 404/410) i brakujące zasoby strony.
+  const told = new Set(); // one address can fail more than once: it is one finding
   for (const f of map.failed || []) {
+    const key = `${f.kind} ${f.url} ${f.status || f.error}`; if (told.has(key)) continue; told.add(key);
     const path = (() => { try { return new URL(f.url).pathname; } catch (_) { return f.url; } })();
     if (f.kind === 'document' && (f.status === 404 || f.status === 410)) {
-      add({ kind: 'broken-link', severity: 'Major', title: `Link${f.from && f.from.text ? ` "${f.from.text}"` : ''}${f.from ? ` on ${f.from.page}` : ''} leads to ${f.status} (${path})`, where: path, detail: `GET ${path} → ${f.status}`, evidence: `${f.method} ${f.url} → ${f.status}` });
+      add({ kind: 'broken-link', severity: 'Major', title: f.from ? `Link${f.from.text ? ` "${f.from.text}"` : ''} on ${f.from.page} leads to ${f.status} (${path})` : `The address ${path} answers ${f.status}`, where: path, detail: `GET ${path} → ${f.status}`, evidence: `${f.method} ${f.url} → ${f.status}` });
     } else if (f.kind === 'document' && f.status >= 500) {
       add({ kind: 'server-error', severity: 'Critical', title: `Page ${path} answers ${f.status}`, where: path, detail: `GET ${path} → ${f.status}`, evidence: `${f.method} ${f.url} → ${f.status}` });
     } else if (f.status >= 400 && /image|script|stylesheet|font/.test(f.kind || '')) {
@@ -34,6 +36,8 @@ function findings(map) {
       add({ kind: 'request-failed', severity: 'Minor', title: `Request failed on ${f.page}: ${path}`, where: f.page, detail: f.error, evidence: `${f.method} ${f.url}: ${f.error}` });
     }
   }
+  // A page that opens and shows nothing at all.
+  for (const p of map.pages || []) if (p.blank && p.status < 400) add({ kind: 'blank-page', severity: 'Major', title: `Page ${p.route} is blank`, where: p.route, detail: 'It opened without an error and shows no text, picture or field', evidence: p.url, screenshot: p.screenshot });
   // 4. console.error — sygnał, nie zawsze defekt: Minor, jeden wpis na stronę.
   const byPage = new Map();
   for (const c of map.console || []) { if (!byPage.has(c.page)) byPage.set(c.page, []); byPage.get(c.page).push(c.text); }
@@ -51,7 +55,7 @@ function findings(map) {
   for (const a of map.api || []) {
     if (!a.ms || !a.ms.length) continue;
     const med = [...a.ms].sort((x, y) => x - y)[Math.floor(a.ms.length / 2)];
-    if (med > SLOW_API_MS) add({ kind: 'slow', severity: 'Minor', title: `${a.method} ${a.path} answers in ${(med / 1000).toFixed(1)} s (median)`, where: `${a.method} ${a.path}`, detail: `${a.ms.length} calls, median ${med} ms (limit ${SLOW_API_MS} ms)`, evidence: '' });
+    if (med > SLOW_API_MS) add({ kind: 'slow', severity: 'Minor', title: `${a.method} ${a.origin || ''}${a.path} answers in ${(med / 1000).toFixed(1)} s (median)`, where: `${a.method} ${a.origin || ''}${a.path}`, detail: `${a.ms.length} calls, median ${med} ms (limit ${SLOW_API_MS} ms)`, evidence: '' });
   }
   const order = { Critical: 0, Major: 1, Minor: 2 };
   return out.sort((a, b) => order[a.severity] - order[b.severity]);

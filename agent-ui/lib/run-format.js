@@ -62,7 +62,7 @@ async function endpointContracts(names) {
     const e = eps.find((x) => x.name === n);
     if (!e) return { tool: n, error: 'not in the catalogue' };
     return { tool: e.name, method: e.method, path: e.path, group: e.groupLabel || '', readOnly: !!e.read,
-      input: { params: (e.params || []).filter((p) => p.in !== 'body').map((p) => p.name), body: e.body || null }, response: {} };
+      input: { params: (e.params || []).filter((p) => p.in !== 'body').map((p) => p.name), body: e.body || null, ...(e.contentType ? { contentType: e.contentType } : {}) }, response: {} };
   });
 }
 

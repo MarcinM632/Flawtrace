@@ -22,7 +22,10 @@ function schemaOf(sh) {
 /** OpenAPI 3 z obserwowanych wywołań. Każda operacja ma x-observed (ile razy, z których stron, jakie statusy). */
 function toOpenApi(map) {
   const paths = {};
-  for (const a of map.api || []) {
+  // One specification is one server: the one most of the API answers from (the site, or its api. host).
+  const hosts = {}; for (const a of map.api || []) { const o = a.origin || map.origin; hosts[o] = (hosts[o] || 0) + 1; }
+  const server = Object.keys(hosts).sort((a, b) => hosts[b] - hosts[a])[0] || map.origin;
+  for (const a of (map.api || []).filter((x) => (x.origin || map.origin) === server)) {
     const p = a.path;
     const item = paths[p] || (paths[p] = {});
     const params = [...p.matchAll(/\{(\w+)\}/g)].map((m, i) => ({ name: i ? `${m[1]}${i + 1}` : m[1], in: 'path', required: true, schema: { type: 'string' } }));
@@ -49,8 +52,8 @@ function toOpenApi(map) {
   }
   return {
     openapi: '3.0.3',
-    info: { title: `Observed API of ${map.origin}`, version: map.finishedAt || new Date().toISOString(), description: 'Built by the Flawtrace explorer from the traffic of a real browser. Only what the application did is here; field limits are not known from traffic.' },
-    servers: [{ url: map.origin }],
+    info: { title: `Observed API of ${map.origin}`, version: String(map.finishedAt || new Date().toISOString()).slice(0, 10), description: 'Built by the Flawtrace explorer from the traffic of a real browser. Only what the application did is here; field limits are not known from traffic.' },
+    servers: [{ url: server }],
     paths,
     'x-flawtrace-source': 'explorer',
   };

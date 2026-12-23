@@ -10,7 +10,7 @@ function scalar(t) {
   if (t === '' || t === '~' || /^(null|Null|NULL)$/.test(t)) return null;
   if (/^(true|True|TRUE)$/.test(t)) return true;
   if (/^(false|False|FALSE)$/.test(t)) return false;
-  if (/^[-+]?\d+$/.test(t)) { const n = Number(t); return Number.isSafeInteger(n) ? n : t; }
+  if (/^[-+]?\d+$/.test(t)) return Number(t); // a 64-bit limit is rounded, as in JSON
   if (/^0o[0-7]+$/.test(t)) return parseInt(t.slice(2), 8);
   if (/^0x[0-9a-fA-F]+$/.test(t)) return parseInt(t.slice(2), 16);
   if (/^[-+]?(\.\d+|\d+(\.\d*)?)([eE][-+]?\d+)?$/.test(t)) return Number(t);

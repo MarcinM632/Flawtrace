@@ -3,6 +3,7 @@
 // requests is lib/test-data.js.
 const model = require('./app-model');
 const tech = require('./test-techniques');
+const { FORM, MULTI, alternatives, isJson, requestBody } = require('./schema');
 const { SECRET_FIELD } = require('./secrets');
 
 const MAX_STEPS = 20, MAX_COUNT = 100, MAX_TOTAL = 300, MAX_BODY = 50000;
@@ -23,6 +24,8 @@ function match(endpoints, method, path) {
   const params = (e) => model.segs(e.path).filter(model.isParam).length;
   return hits.sort((a, b) => params(a) - params(b))[0] || null;
 }
+/** A sign-in makes no record, though it is a POST like the others. */
+const SESSION = /^(log|sign)[-_]?(in|on|out|off)$|^(authenticate|authorize|refresh([-_]?token)?|token)$/i;
 /** What a catalogue can do: which endpoints create a record, and how that record is deleted and read. */
 function index(endpoints) {
   const g = model.group(endpoints);
@@ -40,7 +43,7 @@ function index(endpoints) {
     const top = g.all.find((x) => x !== r && x.path === '/' + r.name && x.ops[kind][0]);
     return top ? { path: top.path, param: model.segs(top.ops[kind][0].path).pop().slice(1, -1), own: false } : null;
   };
-  return { ...g, creates, item, creatable: (r) => !!(r && r.ops.create.length) };
+  return { ...g, creates, item, creatable: (r) => !!(r && r.ops.create.length && !(SESSION.test(r.name) && !item(r, 'read') && !item(r, 'delete'))) };
 }
 
 /* ------------------------------------------------ created record ------------------------------------------------ */
@@ -49,10 +52,12 @@ const goodId = (v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v
 /** The id of the record in the answer to its creation, or undefined. name: the resource, param: of its item path. */
 function idOf(json, { name = '', param = '', location = '' } = {}) {
   const one = model.singular(name);
-  const keys = [param, 'id', '_id', 'ID', 'Id', 'uuid', one + 'Id', one + '_id', one + 'ID'].filter(Boolean);
+  // {customer_gid} and {Sid} name their key by the last word: gid, sid.
+  const last = (param.match(/[A-Za-z][a-z]*$/) || [''])[0].toLowerCase();
+  const keys = [param, param && param[0].toLowerCase() + param.slice(1), 'id', '_id', 'ID', 'Id', 'uuid', one + 'Id', one + '_id', one + 'ID', /id$/.test(last) ? last : ''].filter(Boolean);
   const from = (o) => { for (const k of keys) if (o && typeof o === 'object' && !Array.isArray(o) && goodId(o[k])) return o[k]; return undefined; };
   let id = from(json);
-  if (id === undefined && json && typeof json === 'object') for (const k of ['data', 'result', 'item', one]) if (id === undefined) id = from(json[k]);
+  if (id === undefined && json && typeof json === 'object') for (const k of ['data', 'result', 'item', 'metadata', one]) if (id === undefined) id = from(json[k]);
   if (id === undefined && location) {
     const s = model.segs(String(location).replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0]);
     if (s.length > 1 && model.singular(s[s.length - 2]) === one) { let v = ''; try { v = decodeURIComponent(s[s.length - 1]); } catch (_) { /* not an id */ } if (goodId(v)) id = v; }
@@ -80,12 +85,14 @@ function addresses(ix, endpoint, at, id, sent) {
 const typeOf = (s) => (Array.isArray(s.type) ? s.type.find((t) => t !== 'null') : s.type) || (s.properties ? 'object' : s.items ? 'array' : 'string');
 const REF = /^(.+?)(?:_id|_ids|-id|Id|Ids|ID|IDs)$/;
 const FIT = /** @type {Array<[RegExp, string]>} */ ([[/phone|mobile|^tel/i, '+48600100200'], [/country/i, 'PL'], [/currency/i, 'EUR'], [/zip|postal/i, '00-001'], [/locale|language|^lang$/i, 'en']]);
+/** Values for a field with a pattern: the first that fits is taken. */
+const TRY = ['qa', 'QA', 'Test', '1', '10', '1000', '123456789', '123456789012345678', 'https://example.com/a', 'qa@example.com', '2026-01-15', '10:00', '1.0.0', '1.00', 'PL', 'EUR', 'en-GB', '00-001', '+48600100200', '#336699', '3fa85f64-5717-4562-b3fc-2c963f66afa6', '3fa85f6457174562b3fc2c963f66afa6', '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b', '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08', 'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'];
 const fits = (s, v) => (s.maxLength == null || v.length <= s.maxLength) && (s.minLength == null || v.length >= s.minLength) && !(s.pattern && !safeTest(s.pattern, v));
 const safeTest = (p, v) => { if (String(p).length > 200) return false; try { return new RegExp(p, 'u').test(v); } catch (_) { return false; } };
 
 /** A valid value for a text field, new in every record where the name says it should be. */
 function text(name, s, note, owner = '') {
-  if (s.enum && s.enum.length) return s.enum[0];
+  if (s.enum && s.enum.length) return tech.validValue(s);
   const past = /birth|dob|born/i.test(name), late = /(^|[_a-z])(end|to|until|expir|due|valid)/i.test(name);
   if (s.format === 'date') return past ? '1990-01-15' : `{{today+${late ? 8 : 1}}}`;
   if (s.format === 'date-time') return past ? '1990-01-15T10:00:00Z' : `{{today+${late ? 8 : 1}}}T10:00:00Z`;
@@ -93,14 +100,14 @@ function text(name, s, note, owner = '') {
   const room = s.maxLength == null ? 200 : s.maxLength;
   if ((s.format === 'email' || /e-?mail/i.test(name)) && !s.pattern && room >= 24) return 'qa-{{unique}}@example.com';
   if (s.format === 'password' || /pass(word|wd)/i.test(name)) return ex !== undefined ? ex : 'Test-{{unique}}-Aa1!';
-  if (!s.format && !s.pattern && /name|title|login|code|sku|slug|label|number|subject|description/i.test(name)) {
+  if (!s.format && !s.pattern && !FIT.some(([re]) => re.test(name)) && /name|title|login|code|sku|slug|label|number|subject|description/i.test(name)) {
     const words = ex !== undefined ? String(ex) : 'Test ' + (/^(name|title)$/i.test(name) && owner ? model.words(owner) : model.words(name)).join(' ');
     for (const v of /user|login|code|sku|slug|number/i.test(name) ? ['qa-{{unique}}', '{{unique}}'] : [`${words} {{unique}}`, '{{unique}}']) if (v.replace('{{unique}}', 'ft0000-100').length <= room) return v;
   }
-  if (ex !== undefined && typeof ex !== 'object') return ex;
+  if (ex !== undefined && typeof ex !== 'object') return String(ex);
   if (s.default !== undefined && typeof s.default !== 'object') return s.default;
   if (!s.format) for (const [re, v] of FIT) if (re.test(name) && fits(s, v)) return v;
-  const v = tech.validValue({ ...s, type: 'string', name });
+  const v = s.pattern ? TRY.find((x) => fits(s, x)) || tech.validValue({ ...s, type: 'string', name }) : tech.validValue({ ...s, type: 'string', name });
   if (s.pattern && !fits(s, String(v))) note(`"${name}" must match ${String(s.pattern).slice(0, 80)}: enter a value that does.`);
   return v;
 }
@@ -121,6 +128,7 @@ function draft(docs, endpoints, want, have = []) {
     const parts = model.segs(e.path).filter((s) => !model.isParam(s)).map((s) => s.replace(/[^A-Za-z0-9_-]/g, '-'));
     let n = parts[parts.length - 1] || 'step';
     if ((taken.has(n) || RESERVED.test(n)) && parts.length > 1) n = parts.slice(-2).join('-');
+    n = n.slice(-34).replace(/^-+/, '') || 'step';
     const base = n; for (let i = 2; taken.has(n) || RESERVED.test(n); i++) n = `${base}-${i}`;
     taken.add(n); return n;
   };
@@ -134,7 +142,7 @@ function draft(docs, endpoints, want, have = []) {
   const add = (e, r) => {
     if (steps.length + have.length >= MAX_STEPS) { notes.add(`A set has at most ${MAX_STEPS} steps; the rest was left out.`); return; }
     if (r) open.add(r.path);
-    const s = model.segs(e.path);
+    const s = model.segs(e.path.split('#')[0]); // Box tells operations of one address apart with #
     const path = '/' + s.map((x, i) => {
       if (!model.isParam(x)) return x;
       const name = x.slice(1, -1), parent = ix.res.get('/' + s.slice(0, i).join('/')), m = name.match(REF);
@@ -149,19 +157,26 @@ function draft(docs, endpoints, want, have = []) {
     if (r) { byPath.set(r.path, name); open.delete(r.path); }
   };
   const bodyOf = (o, e) => {
-    const p = [...(o.op.parameters || []), ...(o.shared || [])].map((x) => tech.flat(o.doc, x));
+    const p = [...(o.op.parameters || []), ...(o.shared || [])].map((x) => tech.flat(o.doc, x)), rb = requestBody(o.doc, o.op, o.shared || []);
     let schema = null;
-    if (o.op.requestBody) {
-      const content = tech.flat(o.doc, o.op.requestBody).content || {};
-      const type = Object.keys(content).find((t) => /json/i.test(t));
-      if (type) schema = content[type].schema; else if (Object.keys(content).length) notes.add(`${e.method} ${e.path} takes ${Object.keys(content)[0]}; only JSON can be sent here.`);
-    } else { const b = p.find((x) => x.in === 'body'); if (b) schema = b.schema; else if (p.some((x) => x.in === 'formData')) notes.add(`${e.method} ${e.path} takes a form; only JSON can be sent here.`); }
+    if (rb && (isJson(rb.type) || [FORM, MULTI].some((t) => rb.type.toLowerCase().startsWith(t)))) schema = rb.schema; else if (rb) notes.add(`${e.method} ${e.path} takes ${rb.type}; only JSON and forms can be sent here.`);
+    if (rb && rb.files.length) notes.add(`${e.method} ${e.path}: ${rb.files.join(', ')} is a file; the text you enter is sent as its content.`);
     for (const q of p) if (q.in === 'query' && q.required) notes.add(`${e.method} ${e.path}: add the parameter ${q.name} to the path (?${q.name}=…).`);
     return schema ? sample(o.doc, schema, '', 0, e) : null;
   };
   const sample = (doc, raw, name, depth, e) => {
     let s = tech.flat(doc, raw);
-    if (!s.properties && !s.type) { const alt = (s.oneOf || s.anyOf || []).map((x) => tech.flat(doc, x)).find((x) => typeOf(x) !== 'null'); if (alt) s = alt; }
+    for (let i = 0; i < 4; i++) {
+      const alts = alternatives(doc, s);
+      if (alts.length < 2) break; // else: the first alternative, with the word that tells the server which one it is
+      const { oneOf, anyOf, discriminator: d, ...own } = s, a = alts[0];
+      s = tech.flat(doc, { ...own, allOf: [a.raw] });
+      if (d && d.propertyName) {
+        const ref = String(a.raw.$ref || ''), word = (Object.entries(d.mapping || {}).find(([, v]) => v === ref || ref.endsWith('/' + v)) || [ref.split('/').pop()])[0];
+        const was = tech.flat(doc, (s.properties || {})[d.propertyName]);
+        if (word && !(was.enum && was.enum.length === 1)) s = { ...s, properties: { ...s.properties, [d.propertyName]: { type: 'string', enum: [word] } }, required: [...new Set([...(s.required || []), d.propertyName])] };
+      }
+    }
     const t = typeOf(s), where = `${e.method} ${e.path}`;
     if (t === 'object') {
       if (depth > 5) return {};
@@ -179,7 +194,7 @@ function draft(docs, endpoints, want, have = []) {
           if (ref) { out[k] = typeOf(f) === 'array' ? [ref] : ref; continue; }
           if (!req.has(k)) continue;
           notes.add(`${where}: "${k}" needs the id of a record that exists; enter it.`);
-        } else if (req.size && !req.has(k)) continue;
+        } else if (!req.has(k) && (req.size || (depth > 2 && ['object', 'array'].includes(typeOf(f))))) continue;
         out[k] = sample(doc, v, k, depth + 1, e);
       }
       return out;

@@ -36,7 +36,11 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
         url: j.url, maxPages: j.maxPages, login: secret.username ? { username: secret.username, password: secret.password } : null,
         allowWrites: false, screenshotDir: dirOf(j.id),
         onProgress: (p) => { if (j.cancel) throw new Error('cancelled'); log(j, p.text); },
+        site: { headers: {} }, // the whole site: www., an API on its own host, a sign-in on another address
       });
+      if (map.wall) throw new Error(`The site stopped the test browser (${map.wall.by || 'a bot check'}). Let it in for UI Tests: "Access to the site" there explains how.`);
+      if (!map.pages.some((p) => p.status)) throw new Error(`No page of the application could be opened. ${(map.notes || []).join(' ') || (map.pages[0] || {}).error || ''}`.trim());
+      if (map.login && !map.login.ok) log(j, 'Not signed in: ' + (map.notes || []).slice(-1)[0]);
       const findings = xf.findings(map);
       j.map = { ...map, pages: map.pages.map((p) => ({ ...p, text: undefined })) };
       j.findings = findings;

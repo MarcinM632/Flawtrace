@@ -13,7 +13,7 @@
 const guard = require('./net-guard');
 const tech = require('./test-techniques');
 const { loadPlaywright } = require('./pentest-browser');
-const { settled, watch } = require('./page-settle');
+const { drawn, settled, watch } = require('./page-settle');
 
 const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 // Prefiks przebiegu z liter a–p (bez cyfr i bez litery dopełnienia "q"): wartości "q<RUN>qqq…<numer dziesiętny>"
@@ -23,6 +23,7 @@ const ERROR_RE = /\b(error|invalid|must|required|not allowed|too (short|long|big
 const SUCCESS_RE = /\b(success\w*|saved|created|thank(s| you)|welcome|done|submitted|zapisano|dziękujemy|utworzono)\b/i;
 const MSG_SELECTORS = '[role=alert],[role=status],[aria-live],.error,.err,.errors,.invalid-feedback,.help-block,.alert,.toast,.notification,.message,.msg,.success,.ok';
 
+const PASSWORD = 'Qa-Test-2026!'; // passes the usual rules: length, upper and lower case, digit, special character
 /** Poprawna, unikalna wartość pola (n = numer wysłania). */
 function uniqueValue(f, n) {
   if (f.enum && f.enum.length) return f.enum[0];
@@ -30,6 +31,7 @@ function uniqueValue(f, n) {
   if (f.type === 'integer' || f.type === 'number') return tech.validValue(f);
   if (f.format === 'email') return `qa${Date.now().toString(36)}${n}@example.com`;
   if (f.format && f.format !== 'email') return tech.validValue(f);
+  if (f.secret) return PASSWORD.slice(0, Math.max(f.minLength || 1, Math.min(f.maxLength == null ? 99 : f.maxLength, 99))).padEnd(f.minLength || 1, 'x');
   const min = f.minLength || 1, max = f.maxLength == null ? 30 : f.maxLength;
   // Stały prefiks przebiegu + licznik w base36: unikalne w przebiegu (brak kolizji "1"+"1x" z "11"), między przebiegami
   // rozróżnia je losowy prefiks.
@@ -48,8 +50,8 @@ function sameLengthUnique(v, n, f = {}) {
 }
 
 async function fill(page, formSel, f, value, omit) {
-  const loc = page.locator(`${formSel} [name="${f.name}"]`).first();
-  if (!(await loc.count())) return { ok: false, why: `field ${f.name} not found` };
+  const loc = page.locator(formSel).locator(tech.fieldSelector(f.name)).first();
+  if (!(await loc.count())) return { ok: false, missing: true, why: `field ${f.name} not found` };
   const tag = await loc.evaluate((el) => el.tagName.toLowerCase() + ':' + (el.type || ''));
   if (tag.startsWith('select')) {
     if (omit) { const has = await loc.evaluate((el) => [...el.options].some((o) => o.value === '')); if (!has) return { ok: false, prevented: true, why: 'the list has no empty choice' }; await loc.selectOption(''); return { ok: true }; }
@@ -63,10 +65,35 @@ async function fill(page, formSel, f, value, omit) {
   return { ok: true };
 }
 
+/** Fields without a limit in the code are filled too when they are empty: the application may still need them. */
+async function fillRest(page, formSel, known, n) {
+  const rest = await page.locator(formSel).evaluate((form, names) => {
+    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }, groups = new Set(), out = [];
+    [...form.querySelectorAll('input, textarea')].forEach((e, i) => {
+      const t = (e.type || 'text').toLowerCase();
+      if (!vis(e) || e.disabled || e.readOnly || names.includes(e.name || e.id || e.getAttribute('data-testid') || e.getAttribute('aria-label'))) return;
+      if (t === 'radio') { if (groups.has(e.name) || form.querySelector(`input[type=radio][name="${CSS.escape(e.name)}"]:checked`)) return; groups.add(e.name); out.push({ i, radio: true, name: e.name, value: e.value }); return; }
+      if (e.value || !/^(text|tel|number|password|textarea|)$/.test(t)) return;
+      out.push({ i, name: e.name || e.id || e.getAttribute('data-testid') || e.getAttribute('aria-label') || '', type: t, mode: e.inputMode || '', hint: [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels && e.labels[0] && e.labels[0].innerText].join(' ') });
+    });
+    return out;
+  }, known).catch(() => []);
+  const all = page.locator(formSel).locator('input, textarea'), done = [];
+  for (const f of rest) {
+    const it = all.nth(f.i);
+    if (f.radio) { await it.check({ timeout: 2000 }).catch(() => {}); done.push({ name: f.name, value: f.value, radio: true }); continue; }
+    const v = f.type === 'password' ? PASSWORD : f.type === 'number' || /decimal|numeric/.test(f.mode) || /amount|price|quantity|qty|total|kwota|cena|ilo[sś][cć]/i.test(f.hint) ? '10'
+      : /e-?mail/i.test(f.hint) ? uniqueValue({ format: 'email' }, n) : /phone|mobile|telefon/i.test(f.hint) || f.type === 'tel' ? '+48600100200' : /zip|postal|kod poczt/i.test(f.hint) ? '00-001' : uniqueValue({ type: 'string' }, n);
+    await it.fill(v, { timeout: 2000 }).catch(() => {});
+    done.push({ name: f.name, value: v });
+  }
+  return done.filter((f) => f.name);
+}
+
 /** Wynik jednego wysłania: zapisy (status), komunikat, blokada przeglądarki, zmiana adresu. */
 async function submitAndObserve(page, form, origin) {
   const writes = [];
-  const onRes = (res) => { const r = res.request(); if (WRITE.has(r.method()) && res.url().startsWith(origin)) writes.push({ method: r.method(), path: new URL(res.url()).pathname, status: res.status() }); };
+  const onRes = (res) => { const r = res.request(); if (WRITE.has(r.method()) && res.url().startsWith(origin)) writes.push({ method: r.method(), path: new URL(res.url()).pathname, status: res.status(), ...(r.isNavigationRequest() ? { page: true } : {}) }); };
   page.on('response', onRes);
   const before = page.url();
   const btn = form.submit && form.submit.selector ? page.locator(form.submit.selector).first() : page.locator(`${form.selector} button[type=submit], ${form.selector} input[type=submit], ${form.selector} button:not([type])`).first();
@@ -85,13 +112,14 @@ async function submitAndObserve(page, form, origin) {
     writes, message, url: page.url(), navigated: page.url() !== before,
     // Przeglądarka sama zablokowała wysłanie: brak zapisu, pole nieważne, a formularz bez novalidate.
     browserBlocked: !writes.length && !state.novalidate && state.invalid.length > 0,
-    invalid: state.invalid,
+    invalid: state.invalid, stayed: state.present && writes.some((w) => w.page),
     error: ERROR_RE.test(message), success: SUCCESS_RE.test(message) && !ERROR_RE.test(message),
   };
 }
 
 function verdict(expect, o, prevented) {
-  const w2 = o.writes.some((w) => w.status >= 200 && w.status < 300);
+  // A classic application answers a form with a redirect: to another page when it saved, back to the form with a message when not.
+  const w2 = o.writes.some((w) => w.status >= 200 && w.status < 300 && !(w.page && (o.error || o.stayed))) || (o.navigated && !o.error && o.writes.some((w) => w.status >= 300 && w.status < 400));
   const w4 = o.writes.find((w) => w.status >= 400 && w.status < 500);
   const w5 = o.writes.find((w) => w.status >= 500);
   if (w5) return { verdict: 'fail', why: `the server failed: ${w5.method} ${w5.path} → ${w5.status}` };
@@ -140,31 +168,36 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
     for (const form of forms) {
       const fields = tech.formFields(form.html);
       const items = tech.formItems(form.name, form.html, { bva }).slice(0, maxItemsPerForm);
-      const res = { name: form.name, page: form.page, fields: fields.map((f) => f.name), control: null, items: [] };
+      const res = { name: form.name, page: form.page, fields: fields.map((f) => f.name), control: null, items: [], rest: [] };
       out.forms.push(res);
       if (!fields.length) { res.control = { verdict: 'skip', why: 'no field with a constraint' }; continue; }
       const once = async (target, value, omit) => {
         n++;
         await page.goto(form.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
         await settled(page, 5000);
+        if (!(await page.locator(form.selector).count())) await drawn(page);
         if (!(await page.locator(form.selector).count())) return { prevented: null, o: null, missing: true };
-        let prevented = null;
+        let prevented = null, lost = '';
+        const same = fields.find((f) => f.name === target && f.secret); // "repeat the password" gets the same value
         for (const f of fields) {
-          const isTarget = target && f.name === target;
+          const isTarget = target && (f.name === target || (same && f.secret));
           const r = await fill(page, form.selector, f, isTarget ? sameLengthUnique(value, n, f) : uniqueValue(f, n), isTarget && omit);
+          if (r.missing) lost = r.why;
           if (isTarget && (r.prevented || !r.ok)) prevented = r.why;
         }
+        if (lost) return { prevented: null, o: null, missing: true, why: lost };
+        res.rest = await fillRest(page, form.selector, fields.map((f) => f.name), n);
         return { prevented, o: await submitAndObserve(page, form, origin) };
       };
       onProgress({ step: 'form', text: `Form "${form.name}": control submission` });
       const c = await once(null);
-      if (c.missing) { res.control = { verdict: 'blocked', why: `the form is no longer on ${form.page}` }; continue; }
+      if (c.missing) { res.control = { verdict: 'blocked', why: c.why || `the form is no longer on ${form.page}` }; continue; }
       res.control = verdict('accept', c.o, null);
       if (res.control.verdict !== 'pass') { res.control = { verdict: 'blocked', why: `a fully valid submission did not go through (${res.control.why}) — the other results would mean nothing` }; out.summary.blocked += items.length; continue; }
       for (const it of items) {
         onProgress({ step: 'form', text: `Form "${form.name}": ${it.id}` });
         const r = await once(it.field, it.value, !!it.omit);
-        const v = r.missing ? { verdict: 'blocked', why: 'the form disappeared' } : verdict(it.expect, r.o, r.prevented);
+        const v = r.missing ? { verdict: 'blocked', why: r.why || 'the form disappeared' } : verdict(it.expect, r.o, r.prevented);
         res.items.push({ id: it.id, technique: it.technique, field: it.field, label: it.label, value: it.omit ? '(empty)' : it.value, expect: it.expect, ...v, writes: r.o ? r.o.writes : [], message: r.o ? r.o.message : '' });
         out.summary.items++; out.summary[v.verdict] = (out.summary[v.verdict] || 0) + 1;
       }

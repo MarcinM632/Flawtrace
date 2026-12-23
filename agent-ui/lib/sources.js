@@ -54,7 +54,7 @@ function view() {
   const c = read();
   for (const [a, b] of SECRETS) c[a][b] = c[a][b] ? MASK : '';
   c.repos = c.repos.map((r) => ({ ...r, token: r.token ? MASK : '' }));
-  return { ...c, knowledgeDefault: rel(DEFAULT_KNOWLEDGE), status: status() };
+  return { ...c, knowledgeDefault: rel(DEFAULT_KNOWLEDGE), specFiles: specFiles(), status: status() };
 }
 
 function save(patch) {
@@ -725,7 +725,7 @@ async function fetchSpecs() {
   }
   // Specifications removed from the settings are removed from the catalogue too.
   const keep = new Set(c.api.specs.map((s) => s.name + '.json'));
-  for (const f of fs.readdirSync(SPECS_DIR)) if (f.endsWith('.json') && f !== 'sources.json' && !keep.has(f) && !f.startsWith('upload-')) fs.rmSync(path.join(SPECS_DIR, f));
+  for (const f of fs.readdirSync(SPECS_DIR)) if (f.endsWith('.json') && f !== 'sources.json' && !keep.has(f) && !OWN_SPEC.test(f)) fs.rmSync(path.join(SPECS_DIR, f));
   fs.writeFileSync(path.join(SPECS_DIR, 'sources.json'), JSON.stringify(Object.fromEntries(c.api.specs.map((s) => [s.name, s.url]))));
   return results;
 }
@@ -738,6 +738,14 @@ function uploadSpec(name, text) {
   fs.mkdirSync(SPECS_DIR, { recursive: true });
   const operations = openapi.parseSpec(doc, n).endpoints.length; // before the old copy is replaced
   return { name: n, operations, contract: keepSpec(path.join(SPECS_DIR, n + '.json'), doc) };
+}
+
+/** Specifications that have no address to download again: uploaded as a file, or observed by a Quick test. */
+const OWN_SPEC = /^(upload|observed)-[A-Za-z0-9._-]+\.json$/;
+const specFiles = () => catalogue().specs.filter((s) => OWN_SPEC.test(s.source + '.json')).map((s) => ({ name: s.source, title: s.title || '', operations: s.endpoints.length, observed: s.source.startsWith('observed-') }));
+function removeSpec(name) {
+  if (!OWN_SPEC.test(name + '.json') || !fs.existsSync(path.join(SPECS_DIR, name + '.json'))) throw Object.assign(new Error('There is no such specification.'), { status: 404 });
+  fs.rmSync(path.join(SPECS_DIR, name + '.json'));
 }
 
 const catalogue = () => openapi.loadFolder(SPECS_DIR);
@@ -884,6 +892,6 @@ function brief(mode) {
 module.exports = { atlassianUrl,
   apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch, specDocs,
   adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
-  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, gitTokenFor, repoToken, test, uploadSpec, view,
+  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, gitTokenFor, repoToken, test, removeSpec, uploadSpec, view,
   SPECS_DIR, FILE,
 };

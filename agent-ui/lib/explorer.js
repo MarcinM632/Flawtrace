@@ -14,7 +14,7 @@ const path = require('path');
 const guard = require('./net-guard');
 const { loadPlaywright } = require('./pentest-browser');
 const siteLib = require('./ui-site');
-const { settled, watch } = require('./page-settle');
+const { drawn, settled, watch } = require('./page-settle');
 const uiSession = require('./ui-session');
 
 // Tekst przycisku/linku, którego eksplorator nigdy nie kliknie sam (szkoda, wylogowanie, płatność, wysłanie).
@@ -38,7 +38,7 @@ function shape(v, depth = 0, bare = false) {
   if (typeof v === 'boolean') return { type: 'boolean' };
   return { type: 'string', ...(!bare && String(v).length <= 60 ? { example: v } : {}) };
 }
-const normUrl = (u) => { const x = new URL(u); x.hash = /^#\//.test(x.hash) ? x.hash : ''; return x.toString(); };
+const normUrl = (u) => { const x = new URL(u); x.hash = /^#\/./.test(x.hash) ? x.hash : ''; return x.toString(); };
 
 /** Wszystko, co strona pokazuje, odczytane w przeglądarce (nagłówki, linki, kandydaci do kliknięcia, formularze, a11y). */
 const PAGE_SCAN = () => {
@@ -57,6 +57,10 @@ const PAGE_SCAN = () => {
     return parts.join(' > ');
   };
   const links = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('a[href]'))].filter(vis).map((a) => ({ href: a.href, text: text(a), spa: a.hasAttribute('data-link') || !!a.getAttribute('href').match(/^\/|^#\//) }));
+  // A page inside a frame is read as a page of its own (the caller keeps only the site's own addresses).
+  for (const f of /** @type {NodeListOf<any>} */ (document.querySelectorAll('iframe[src]'))) if (vis(f) && /^https?:/.test(f.src)) links.push({ href: f.src, text: f.title || 'frame', spa: false });
+  const html = /html/.test(document.contentType);
+  const blank = html && !(document.body && document.body.innerText || '').trim() && ![...document.querySelectorAll('img, svg, canvas, video, iframe, input, button, select, textarea, object, embed')].some(vis);
   const clickables = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button], [role=tab], [role=menuitem], [data-go], [onclick]'))]
     .filter((el) => vis(el) && !el.closest('form') && !el.disabled && el.type !== 'submit').slice(0, 40)
     .map((el) => ({ selector: cssPath(el), text: text(el) }));
@@ -77,7 +81,7 @@ const PAGE_SCAN = () => {
     if (!labelled) a11y.push({ rule: 'label', wcag: '1.3.1 / 4.1.2', target: cssPath(el), detail: `field "${el.name || el.id || el.placeholder || el.type}" has no label (a placeholder is not a label)` });
   }
   for (const b of /** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button]'))) if (vis(b) && !text(b)) a11y.push({ rule: 'button-name', wcag: '4.1.2', target: cssPath(b), detail: 'button has no accessible name' });
-  if (!document.documentElement.getAttribute('lang')) a11y.push({ rule: 'html-lang', wcag: '3.1.1', target: 'html', detail: 'the page has no lang attribute' });
+  if (html && !blank && !document.documentElement.getAttribute('lang')) a11y.push({ rule: 'html-lang', wcag: '3.1.1', target: 'html', detail: 'the page has no lang attribute' });
   // An AI assistant / chat on the page (for the AI assistant test): a chat input, a chat bubble, or a chat vendor.
   const chatRe = /chat|assistant|czat|asystent|\bbot\b|ask (us|ai|anything)|zapytaj/i;
   let chat = null;
@@ -88,7 +92,7 @@ const PAGE_SCAN = () => {
   return {
     title: document.title, url: location.href, chat,
     headings: [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('h1,h2,h3'))].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h) })).slice(0, 30),
-    links, clickables, forms, looseHtml, a11y,
+    links, clickables, forms, looseHtml, a11y, blank,
     text: (document.body && document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 1500),
   };
 };
@@ -257,15 +261,16 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       try {
         const req = res.request();
         const u = new URL(res.url());
-        if (u.origin !== origin) return;
+        if (!own(u.href, u.origin)) return;
         const type = req.resourceType();
         if (type === 'document' && res.status() >= 400) map.failed.push({ page: current, url: res.url(), method: req.method(), status: res.status(), kind: 'document', from: map.lastFrom && map.lastFrom[normUrl(res.url())] });
         if (type !== 'fetch' && type !== 'xhr') {
           if (res.status() >= 400 && /image|script|stylesheet|font/.test(type)) map.failed.push({ page: current, url: res.url(), method: req.method(), status: res.status(), kind: type });
           return;
         }
-        const key = `${req.method()} ${template(u.pathname)}`;
-        const e = map.api[key] || (map.api[key] = { method: req.method(), path: template(u.pathname), calls: 0, statuses: {}, pages: [], query: [], request: null, response: null, ms: [] });
+        const other = u.origin === origin ? '' : u.origin; // the site's API may have its own host
+        const key = `${req.method()} ${other}${template(u.pathname)}`;
+        const e = map.api[key] || (map.api[key] = { method: req.method(), path: template(u.pathname), ...(other ? { origin: other } : {}), calls: 0, statuses: {}, pages: [], query: [], request: null, response: null, ms: [] });
         e.calls++;
         e.statuses[res.status()] = (e.statuses[res.status()] || 0) + 1;
         if (current && !e.pages.includes(current) && e.pages.length < 10) e.pages.push(current);
@@ -317,6 +322,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (seen.has(n) || queue.includes(n)) return;
       queue.push(n);
     };
+    let docStatus = 200;
     while (queue.length && map.pages.length < maxPages && !deadline()) {
       const u = queue.shift();
       if (seen.has(u)) continue;
@@ -327,13 +333,19 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       current = tpl;
       onProgress({ step: 'page', text: `Visiting ${tpl}`, pages: map.pages.length, queued: queue.length });
       const t = Date.now();
-      let status = 0;
+      let status = 0, settledMs = 0;
       try {
-        const res = await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 });
-        status = res ? res.status() : 0;
+        const open = () => page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        // After a page that did not open, the browser still goes to its own error page, and that stops the next one.
+        const res = await open().catch(async (e) => { if (!/interrupted by another navigation/.test(e.message)) throw e; await settled(page, 1500); return open(); });
+        // Only the part after # changed: the browser stays in the document it has, so its answer still counts.
+        status = res ? res.status() : docStatus;
+        docStatus = status;
         await settled(page, 6000);
+        settledMs = Date.now() - t;
+        await drawn(page);
       } catch (e) { map.pages.push({ url: u, route: tpl, status: 0, error: String(e.message).split('\n')[0] }); continue; }
-      const loadMs = Date.now() - t;
+      const loadMs = settledMs;
       if (new URL(page.url()).origin !== origin) { map.notes.push(`${tpl} redirected outside the application`); continue; }
       if (site && !map.pages.length) await closeConsent(page).then((c) => { if (c) return settled(page, 2000); });
       let scan;
@@ -342,7 +354,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (screenshotDir) {
         try { fs.mkdirSync(screenshotDir, { recursive: true }); shot = `p${map.pages.length + 1}.jpg`; await page.screenshot({ path: path.join(screenshotDir, shot), type: 'jpeg', quality: 55 }); } catch (_) { shot = ''; }
       }
-      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, chat: scan.chat || null, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
+      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, ...(scan.blank ? { blank: true } : {}), chat: scan.chat || null, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
       map.pages.push(pg);
       // Nazwa formularza z trasy strony ("signup"), bo id elementu bywa przypadkowe ("su", "form-1").
       const slug = tpl.replace(/\{id\}/g, 'item').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'home';

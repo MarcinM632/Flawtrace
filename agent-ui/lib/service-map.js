@@ -106,6 +106,46 @@ const URL_RE = /\bhttps?:\/\/([a-z0-9][a-z0-9_-]*)(?::\d+)?(\/[^\s'"`,)]*)?/gi;
 const TOPIC_RES = [/@KafkaListener\([^)]*topics?\s*=\s*\{?\s*"([^"]+)"/g, /\btopics?\s*:\s*\[?\s*['"]([\w.\-:]{3,})['"]/g, /@RabbitListener\([^)]*queues\s*=\s*\{?\s*"([^"]+)"/g, /\b(?:subscribe|consume)\(\s*['"]([\w.\-:]{3,})['"]/g];
 const ENTITY_DIR = /(^|\/)(models?|entit(y|ies)|domain|schemas?|dto|types|aggregates?)(\/|$)/i;
 
+/** Django: path() and re_path() with the prefixes of the include() calls that lead to the file, and the routers of the REST framework. */
+const DJANGO = /\bdjango\.(?:urls|conf\.urls)\b|\brest_framework\b[^\n]*routers|\brouters\.\w*Router\(/;
+const djangoPath = (s) => s.replace(/^\^/, '').replace(/\$$/, '').replace(/\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)/g, '{$1}').replace(/<(?:\w+:)?(\w+)>/g, '{$1}').replace(/\\/g, '');
+function djangoIncludes(root, files) {
+  const by = {};
+  for (const f of files) {
+    if (!/\.py$/.test(f)) continue;
+    const text = readSmall(path.join(root, f));
+    if (!text || !DJANGO.test(text)) continue;
+    for (const m of text.matchAll(/\b(?:re_)?(?:path|url)\(\s*r?['"]([^'"]*)['"]\s*,\s*include\(\s*\(?\s*['"]([\w.]+)['"]/g)) by[m[2]] = { prefix: djangoPath(m[1]), from: f };
+  }
+  const moduleOf = (f) => Object.keys(by).find((k) => ('/' + f).endsWith('/' + k.replace(/\./g, '/') + '.py') || ('/' + f).endsWith('/' + k.replace(/\./g, '/') + '/__init__.py'));
+  const prefixOf = (f, depth = 0) => { const k = moduleOf(f); return k && depth < 6 && by[k].from !== f ? prefixOf(by[k].from, depth + 1) + by[k].prefix : ''; };
+  return prefixOf;
+}
+function djangoRoutes(text, prefix) {
+  const out = [];
+  const add = (p, index) => out.push({ method: 'ANY', path: ('/' + prefix + p).replace(/\/+/g, '/').replace(/(.)\/$/, '$1'), index });
+  for (const m of text.matchAll(/(?<![\w.])(?:re_)?(?:path|url)\(\s*r?(['"])(.*?)\1\s*,\s*([^\n]{0,80})/g)) if (!/^include\(|^[\w.]*\burls\b/.test(m[3])) add(djangoPath(m[2]), m.index);
+  for (const m of text.matchAll(/\brouter\.register\(\s*r?['"]([^'"]*)['"]/g)) { add(djangoPath(m[1]), m.index); add(djangoPath(m[1]) + '/{id}', m.index); }
+  return out;
+}
+
+/** A plain Node server compares the method and the path itself: if (req.method === 'GET' && p === '/x'), p.match(/^\/x\/(\d+)$/). */
+function nodeRoutes(text) {
+  const out = [];
+  if (!/\.method\b/.test(text)) return out;
+  let index = 0;
+  for (const line of text.split('\n')) {
+    const ms = [...line.matchAll(/\bmethod\s*===?\s*['"](GET|POST|PUT|PATCH|DELETE)['"]/g)].map((m) => m[1]);
+    if (ms.length) {
+      const ps = [...line.matchAll(/\b(?:p|path|pathname|url|route)\s*===?\s*['"](\/[^'"\s]*)['"]/g)].map((m) => m[1]);
+      for (const m of line.matchAll(/\.match\(\/\^((?:\\.|\[(?:\\.|[^\]\n])*\]|[^/\n[])+)\$\/\w*\)/g)) ps.push(m[1].replace(/\\\//g, '/').replace(/\((?:[^()]|\([^()]*\))*\)/g, '{id}').replace(/\\/g, ''));
+      for (const p of ps) for (const method of new Set(ms)) out.push({ method, path: p, index });
+    }
+    index += line.length + 1;
+  }
+  return out;
+}
+
 function analyzeService(root, base, name, files) {
   /** @type {any} */
   const svc = { name, path: base || '.', kind: 'unknown', stack: [], uiRoutes: [], endpoints: [], calls: [], envRefs: [], urls: [], topics: [], entities: [], enums: [], compose: [] };
@@ -114,6 +154,8 @@ function analyzeService(root, base, name, files) {
   const seen = { ep: new Set(), ui: new Set(), call: new Set(), env: new Set(), ent: new Set(), en: new Set(), url: new Set(), topic: new Set() };
   const push = (list, key, set, item) => { if (set.has(key) || list.length >= 400) return; set.add(key); list.push(item); };
   const r = (f) => (base ? f.slice(base.length + 1) : f);
+
+  let prefixOf = null; // read only when the service turns out to be a Django one
 
   // Stack from the manifests.
   const pkg = (() => { try { return JSON.parse(fs.readFileSync(path.join(root, base || '', 'package.json'), 'utf8')); } catch (_) { return null; } })();
@@ -142,6 +184,8 @@ function analyzeService(root, base, name, files) {
           push(svc.endpoints, method + ' ' + normPath(p), seen.ep, { method, path: p, ref: ref(m.index) });
         }
       }
+      if (/\.py$/.test(f) && DJANGO.test(text)) { prefixOf = prefixOf || djangoIncludes(root, mine); for (const e of djangoRoutes(text, prefixOf(f))) push(svc.endpoints, e.method + ' ' + normPath(e.path), seen.ep, { method: e.method, path: e.path, ref: ref(e.index) }); }
+      if (/\.[cm]?[jt]s$/.test(f)) for (const e of nodeRoutes(text)) push(svc.endpoints, e.method + ' ' + normPath(e.path), seen.ep, { method: e.method, path: e.path, ref: ref(e.index) });
       if (/\.php$/.test(f) && /Route::/.test(text)) for (const e of laravelRoutes(text, /(^|\/)routes\/api\.php$/.test(f) ? '/api' : '')) push(svc.endpoints, e.method + ' ' + normPath(e.path), seen.ep, { method: e.method, path: e.path, ref: ref(e.index) });
       for (const m of text.matchAll(/#\[Route\(\s*['"]([^'"]+)['"](?:[^\]]*methods:\s*\[\s*['"](\w+)['"])?/g)) push(svc.endpoints, (m[2] || 'ANY').toUpperCase() + ' ' + normPath(m[1]), seen.ep, { method: (m[2] || 'ANY').toUpperCase(), path: m[1], ref: ref(m.index) }); // Symfony
       // UI routes: router config, JSX routes and file-based routing (Next.js, Nuxt, SvelteKit, Remix).
@@ -304,6 +348,12 @@ function build({ repos = [], api = null, specsDir = '' } = {}) {
     const pk = packages(r.path);
     if (pk.length >= 2) {
       for (const p of pk) services.push({ repo: r.name, ...analyzeService(r.path, p, `${r.name}/${p}`, files) });
+      // The root can be an application of its own next to its packages (a Python API with frontend/ and docs/).
+      const own = files.filter((f) => !pk.some((p) => f.startsWith(p + '/')));
+      if (own.some((f) => CODE.test(f) && !TESTISH.test(f))) {
+        const rootApp = analyzeService(r.path, '', r.name, own);
+        if (rootApp.endpoints.length || rootApp.uiRoutes.length || rootApp.entities.length) services.push({ repo: r.name, ...rootApp });
+      }
       // Compose files at the root still describe how the packages run together.
       const rootCompose = files.filter((f) => !f.includes('/') && /compose[\w.-]*\.ya?ml$/i.test(f));
       const rootSvc = rootCompose.length ? rootCompose.flatMap((f) => compose(readSmall(path.join(r.path, f)) || '', f)) : [];

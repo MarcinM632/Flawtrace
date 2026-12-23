@@ -7,6 +7,7 @@ const path = require('path');
 const { serve, clip } = require('./stdio');
 const { loadFolder } = require('../lib/openapi');
 const appModel = require('../lib/app-model');
+const { encode, howOf, withBody } = require('../lib/schema');
 
 const SPECS_DIR = process.env.QA_SPECS_DIR || path.join(__dirname, '..', 'specs');
 const SOURCES_FILE = process.env.QA_SOURCES_FILE || path.join(__dirname, '..', 'sources.json');
@@ -46,6 +47,7 @@ function find(args) {
 const describe = (e) => ({
   name: e.name, method: e.method, path: e.path, group: e.groupLabel, summary: e.summary, read: e.read,
   params: e.params.filter((p) => p.in !== 'body'), body: e.body,
+  ...(e.contentType ? { contentType: e.contentType, ...(e.files ? { files: e.files } : {}) } : {}),
 });
 
 async function call(args) {
@@ -70,12 +72,8 @@ async function call(args) {
     }
     const url = BASE + p + (qs.toString() ? '?' + qs : '');
     const headers = { Accept: 'application/json', ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...(args.headers || {}) };
-    let body;
-    if (args.body !== undefined && !['GET', 'HEAD'].includes(e.method)) {
-      body = typeof args.body === 'string' ? args.body : JSON.stringify(args.body);
-      headers['Content-Type'] = headers['Content-Type'] || 'application/json';
-    }
-    const res = await fetch(url, { method: e.method, headers, body, signal: AbortSignal.timeout(Number(args.timeout_ms) || 60000) });
+    const enc = encode(['GET', 'HEAD'].includes(e.method) ? undefined : args.body, howOf(e), args.headers);
+    const res = await fetch(url, { method: e.method, headers: withBody(headers, enc), body: enc.body, signal: AbortSignal.timeout(Number(args.timeout_ms) || 60000) });
     const text = await res.text();
     let data = text;
     try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
@@ -144,9 +142,22 @@ serve({
     },
     {
       name: 'general_read_app_model',
-      description: 'What the specification says about the application: its resources, what each can do, which resource must exist before another (order to create test data in) and the life-cycle flow to test for each. Read it first when there is no ticket or documentation.',
-      inputSchema: { type: 'object', properties: {} },
-      handler: async () => appModel.markdown(appModel.build(cat.endpoints), cat.specs.map((s) => s.title).filter(Boolean).join(', ') || 'the application'),
+      description: 'What the specification says about the application: its resources, what each can do, which resource must exist before another (order to create test data in) and the life-cycle flow to test for each. Read it first when there is no ticket or documentation. For a large API it answers with the list of resources: ask again with a filter.',
+      inputSchema: { type: 'object', properties: { filter: { type: 'string', description: 'Only resources with these words in the path or the group, for example "orders"' } } },
+      handler: async (a) => {
+        const m = appModel.build(cat.endpoints), title = cat.specs.map((s) => s.title).filter(Boolean).join(', ') || 'the application';
+        const words = String((a || {}).filter || '').toLowerCase().split(/\s+/).filter(Boolean);
+        const resources = m.resources.filter((r) => words.every((w) => `${r.path} ${r.name} ${r.groups.join(' ')}`.toLowerCase().includes(w)));
+        const whole = appModel.markdown({ ...m, resources, order: m.order.filter((p) => resources.some((r) => r.path === p)) }, title);
+        if (whole.length <= 40000) return whole;
+        let rows = resources.map((r) => `${r.path} (${r.can.map((c) => c.split(':')[0]).join(', ')})`);
+        if (rows.join('\n').length > 30000) { // too long even as a list: how many there are under each start of a path
+          const n = new Map();
+          for (const r of resources) { const k = '/' + appModel.segs(r.path).filter((x) => !appModel.isParam(x)).slice(0, 2).join(' … '); n.set(k, (n.get(k) || 0) + 1); }
+          rows = [...n].sort((x, y) => y[1] - x[1]).map(([k, c]) => `${k}: ${c}`);
+        }
+        return clip(`${resources.length} resources${words.length ? ' match' : ''}, too many to describe at once. Ask again with a filter for the ones you test.\n${rows.join('\n')}`, 40000);
+      },
     },
     {
       name: 'general_call_endpoint',
@@ -159,7 +170,7 @@ serve({
           path: { type: 'string', description: 'Path template from the specification, for example /orders/{id}' },
           path_params: { type: 'object', description: 'Values for {placeholders} in the path' },
           query: { type: 'object', description: 'Query parameters' },
-          body: { description: 'Request body, usually a JSON object' },
+          body: { description: 'Request body as a JSON object, also for an endpoint that takes a form: the server writes it in the contentType of the endpoint. In a multipart form the value of a file field is the content of the file.' },
           headers: { type: 'object', description: 'Extra headers' },
           timeout_ms: { type: 'number' },
         },

@@ -4,28 +4,32 @@
 //   użytkownik. Przypadki, które wykryły defekt, opisują POPRAWNE zachowanie — padają, dopóki defekt jest, i pilnują
 //   go po poprawce (regresja).
 // Wartości pól są unikalne przy każdym uruchomieniu (jak w testach aplikacji), adres z BASE_URL.
+const { fieldSelector } = require('./test-techniques');
 const q = (s) => JSON.stringify(String(s == null ? '' : s));
 const ident = (s) => String(s).replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '').slice(0, 50) || 'x';
 
+const address = (u) => { const x = new URL(u); return x.pathname + x.search + x.hash; };
+
 function fieldFill(f, target, item) {
-  const sel = q(`[name="${f.name}"]`);
+  const sel = q(fieldSelector(f.name));
   if (target) {
-    if (item.value === '(empty)') return f.enum ? `  // ${f.name}: left empty\n` : `  await form.locator(${sel}).fill('');\n`;
-    if (f.enum) return `  await form.locator(${sel}).selectOption(${q(item.value)}).catch(() => {}); // the list may not offer it\n`;
-    if (f.type === 'boolean') return `  await form.locator(${sel}).${item.value ? 'check' : 'uncheck'}();\n`;
+    if (item.value === '(empty)') return f.enum ? `  // ${f.name}: left empty\n` : `  await form.locator(${sel}).first().fill('');\n`;
+    if (f.enum) return `  await form.locator(${sel}).first().selectOption(${q(item.value)}).catch(() => {}); // the list may not offer it\n`;
+    if (f.type === 'boolean') return `  await form.locator(${sel}).first().${item.value ? 'check' : 'uncheck'}();\n`;
     // Zwykły tekst: ta sama długość, unikalna treść przy każdym uruchomieniu (powtórka nie trafi na "nazwa zajęta").
-    if (!f.format && typeof item.value === 'string' && item.value.length >= 3 && /^[a-z0-9]+$/i.test(item.value)) return `  await form.locator(${sel}).fill((uniq() + ${q(item.value)}).slice(0, ${item.value.length}));\n`;
-    return `  await form.locator(${sel}).fill(${q(item.value)});\n`;
+    if (!f.format && typeof item.value === 'string' && item.value.length >= 3 && /^[a-z0-9]+$/i.test(item.value)) return `  await form.locator(${sel}).first().fill((uniq() + ${q(item.value)}).slice(0, ${item.value.length}));\n`;
+    return `  await form.locator(${sel}).first().fill(${q(item.value)});\n`;
   }
-  if (f.enum && f.enum.length) return `  await form.locator(${sel}).selectOption(${q(f.enum[0])});\n`;
-  if (f.type === 'boolean') return `  await form.locator(${sel}).check();\n`;
+  if (f.enum && f.enum.length) return `  await form.locator(${sel}).first().selectOption(${q(f.enum[0])});\n`;
+  if (f.type === 'boolean') return `  await form.locator(${sel}).first().check();\n`;
   if (f.type === 'integer' || f.type === 'number') {
     const lo = f.minimum != null ? f.minimum : 1, hi = f.maximum != null ? f.maximum : lo + 10;
-    return `  await form.locator(${sel}).fill(${q(f.type === 'integer' ? Math.round((lo + hi) / 2) : (lo + hi) / 2)});\n`;
+    return `  await form.locator(${sel}).first().fill(${q(f.type === 'integer' ? Math.round((lo + hi) / 2) : (lo + hi) / 2)});\n`;
   }
-  if (f.format === 'email') return `  await form.locator(${sel}).fill(\`qa\${uniq()}@example.com\`);\n`;
+  if (f.secret) return `  await form.locator(${sel}).first().fill(${q(require('./form-runner').uniqueValue(f, 1))});\n`;
+  if (f.format === 'email') return `  await form.locator(${sel}).first().fill(\`qa\${uniq()}@example.com\`);\n`;
   const len = Math.max(f.minLength || 1, Math.min(f.maxLength == null ? 30 : f.maxLength, 8));
-  return `  await form.locator(${sel}).fill(('qa' + uniq() + 'xxxxxxxx').slice(0, ${len}));\n`;
+  return `  await form.locator(${sel}).first().fill(('qa' + uniq() + 'xxxxxxxx').slice(0, ${len}));\n`;
 }
 
 function spec(job) {
@@ -42,7 +46,7 @@ function spec(job) {
   out.push(`test.describe('Pages load without errors', () => {`);
   for (const p of map.pages || []) {
     if (!p.status || p.status >= 400) continue;
-    const path = new URL(p.url).pathname + (new URL(p.url).search || '');
+    const path = address(p.url);
     const h = p.headings && p.headings.find((x) => x.level === 1);
     out.push(`  test(${q(`page ${path}`)}, async ({ page }) => {`);
     out.push(`    const errors: string[] = [];`, `    page.on('pageerror', (e) => errors.push(e.message));`);
@@ -57,7 +61,7 @@ function spec(job) {
     const form = (map.forms || []).find((f) => f.name === fr.name);
     if (!form || !fr.items.length) continue;
     const fields = tech.formFields(form.html);
-    const path = new URL(form.url).pathname;
+    const path = address(form.url);
     out.push(`test.describe(${q(`Form "${fr.name}" on ${fr.page}`)}, () => {`);
     for (const it of fr.items.filter((x) => x.verdict === 'pass' || x.verdict === 'fail')) {
       const f = fields.find((x) => x.name === it.field);
@@ -69,13 +73,14 @@ function spec(job) {
       // Pole w ogóle nie przyjmuje tej wartości (lista bez takiej pozycji, maxlength, pole liczbowe): test sprawdza
       // właśnie to, zamiast wysyłać formularz z wartością, której nie da się wpisać.
       if (it.verdict === 'pass' && it.expect === 'reject' && /does not accept it/.test(it.why || '')) {
-        const sel = q(`[name="${f.name}"]`);
-        if (f.enum) out.push(`    await expect(form.locator(${q(`[name="${f.name}"] option[value="${it.value === '(empty)' ? '' : String(it.value).replace(/"/g, '\\"')}"]`)})).toHaveCount(0);`);
-        else out.push(`    await form.locator(${sel}).fill(${q(it.value === '(empty)' ? '' : it.value)}).catch(() => {});`, `    expect(await form.locator(${sel}).inputValue() === ${q(it.value === '(empty)' ? '' : it.value)}, 'the field must not take this value').toEqual(false);`);
+        const sel = q(fieldSelector(f.name));
+        if (f.enum) out.push(`    await expect(form.locator(${q(fieldSelector(f.name))}).locator(${q(`option[value="${it.value === '(empty)' ? '' : String(it.value).replace(/"/g, '\\"')}"]`)})).toHaveCount(0);`);
+        else out.push(`    await form.locator(${sel}).first().fill(${q(it.value === '(empty)' ? '' : it.value)}).catch(() => {});`, `    expect(await form.locator(${sel}).first().inputValue() === ${q(it.value === '(empty)' ? '' : it.value)}, 'the field must not take this value').toEqual(false);`);
         out.push(`  });`);
         continue;
       }
       for (const ff of fields) out.push('  ' + fieldFill(ff, ff.name === it.field, it).trimEnd());
+      for (const r of fr.rest || []) out.push(r.radio ? `    await form.locator(${q(`input[type=radio][name="${r.name}"][value="${r.value}"]`)}).first().check();` : `    await form.locator(${q(fieldSelector(r.name))}).first().fill(${q(r.value)});`);
       out.push(`    const writes: number[] = [];`, `    page.on('response', (r) => { if (r.request().method() !== 'GET' && r.url().startsWith(BASE)) writes.push(r.status()); });`);
       out.push(`    await form.locator('button[type=submit], input[type=submit], button:not([type])').first().click();`, `    await page.waitForLoadState('networkidle');`);
       if (it.expect === 'reject') {

@@ -51,7 +51,7 @@ Retest potwierdzonego błędu tworzy te same dane od nowa, podstawia nowe id w n
 
 ## Ograniczenia
 
-- Tylko żądania JSON opisane w specyfikacji i tylko z autoryzacją ze Sources, więc jako jeden użytkownik.
+- Tylko żądania JSON i formularze opisane w specyfikacji i tylko z autoryzacją ze Sources, więc jako jeden użytkownik.
 - Gdy API nie ma żądania DELETE dla jakiegoś rekordu, Flawtrace go nie usunie i napisze o tym na liście.
 - Skutki uboczne, np. zmniejszony stan magazynu albo wysłany e-mail, nie są cofane.
 - Tego, co zostawiły testy UI i autotesty, lista nie obejmuje.

@@ -111,3 +111,31 @@ test('change impact: the changed service, what its changed files define, and who
   assert.ok(sm.impact(['orders/package.json'], m).broad, 'a build file of a service touches all of it');
   assert.deepEqual(sm.impact(['billing/app/main.py'], m, { repo: 'other' }).unmapped, ['billing/app/main.py']);
 });
+
+const repoOf = (files) => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sm-')); for (const [rel, text] of Object.entries(files)) { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); } return root; };
+const eps = (s) => s.endpoints.map((e) => e.method + ' ' + e.path).sort();
+
+test('Django: include() prefixes, typed and named parameters, routers; the admin and the includes themselves are no endpoints', () => {
+  const root = repoOf({
+    'requirements.txt': 'django\n',
+    'site/urls.py': "from django.urls import path, include\nurlpatterns = [\n  path('admin/', admin.site.urls),\n  path('api/', include('orders.urls')),\n]\n",
+    'orders/urls.py': "from django.urls import path, re_path\nrouter = routers.DefaultRouter()\nrouter.register(r'items', ItemViewSet)\nurlpatterns = [\n  path('orders/<int:pk>/', view),\n  re_path(r'^orders/(?P<ref>[a-z]{2}(\\d+))/cancel/$', cancel, name='cancel'),\n  path('v2/', include('orders.v2.urls')),\n]\n",
+    'orders/v2/urls.py': "from django.urls import path\nurlpatterns = [path('orders/', view)]\n",
+  });
+  const [s] = sm.build({ repos: [{ name: 'app', path: root }] }).services;
+  assert.deepEqual(eps(s), ['ANY /api/items', 'ANY /api/items/{id}', 'ANY /api/orders/{pk}', 'ANY /api/orders/{ref}/cancel', 'ANY /api/v2/orders'].sort());
+});
+
+test('a plain Node server that compares the method and the path itself', () => {
+  const root = repoOf({ 'package.json': '{"name":"n"}', 'server.js': "if (req.method === 'GET' && p === '/api/orders') return a();\nif (req.method === 'POST' && (p === '/api/login' || p === '/api/register')) return b();\nif (req.method === 'GET' && (m = p.match(/^\\/api\\/orders\\/([^/]+)$/))) return c();\nif (p === '/not-a-route-without-method') d();\n" });
+  const [s] = sm.build({ repos: [{ name: 'n', path: root }] }).services;
+  assert.equal(s.kind, 'api');
+  assert.deepEqual(eps(s), ['GET /api/orders', 'GET /api/orders/{id}', 'POST /api/login', 'POST /api/register']);
+});
+
+test('an application in the root is not lost when the repository also has two packages; a root with only scripts is not one', () => {
+  const files = { 'requirements.txt': 'fastapi\n', 'app/main.py': '@app.get("/health")\ndef h(): pass\n', 'frontend/package.json': '{"dependencies":{"react":"18"}}', 'frontend/src/a.js': '', 'docs/package.json': '{}', 'docs/x.js': '' };
+  const names = (root) => sm.build({ repos: [{ name: 'app', path: root }] }).services.map((s) => s.name).sort();
+  assert.deepEqual(names(repoOf(files)), ['app', 'app/docs', 'app/frontend']);
+  assert.deepEqual(names(repoOf({ ...files, 'app/main.py': 'print(1)\n' })), ['app/docs', 'app/frontend']);
+});

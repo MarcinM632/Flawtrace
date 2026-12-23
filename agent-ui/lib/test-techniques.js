@@ -12,6 +12,7 @@
 // <endpoint> to np. "post-orders" (metoda + ścieżka), cel (target) to identyfikator bez ostatniej części.
 const fs = require('fs');
 const path = require('path');
+const { deref, flat, requestBody } = require('./schema');
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 const TECH = {
@@ -37,26 +38,12 @@ const pathMatch = (tpl, p) => {
   return norm(tpl) === norm(p);
 };
 
-function deref(doc, node, seen = new Set()) {
-  if (!node || typeof node !== 'object' || typeof node.$ref !== 'string' || !node.$ref.startsWith('#/')) return node;
-  if (seen.has(node.$ref)) return {};
-  seen.add(node.$ref);
-  const t = node.$ref.slice(2).split('/').reduce((o, k) => (o ? o[k.replace(/~1/g, '/').replace(/~0/g, '~')] : undefined), doc);
-  return deref(doc, t || {}, seen);
-}
-/** Schemat po rozwinięciu allOf (właściwości i required łączone). */
-function flat(doc, schema) {
-  const s = deref(doc, schema) || {};
-  if (!s.allOf) return s;
-  const parts = s.allOf.map((x) => flat(doc, x));
-  return { ...s, type: s.type || 'object', properties: Object.assign({}, ...parts.map((x) => x.properties || {}), s.properties || {}), required: [...new Set([...parts.flatMap((x) => x.required || []), ...(s.required || [])])] };
-}
-
 /** Wszystkie operacje dokumentu: { method, path, op, doc }. */
 function operations(docs) {
   const out = [];
   for (const doc of docs || []) {
-    for (const [p, item] of Object.entries((doc && doc.paths) || {})) {
+    for (const [p, raw] of Object.entries((doc && doc.paths) || {})) {
+      const item = deref(doc, raw);
       for (const m of METHODS) if (item && item[m]) out.push({ method: m.toUpperCase(), path: p, op: item[m], shared: item.parameters || [], doc });
     }
   }
@@ -97,15 +84,11 @@ function endpointFields(o) {
       else add(name, v, parentReq && req.has(k), 'body');
     }
   };
-  if (op.requestBody) {
-    const rb = deref(doc, op.requestBody) || {};
-    const ct = rb.content && (rb.content['application/json'] || Object.values(rb.content)[0]);
-    if (ct && ct.schema) walk(ct.schema, '', 0, true);
-  }
+  const rb = requestBody(doc, op, o.shared || []);
+  if (rb && rb.schema) walk(rb.schema, '', 0, true);
   for (const raw of [...(o.shared || []), ...(op.parameters || [])]) {
     const q = deref(doc, raw);
     if (!q || !q.name) continue;
-    if (q.in === 'body' && q.schema) { walk(q.schema, '', 0, true); continue; } // Swagger 2
     if (q.in !== 'query') continue;
     add(q.name, q.schema || q, q.required, 'query');
   }
@@ -130,9 +113,19 @@ const FORMAT_OK = { email: 'qa@example.com', date: '2026-01-15', 'date-time': '2
 const FORMAT_BAD = { email: 'not-an-email', date: '2026-13-45', 'date-time': 'yesterday', uuid: 'not-a-uuid', uri: 'not a uri', url: 'not a url' };
 
 /** Typowa poprawna wartość pola (środek zakresu, przykład ze specyfikacji, pierwsza wartość enum). */
+/** A text of exactly n characters that is right in everything but its length: an e-mail stays an e-mail, a password keeps its digit. */
+function ofLength(f, n) {
+  const x = 'x'.repeat(Math.max(0, n));
+  if (f.format === 'email' && n >= 14) { const local = 'x'.repeat(Math.min(64, n - 12)), rest = n - local.length - 12; return `${local}@${(('x'.repeat(50) + '.').repeat(Math.ceil(rest / 51) + 1)).slice(0, Math.max(0, rest)).replace(/\.$/, 'x').replace(/^\./, 'x')}example.com`; }
+  if (/pass(word|wd|phrase)/i.test(String(f.name || '').split('.').pop()) && n >= 4) return ('Aa1!' + x).slice(0, n);
+  return x;
+}
 function validValue(f) {
   if (f.example !== undefined && f.example !== null && typeof f.example !== 'object') return f.example;
-  if (f.enum && f.enum.length) return f.enum[0];
+  if (f.enum && f.enum.length) { const v = f.enum.find((x) => x !== null); return v === undefined ? null : v; }
+  if (f.type === 'null') return null;
+  // Password rules are rarely in the specification: one that passes the usual ones.
+  if (/pass(word|wd|phrase)/i.test(String(f.name || '').split('.').pop()) && !f.pattern && (!f.type || f.type === 'string') && (f.minLength || 0) <= 13 && (f.maxLength == null || f.maxLength >= 13)) return 'Qa-Test-2026!';
   if (f.default !== undefined && typeof f.default !== 'object') return f.default;
   if (isNum(f)) {
     const { lo, hi, st, d } = range(f);
@@ -196,7 +189,7 @@ function fieldItems(epRef, ep, f, { bva = 2 } = {}) {
     if (hi != null) { if (bva === 3 && hi - 1 > lo) pts.push(['len-max-1', hi - 1, 'accept']); pts.push(['len-max', hi, 'accept'], ['len-max+1', hi + 1, 'reject']); }
     for (const [label, n, exp] of pts) {
       // Z wzorcem (pattern) sztucznie zbudowany tekst może złamać wzorzec: element zostaje, ale z ostrzeżeniem.
-      items.push(base('BVA', label, { value: 'x'.repeat(Math.max(0, n)), expect: exp, oracle: oracle(/min/.test(label) ? `minLength=${lo}` : `maxLength=${hi}`), ...(f.pattern ? { caution: `the field has a pattern (${f.pattern}); build the value of length ${n} so it matches it` } : {}) }));
+      items.push(base('BVA', label, { value: ofLength(f, n), expect: exp, oracle: oracle(/min/.test(label) ? `minLength=${lo}` : `maxLength=${hi}`), ...(f.pattern ? { caution: `the field has a pattern (${f.pattern}); build the value of length ${n} so it matches it` } : {}) }));
     }
   }
   return items;
@@ -380,7 +373,7 @@ function formFields(html) {
       continue;
     }
     const format = { email: 'email', url: 'url', date: 'date', 'datetime-local': 'date-time' }[t];
-    add({ ...base, type: 'string', minLength: num(a.minlength), maxLength: num(a.maxlength), ...(a.pattern && a.pattern !== true ? { pattern: a.pattern } : {}), ...(format ? { format } : {}) });
+    add({ ...base, type: 'string', minLength: num(a.minlength), maxLength: num(a.maxlength), ...(t === 'password' ? { secret: true } : {}), ...(a.pattern && a.pattern !== true ? { pattern: a.pattern } : {}), ...(format ? { format } : {}) });
   }
   for (const m of src.matchAll(/<\s*select\b([^>]*)>([\s\S]*?)<\/\s*select\s*>/gi)) {
     const a = attrs('<select' + m[1] + '>');
@@ -392,6 +385,8 @@ function formFields(html) {
   // Pola bez żadnego ograniczenia nie dają elementów pokrycia poza "valid" — zostawiamy tylko te z ograniczeniem.
   return fields.filter((f) => f.required || f.enum || f.type === 'boolean' || ['minimum', 'maximum', 'minLength', 'maxLength', 'format'].some((k) => f[k] !== undefined));
 }
+/** Where the field of formFields stands on the page: by its name, or by what named it when it has none. */
+const fieldSelector = (name) => ['name', 'id', 'data-testid', 'aria-label'].map((a) => `[${a}="${String(name).replace(/["\\]/g, '\\$&')}"]`).join(', ');
 /** Elementy EP/BVA formularza: identyfikatory "EP:form-<nazwa>:<pole>:<partycja>". Oczekiwany wynik "reject" znaczy
  * w UI: formularz nie zostaje wysłany albo pokazuje błąd walidacji, a dane nie są zapisane. */
 function formItems(name, html, { bva = 2 } = {}) {
@@ -518,7 +513,7 @@ function loadModels(workDir) {
   } catch (_) { return []; }
 }
 
-module.exports = {
+module.exports = { fieldSelector,
   TECH, build, coverage, render, ciRefs, targetOf, loadDocs, loadModels,
   endpointFields, flat, findOperation, operations, validValue, range, epSlug, formFields, formItems,
   decisionTable, stateMachine, pairwise, fieldItems,

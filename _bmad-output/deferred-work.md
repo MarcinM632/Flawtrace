@@ -46,3 +46,10 @@ Open items below.
 - Data sets sent as several users (one authorization per user), for records only another role can make.
 - Undoing changes of records that existed before; data over SQL.
 - A first live QA MCP run with prepared data: check that the agent uses the records and deletes none of them.
+
+## Z dokładnego przebiegu na wielu źródłach (2026-12-23)
+
+- Specyfikacje OpenAPI 3.1 zawierające tylko `webhooks` (bez `paths`) dają 0 operacji. Webhooki nie są wywoływane przez klienta, więc nie ma czego testować tą drogą; można je pokazać jako informację.
+- Odpowiedzi `/api/tools` (3,7 MB) i `/api/sources/app-model` (1,4 MB) przy 3,5 tys. operacji idą w całości; lokalnie bez znaczenia, przez sieć warto stronicować.
+- Podpowiedzi ścieżek w Performance biorą się ze wszystkich specyfikacji, także z tych, których podłączony adres nie obsługuje.
+- Skan kodu nie rozpoznaje tras `@expose` (Flask-AppBuilder) ani tras Express budowanych funkcją (`router.get(wrapPath(...))`).
