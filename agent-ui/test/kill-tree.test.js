@@ -5,7 +5,9 @@ const { spawn } = require('node:child_process');
 const { detached, killTree } = require('../lib/kill-tree');
 
 // A killed process whose parent is gone can stay a zombie until PID 1 reaps it (containers often never do): that is not running.
-const zombie = (pid) => { try { return /^\d+ \(.*\) Z/.test(require('node:fs').readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch (_) { return false; } };
+// Reaped between the signal and this read: no such file, so it is gone as well (a system without /proc has no file for anyone).
+const fs = require('node:fs');
+const zombie = (pid) => { try { return /^\d+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch (_) { return fs.existsSync('/proc/self/stat'); } };
 const alive = (pid) => { try { process.kill(pid, 0); return !zombie(pid); } catch (_) { return false; } };
 
 test('killTree stops the child and the processes it started', { skip: process.platform === 'win32' }, async () => {
