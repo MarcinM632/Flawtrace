@@ -1283,12 +1283,30 @@
     <section class="panel">
       <div class="panel-h"><h2>New test</h2></div>
       <div class="panel-b">
-        <div class="field"><label for="pfPaths">Paths to load <span class="opt">one per line</span></label>
+        <div class="field"><div class="seg pf-seg" role="group" aria-label="What to load"><button type="button" data-pf-mode="paths" class="on">Single paths</button><button type="button" data-pf-mode="scenario">Scenario</button></div></div>
+        <div class="field" id="pfOnePaths"><label for="pfPaths">Paths to load <span class="opt">one per line</span></label>
           <textarea id="pfPaths" class="mono" rows="4" spellcheck="false" placeholder="/orders?page=1"></textarea>
-          <div class="pf-sg" id="pfSuggest"></div><small class="muted-note" id="pfBase"></small></div>
+          <div class="pf-sg" id="pfSuggest"></div></div>
+        <div id="pfScenario" hidden>
+          <p class="help">Every user goes through these steps from top to bottom, again and again. What the steps create is deleted after the test.</p>
+          <div id="pfNotes"></div>
+          <div id="pfSteps"></div>
+          <div class="td-row pf-add"><label class="td-path">Add a step<input id="pfAdd" class="mono" list="pfReqs" placeholder="GET /orders" autocomplete="off" spellcheck="false"></label><datalist id="pfReqs"></datalist><button type="button" class="btn sm" id="pfAddGo">Add</button></div>
+          <details class="u-login" id="pfUsersBox">
+            <summary>Sign in as different users <span class="opt">optional</span></summary>
+            <p class="help">Add the sign-in of your application as a step that runs once per user. The accounts are shared out in turn when there are fewer than users. They are used for this test only and are not saved.</p>
+            <div class="row2">
+              <div class="field"><label for="pfAccounts">Accounts <span class="opt">one per line: user password</span></label><textarea id="pfAccounts" class="mono" rows="3" spellcheck="false" autocomplete="off" placeholder="anna@example.com secret"></textarea></div>
+              <div class="field"><label for="pfAuth">Authorization of each user</label><input id="pfAuth" class="mono" placeholder="Bearer {{login.token}}" autocomplete="off" spellcheck="false"><div class="help">Where the answer of the sign-in holds the token. Leave it empty when the application signs in with cookies.</div></div>
+            </div>
+          </details>
+          <details class="u-login" id="pfWordsBox"><summary>Values you can use</summary><div id="pfWords"></div></details>
+        </div>
+        <small class="muted-note" id="pfBase"></small>
         <div class="pf-grid">
           <div class="field"><label for="pfUsers">Users at once, at most</label><input id="pfUsers" type="number" min="1" max="100" value="10"></div>
-          <div class="field"><label for="pfTime">Seconds per step</label><input id="pfTime" type="number" min="3" max="60" value="10"></div>
+          <div class="field"><label for="pfTime">Seconds per level</label><input id="pfTime" type="number" min="3" max="60" value="10"></div>
+          <div class="field" id="pfPauseBox" hidden><label for="pfPause">Pause between steps, s</label><input id="pfPause" type="number" min="0" max="30" step="0.1" value="1"></div>
           <div class="field"><label for="pfGoal">95 % of answers within, ms</label><input id="pfGoal" type="number" min="1" value="500"></div>
           <div class="field"><label for="pfErrors">Errors allowed, %</label><input id="pfErrors" type="number" min="0" max="100" step="0.1" value="1"></div>
         </div>

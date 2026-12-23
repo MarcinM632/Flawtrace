@@ -37,8 +37,7 @@ Open items below.
   without a model): calibrate the patterns of A1-A10, S8, S9 on the real reports, then accept a baseline of its own.
 
 ## From plan-performance.md (2026-12-22)
-- Load tests with requests that write (POST, PUT, DELETE): they need data made and cleaned up per user.
-- A scenario of several requests per user (sign in, search, order) instead of single paths.
+- Performance scenarios (they exist since 2026-12-23): several scenarios with shares, files as test data, a draft from a QA MCP run.
 - A performance run after each push, with the slowdown as a result of the push check.
 
 ## From plan-test-data.md (2026-12-22)

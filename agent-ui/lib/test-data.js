@@ -46,9 +46,9 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     }
   }
   /** Runs fn for every item, a few at a time; after an error or a stop nothing new starts. */
-  async function pool(items, fn, stopped = () => false) {
+  async function pool(items, fn, stopped = () => false, atOnce = AT_ONCE) {
     let i = 0, failed = null;
-    await Promise.all(Array.from({ length: Math.min(AT_ONCE, items.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, async () => {
       while (i < items.length && !failed && !stopped()) { const x = items[i++]; try { await fn(x); } catch (e) { failed = failed || e; } }
     }));
     if (failed) throw failed;
@@ -94,7 +94,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   }
 
   /** Deletes the records of a batch, the newest first. Those that stay keep the reason in `why`. */
-  async function wipe(batch, a) {
+  async function wipe(batch, a, atOnce = AT_ONCE) {
     const one = async (r) => {
       r.why = '';
       if (!r.del) { r.why = r.id === null ? 'The answer to its creation had no id, so it cannot be deleted from here.' : 'The API has no way to delete it.'; if (r.read) { const g = await call(a, 'GET', r.read); if (g.status === 404 || g.status === 410) r.gone = true; } return; }
@@ -112,7 +112,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       // One step after another, the last one first: a record goes before the one it belongs to. A run has no steps.
       const groups = /** @type {any[][]} */ ([]);
       for (const r of todo) { const g = groups[groups.length - 1]; if (g && g[0].step === r.step && !batch.run) g.push(r); else groups.push([r]); }
-      for (const g of groups) { await pool(g, one); drop(); }
+      for (const g of groups) { await pool(g, one, undefined, atOnce); drop(); }
       if (!batch.records.length || batch.records.length === before) break;
     }
     for (const r of batch.records) delete r.soft;
@@ -164,6 +164,36 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     while (data.batches.length > KEEP_BATCHES) { const i = data.batches.map((b) => !!b.run).lastIndexOf(true); if (i < 0) break; data.batches.splice(i, 1); }
     save();
     return records.length;
+  }
+
+  /**
+   * The records of a performance test, on the list from the moment they exist. The test holds the environment itself.
+   * order: the names of its steps; what a later step made is deleted first.
+   */
+  function keeper({ id, label, order = [] }) {
+    const a = settings();
+    if (data.batches.length >= KEEP_BATCHES) throw err('Delete some of the data that is already on the environment first (Test data).', 409);
+    const batch = /** @type {any} */ ({ id: crypto.randomBytes(6).toString('hex'), load: id, name: label, base: baseOf(a), at: Date.now(), status: 'preparing', error: '', records: [] });
+    let made = 0, timer = /** @type {any} */ (null);
+    const soon = () => { if (!timer) timer = setTimeout(() => { timer = null; try { save(); } catch (_) { /* in memory still */ } }, 300); };
+    const left = () => batch.records.reduce((n, r) => n + (r.gone ? 0 : 1), 0);
+    return {
+      left,
+      add(r) { made++; if (!data.batches.includes(batch)) data.batches.unshift(batch); batch.records.push(r); soon(); },
+      gone(del) { const i = batch.records.findIndex((r) => r.del === del); if (i >= 0) { batch.records.splice(i, 1); soon(); } },
+      /** Deletes what is still there. { made, left, text } */
+      async finish() {
+        clearTimeout(timer); timer = null;
+        const had = batch.records.length;
+        batch.status = 'cleaning';
+        const at = (r) => order.indexOf(r.step);
+        batch.records.sort((x, y) => at(x) - at(y) || x.n - y.n);
+        if (had) { save(); try { await wipe(batch, a, 10); } finally { batch.status = 'left'; } }
+        settle(batch, had); save();
+        const why = new Set(batch.records.map((r) => r.why).filter(Boolean));
+        return { made, left: batch.records.length, text: [...why].slice(0, 3).join(' ') };
+      },
+    };
   }
 
   const ready = (base) => data.batches.filter((b) => b.status === 'ready' && !b.owner && b.base === base && b.records.length);
@@ -218,7 +248,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   }
   function removeSet(id) { const s = find(data.sets, id, 'data set'); data.sets = data.sets.filter((x) => x !== s); save(); }
   /** Takes the records off the list and leaves them on the environment. */
-  function forget(id) { const b = find(data.batches, id, 'data'); if (live && live.batch === b) throw err('Wait until it is finished.', 409); data.batches = data.batches.filter((x) => x !== b); save(); }
+  function forget(id) { const b = find(data.batches, id, 'data'); if ((live && live.batch === b) || ['preparing', 'cleaning'].includes(b.status)) throw err('Wait until it is finished.', 409); data.batches = data.batches.filter((x) => x !== b); save(); }
   /** id: only when this data is the one being prepared. */
   function stop(id = '') { if (live && (!id || live.batch.id === id)) live.stop = true; }
   function draft(b) {
@@ -235,7 +265,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       requests: eps.filter((e) => ['POST', 'PUT', 'PATCH'].includes(e.method)).map((e) => ({ endpoint: `${e.method} ${e.path}`, summary: e.summary })),
     };
   }
-  return { addRun, brief, busy: () => !!live || !!lock.current(), clean, draft, forget, prepare, readPaths, removeSet, saveSet, sets: () => data.sets.map((s) => ({ id: s.id, name: s.name, about: s.steps.map((x) => `${x.name}: ${x.count}`).join(', ') })), snapshot, state, stop, view, withData, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
+  return { addRun, brief, keeper, busy: () => !!live || !!lock.current(), clean, draft, forget, prepare, readPaths, removeSet, saveSet, sets: () => data.sets.map((s) => ({ id: s.id, name: s.name, about: s.steps.map((x) => `${x.name}: ${x.count}`).join(', ') })), snapshot, state, stop, view, withData, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
 }
 
 /** The one instance of this app: the page and the agents' runs share it. */

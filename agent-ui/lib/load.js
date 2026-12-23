@@ -1,14 +1,17 @@
 // Performance test of the API in Sources, without a model: how fast it answers, up to how many users at once it keeps to
 // the goal, and whether it got slower than last time. The load comes from a process of its own (lib/load-worker.js).
-// Only GET requests to the address in Sources, with fixed upper limits; not in Flawtrace Cloud (routes/performance.js).
+// Only to the address in Sources, with fixed upper limits; not in Flawtrace Cloud (routes/performance.js). Either single
+// GET paths, or a scenario every user goes through (lib/load-scenario.js); what a scenario creates is deleted after it.
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const MAX_USERS = 100, MAX_STEP_S = 60, MAX_PATHS = 20, KEEP = 40;
+const scenarios = require('./load-scenario');
+
+const MAX_USERS = 100, MAX_STEP_S = 60, MAX_PATHS = 20, KEEP = 40, CLEAN_MS = 600000;
 const SLOWER = { part: 0.2, ms: 20 }; // slower than last time: more than both
-const err = (m, status = 400) => Object.assign(new Error(m), { status });
+const err = (m, status = 400, code = '') => Object.assign(new Error(m), { status, ...(code ? { code } : {}) });
 const int = (v, min, max, def) => { const n = Math.round(Number(v)); return v === undefined || v === '' || v === null || !Number.isFinite(n) ? def : Math.max(min, Math.min(max, n)); };
 
 /** 1 user, then towards the maximum: 1, 5, 10, 25, 50 for 50. */
@@ -28,17 +31,24 @@ function cleanPath(v) {
   return u.pathname + u.search;
 }
 
-function planOf(b, api) {
+/** endpoints: of the specifications, needed for a scenario only. */
+function planOf(b, api, endpoints = []) {
   b = b || {};
   if (!api || !/^https?:\/\//.test(api.baseUrl || '')) throw err('Add the address of the test environment API in Sources first.', 409);
+  const users = int(b.users, 1, MAX_USERS, 10);
+  const rest = { users, steps: stepsFor(users), stepS: int(b.stepS, 3, MAX_STEP_S, 10), goalMs: int(b.goalMs, 1, 60000, 500), goalErrors: Math.max(0, Math.min(100, Number.isFinite(Number(b.goalErrors)) && b.goalErrors !== '' && b.goalErrors !== null ? Number(b.goalErrors) : 1)) };
+  if (b.scenario) {
+    const s = scenarios.check(b.scenario, endpoints, scenarios.accountsOf(b.scenario.accounts).length);
+    if (s.writes && api.readOnly) throw err('The environment is read only in Sources, so a scenario may only read.', 409);
+    return { paths: [], scenario: s, ...rest };
+  }
   const paths = [...new Set((Array.isArray(b.paths) ? b.paths : String(b.paths || '').split(/\r?\n/)).map(cleanPath).filter(Boolean))];
   if (!paths.length) throw err('Add at least one path to test.');
   if (paths.length > MAX_PATHS) throw err(`At most ${MAX_PATHS} paths in one test.`);
-  const users = int(b.users, 1, MAX_USERS, 10);
-  return { paths, users, steps: stepsFor(users), stepS: int(b.stepS, 3, MAX_STEP_S, 10), goalMs: int(b.goalMs, 1, 60000, 500), goalErrors: Math.max(0, Math.min(100, Number.isFinite(Number(b.goalErrors)) && b.goalErrors !== '' && b.goalErrors !== null ? Number(b.goalErrors) : 1)) };
+  return { paths, ...rest };
 }
 /** Runs with the same key can be compared: the same address, paths, users and time. */
-const keyOf = (p, base) => crypto.createHash('sha1').update(JSON.stringify([base, [...p.paths].sort(), p.steps, p.stepS])).digest('hex').slice(0, 12);
+const keyOf = (p, base) => crypto.createHash('sha1').update(JSON.stringify([base, p.scenario ? [p.scenario.steps, p.scenario.pauseS, p.scenario.auth] : [...p.paths].sort(), p.steps, p.stepS])).digest('hex').slice(0, 12);
 
 const meets = (s, plan) => s.requests > 0 && s.p95 <= plan.goalMs && (s.failed / s.requests) * 100 <= plan.goalErrors && s.failed < s.requests;
 
@@ -59,10 +69,14 @@ function judge(run, before) {
     const d = s.p95 - o.p95;
     if (Math.abs(d) > SLOWER.ms && Math.abs(d) > Math.min(o.p95, s.p95) * SLOWER.part) (d > 0 ? out.slower : out.faster).push({ users: s.users, from: o.p95, to: s.p95 });
   }
+  // Whole scenarios: none that got to the end says that the time was too short, not that the API is fast.
+  const f = steps.filter((s) => s.flows);
+  if (f.length && !f.some((s) => s.flows.done)) out.note = f.some((s) => s.flows.broken) ? 'No user got to the end of the scenario: a step failed every time.' : 'No user got to the end of the scenario in the time of the test. Raise the seconds per level or shorten the pause.';
   return out;
 }
 
-function create({ dataDir, api, lock = require('./env-lock'), worker = path.join(__dirname, 'load-worker.js'), stepMs = null }) {
+/** keep: the list of records that are on the environment (lib/test-data.js keeper), for scenarios that create some. */
+function create({ dataDir, api, endpoints = () => [], keep = null, lock = require('./env-lock'), worker = path.join(__dirname, 'load-worker.js'), stepMs = null }) {
   const file = path.join(dataDir, 'performance.json');
   let runs = [];
   try { runs = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { /* none yet */ }
@@ -81,24 +95,37 @@ function create({ dataDir, api, lock = require('./env-lock'), worker = path.join
 
   function start(b) {
     if (live) throw err('A performance test is already running.', 409);
-    const a = api(), plan = planOf(b, a);
+    const a = api(), eps = b && b.scenario ? endpoints() : [], plan = planOf(b, a, eps), s = /** @type {any} */ (plan).scenario;
+    if (s && s.stay.length && !b.stay) throw err(`The API has no way to delete what these steps create: ${s.stay.join(', ')}. With ${plan.users} user${plan.users > 1 ? 's' : ''} that can be hundreds of records that stay on the environment.`, 409, 'STAY');
     const release = lock.tryAcquire('Performance test');
     if (!release) throw err(`The environment is busy: ${lock.current().label} is running tests on it. Try again when it finishes.`, 409);
     /** @type {any} */
     const run = { id: crypto.randomBytes(6).toString('hex'), at: Date.now(), finishedAt: null, status: 'running', base: a.baseUrl, key: keyOf(plan, a.baseUrl), plan, steps: [], error: '' };
+    /** @type {any} */
+    let kept = null;
+    if (s && s.writes && keep) try { kept = keep({ id: run.id, label: 'Performance test', order: s.steps.map((x) => x.name) }); } catch (e) { release(); throw e; }
     runs.unshift(run);
     // No secret of the app in the environment of the process; the authorization goes in on stdin.
     const env = /** @type {any} */ ({}); for (const k of ['PATH', 'SystemRoot', 'NODE_EXTRA_CA_CERTS', 'TEMP', 'TMP', 'HOME']) if (process.env[k]) env[k] = process.env[k];
     /** @type {any} */
     const proc = spawn(process.execPath, [worker], { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    live = { run, proc };
+    live = { run, proc, flow: !!s };
     save();
     let buf = '', errOut = '', finished = false;
     const ms = stepMs || plan.stepS * 1000;
-    const timer = setTimeout(() => { run.error = 'The test took too long and was stopped.'; proc.kill(); }, ms * plan.steps.length + 60000);
-    const end = () => {
+    const late = () => { run.error = run.error || 'The test took too long and was stopped.'; proc.kill(); };
+    let timer = setTimeout(late, ms * plan.steps.length + 60000 + (s ? Math.max(10000, plan.goalMs * 4) * (s.steps.length + plan.steps.length) : 0));
+    const end = async () => {
       if (finished) return; finished = true;
-      clearTimeout(timer); release(); live = null;
+      clearTimeout(timer);
+      if (kept) {
+        run.cleaning = kept.left();
+        const tick = setInterval(() => { run.cleaning = kept.left(); }, 500);
+        try { run.records = await kept.finish(); } catch (e) { run.records = { made: 0, left: kept.left(), text: String((e && e.message) || e) }; }
+        clearInterval(tick); delete run.cleaning;
+      }
+      release(); live = null;
+      if (run.stopping) { run.status = 'cancelled'; delete run.stopping; }
       run.finishedAt = Date.now();
       if (run.status === 'running') run.status = run.error || !run.steps.length ? 'failed' : 'done';
       if (run.status === 'failed' && !run.error) run.error = errOut.trim().split('\n').pop().slice(0, 300) || 'The measuring process ended without a result.';
@@ -111,6 +138,10 @@ function create({ dataDir, api, lock = require('./env-lock'), worker = path.join
         let o; try { o = JSON.parse(buf.slice(0, i)); } catch (_) { continue; }
         if (o.step) { run.steps.push(o.step); save(); }
         if (o.stopped) run.note = `Stopped at ${run.steps.length ? run.steps[run.steps.length - 1].users : 1} user(s): ${o.stopped}.`;
+        if (o.made && kept) kept.add(o.made);
+        if (o.gone && kept) kept.gone(o.gone);
+        if (o.cleaning && kept) { run.cleaning = kept.left(); clearTimeout(timer); timer = setTimeout(late, CLEAN_MS); }
+        if (o.maybe) run.maybe = o.maybe;
         if (o.error) run.error = String(o.error).slice(0, 300);
       }
     });
@@ -118,10 +149,12 @@ function create({ dataDir, api, lock = require('./env-lock'), worker = path.join
     proc.on('error', (e) => { run.error = 'The measuring process did not start: ' + e.message; end(); });
     proc.on('close', end);
     proc.stdin.on('error', () => { /* it ended before it read the plan: close tells */ });
-    proc.stdin.end(JSON.stringify({ base: a.baseUrl, headers: a.authValue ? { [a.authHeader || 'Authorization']: a.authValue } : {}, paths: plan.paths, steps: plan.steps, stepMs: ms, warmMs: Math.min(2000, ms / 3), timeoutMs: Math.max(10000, plan.goalMs * 4), pauseMs: 0 }));
+    proc.stdin.write(JSON.stringify({ base: a.baseUrl, headers: a.authValue ? { [a.authHeader || 'Authorization']: a.authValue } : {}, paths: plan.paths, steps: plan.steps, stepMs: ms, warmMs: Math.min(2000, ms / 3), timeoutMs: Math.max(10000, plan.goalMs * 4), pauseMs: 0,
+      ...(s ? { flow: { steps: scenarios.forWorker(s, eps), auth: s.auth, own: s.own, accounts: scenarios.accountsOf(b.scenario.accounts), pauseMs: s.pauseS * 1000, tag: 'pt' + run.id.slice(0, 4), max: scenarios.MAX_RECORDS } } : {}) }) + '\n');
     return run;
   }
-  function stop() { if (!live) return false; live.run.status = 'cancelled'; live.proc.kill(); return true; }
+  /** A scenario ends by itself: it waits for the open requests, so that no created record is missed, and cleans up. */
+  function stop() { if (!live) return false; if (live.flow) { live.run.stopping = true; live.proc.stdin.write('stop\n'); } else { live.run.status = 'cancelled'; live.proc.kill(); } return true; }
   function remove(id) { const r = runs.find((x) => x.id === id); if (!r) throw err('No such test', 404); if (live && live.run === r) throw err('Stop the test first.', 409); runs = runs.filter((x) => x !== r); save(); }
   return { list: () => runs, remove, start, stop, suggestions };
 }

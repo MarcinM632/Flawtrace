@@ -74,11 +74,11 @@ const isNew = (id, at, sent) => !values(sent).has(String(id)) && !model.segs(Str
  * A nested creation deleted elsewhere counts only when the id is new: POST /teams/3/users { userId: 5 } answers user 5,
  * who was there before.
  */
-function addresses(ix, endpoint, at, id, sent) {
-  const r = ix.creates.get(endpoint);
+function addresses(ix, endpoint, at, id, sent) { const r = ix.creates.get(endpoint); return where({ del: ix.item(r, 'delete'), read: ix.item(r, 'read') }, at, id, sent); }
+function where(items, at, id, sent) {
   const base = String(at).split('?')[0].replace(/\/+$/, ''), fresh = isNew(id, base, sent);
   const path = (i) => (!i || (!i.own && !fresh) ? null : `${i.own ? base : i.path}/${encodeURIComponent(String(id))}`);
-  return { del: path(ix.item(r, 'delete')), read: path(ix.item(r, 'read')) };
+  return { del: path(items.del), read: path(items.read) };
 }
 
 /* ------------------------------------------------ values ------------------------------------------------ */
@@ -221,6 +221,20 @@ function draft(docs, endpoints, want, have = []) {
 
 /* ------------------------------------------------ check and fill ------------------------------------------------ */
 const placeholders = (v) => [...String(typeof v === 'string' ? v : JSON.stringify(v === undefined ? null : v)).matchAll(PLACE)].map((m) => m[1]);
+/** What is wrong with a path that may hold placeholders, or ''. */
+function pathProblem(path) {
+  const plain = path.replace(PLACE, 'x');
+  if (!plain.startsWith('/') || plain.startsWith('//') || /[\s\\#]/.test(plain) || plain.length > 1000 || model.segs(plain.split('?')[0]).some((x) => /^(\.|%2e)+$/i.test(x))) return `"${path.slice(0, 60)}" is not a path. Write it as /orders.`;
+  return /[{}]/.test(plain) ? `put a real value or {{step name}} in place of ${(plain.match(/\{[^}]*\}?/) || ['{…}'])[0]}.` : '';
+}
+/** A body as it is sent: JSON from the text of an editor, or null. */
+function bodyFrom(b) {
+  let body = b === undefined || b === '' ? null : b;
+  if (typeof body === 'string') { try { body = JSON.parse(body); } catch (x) { throw err('the body is not valid JSON: ' + x.message); } }
+  if (body !== null && typeof body !== 'object') throw err('the body must be a JSON object or list.');
+  if (JSON.stringify(body).length > MAX_BODY) throw err('the body is too long.');
+  return body;
+}
 /** The steps as they are saved, or an error that says which step and what is wrong. */
 function check(steps, endpoints) {
   if (!Array.isArray(steps) || !steps.length) throw err('Add at least one step.');
@@ -236,14 +250,10 @@ function check(steps, endpoints) {
     const method = String(s.method || '').toUpperCase(), path = String(s.path || '').trim();
     if (!['POST', 'PUT', 'PATCH'].includes(method)) throw bad('only POST, PUT and PATCH prepare data.');
     const plain = path.replace(PLACE, 'x');
-    if (!plain.startsWith('/') || plain.startsWith('//') || /[\s\\#]/.test(plain) || plain.length > 1000 || model.segs(plain.split('?')[0]).some((x) => /^(\.|%2e)+$/i.test(x))) throw bad(`"${path.slice(0, 60)}" is not a path. Write it as /orders.`);
-    if (/[{}]/.test(plain)) throw bad(`put a real value or {{step name}} in place of ${(plain.match(/\{[^}]*\}?/) || ['{…}'])[0]}.`);
+    if (pathProblem(path)) throw bad(pathProblem(path));
     const e = match(endpoints, method, plain);
     if (!e) throw bad(`the specification has no ${method} ${path.slice(0, 80)}.`);
-    let body = s.body === undefined || s.body === '' ? null : s.body;
-    if (typeof body === 'string') { try { body = JSON.parse(body); } catch (x) { throw bad('the body is not valid JSON: ' + x.message); } }
-    if (body !== null && typeof body !== 'object') throw bad('the body must be a JSON object or list.');
-    if (JSON.stringify(body).length > MAX_BODY) throw bad('the body is too long.');
+    let body; try { body = bodyFrom(s.body); } catch (x) { throw bad(x.message); }
     for (const p of [...placeholders(path), ...placeholders(body)]) {
       if (/^(unique|n|now|today([+-]\d{1,4})?)$/.test(p) || made.has(p)) continue;
       throw bad(names.has(p) || steps.some((x) => x && x.name === p) ? `{{${p}}} must be a record created by an earlier step.` : `{{${p.slice(0, 40)}}} is not known. Use the name of an earlier step, unique, n, now or today+3.`);
@@ -315,4 +325,4 @@ function leftovers(entries, endpoints) {
   return [...left.values()].slice(-500);
 }
 
-module.exports = { MAX_COUNT, about, addresses, check, draft, fill, goodId, idOf, index, isNew, leftovers, match };
+module.exports = { MAX_COUNT, PLACE, SESSION, about, addresses, bodyFrom, check, draft, fill, goodId, idOf, index, isNew, leftovers, match, pathProblem, placeholders, where };
