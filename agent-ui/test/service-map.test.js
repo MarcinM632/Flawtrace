@@ -139,3 +139,16 @@ test('an application in the root is not lost when the repository also has two pa
   assert.deepEqual(names(repoOf(files)), ['app', 'app/docs', 'app/frontend']);
   assert.deepEqual(names(repoOf({ ...files, 'app/main.py': 'print(1)\n' })), ['app/docs', 'app/frontend']);
 });
+
+test('routes of Flask-AppBuilder classes, and Express routes whose path goes through a function', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-sm-'));
+  const w = (rel, text) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  w('py/requirements.txt', 'flask\n');
+  w('py/app/charts.py', 'class ChartApi(BaseSupersetModelRestApi):\n    resource_name = "chart"\n\n    @expose("/<int:pk>/data/", methods=("GET", "POST"))\n    def data(self, pk): pass\n\n    @expose("/", methods=["DELETE"])\n    def drop(self): pass\n\nclass ExploreView(BaseView):\n    route_base = "/explore"\n\n    @expose("/")\n    def root(self): pass\n\nclass Welcome(BaseView):\n    @expose("/hello")\n    def hi(self): pass\n');
+  w('js/package.json', JSON.stringify({ name: 'js', dependencies: { express: '4' } }));
+  w('js/src/routes.js', "router.get(wrapPath('/users/:id'), show);\nrouter.post(paths.wrap('/users'), auth, add);\nrouter.get(cache.get('/not-a-route'));\n");
+  const by = Object.fromEntries(sm.build({ repos: [{ name: 'r', path: root }] }).services.map((s) => [s.name, s.endpoints.map((e) => e.method + ' ' + e.path).sort()]));
+  assert.deepEqual(by['r/py'], ['DELETE /api/v1/chart', 'GET /api/v1/chart/{pk}/data', 'GET /explore', 'GET /welcome/hello', 'POST /api/v1/chart/{pk}/data']);
+  assert.deepEqual(by['r/js'], ['GET /users/:id', 'POST /users']);
+  fs.rmSync(root, { recursive: true, force: true });
+});

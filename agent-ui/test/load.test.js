@@ -62,3 +62,12 @@ test('against the last run: slower only when it is more than noise', () => {
   j = load.judge({ plan, steps: [step(1, 900, { requests: 10 })] }, before); assert.deepEqual(j.slower, []);
   assert.equal(load.judge({ plan, steps: [step(1, 10), step(5, 10, { failed: 3 })] }, null).holds, 1); // 1.5 % errors
 });
+
+test('suggested paths: only of the specification of the connected address, when one names it', () => {
+  const l = require('../lib/load').create({ dataDir: require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'qa-load-s-')), api: () => ({}) });
+  const e = (source, p) => ({ source, method: 'GET', path: p, params: [], summary: '' }), all = [e('shop', '/items'), e('mail', '/letters'), e('plain', '/health')];
+  const specs = [{ source: 'shop', servers: ['https://shop.example/api'], url: '' }, { source: 'mail', servers: ['https://mail.example'], url: '' }, { source: 'plain', servers: ['/'], url: '' }];
+  const paths = (base) => l.suggestions(all, specs, base).map((s) => s.path);
+  assert.deepEqual(paths('https://shop.example/api'), ['/items', '/health']);
+  assert.deepEqual(paths('https://staging.example'), ['/items', '/letters', '/health'], 'no specification names the address: nothing is left out');
+});

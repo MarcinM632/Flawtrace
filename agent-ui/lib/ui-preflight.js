@@ -87,7 +87,7 @@ function readCache(dir, key, now) {
  *   hosts: the other origins the site's pages asked for (the cloud allows those, checked to be public)
  *   storageFile: the session for the agent's browser ('' when none); it holds cookies, so the caller deletes it after the run.
  */
-async function preflight({ url, credentials = null, goal = '', workDir, cacheDir, explore = null, now = Date.now(), map: wantMap = true, access = null, file = 'ui-session.json' }) {
+async function preflight({ url, credentials = null, goal = '', workDir, cacheDir, explore = null, now = Date.now(), map: wantMap = true, access = null, file = 'ui-session.json', time = null }) {
   /** @type {any} */
   const out = { storageFile: '', signedIn: false, byHand: false, map: '', forms: '', notes: [], wall: null, hosts: [] };
   const keep = (state) => { out.storageFile = path.join(workDir, file); fs.writeFileSync(out.storageFile, JSON.stringify(state), { mode: 0o600 }); };
@@ -107,7 +107,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
     result = await run({
       url, login: signIn ? { username: login.username, password: login.password } : null, allowWrites: false,
       maxPages: needMap ? MAP_PAGES : 0, maxClicksPerPage: 4, timeoutMs: MAP_TIMEOUT_MS,
-      site: { headers: (access && access.headers) || {}, endpoint: (access && access.endpoint) || '', storageState: session },
+      site: { headers: (access && access.headers) || {}, endpoint: (access && access.endpoint) || '', storageState: session, time },
     });
   } catch (e) {
     out.notes.push('Pre-flight browser failed (' + String(e && e.message || e).split('\n')[0].slice(0, 160) + '); the agent starts without it.');
@@ -147,14 +147,14 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
  * run. The map is the first user's. Returns [{ label, storageFile, signedIn, notes }], in order.
  * The cookies of a passed bot check are the browser's, so they are kept; the session made by hand is the first user's.
  */
-async function preflightOthers({ url, credentials, goal = '', workDir, access = null, explore = null, signIn = true }) {
+async function preflightOthers({ url, credentials, goal = '', workDir, access = null, explore = null, signIn = true, time = null }) {
   const others = require('./ui-users').list(credentials).slice(1);
   const check = access && access.storageState ? require('./bot-wall').checkOnly(access.storageState) : null;
   const own = access ? { ...access, storageState: check, signedIn: false } : null;
   return Promise.all(others.map(async (u) => {
     const file = `ui-session-${u.n}.json`;
     if (signIn && u.username && !aboutLogin(goal, url)) {
-      const p = await preflight({ url, credentials: { username: u.username, password: u.password }, goal, workDir, cacheDir: '', explore, map: false, access: own, file })
+      const p = await preflight({ url, credentials: { username: u.username, password: u.password }, goal, workDir, cacheDir: '', explore, map: false, access: own, file, time })
         .catch((e) => ({ storageFile: '', signedIn: false, notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }));
       return { label: u.label, storageFile: p.storageFile, signedIn: p.signedIn, notes: p.notes.map((n) => `${u.label}: ${n}`) };
     }

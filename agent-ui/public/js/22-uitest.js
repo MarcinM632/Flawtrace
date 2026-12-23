@@ -10,7 +10,7 @@ $('#uGo').onclick=async()=>{
   if(goal.length<10){err.textContent='Describe what to verify in a few words (at least 10 characters).';$('#uGoal').focus();return}
   $('#uGo').disabled=true;
   try{
-    const m=await post('/api/runs',{agent:'uitest',url,ticket:goal,...U_LOGINS.body(),device:$('#uDevice').value});
+    const m=await post('/api/runs',{agent:'uitest',url,ticket:goal,...U_LOGINS.body(),device:$('#uDevice').value,at:$('#uAt').value});
     U_LOGINS.clear();   /* no password is kept in the form after the run starts */
     await open(m.id);
   }catch(e){err.textContent=e.message}

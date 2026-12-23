@@ -78,6 +78,8 @@ function packages(root) {
 const ROUTE_RES = [
   // Express, Koa, Fastify, Hono, restify: app.get('/x'), router.post("/x")
   { re: /\b(?:app|router|server|fastify|api|route|routes|r)\.(get|post|put|patch|delete|all)\(\s*['"`](\/[^'"`\s]*)['"`]/g, m: 1, p: 2 },
+  // The path goes through a function first: router.get(wrapPath('/x'), ...)
+  { re: /\b(?:app|router|server|api|route|routes|r)\.(get|post|put|patch|delete|all)\(\s*[\w.]+\(\s*['"`](\/[^'"`\s]*)['"`]\s*\)\s*,/g, m: 1, p: 2 },
   // NestJS: @Get('x') with @Controller('prefix')
   { re: /@(Get|Post|Put|Patch|Delete|All)\(\s*['"`]?([^'"`)]*)['"`]?\s*\)/g, m: 1, p: 2, prefix: /@Controller\(\s*(?:\{[^}]*path:\s*)?['"`]([^'"`]*)['"`]/ },
   // Spring: @GetMapping("/x"), @RequestMapping(value = "/x", method = ...)
@@ -146,6 +148,24 @@ function nodeRoutes(text) {
   return out;
 }
 
+/** Flask-AppBuilder: @expose("/x", methods=["GET"]) under the route_base or the resource_name of its class. */
+function exposeRoutes(text) {
+  const out = [];
+  if (!/@expose\(/.test(text)) return out;
+  const classes = [...text.matchAll(/^class\s+(\w+)\s*(?:\(([^)]*)\))?/gm)];
+  classes.forEach((c, i) => {
+    const start = c.index || 0, body = text.slice(start, i + 1 < classes.length ? classes[i + 1].index : undefined);
+    const own = (k) => (body.match(new RegExp(`^\\s+${k}\\s*=\\s*['"]([^'"]*)['"]`, 'm')) || [])[1], name = own('resource_name');
+    // Without a base of its own a view gets the name of its class in lower case, an API also /api and its version.
+    const api = /Api\b/.test(c[2] || ''), base = own('route_base') !== undefined ? own('route_base') : api || name ? `/api/${own('version') || 'v1'}/${name || c[1].toLowerCase()}` : '/' + c[1].toLowerCase();
+    for (const m of body.matchAll(/@expose\(\s*f?['"]([^'"]*)['"]\s*(?:,\s*methods\s*=\s*[[(]([^\])]*)[\])])?/g)) {
+      const methods = [...String(m[2] || '').matchAll(/['"](\w+)['"]/g)].map((x) => x[1].toUpperCase());
+      for (const method of methods.length ? methods : ['GET']) out.push({ method, path: (`${base}/${m[1]}`).replace(/<(?:\w+:)?(\w+)>/g, '{$1}').replace(/\/+/g, '/').replace(/(.)\/$/, '$1'), index: start + (m.index || 0) });
+    }
+  });
+  return out;
+}
+
 function analyzeService(root, base, name, files) {
   /** @type {any} */
   const svc = { name, path: base || '.', kind: 'unknown', stack: [], uiRoutes: [], endpoints: [], calls: [], envRefs: [], urls: [], topics: [], entities: [], enums: [], compose: [] };
@@ -185,6 +205,7 @@ function analyzeService(root, base, name, files) {
         }
       }
       if (/\.py$/.test(f) && DJANGO.test(text)) { prefixOf = prefixOf || djangoIncludes(root, mine); for (const e of djangoRoutes(text, prefixOf(f))) push(svc.endpoints, e.method + ' ' + normPath(e.path), seen.ep, { method: e.method, path: e.path, ref: ref(e.index) }); }
+      if (/\.py$/.test(f)) for (const e of exposeRoutes(text)) push(svc.endpoints, e.method + ' ' + normPath(e.path), seen.ep, { method: e.method, path: e.path, ref: ref(e.index) });
       if (/\.[cm]?[jt]s$/.test(f)) for (const e of nodeRoutes(text)) push(svc.endpoints, e.method + ' ' + normPath(e.path), seen.ep, { method: e.method, path: e.path, ref: ref(e.index) });
       if (/\.php$/.test(f) && /Route::/.test(text)) for (const e of laravelRoutes(text, /(^|\/)routes\/api\.php$/.test(f) ? '/api' : '')) push(svc.endpoints, e.method + ' ' + normPath(e.path), seen.ep, { method: e.method, path: e.path, ref: ref(e.index) });
       for (const m of text.matchAll(/#\[Route\(\s*['"]([^'"]+)['"](?:[^\]]*methods:\s*\[\s*['"](\w+)['"])?/g)) push(svc.endpoints, (m[2] || 'ANY').toUpperCase() + ' ' + normPath(m[1]), seen.ep, { method: (m[2] || 'ANY').toUpperCase(), path: m[1], ref: ref(m.index) }); // Symfony

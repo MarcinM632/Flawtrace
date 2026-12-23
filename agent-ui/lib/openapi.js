@@ -35,7 +35,8 @@ function outline(doc, schema, depth = 0) {
 /** @typedef {{ name: string, method: string, path: string, group: string, groupLabel: string, source: string, summary: string, read: boolean, params: any[], body: any, contentType?: string, deep?: string[], files?: string[] }} Endpoint */
 /**
  * Parses one specification. `source` names the specification (shown as the group of its endpoints when an
- * operation has no tag). Returns { title, version, servers, endpoints }.
+ * operation has no tag). Returns { title, version, servers, endpoints, webhooks? }; webhooks counts the requests the
+ * application sends itself (OpenAPI 3.1), when the specification has nothing else.
  */
 function parseSpec(doc, source) {
   const v2 = !!doc.swagger;
@@ -81,7 +82,8 @@ function parseSpec(doc, source) {
       });
     }
   }
-  return { title: (doc.info && doc.info.title) || source, version: (doc.info && doc.info.version) || '', servers, endpoints };
+  const webhooks = endpoints.length ? 0 : Object.keys(doc.webhooks || {}).length;
+  return { title: (doc.info && doc.info.title) || source, version: (doc.info && doc.info.version) || '', servers, endpoints, ...(webhooks ? { webhooks } : {}) };
 }
 
 const read = new Map(); // folder -> { sign, cat }: several specifications of a few MB take a second to read, and pages ask often

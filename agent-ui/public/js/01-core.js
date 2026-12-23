@@ -2,6 +2,9 @@
 /** @type {(s: string) => any} */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* Jira that nobody connected is a missing setting, not a sync that failed. */
+const JIRA_OFF=/^Jira is not connected/;
+const jiraWhy=e=>JIRA_OFF.test(e)?String(e):'Jira sync failed: '+e;
 const ico=(n,sz=14)=>`<svg width="${sz}" height="${sz}" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const STAT={running:'Running',done:'Completed',failed:'Failed',cancelled:'Cancelled'};
 /* Storage keys stay as they are — only the labels are English. */

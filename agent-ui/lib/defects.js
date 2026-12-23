@@ -18,6 +18,7 @@ const crypto = require('crypto');
 const { encode, howOf, withBody } = require('./schema');
 const appLogs = require('./app-logs');
 const inside = require('./inside');
+const clocks = require('./clock');
 const { learn, same: sameAnswer, translator } = require('./retest-data');
 
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -38,7 +39,7 @@ function stable(v, depth = 0) {
 }
 const statusClass = (s) => (s == null ? 'none' : String(s)[0] + 'xx');
 
-const INSIDE = new Set(['data_query', 'logs_read']); // the tools that look inside the application (mcp/api-server.js)
+const INSIDE = new Set(['data_query', 'logs_read', 'time_set']); // the numbered calls that are no endpoint (mcp/api-server.js)
 const logSigs = (body) => ((body && body.entries) || []).filter((e) => e.level === 'error').map((e) => appLogs.signature(e.text));
 /** The steps of an API defect: the calls of the run in order (c1, c2, …) up to the last call named in its evidence. */
 function apiSteps(calls, refs) {
@@ -48,13 +49,13 @@ function apiSteps(calls, refs) {
   return Object.values(calls).filter((c) => c && c.ref && num(c.ref) <= last).sort((a, b) => num(a.ref) - num(b.ref)).slice(-60)
     .map((c) => ({ ref: c.ref, endpoint: c.endpoint || '', args: c.args || {}, status: c.response ? c.response.status : null, body: c.response ? c.response.body : undefined, error: c.error || '',
       ...(INSIDE.has(c.tool) ? { tool: c.tool, status: null } : {}), ...(c.log ? { log: c.log.map((e) => e.sig) } : {}) }))
-    .filter((s) => !s.tool || refs.includes(s.ref)); // a look into the database or the log changes nothing: only the evidence is repeated
+    .filter((s) => (s.tool === 'time_set' ? !s.error : !s.tool || refs.includes(s.ref))); // a look into the database or the log changes nothing: only the evidence is repeated
 }
 
 /**
  * Replays API steps over HTTP. endpoints: name -> { method, path, read }. Returns { results: [{ ref, status, body, error }], stop }.
  */
-async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator(), database = null, logs = null }) {
+async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator(), database = null, logs = null, clock = null }) {
   const out = { results: [], stop: '' };
   if (!baseUrl) return { ...out, stop: 'no API address of the test environment under Sources' };
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(baseUrl); // in the cloud: never an internal host
@@ -65,7 +66,10 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
   for (const s of steps) {
     if (s.tool) {
       try {
-        if (s.tool === 'data_query') {
+        if (s.tool === 'time_set') {
+          if (!clock || !clock.kind) { out.stop = `call ${s.ref} moved the time of the application, which is no longer set under Sources`; break; }
+          await clock.move(s.args.to); out.results.push({ ref: s.ref, status: null });
+        } else if (s.tool === 'data_query') {
           if (!database) { out.stop = `call ${s.ref} read the database, which is no longer set under Sources`; break; }
           const r = await database.query(ids.sql(s.args.sql)); out.results.push({ ref: s.ref, status: null, body: { rows: r.rows } });
         } else {
@@ -85,7 +89,7 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
     catch (x) { out.stop = `call ${s.ref}: ${x.message}`; break; }
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(ids.value(a.query || {}))) { if (Array.isArray(v)) v.forEach((x) => qs.append(k, String(x))); else if (v != null) qs.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v)); }
-    const h = { Accept: 'application/json', ...headers, ...(a.headers || {}) };
+    const h = { Accept: 'application/json', ...headers, ...(clock ? clock.headers() : {}), ...(a.headers || {}) };
     const enc = encode(['GET', 'HEAD'].includes(e.method) || a.body === undefined ? undefined : typeof a.body === 'string' ? a.body : ids.value(a.body), howOf(e), a.headers);
     try {
       const res = await fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: withBody(h, enc), body: enc.body, signal: AbortSignal.timeout(timeoutMs) });
@@ -114,8 +118,8 @@ function judgeApi(steps, replay, evidenceRefs, days = null, ids = null) {
     if (r.gone) return gone(r);
     if (statusClass(r.status) !== statusClass(s.status)) return { result: 'inconclusive', why: `the setup went differently than in the run: call ${s.ref} (${s.endpoint}) answered ${r.status == null ? 'nothing' : 'HTTP ' + r.status}, the run got HTTP ${s.status}` };
   }
-  const same = [], changed = [], quiet = [], looked = steps.some((s) => s.tool && ev.has(s.ref));
-  for (const s of steps.filter((x) => ev.has(x.ref))) {
+  const same = [], changed = [], quiet = [], looked = steps.some((s) => s.tool && s.tool !== 'time_set' && ev.has(s.ref));
+  for (const s of steps.filter((x) => ev.has(x.ref) && x.tool !== 'time_set')) {
     const r = got.get(s.ref);
     if (!r) return { result: 'inconclusive', why: replay.stop ? `the replay stopped before ${s.ref}: ${replay.stop}` : `call ${s.ref} was not replayed` };
     // A missing record says nothing about the defect that was seen on it.
@@ -147,13 +151,15 @@ function judgeApi(steps, replay, evidenceRefs, days = null, ids = null) {
 }
 
 /** The verdict of a UI retest: the evidence texts the page showed when it failed, looked for in the replay. */
-function judgeUi(evidence, replay, seenBy = {}, ids = translator()) {
+function judgeUi(evidence, replay, seenBy = {}, ids = translator(), since = {}) {
   const { normText } = require('./uitest');
   const { same } = require('./ui-users');
   // Several users: a text one of them saw is looked for on that user's pages only (an e-mail belongs to nobody).
   const who = replay.who || [], pages = new Map();
-  const page = (user) => { if (!pages.has(user)) pages.set(user, normText((replay.texts || []).filter((_, i) => !user || !who[i] || same(who[i], user)).join('\n'))); return pages.get(user); };
-  const still = evidence.filter((q) => ids.texts(q).some((t) => page(seenBy[q] || '').includes(normText(t))));
+  // A run that moved the time: a text that was right before the move is evidence only on the pages after it.
+  const when = replay.when || [];
+  const page = (user, from = 0) => { const k = `${from}|${user}`; if (!pages.has(k)) pages.set(k, normText((replay.texts || []).filter((_, i) => (!user || !who[i] || same(who[i], user)) && (when[i] || 0) >= from).join('\n'))); return pages.get(k); };
+  const still = evidence.filter((q) => ids.texts(q).some((t) => page(seenBy[q] || '', since[q]).includes(normText(t))));
   if (still.length) return { result: 'reproduces', why: `the page shows again: ${still.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
   if (replay.stop || replay.ran < replay.of) return { result: 'inconclusive', why: `the replay did ${replay.ran} of ${replay.of} action(s)${replay.stop ? ': ' + replay.stop : ''}` };
   return { result: 'not reproduced', why: `the replay did all ${replay.of} action(s) and the page no longer shows ${evidence.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
@@ -165,14 +171,15 @@ function jiraText(d, appUrl = '') {
   L.push('Found by Flawtrace in a Full test and confirmed as a defect by the tester.', '');
   if (d.ticket) L.push(`*Tested ticket:* ${d.ticket}`);
   if (d.url) L.push(`*Page:* ${d.url}`);
+  if (d.at) L.push(`*Time of the application in the test:* ${d.at}`);
   L.push(`*Layer:* ${d.layer === 'api' ? 'API' : 'UI'}${d.severity ? ` | *Severity:* ${d.severity}` : ''}`, '');
   if (d.detail) L.push('h3. What happens', d.detail, '');
   if (d.text && d.text !== d.title) L.push('h3. Result of the test', clip(d.text, 3000), '');
   if (d.layer === 'api' && d.steps.length) {
     L.push('h3. Steps (calls of the run, in order)');
-    d.steps.forEach((s, i) => L.push(s.tool ? `# ${s.tool === 'data_query' ? `Database: ${clip(s.args.sql, 500)}` : 'Log of the application'}${d.evidenceRefs.includes(s.ref) ? ' *(the evidence)*' : ''}` : `# ${s.endpoint} ${clip(JSON.stringify(s.args.body !== undefined ? s.args.body : s.args.query || s.args.path_params || {}), 300)} → HTTP ${s.status}${d.evidenceRefs.includes(s.ref) ? ' *(the failing call)*' : ''}`));
+    d.steps.forEach((s, i) => L.push(s.tool ? `# ${s.tool === 'data_query' ? `Database: ${clip(s.args.sql, 500)}` : s.tool === 'time_set' ? `Time of the application moved to ${clip(s.args.to, 40)}` : 'Log of the application'}${d.evidenceRefs.includes(s.ref) ? ' *(the evidence)*' : ''}` : `# ${s.endpoint} ${clip(JSON.stringify(s.args.body !== undefined ? s.args.body : s.args.query || s.args.path_params || {}), 300)} → HTTP ${s.status}${d.evidenceRefs.includes(s.ref) ? ' *(the failing call)*' : ''}`));
     L.push('');
-    for (const s of d.steps.filter((x) => d.evidenceRefs.includes(x.ref))) L.push(`{code:title=${s.ref} ${s.tool === 'data_query' ? 'rows' : s.tool ? 'log' : `answer (HTTP ${s.status})`}}${clip(JSON.stringify(s.body, null, 2), 2000)}{code}`);
+    for (const s of d.steps.filter((x) => d.evidenceRefs.includes(x.ref) && x.tool !== 'time_set')) L.push(`{code:title=${s.ref} ${s.tool === 'data_query' ? 'rows' : s.tool ? 'log' : `answer (HTTP ${s.status})`}}${clip(JSON.stringify(s.body, null, 2), 2000)}{code}`);
   }
   if (d.layer === 'ui') {
     if (d.members && d.members.length) { L.push('h3. Failed checks'); d.members.forEach((m) => L.push(`* [${m.ref}] ${m.text}`)); L.push(''); }
@@ -198,6 +205,8 @@ function create(deps) {
   try { list = JSON.parse(fs.readFileSync(store, 'utf8')); } catch (_) { /* none yet */ }
   for (const d of list) if (d.state === 'retesting') d.state = d.lastResult || 'open'; // a restart in the middle of a retest
   const save = () => { try { require('./safe-write').safeWrite(store, JSON.stringify(list)); } catch (_) { /* stays in memory */ } };
+  /** The clock settings for a defect. A page on another environment has only the clock of the browser. */
+  const clockSource = (d) => { const s = deps.sources.read(); return d.layer !== 'ui' || inside.sameEnvironment(d.url, (s.api || {}).baseUrl) ? s : { api: s.api, clock: {} }; };
   const usersLib = require('./ui-users');
   const creds = new Map(); // defect id -> UI login for retests: only in memory, never on disk
   const busy = new Set();
@@ -244,12 +253,15 @@ function create(deps) {
         text: i.text || '', severity: i.severity || '', runId, url: (m && m.url) || c.options.url || '', device: (m && m.device) || '', members: i.members || [],
         evidence: [], evidenceRefs: [], steps: [], state: 'open', lastResult: '', jira: null, retests: [], createdAt: now(), pending: null,
       };
+      if (m && m.at) d.at = m.at; // the time the run started at
       if (c.data && c.data.snapshot) d.dataSet = c.data.snapshot;
       if (i.layer === 'ui') {
         const refs = new Set((i.members || []).map((x) => x.ref).concat([String(i.id).replace(/^ui:/, '').replace(/-\d+$/, '')]));
         const fails = (m && m.confirm && m.confirm.fails) || [];
         const own = fails.filter((f) => refs.has(f.ref));
         d.evidence = [...new Set(own.flatMap((f) => f.evidence || []))].slice(0, 6);
+        const since = Object.fromEntries(own.filter((f) => f.since).flatMap((f) => (f.evidence || []).map((q) => [q, f.since])));
+        if (Object.keys(since).length) d.since = since;
         if (m && m.users) {
           d.users = m.users;
           const seenBy = Object.fromEntries(own.filter((f) => f.user).flatMap((f) => (f.evidence || []).map((q) => [q, f.user])));
@@ -332,23 +344,25 @@ function create(deps) {
     busy.add(id); const before = d.state; d.state = 'retesting'; save();
     const t0 = now();
     let v;
-    const again = async (ids, days) => {
+    // A run that worked at another time is repeated at that time (lib/clock.js). With prepared data the environment is held already.
+    const again = (ids, days, held = false) => clocks.during({ source: clockSource(d), mark: clocks.markFile(deps.dataDir), at: d.at || '', moves: d.steps.some((s) => s.tool === 'time_set' || s.kind === 'time'), lock: held || process.env.QA_ENV_LOCK === '0' ? null : require('./env-lock'), label: 'Retest of ' + clip(d.title, 60), fetchImpl: deps.fetchImpl || fetch }, (clock) => once(ids, days, clock));
+    const once = async (ids, days, clock) => {
       if (d.layer === 'ui') {
         const cr = creds.get(id);
-        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId) });
-        return judgeUi(d.evidence, r, d.seenBy, ids);
+        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId), ...(clock ? { time: clock, at: d.at || '' } : {}) });
+        return judgeUi(d.evidence, r, d.seenBy, ids, d.since);
       } else {
         const cfg = deps.sources.read().api || {};
         const src = deps.sources.read(), on = inside.usable(src), look = (tool) => d.steps.some((s) => s.tool === tool || (tool === 'logs_read' && s.log));
         const database = on.database && look('data_query') ? inside.open(src.database) : null;
         let r;
-        try { r = await replayApi(d.steps, { database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
+        try { r = await replayApi(d.steps, { clock, database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
         return judgeApi(d.steps, r, d.evidenceRefs, days, ids);
       }
     };
     try {
       // The defect was seen on data prepared for the test: the same records are made again, and deleted afterwards.
-      v = d.dataSet && deps.testData ? await deps.testData.withData(d.dataSet, (pairs, days) => again(translator(pairs), days)) : await again(translator(), { was: d.createdAt, now: now() });
+      v = d.dataSet && deps.testData ? await deps.testData.withData(d.dataSet, (pairs, days) => again(translator(pairs), days, true)) : await again(translator(), { was: d.createdAt, now: now() });
     } catch (e) { v = { result: 'inconclusive', why: 'the retest could not run: ' + clip((e && e.message) || e, 200) }; }
     finally { busy.delete(id); }
     const entry = { at: now(), result: v.result, why: clip(v.why, 600), reason, seconds: Math.round((now() - t0) / 1000) };

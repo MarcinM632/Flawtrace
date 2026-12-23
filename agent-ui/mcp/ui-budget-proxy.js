@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Sits between the agent and the Playwright MCP server (stdio, one JSON message per line) and applies lib/ui-budget.js.
-// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] [<signals>] [<mailFile>] [<usersFile>] -- <command> <args...>
+// node ui-budget-proxy.js <limitFile> <actions> <reads> <origin> [<screenshots>] [<replay>] [<signals>] [<mailFile>] [<usersFile>] [<timeFile>] -- <command> <args...>
 // mailFile: the test mail inbox of the run (lib/mail-inbox.js runConfig, JSON). The proxy then adds the tools mail_address,
 // mail_wait, mail_list and mail_read to the browser's tool list and answers them itself, outside the budget; each call
 // is a line of the navigation log, so a replay can receive the same e-mail again.
@@ -27,7 +27,7 @@ const nav = require('../lib/ui-nav');
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
-const [limitFile, actions, reads, origin, shots, replay, signals, mailFile, usersFile] = argv.slice(0, sep);
+const [limitFile, actions, reads, origin, shots, replay, signals, mailFile, usersFile, timeFile] = argv.slice(0, sep);
 const REPLAY = Math.max(0, Number(replay) || 0);
 const SIGNALS = signals === '1';
 const { tracker } = require('../lib/ui-signals');
@@ -68,6 +68,30 @@ const mailLib = require('../lib/mail-inbox');
 let mail = null;
 if (mailFile && mailFile !== '-') {
   try { mail = mailLib.tools(JSON.parse(fs.readFileSync(mailFile, 'utf8')), { log: (l) => logCall({ t: Date.now(), ms: 0, from: cur.lastUrl || undefined, user: cur.label, ...l }) }); } catch (e) { console.error('Test mail inbox not available: ' + e.message); }
+}
+// The time of the application and of the browsers (optional, lib/clock.js). timeFile: { source, mark, offset, header, tool }.
+const clocks = require('../lib/clock');
+let clock = null;
+if (timeFile && timeFile !== '-') {
+  try { const s = clocks.load(timeFile); if (s.tool) clock = clocks.create(s.source, { mark: s.mark, offset: s.offset }); } catch (e) { console.error('The time of the application cannot be moved: ' + e.message); }
+}
+/** Moves the application first, then every browser that is open. A browser opened later reads the time from the file. */
+let moves = 0;
+const moving = new Map(); // the proxy's own calls that move a browser: id -> done(error)
+async function moveTime(to) {
+  const line = { t: Date.now(), tool: 'time_set', kind: 'time', to, target: to, from: cur.lastUrl || undefined, user: cur.label };
+  try {
+    const m = await clock.move(to);
+    clocks.save(timeFile, { ...clocks.load(timeFile), offset: clock.offset });
+    const bad = (await Promise.all(sessions.filter(Boolean).map((s) => new Promise((done) => {
+      const id = `fxt-${++moves}`, end = (e) => { clearTimeout(timer); if (moving.delete(id)) done(e); }, timer = setTimeout(() => end('no answer in 8 s'), 8000);
+      moving.set(id, end);
+      s.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'browser_run_code_unsafe', arguments: { code: `async (page) => { await page.context().clock.setSystemTime(Date.now() + (${clock.offset})); }` } } }));
+    })))).filter(Boolean);
+    if (bad.length) throw new Error('the application was moved, but the browser was not (' + bad[0] + ')');
+    logCall({ ...line, ms: Date.now() - line.t });
+    return `[app] The application and the browser are now at ${m.time} (UTC)${clock.offset ? '' : ', the real time'}. The open page still shows what it loaded before: load it again.`;
+  } catch (e) { logCall({ ...line, ms: Date.now() - line.t, error: true }); throw e; }
 }
 const listIds = new Set(); // ids of the agent's tools/list requests: the answer gets the mail tools
 
@@ -135,10 +159,11 @@ const input = readline.createInterface({ input: process.stdin });
 input.on('line', (line) => {
   let m = null; try { m = JSON.parse(line); } catch (_) { /* passed on as it is */ }
   if (m && m.method === 'initialize' && m.params && m.params.protocolVersion) protocol = m.params.protocolVersion;
-  if ((mail || SEVERAL) && m && m.method === 'tools/list') listIds.add(m.id);
+  if ((mail || clock || SEVERAL) && m && m.method === 'tools/list') listIds.add(m.id);
   if (SEVERAL && m && m.method === 'tools/call' && m.params && m.params.name === usersLib.SWITCH) return switchUser(m.id, m.params.arguments);
-  if (mail && m && m.method === 'tools/call' && m.params && mailLib.isMailTool(m.params.name)) {
-    const h = mail[m.params.name];
+  const own = m && m.method === 'tools/call' && m.params && (mail && mailLib.isMailTool(m.params.name) ? mail[m.params.name] : clock && m.params.name === clocks.TOOL.name ? (a) => moveTime(String(a.to || '')) : null);
+  if (own) {
+    const h = own;
     Promise.resolve().then(() => h(m.params.arguments || {}))
       .then((text) => toAgent(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: String(text) }] } })))
       .catch((e) => toAgent(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: 'Error: ' + (e && e.message || e) }], isError: true } })));
@@ -203,6 +228,9 @@ function fromBrowser(s, line) {
   }
   // Odpowiedź na zrzut zlecony przez proxy nie trafia do agenta.
   if (replayN && line.includes('"fxr-')) { try { const x = JSON.parse(line); if (typeof x.id === 'string' && x.id.startsWith('fxr-')) return; } catch (_) { /* nie JSON */ } }
+  if (moving.size && line.includes('"fxt-')) {
+    try { const x = JSON.parse(line), end = typeof x.id === 'string' && x.id.startsWith('fxt-') && moving.get(x.id); if (end) return end(x.error || (x.result && x.result.isError) ? (textOf(x) || 'error').replace(/\s+/g, ' ').slice(0, 160) : ''); if (typeof x.id === 'string' && x.id.startsWith('fxt-')) return; } catch (_) { /* nie JSON */ }
+  }
   // Answers to the proxy's own console / network reads: they complete a held action answer.
   if (line.includes('"fxs-')) {
     try {
@@ -214,7 +242,7 @@ function fromBrowser(s, line) {
   if (listIds.size && line.includes('"tools"')) {
     try {
       const x = JSON.parse(line);
-      if (listIds.has(x.id) && x.result && Array.isArray(x.result.tools)) { listIds.delete(x.id); x.result.tools.push(...(mail ? mailLib.TOOLS : []), ...(SEVERAL ? [usersLib.tool(names)] : [])); return toAgent(JSON.stringify(x)); }
+      if (listIds.has(x.id) && x.result && Array.isArray(x.result.tools)) { listIds.delete(x.id); x.result.tools.push(...(mail ? mailLib.TOOLS : []), ...(clock ? [clocks.TOOL] : []), ...(SEVERAL ? [usersLib.tool(names)] : [])); return toAgent(JSON.stringify(x)); }
     } catch (_) { /* nie JSON */ }
   }
   if (!notes.size && !pending.size && !failIds.size) return toAgent(line);

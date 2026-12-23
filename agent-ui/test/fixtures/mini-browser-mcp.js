@@ -10,7 +10,7 @@ if (process.env.MINI_MCP_LOG) fs.appendFileSync(process.env.MINI_MCP_LOG, JSON.s
 const { literals } = require('../../lib/ui-confirm');
 let page = null;
 const browser = pw.chromium.launch({ headless: true });
-const ready = browser.then((b) => b.newContext(arg('--storage-state') ? { storageState: arg('--storage-state') } : {})).then((c) => c.newPage()).then((p) => { page = p; });
+const ready = browser.then((b) => b.newContext(arg('--storage-state') ? { storageState: arg('--storage-state') } : {})).then((c) => c.newPage()).then(async (p) => { if (arg('--init-page')) await require(arg('--init-page')).default({ page: p }); page = p; });
 const locate = (target) => { const m = target.match(/^(getBy\w+)\((.*)\)$/); return page[m[1]](...literals(m[2])); };
 const q = (s) => `'${String(s).replace(/'/g, "\\'")}'`;
 const secret = (v) => { let s = String(v); for (const l of arg('--secrets') ? fs.readFileSync(arg('--secrets'), 'utf8').split('\n').filter(Boolean) : []) { const i = l.indexOf('='); s = s.split(JSON.parse(l.slice(i + 1))).join(`<secret>${l.slice(0, i)}</secret>`); } return s; };
@@ -20,6 +20,7 @@ async function call(name, a) {
   if (name === 'browser_navigate') { code = `await page.goto(${q(a.url)});`; await page.goto(a.url); }
   if (name === 'browser_click') { code = `await page.${a.target}.click();`; await locate(a.target).click({ timeout: 3000 }); }
   if (name === 'browser_type') { code = `await page.${a.target}.fill(${q(a.text)});`; await locate(a.target).fill(a.text, { timeout: 3000 }); }
+  if (name === 'browser_run_code_unsafe') { await require('vm').runInThisContext(`(${a.code})`)(page); return 'ok'; }
   if (/console|network|screenshot/.test(name)) return 'ok';
   await page.waitForLoadState('load');
   return secret(`${code ? `### Ran Playwright code\n\`\`\`js\n${code}\n\`\`\`\n` : ''}### Page\n- Page URL: ${page.url()}\n### Snapshot\n\`\`\`yaml\n${await page.locator('body').ariaSnapshot()}\n- generic [ref=e1]\n\`\`\``);

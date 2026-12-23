@@ -72,8 +72,11 @@ function create({ dataDir, api, lock = require('./env-lock'), worker = path.join
   let live = null; // { run, proc }
 
   /** GET endpoints of the specifications that can be called as they are: no value to fill in. */
-  function suggestions(endpoints) {
-    return endpoints.filter((e) => e.method === 'GET' && !/[{}]/.test(e.path) && !e.params.some((p) => p.required && p.in !== 'header')).slice(0, 200).map((e) => ({ path: e.path, summary: e.summary || '' }));
+  function suggestions(endpoints, specs = [], base = '') {
+    // Several specifications: those that name another address are left out when one belongs to the address under test.
+    const at = (s) => [...(s.servers || []), s.url].filter((u) => /^https?:/i.test(u || '')), ours = (s) => at(s).some((u) => require('./inside').sameEnvironment(u, base));
+    const other = new Set(base && specs.some(ours) ? specs.filter((s) => at(s).length && !ours(s)).map((s) => s.source) : []);
+    return endpoints.filter((e) => !other.has(e.source)).filter((e) => e.method === 'GET' && !/[{}]/.test(e.path) && !e.params.some((p) => p.required && p.in !== 'header')).slice(0, 200).map((e) => ({ path: e.path, summary: e.summary || '' }));
   }
 
   function start(b) {

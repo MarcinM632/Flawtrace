@@ -40,6 +40,14 @@ async function newErrors(status = 0) {
   return e.length ? e : undefined;
 }
 
+// The time of the application (lib/clock.js), for the runs that may move it. Every call then says what time it was made at.
+const clocks = require('../lib/clock');
+let clock = null;
+if (process.env.QA_CLOCK_MARK) try {
+  clock = clocks.create({ clock: JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8')).clock, api: { baseUrl: BASE, authHeader: AUTH_HEADER, authValue: AUTH_VALUE } }, { mark: process.env.QA_CLOCK_MARK, offset: Number(process.env.QA_CLOCK_OFFSET) || 0 });
+} catch (_) { /* the run says that the setting is wrong */ }
+const timeHeaders = () => (clock ? clock.headers() : {});
+
 const cat = loadFolder(SPECS_DIR);
 const byName = new Map(cat.endpoints.map((e) => [e.name, e]));
 let seq = 0;
@@ -91,14 +99,14 @@ async function call(args) {
       else if (v !== undefined && v !== null) qs.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
     }
     const url = BASE + p + (qs.toString() ? '?' + qs : '');
-    const headers = { Accept: 'application/json', ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...(args.headers || {}) };
+    const headers = { Accept: 'application/json', ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders(), ...(args.headers || {}) };
     const enc = encode(['GET', 'HEAD'].includes(e.method) ? undefined : args.body, howOf(e), args.headers);
     const res = await fetch(url, { method: e.method, headers: withBody(headers, enc), body: enc.body, signal: AbortSignal.timeout(Number(args.timeout_ms) || 60000) });
     const text = await res.text();
     let data = text;
     try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
     const response = {
-      _call: ref, status: res.status, ok: res.ok, ms: Date.now() - started,
+      _call: ref, ...(clock && clock.offset ? { _time: clocks.iso(started + clock.offset) } : {}), status: res.status, ok: res.ok, ms: Date.now() - started,
       url: url.replace(BASE, ''),
       contentType: res.headers.get('content-type') || '',
       body: data,
@@ -124,6 +132,13 @@ async function look(tool, args, fn) {
   try { const body = await fn(); Object.assign(entry, { ok: true, response: { _call: ref, ms: Date.now() - started, body } }); log(entry); return clip(JSON.stringify(entry.response, null, 2)); } catch (err) { entry.error = err.message; log(entry); throw new Error(`[${ref}] ${err.message}`); }
 }
 const insideTools = [
+  ...(clock && clock.kind ? [{
+    ...clocks.TOOL,
+    handler: async (a) => look('time_set', { to: String((a || {}).to || '') }, async () => {
+      const m = await clock.move((a || {}).to), shown = await clock.shown().catch(() => null);
+      return { time: m.time, ...(shown !== null ? { application_shows: clocks.iso(shown) } : {}), ...(clock.offset ? {} : { note: 'The real time again.' }) };
+    }),
+  }] : []),
   ...(within.database ? [{
     name: 'data_read_tables',
     description: 'The tables of the database behind the application, with their columns. Read it before the first data_query.',
@@ -172,7 +187,7 @@ serve({
           baseUrl: BASE || '(not set)', endpoints: cat.endpoints.length, readOnly: READ_ONLY,
           specifications: cat.specs.map((s) => ({ source: s.source, title: s.title, version: s.version, endpoints: s.endpoints.length })),
           specErrors: cat.errors, loadedGroups: Object.keys(groups), groups, callsInThisRun: seq,
-          ...(within.database ? { database: `${within.database.label}, read with data_read_tables and data_query` } : {}), ...(within.logs ? { applicationLog: 'new errors come under _log of every call; more with logs_read' } : {}),
+          ...(within.database ? { database: `${within.database.label}, read with data_read_tables and data_query` } : {}), ...(clock && clock.kind ? { time: `the application is at ${clocks.iso(Date.now() + clock.offset)}; move it with time_set` } : {}), ...(within.logs ? { applicationLog: 'new errors come under _log of every call; more with logs_read' } : {}),
         };
       },
     },
@@ -261,7 +276,7 @@ serve({
           log({ ref, tool: 'technique_run_items', endpoint: `${c.method} ${c.path}`, args: { method: c.method, path: c.path, body: c.body }, ok: c.status > 0, response, at: new Date().toISOString() });
           return ref;
         };
-        const r = await exec.runItems({ baseUrl: BASE, docs, items, headers: AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}, onCall, readOnly: READ_ONLY, baseBody: a.base_body || {}, pathParams: a.path_params || {}, timeoutMs: 30000 });
+        const r = await exec.runItems({ baseUrl: BASE, docs, items, headers: { ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders() }, onCall, readOnly: READ_ONLY, baseBody: a.base_body || {}, pathParams: a.path_params || {}, timeoutMs: 30000 });
         const errors = await newErrors();
         return clip(JSON.stringify({
           summary: r.summary,

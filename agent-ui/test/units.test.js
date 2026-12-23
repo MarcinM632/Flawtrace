@@ -712,3 +712,10 @@ test('pathRules: a permission rule for the given path and for its long real form
   assert.deepStrictEqual(pathRules(path.join(dir, 'missing')).length, 1, 'a folder that does not exist yet keeps its given form');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a specification with only webhooks says so: there is nothing to call', () => {
+  const { parseSpec } = require('../lib/openapi');
+  const s = parseSpec({ openapi: '3.1.0', info: { title: 'Hooks' }, webhooks: { paid: { post: {} }, sent: { post: {} } } }, 'hooks');
+  assert.deepEqual([s.endpoints.length, s.webhooks], [0, 2]);
+  assert.equal(parseSpec({ openapi: '3.1.0', paths: { '/a': { get: {} } }, webhooks: { paid: {} } }, 'x').webhooks, undefined);
+});

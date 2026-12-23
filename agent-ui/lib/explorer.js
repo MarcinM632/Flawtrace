@@ -233,7 +233,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (guard.hosted()) { try { await guard.assertPublicUrl(u); } catch (e) { return route.abort('blockedbyclient'); } }
       return route.continue();
     });
-    const page = site ? await require('./ui-net').newPage(ctx, { url: start.href, headers: site.headers || {}, hosted: guard.hosted(), state: site.storageState }) : await ctx.newPage();
+    const page = site ? await require('./ui-net').newPage(ctx, { url: start.href, headers: site.headers || {}, hosted: guard.hosted(), state: site.storageState, time: site.time || null }) : await ctx.newPage();
     watch(page);
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
     // Błąd należy do strony, na której przeglądarka JEST w chwili błędu (kliknięcie mogło już przejść na inną trasę SPA).

@@ -149,7 +149,7 @@ jobs:
         run: |
           node -e "process.exit(require('./lib/pentest-browser').loadPlaywright() ? 0 : 1)"
       - name: Browser tests
-        run: node --test test/aitest.test.js test/mcptest.test.js test/ai-ci.test.js test/explorer.test.js test/pentest-blind.test.js test/ui-preflight.test.js test/frontend-smoke.test.js test/defects.test.js test/eval.test.js test/mail-inbox.test.js test/page-settle.test.js test/quicktest-apps.test.js test/ui-a11y.test.js test/ui-access-run.test.js test/ui-baseline.test.js test/ui-confirm.test.js test/ui-real-site.test.js test/ui-session.test.js test/ui-users-run.test.js test/ui-users.test.js test/ui-visual.test.js
+        run: node --test test/aitest.test.js test/mcptest.test.js test/ai-ci.test.js test/clock-ui.test.js test/explorer.test.js test/pentest-blind.test.js test/ui-preflight.test.js test/frontend-smoke.test.js test/defects.test.js test/eval.test.js test/mail-inbox.test.js test/page-settle.test.js test/quicktest-apps.test.js test/ui-a11y.test.js test/ui-access-run.test.js test/ui-baseline.test.js test/ui-confirm.test.js test/ui-real-site.test.js test/ui-session.test.js test/ui-users-run.test.js test/ui-users.test.js test/ui-visual.test.js
 
   # The cloud image must keep building (browser, git and the app in one image). Nothing is pushed anywhere.
   docker:

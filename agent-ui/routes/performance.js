@@ -4,7 +4,7 @@ const { body, json } = require('../lib/http');
 function register(router, { load, sources, testData }) {
   const view = () => {
     const c = sources.read(), cat = sources.catalogue();
-    return { base: c.api.baseUrl || '', suggestions: [...(testData ? testData.readPaths() : []), ...load.suggestions(cat.endpoints)], runs: load.list() };
+    return { base: c.api.baseUrl || '', suggestions: [...(testData ? testData.readPaths() : []), ...load.suggestions(cat.endpoints, cat.specs.map((s) => ({ source: s.source, servers: s.servers, url: (c.api.specs.find((x) => x.name === s.source) || {}).url })), c.api.baseUrl)], runs: load.list() };
   };
   router.area('/api/performance', { hosted: false })
     .get('/api/performance', async (req, res) => json(res, 200, view()))

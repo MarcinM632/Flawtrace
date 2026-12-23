@@ -17,8 +17,8 @@ const stepsFile = (dir, runId) => path.join(dir, 'steps', String(runId).replace(
 
 /** Keeps the replayable actions of a finished run (small: the code lines only), so it can become a baseline on accept. */
 function saveSteps(dir, runId, navLines) {
-  const lines = (navLines || []).filter((l) => (l.kind === 'action' && !l.error && !l.refused && l.code) || (l.kind === 'mail' && !l.error && l.to && (l.tool === 'mail_wait' || l.tool === 'mail_read')))
-    .map((l) => (l.kind === 'mail' ? { kind: 'mail', tool: l.tool, to: l.to, subject: l.subject, links: l.links, codes: l.codes } : { kind: 'action', tool: l.tool, code: String(l.code).slice(0, 4000), from: l.from, url: l.url, target: l.target, ...(l.user ? { user: l.user } : {}) }));
+  const lines = (navLines || []).filter((l) => (l.kind === 'action' && !l.error && !l.refused && l.code) || (l.kind === 'mail' && !l.error && l.to && (l.tool === 'mail_wait' || l.tool === 'mail_read')) || (l.kind === 'time' && !l.error && l.to))
+    .map((l) => (l.kind === 'time' ? { kind: 'time', tool: l.tool, to: l.to } : l.kind === 'mail' ? { kind: 'mail', tool: l.tool, to: l.to, subject: l.subject, links: l.links, codes: l.codes } : { kind: 'action', tool: l.tool, code: String(l.code).slice(0, 4000), from: l.from, url: l.url, target: l.target, ...(l.user ? { user: l.user } : {}) }));
   if (!lines.length) return false;
   fs.mkdirSync(path.dirname(stepsFile(dir, runId)), { recursive: true });
   fs.writeFileSync(stepsFile(dir, runId), JSON.stringify(lines.slice(0, 300)));
@@ -37,18 +37,18 @@ function accept(dir, meta) {
   let steps;
   try { steps = JSON.parse(fs.readFileSync(stepsFile(dir, meta.id), 'utf8')); } catch (_) { return false; }
   if (!meta.url || !meta.ticket || !steps.length) return false;
-  const b = { runId: meta.id, at: Date.now(), goal: meta.ticket, url: meta.url, device: meta.device || '', report: meta.report || '', steps };
+  const b = { runId: meta.id, at: Date.now(), goal: meta.ticket, url: meta.url, device: meta.device || '', ...(meta.at ? { time: meta.at } : {}), report: meta.report || '', steps };
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, key(meta.url, meta.ticket) + '.json'), JSON.stringify(b));
   fs.rmSync(path.join(dir, 'visual', key(meta.url, meta.ticket)), { recursive: true, force: true }); // the look is taken again from the new flow
   return true;
 }
 
-/** The baseline of this scenario on this site (same device), or null. */
-function find(dir, { url, goal, device = '' }) {
+/** The baseline of this scenario on this site (same device, started at the same time), or null. */
+function find(dir, { url, goal, device = '', at = '' }) {
   try {
     const b = JSON.parse(fs.readFileSync(path.join(dir, key(url, goal) + '.json'), 'utf8'));
-    return (b.device || '') === (device || '') ? b : null;
+    return (b.device || '') === (device || '') && (b.time || '') === at ? b : null;
   } catch (_) { return null; }
 }
 
@@ -73,7 +73,7 @@ function judgePasses(report, replayTexts, who = []) {
  * Replays the baseline and judges its checks. allHeld is true only when every action ran and every PASS line has
  * evidence that came back: a check without a quote cannot be confirmed by a machine, so the agent runs then.
  */
-async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null, mail = null, visual = null, access = null, users = [] }) {
+async function check({ baseline, url, secrets = {}, storageFile = '', device = '', launch = null, mail = null, visual = null, access = null, users = [], time = null }) {
   const t0 = Date.now();
   const { replay } = require('./ui-confirm');
   const { dataTag } = require('./uitest');
@@ -84,7 +84,7 @@ async function check({ baseline, url, secrets = {}, storageFile = '', device = '
   const rec = vis ? vis.recorder({ twice: making }) : null;
   let r;
   try {
-    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail, visual: rec, access, users });
+    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail, visual: rec, access, users, time, at: baseline.time || '' });
   } catch (e) { r = { ran: 0, of: (baseline.steps || []).length, stop: String(e && e.message || e).slice(0, 200), texts: [] }; }
   const checks = judgePasses(baseline.report, r.texts, r.who);
   const held = checks.filter((c) => c.result === 'held').length;

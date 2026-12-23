@@ -113,6 +113,8 @@ function stepsOf(navLines) {
     // An e-mail the run read (lib/mail-inbox.js): the replay waits for the same e-mail to its own address and uses its
     // links and codes where the run used the old ones.
     if (l.kind === 'mail' && !l.error && (l.tool === 'mail_wait' || l.tool === 'mail_read') && l.to) { steps.push({ kind: 'mail', to: l.to, subject: l.subject || '', links: l.links || [], codes: l.codes || [], source: `${l.tool} ${l.to}`, target: l.tool }); continue; }
+    // The run moved the time of the application (lib/clock.js): the replay does the same.
+    if (l.kind === 'time' && !l.error && l.to) { steps.push({ kind: 'time', to: l.to, source: `time_set ${l.to}`, target: 'time_set' }); continue; }
     if (l.kind !== 'action' || l.error || l.refused) continue;
     if (!l.code) return { steps, stop: `step ${steps.length + 1} (${l.tool}) recorded no code` };
     for (const line of String(l.code).split('\n').map((x) => x.trim()).filter(Boolean)) {
@@ -154,16 +156,16 @@ async function runStep(page, step, { origin, secrets, timeout, tags, mail = null
 
 /**
  * Replays the recorded actions. Returns { ran, of, stop, texts, who } where texts are the page texts read after each action
- * and who the user of each ('' with one user).
+ * and who the user of each ('' with one user); when says how often the time had been moved at each text.
  * opts.launch: () => browser (tests); otherwise Playwright from the server.
  * opts.users: [{ label, storageFile }] of a run with several users, the first one first. Each gets a session of its own
  * in the same browser, and every step runs in the session of the user who did it.
  */
-async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null, visual = null, access = null, users = [] }) {
+async function replay({ url, navLines, secrets = {}, storageFile = '', device = '', launch = null, deadlineMs = 90000, timeout = 8000, tag = '', mail = null, visual = null, access = null, users = [], time = null, at = '' }) {
   const tags = tag && tag.length >= 4 ? { run: tag, replay: 'fr' + require('crypto').randomBytes(3).toString('hex') } : null;
   const origin = new URL(url).origin;
   const { steps, stop } = stepsOf(navLines);
-  const out = { ran: 0, of: steps.length, stop, texts: [], who: [] };
+  const out = { ran: 0, of: steps.length, stop, texts: [], who: [], when: [] };
   if (!steps.length) return out;
   const { same } = require('./ui-users');
   const stranger = steps.find((s) => s.who && !users.some((u) => same(u.label, s.who)));
@@ -174,8 +176,9 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
   if (!launch && !pw) return { ...out, stop: 'the browser library (Playwright) is not installed on this server' };
   // The same rules as in the agent's browser (lib/ui-net.js): the site loads what it needs, the tab stays on it.
   const context = require('./ui-context');
-  const first = await context.open({ url, access, launch, pw, device, storageFile });
-  const { browser } = first;
+  if (time && (at || steps.some((s) => s.kind === 'time'))) await time.start(at); // the time the run started at
+  const first = await context.open({ url, access, launch, pw, device, storageFile, time });
+  const { browser } = first, contexts = [first.ctx];
   const t0 = Date.now();
   // A page of one user and how to wait until it is quiet.
   const watched = (page) => {
@@ -207,7 +210,8 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
     const pageOf = async (who) => {
       const u = users.find((x) => same(x.label, who)) || users[0] || { label: '' };
       if (!pages.has(u.label)) {
-        const s = u === users[0] || !users.length ? first : await context.session({ browser, url, access, pw, device, storageFile: u.storageFile || '' });
+        const s = u === users[0] || !users.length ? first : await context.session({ browser, url, access, pw, device, storageFile: u.storageFile || '', time });
+        if (s !== first) contexts.push(s.ctx);
         const w = watched(s.page);
         await w.page.goto(url, { timeout: 30000 }).catch(() => {});
         pages.set(u.label, w);
@@ -218,8 +222,13 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
     // The test inbox of the replay: only mail that arrives from now on.
     const inbox = mail ? { ...mail, since: Date.now() } : null;
     const subs = new Map(), mailSeen = new Set();
+    let moved = 0; // how often the time was moved so far
     for (const step of steps) {
       if (Date.now() - t0 > deadlineMs) { out.stop = 'the replay took too long'; break; }
+      if (step.kind === 'time') {
+        try { if (!time) throw new Error('the run moved the time of the application, which is no longer set under Sources'); await time.move(step.to); for (const c of contexts) await require('./clock').browser(c, time.offset); } catch (e) { out.stop = `the time could not be moved to ${step.to}: ${String(e && e.message || e).slice(0, 160)}`; break; }
+        out.ran++; moved++; continue;
+      }
       const { page, settle, who } = await pageOf(step.who);
       let got;
       try { got = await runStep(page, step, { origin, secrets, timeout, tags, mail: inbox, subs, mailSeen }); } catch (e) { out.stop = `"${step.source.slice(0, 80)}" failed in the replay: ${String(e && e.message || e).split('\n')[0].slice(0, 120)}`; break; }
@@ -227,12 +236,12 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
       // Read back as the run's tag, so the evidence of the run can be found in it.
       // (also in capitals: a page may show "ANNA_FR1A2B3C").
       const back = (t) => (tags ? t.split(tags.replay).join(tags.run).split(tags.replay.toUpperCase()).join(tags.run.toUpperCase()) : t);
-      if (step.kind === 'mail') { out.texts.push(back(`${got.subject}\n${got.text}`)); out.who.push(''); continue; } // the e-mail is evidence too
+      if (step.kind === 'mail') { out.texts.push(back(`${got.subject}\n${got.text}`)); out.who.push(''); out.when.push(moved); continue; } // the e-mail is evidence too
       await page.waitForLoadState('load', { timeout: 3000 }).catch(() => {}); // the network itself: settle()
       await settle();
       out.texts.push(back(await page.locator('body').innerText({ timeout: 3000 }).catch(() => '')));
       out.texts.push(back(await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '')));
-      out.who.push(who, who);
+      out.who.push(who, who); out.when.push(moved, moved);
       if (visual) await visual.after(page, who); // checkpoints of the visual check (lib/ui-visual.js)
     }
     if (visual) await visual.end();
@@ -241,7 +250,7 @@ async function replay({ url, navLines, secrets = {}, storageFile = '', device = 
 }
 
 /** The verdict per FAIL line: what it quotes that the run's browser showed, and whether the replay showed it again. */
-function judge(report, seen, replayTexts, { stopped = false, who = [] } = {}) {
+function judge(report, seen, replayTexts, { stopped = false, who = [], when = [] } = {}) {
   const { quoted, normText } = require('./uitest');
   const { lineUser, textsFor } = require('./ui-users');
   const names = [...new Set(who.filter(Boolean))];
@@ -254,19 +263,21 @@ function judge(report, seen, replayTexts, { stopped = false, who = [] } = {}) {
     if (!evidence.length) { out.push({ ref: m[1], result: 'no evidence' }); continue; }
     const again = normText(textsFor(l, replayTexts || [], who).join('\n'));
     const missing = evidence.filter((q) => !again.includes(normText(q)));
-    out.push({ ref: m[1], result: missing.length ? (stopped ? 'not reached' : 'not reproduced') : 'reproduced', evidence: evidence.slice(0, 4), ...(lineUser(l, names) ? { user: lineUser(l, names) } : {}), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
+    // A text can be right before the time was moved and wrong after it: the last stretch of time that showed it all.
+    const since = missing.length ? 0 : [...new Set(when)].sort((a, b) => b - a).find((n) => { const t = normText(textsFor(l, replayTexts || [], who).filter((x) => replayTexts.some((y, i) => y === x && when[i] === n)).join('\n')); return evidence.every((q) => t.includes(normText(q))); }) || 0;
+    out.push({ ref: m[1], ...(since ? { since } : {}), result: missing.length ? (stopped ? 'not reached' : 'not reproduced') : 'reproduced', evidence: evidence.slice(0, 4), ...(lineUser(l, names) ? { user: lineUser(l, names) } : {}), ...(missing.length ? { missing: missing.slice(0, 4) } : {}) });
   }
   return out;
 }
 
 /** The whole check: replay when the report has FAIL lines, then a verdict per line. Never throws. */
 /** @param {any} o0 */
-async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null, access = null, users = [] }) {
+async function confirm({ report, seen, navLines, url, secrets, storageFile, device, launch, tag = '', mail = null, access = null, users = [], time = null, at = '' }) {
   if (!/^\s*\[[sa]\d+\]\s*FAIL\b/im.test(String(report || ''))) return null;
   const t0 = Date.now();
   try {
-    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag, mail, access, users });
-    const fails = judge(report, seen, r.texts, { stopped: !!r.stop || r.ran < r.of, who: r.who });
+    const r = await replay({ url, navLines, secrets, storageFile, device, launch, tag, mail, access, users, time, at });
+    const fails = judge(report, seen, r.texts, { stopped: !!r.stop || r.ran < r.of, who: r.who, when: r.when });
     return { ran: r.ran, of: r.of, stop: r.stop || '', seconds: Math.round((Date.now() - t0) / 1000), fails, reproduced: fails.filter((f) => f.result === 'reproduced').length, notReproduced: fails.filter((f) => f.result === 'not reproduced').length, notReached: fails.filter((f) => f.result === 'not reached').length };
   } catch (e) { return { ran: 0, of: 0, stop: String(e && e.message || e).slice(0, 200), fails: [], reproduced: 0, notReproduced: 0, notReached: 0, seconds: Math.round((Date.now() - t0) / 1000) }; }
 }

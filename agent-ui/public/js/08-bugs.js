@@ -17,9 +17,9 @@ function jiraStatus(j){
   const el=$('#jiraSt'); if(!el||!j)return;
   const ago=j.lastOk?Math.max(0,Math.round((Date.now()-j.lastOk)/60000)):null;
   el.textContent=j.state==='running'?'Jira sync: fetching new bugs…'
-    :j.error?'Jira sync failed: '+j.error
+    :j.error?jiraWhy(j.error)
     :ago==null?'Jira sync: not run yet':'Jira sync: up to date ('+(ago<1?'just now':ago+' min ago')+')';
-  el.className=j.error&&j.state!=='running'?'bad':'';
+  el.className=j.error&&j.state!=='running'&&!JIRA_OFF.test(j.error)?'bad':'';
   $('#jiraGo').disabled=$('#jiraFull').disabled=j.state==='running';
   if(j.state==='running'){jiraWasRunning=true;if(!jiraPoll)jiraPoll=setInterval(()=>{if(document.hidden||($('#view-bugs').hidden&&$('#view-risk').hidden))return;loadBugs().catch(()=>{})},3000)}
   else{

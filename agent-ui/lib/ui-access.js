@@ -194,7 +194,7 @@ const headersFor = (dataDir, url) => headersOf(readAll(dataDir).sites[siteOf(url
  * signedInUsers: in a run with several users (lib/ui-users.js), those the app had signed in.
  */
 async function replay(o, { dataDir, hosted = false, signedIn = false, signedInUsers = [] }) {
-  const { credentials, runId, ...rest } = o;
+  const { credentials, runId, ...rest } = o, time = o.time || null; // the clock, already at the time the run started at
   const usersLib = require('./ui-users');
   const names = [...new Set((o.navLines || []).map((l) => l.user).filter(Boolean))];
   const all = usersLib.list(credentials);
@@ -210,8 +210,8 @@ async function replay(o, { dataDir, hosted = false, signedIn = false, signedInUs
     if (access.wall) return { ran: 0, of: 0, texts: [], stop: wallText(access.wall, { site, hosted, byHand: access.byHand }) };
     const pre = require('./ui-preflight');
     let storageFile = '';
-    const [p, rest2] = await Promise.all([signedIn || access.storageState ? pre.preflight({ url: o.url, credentials: signedIn ? credentials : null, workDir: dir, cacheDir: '', map: false, access }) : null,
-      others ? pre.preflightOthers({ url: o.url, credentials: others, workDir: dir, access }) : []]);
+    const [p, rest2] = await Promise.all([signedIn || access.storageState ? pre.preflight({ url: o.url, credentials: signedIn ? credentials : null, workDir: dir, cacheDir: '', map: false, access, time }) : null,
+      others ? pre.preflightOthers({ url: o.url, credentials: others, workDir: dir, access, time }) : []]);
     const out = rest2.find((u) => !u.signedIn && acts(u));
     if (p) {
       if (p.wall) return { ran: 0, of: 0, texts: [], stop: wallText(p.wall, { site, hosted }) };

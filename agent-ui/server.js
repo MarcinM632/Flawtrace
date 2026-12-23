@@ -12,6 +12,7 @@ const { spawn } = require('child_process');
 const { killTree } = require('./lib/kill-tree');
 const { body, json, jsonEtag, serveStatic } = require('./lib/http');
 const { AGENTS, agentAvailable, agentDir, agentReason, servicesFor } = require('./lib/agents');
+const clocks = require('./lib/clock');
 const sources = require('./lib/sources');
 const { AGENTS_ROOT, AGENT_DIRS, AUTOTEST_REPO, DATA_DIR, HOST, MODEL, PORT, ROOT, RUNS_DIR, TICKET_KEY } = require('./lib/config');
 const { parseAnalysis, parseDesign, parseReport } = require('./lib/report-format');
@@ -489,7 +490,7 @@ const server = http.createServer(async (req, res) => {
           const b = await body(req, 2 * 1024 * 1024);
           // The draft's steps are copied into the case when it starts: a later change to the draft does not change it.
           const steps = b.draftSteps === true ? draftRunnable().steps : undefined;
-          return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, userLabel: b.userLabel, users: b.users, expectVersion: b.expectVersion, prUrl: b.prUrl, dataSet: String(b.dataSet || ''), agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
+          return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, userLabel: b.userLabel, users: b.users, at: b.at, expectVersion: b.expectVersion, prUrl: b.prUrl, dataSet: String(b.dataSet || ''), agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));
@@ -677,6 +678,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && p === '/api/sources/test') {
       try { return json(res, 200, await sources.test()); } catch (e) { return json(res, 500, { error: e.message }); }
+    }
+    if (req.method === 'POST' && p === '/api/sources/clock') { // the time of the application, moved by a day and set back
+      const release = require('./lib/env-lock').tryAcquire('The check of the clock');
+      if (!release) return json(res, 409, { error: `The environment is busy: ${require('./lib/env-lock').current().label} is using it. Try again when it finishes.` });
+      try { return json(res, 200, { result: await clocks.check(sources.read(), { mark: clocks.markFile(DATA_DIR) }) }); } catch (e) { return json(res, 500, { error: e.message }); } finally { release(); }
     }
     if (req.method === 'POST' && p === '/api/sources/inside') { // the database and the log of the application, tried now
       try { return json(res, 200, await require('./lib/inside').check(sources.read())); } catch (e) { return json(res, 500, { error: e.message }); }
@@ -1042,6 +1048,7 @@ const server = http.createServer(async (req, res) => {
         extra.url = u.href;
         if (hostedLib.HOSTED) { try { await require('./lib/net-guard').assertPublicUrl(u.href); } catch (e) { return json(res, 400, { error: e.message }); } }
       }
+      if (b.at && (a.mode === 'uitest' || a.mode === 'qamcp' || a.mode === 'execution')) { try { extra.at = require('./lib/clock').wanted(b.at, sources.read(), { browserOnly: a.mode === 'uitest' }); } catch (e) { return json(res, 400, { error: e.message }); } }
       if (a.mode === 'uitest') {
         // UI Tests: the page is required; the login (user name and password) is optional and lives only in memory of this run.
         let u; try { u = new URL(String(b.url || '').trim()); } catch (_) { return json(res, 400, { error: 'Enter the address of the page to test, for example https://test.example.com/login.' }); }
@@ -1415,6 +1422,8 @@ function listenWithRetry(srv, port, host, cb, triesLeft = 15, optional = false) 
 }
 
 loadAll();
+// A run that a crash cut off may have left the time of the application moved.
+clocks.restore(sources.read(), clocks.markFile(DATA_DIR)).then((why) => { if (why) console.error('The time of the application could not be set back: ' + why); });
 fullTests.start();
 pushChecks.startTimer();
 pruneWork();

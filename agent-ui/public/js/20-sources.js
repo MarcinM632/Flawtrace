@@ -49,6 +49,8 @@ async function loadSources(){
   $('#srcRO').checked=!!d.api.readOnly;
   $('#srcDbUrl').value=d.database.url||'';$('#srcDbPass').value=d.database.password||'';$('#srcLog').value=d.logs.target||'';
   if(d.database.url||d.logs.target)$('#srcInside').open=true;
+  $('#srcClockSet').value=d.clock.set;$('#srcClockReset').value=d.clock.reset;$('#srcClockRead').value=d.clock.read;
+  if(d.clock.set)$('#srcClock').open=true;
   document.querySelectorAll('#srcInside [data-local-only]').forEach(x=>{x.hidden=!!d.cloud});
   $('#srcJiraUrl').value=d.jira.url||'';$('#srcJiraProj').value=d.jira.projects||'';
   $('#srcJiraEmail').value=d.jira.email||'';$('#srcJiraToken').value=d.jira.token||'';
@@ -81,7 +83,7 @@ function renderSources(){
   const files=SRC.data.specFiles||[];
   $('#srcSpecs').innerHTML=(SRC.specs.length?SRC.specs.map((x,i)=>`<div class="src-row" data-i="${i}"><input data-k="name" value="${esc(x.name||'')}" placeholder="Name" aria-label="Name"><input data-k="url" value="${esc(x.url||'')}" placeholder="https://test.example.com/v3/api-docs" aria-label="Address of the OpenAPI or Swagger JSON"><button type="button" class="btn icon" data-del title="Remove"><svg width="13" height="13"><use href="#i-x"/></svg></button></div>`).join('')
     :files.length?'':'<div class="muted-note">No specification yet. Add the address of an OpenAPI or Swagger document (JSON or YAML), or of a Swagger UI page.</div>')
-    +files.map(f=>`<div class="src-file"><span class="src-file-n">${esc(f.title||f.name)}</span><span class="src-file-k">${f.observed?'seen by a Quick test':'uploaded file'} · ${f.operations} endpoint${f.operations===1?'':'s'}</span><button type="button" class="btn sm" data-spec-rm="${esc(f.name)}" aria-label="Remove ${esc(f.title||f.name)}">Remove</button></div>`).join('');
+    +files.map(f=>`<div class="src-file"><span class="src-file-n">${esc(f.title||f.name)}</span><span class="src-file-k">${f.observed?'seen by a Quick test':'uploaded file'} · ${srcOps(f)}</span><button type="button" class="btn sm" data-spec-rm="${esc(f.name)}" aria-label="Remove ${esc(f.title||f.name)}">Remove</button></div>`).join('');
   $('#srcRepos').innerHTML=SRC.repos.length?SRC.repos.map((x,i)=>`<div class="src-row repo" data-i="${i}"><input data-k="name" value="${esc(x.name||'')}" placeholder="Name" aria-label="Name"><input data-k="url" value="${esc(x.url||'')}" placeholder="https://git.example.com/team/service.git or a local folder" aria-label="Clone address or local folder"><input data-k="branch" value="${esc(x.branch||'')}" placeholder="Branch" aria-label="Branch"><button type="button" class="btn icon" data-del title="Remove"><svg width="13" height="13"><use href="#i-x"/></svg></button></div>`).join('')
     :'<div class="muted-note">No repository yet.</div>';
 }
@@ -126,6 +128,7 @@ function srcForm(){
     confluence:{url:$('#srcConfUrl').value,email:$('#srcConfEmail').value,token:$('#srcConfToken').value,spaces:$('#srcConfSpaces').value,publishSpace:$('#srcConfPubSpace').value,publishParent:$('#srcConfPubParent').value},
     api:{baseUrl:$('#srcBase').value,authHeader:$('#srcAuthH').value||'Authorization',authValue:$('#srcAuthV').value,readOnly:$('#srcRO').checked,specs:SRC.specs},
     database:{url:$('#srcDbUrl').value,password:$('#srcDbPass').value},logs:{target:$('#srcLog').value},
+    clock:{set:$('#srcClockSet').value,reset:$('#srcClockReset').value,read:$('#srcClockRead').value},
     repos:SRC.repos,
     git:{provider:$('#srcGitProv').value,url:$('#srcGitUrl').value,token:$('#srcGitToken').value},
     knowledgeDir:$('#srcKbDir').value,
@@ -133,7 +136,9 @@ function srcForm(){
 }
 async function srcSave(){SRC.data=await post('/api/sources',srcForm());SRC.specs=SRC.data.api.specs.map(s=>({...s}));SRC.repos=SRC.data.repos.map(r=>({...r}));renderSources();setTimeout(loadKb,400);return SRC.data}
 const _kbRebuild=$('#srcKbRebuild');if(_kbRebuild)_kbRebuild.onclick=async()=>{_kbRebuild.disabled=true;try{renderKb(await post('/api/knowledge/init',{}))}catch(e){}finally{_kbRebuild.disabled=false;setTimeout(loadKb,800)}};
-const srcResult=rows=>'<div class="src-res">'+rows.map(r=>`<div class="chk ${r.ok?'ok':'bad'}"><b>${esc(r.label||r.name)}</b>: ${esc(r.ok?(r.operations!=null?r.operations+' endpoints':r.message||'ready'):r.message)}</div>`).join('')+'</div>';
+/* What an imported specification gives: its endpoints, or why there are none. */
+const srcOps=r=>r.webhooks?`only ${r.webhooks} webhook${r.webhooks===1?'':'s'}: the application sends them itself, so there is nothing to call`:`${r.operations} endpoint${r.operations===1?'':'s'}`;
+const srcResult=rows=>'<div class="src-res">'+rows.map(r=>`<div class="chk ${r.ok?'ok':'bad'}"><b>${esc(r.label||r.name)}</b>: ${esc(r.ok?(r.operations!=null?srcOps(r):r.message||'ready'):r.message)}</div>`).join('')+'</div>';
 const srcBusy=(btn,on,text)=>{btn.disabled=on;if(text)btn.textContent=text};
 
 $('#srcApiSave').onclick=async()=>{
@@ -160,6 +165,16 @@ $('#srcInsideSave').onclick=async()=>{
   }catch(e){$('#srcInsideErr').textContent=e.message}
   srcBusy(b,false,'Save and check');
 };
+/* The time of the application (lib/clock.js): saved, moved by a day and set back. */
+$('#srcClockSave').onclick=async()=>{
+  const b=$('#srcClockSave');$('#srcClockErr').textContent='';$('#srcClockOut').innerHTML='';srcBusy(b,true,'Checking…');
+  try{
+    await srcSave();
+    const r=(await post('/api/sources/clock',{})).result;
+    $('#srcClockOut').innerHTML=r?srcResult([{label:'Time of the application',...r}]):'<div class="src-res"><div class="muted-note">Saved. The time cannot be moved.</div></div>';
+  }catch(e){$('#srcClockErr').textContent=e.message}
+  srcBusy(b,false,'Save and check');
+};
 $('#srcSpecs').addEventListener('click',async e=>{
   const b=e.target.closest('[data-spec-rm]');if(!b)return;
   if(!confirm('Remove this specification? The agents will no longer see its endpoints.'))return;
@@ -168,7 +183,7 @@ $('#srcSpecs').addEventListener('click',async e=>{
 $('#srcSpecFile').onclick=()=>$('#srcSpecInput').click();
 $('#srcSpecInput').onchange=async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{const r=await post('/api/sources/specs/upload',{name:f.name,text:await f.text()});toast(r.operations+' endpoints imported from '+f.name);await loadSources();refreshAvailability()}
+  try{const r=await post('/api/sources/specs/upload',{name:f.name,text:await f.text()});toast(r.webhooks?`${f.name}: ${srcOps(r)}`:`${srcOps(r)} imported from ${f.name}`);await loadSources();refreshAvailability()}
   catch(err){$('#srcApiErr').textContent=err.message}
 };
 for(const [id,label] of [['#srcJiraSave','Jira'],['#srcConfSave','Confluence'],['#srcKbSave','Knowledge base']]){

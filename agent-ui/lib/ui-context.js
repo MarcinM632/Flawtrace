@@ -3,6 +3,7 @@
 //   endpoint  the browser window of a site the tester signed in to by hand; the run gets a new session in it
 //   headers   the access headers of the site
 //   hosted    only public addresses
+// time: the clock of the run (lib/clock.js), for a run that worked at another time
 const fs = require('fs');
 const net = require('./ui-net');
 
@@ -23,16 +24,16 @@ async function browserFor({ launch = null, access = null, pw }) {
   return pw.chromium.launch({ headless: true, executablePath: process.env.QA_CHROME_PATH || undefined, args: chromiumArgs() });
 }
 
-/** @param {{ url: string, access?: any, launch?: any, pw: any, device?: string, storageFile?: string }} o */
-async function open({ url, access = null, launch = null, pw, device = '', storageFile = '' }) {
+/** @param {{ url: string, access?: any, launch?: any, pw: any, device?: string, storageFile?: string, time?: any }} o */
+async function open({ url, access = null, launch = null, pw, device = '', storageFile = '', time = null }) {
   const browser = await browserFor({ launch, access, pw });
-  try { return { browser, ...(await session({ browser, url, access, pw, device, storageFile })) }; } catch (e) { await browser.close().catch(() => {}); throw e; }
+  try { return { browser, ...(await session({ browser, url, access, pw, device, storageFile, time })) }; } catch (e) { await browser.close().catch(() => {}); throw e; }
 }
 
 /** One more session in a browser: a context with its own cookies, and a page under the site's rules. */
-async function session({ browser, url, access = null, pw, device = '', storageFile = '' }) {
+async function session({ browser, url, access = null, pw, device = '', storageFile = '', time = null }) {
   const ctx = await browser.newContext({ ...deviceOptions(pw, device, access && access.endpoint), serviceWorkers: 'block', ...(storageFile && fs.existsSync(storageFile) ? { storageState: storageFile } : {}) });
-  const page = await net.newPage(ctx, { url, headers: (access && access.headers) || {}, hosted: require('./hosted').HOSTED, state: require('./ui-session').load(storageFile) });
+  const page = await net.newPage(ctx, { url, headers: (access && access.headers) || {}, hosted: require('./hosted').HOSTED, state: require('./ui-session').load(storageFile), time });
   return { ctx, page };
 }
 

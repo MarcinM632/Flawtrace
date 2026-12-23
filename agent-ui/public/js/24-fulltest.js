@@ -108,7 +108,7 @@ async function ftStart(){
   try{
     ftSaveOpts();
     const agents=arChosen();if(['core','svc','mcp'].includes(agents.whitebox))$('#ftFam').value=agents.whitebox;
-    const v=await post('/api/fulltest',{draftSteps:!!(FT.draftOn&&(FT.draft||{steps:[]}).steps.length),task:$('#ftTask').value,details:$('#ftDetails').value,family:$('#ftFam').value,agents,stages,url:$('#ftUrl').value,...FT_LOGINS.body(),budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value,dataSet:$('#ftDataBox').hidden?'':$('#ftData').value});
+    const v=await post('/api/fulltest',{draftSteps:!!(FT.draftOn&&(FT.draft||{steps:[]}).steps.length),task:$('#ftTask').value,details:$('#ftDetails').value,at:$('#ftAt').value,family:$('#ftFam').value,agents,stages,url:$('#ftUrl').value,...FT_LOGINS.body(),budgetUsd:$('#ftBudget').value,expectVersion:$('#ftVersion').value,dataSet:$('#ftDataBox').hidden?'':$('#ftData').value});
     $('#ftTask').value='';$('#ftDetails').value='';FT_LOGINS.clear();
     if($('#ftRemember').checked&&!$('#ftRememberBox').hidden)arRemember(agents);
     FT.sel=v.id;FT.decisions={};FT.docs=null;await ftRefresh(true);

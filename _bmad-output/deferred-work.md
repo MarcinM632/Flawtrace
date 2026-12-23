@@ -12,7 +12,7 @@ Open items below.
   runs the paid benchmark locally: planning, analysis, implementation, completion, qamcp, pentest, svc, mcp, autotest,
   verifier.
 - Static agent misses S3 (name limits) in both live runs: check its skill checklist after more runs.
-- Design agent cannot test the last valid day (W2) without a clock: a design rule or a test hook in the shop.
+- The last valid day (W2): the app can move the time since 2026-12-23; the benchmark's shop has no clock of its own yet.
 - The design agent left the lower-case code (W4) as an open question in one run, not a check.
 - Planning: read the first live `static=planning` report by hand and freeze it like the Static runs (the scorer now
   reads its layout, only a format test so far). Same for `static=analysis` (layout read since 2026-12-19, format test only).
@@ -49,13 +49,15 @@ Open items below.
 
 ## Z dokładnego przebiegu na wielu źródłach (2026-12-23)
 
-- Specyfikacje OpenAPI 3.1 zawierające tylko `webhooks` (bez `paths`) dają 0 operacji. Webhooki nie są wywoływane przez klienta, więc nie ma czego testować tą drogą; można je pokazać jako informację.
 - Odpowiedzi `/api/tools` (3,7 MB) i `/api/sources/app-model` (1,4 MB) przy 3,5 tys. operacji idą w całości; lokalnie bez znaczenia, przez sieć warto stronicować.
-- Podpowiedzi ścieżek w Performance biorą się ze wszystkich specyfikacji, także z tych, których podłączony adres nie obsługuje.
-- Skan kodu nie rozpoznaje tras `@expose` (Flask-AppBuilder) ani tras Express budowanych funkcją (`router.get(wrapPath(...))`).
 
 ## From plan-app-inside.md (2026-12-23)
 - The UI agent has no database tools: it works through the browser server only. A second server for it changes its prompt and cost, so it needs a measured run first.
 - SQL Server, Oracle and MongoDB; logs of Kubernetes pods and of log services (Loki, CloudWatch).
 - technique_run_items could check the stored row itself after each accepted item.
 - A first live QA MCP run with a database: check how many statements the agent spends and whether it reports only real differences.
+
+## From plan-time.md (2026-12-23)
+- Autotests written from a run that moved the time: the writer is told how, but no live run has proved the generated test.
+- Pentest and Quick test do not move the time.
+- A first live UI Tests run with the time of the application: check that the agent moves it only where the task needs a date.

@@ -129,11 +129,11 @@ function usersNote(cred) {
     + 'Include what a user must not see or do. Use no other users. The API track has one identity only.';
 }
 
-function uiProcedure(design) {
+function uiProcedure(design, { time = false } = {}) {
   return clip('Verify on the page only the checks of this test design that can be observed in the web interface (visible texts, controls, states, flows). '
     + 'A check is yours when its result shows on the page, also when the design writes it as an endpoint call: do it the way a user does '
     + '(add the items, apply the code, place the order) and read the totals and messages on the page. '
-    + 'Only a check whose result the page cannot show (a status code alone, a request without a token, the database, the clock) is not yours: '
+    + 'Only a check whose result the page cannot show (a status code alone, a request without a token, the database' + (time ? '' : ', the clock') + ') is not yours: '
     + 'list it under Not checked as "[UI cannot] (API) <the check>" and go on; the API track verifies it. One pass, no repeats. ' + ownRecords('ui') + '\n\n' + String(design || ''),
     // A long design is planned into parts (lib/ui-split.js), each verified by its own agent, so it is no longer cut at
     // 8000 characters, where the last checks of a long design were lost without a note.
@@ -317,6 +317,7 @@ function create(deps) {
     if (want.design && !available(pick('design'))) throw Object.assign(new Error(`Test design cannot run: ${agentLabel(pick('design'))} is not available. Check the agents folder.`), { status: 409 });
     const dataSet = opts.dataSet && (want.api || want.ui) ? (deps.testData ? deps.testData.sets() : []).find((s) => s.id === opts.dataSet) : null;
     if (opts.dataSet && (want.api || want.ui) && !dataSet) throw Object.assign(new Error('That data set no longer exists. Choose another one, or none.'), { status: 400 });
+    const at = opts.at && (want.api || want.ui) ? require('./clock').wanted(opts.at, require('./sources').read(), { browserOnly: !want.api }) : '';
     const id = newId();
     const short = raw.length > 300 ? raw.slice(0, 299) + '…' : raw;
     const longText = [raw.length > 300 ? raw : '', String(details || '').trim()].filter(Boolean).join('\n\n');
@@ -324,7 +325,7 @@ function create(deps) {
       id, ticket: short, taskText: longText, createdAt: now(), updatedAt: now(), status: 'running', pause: null,
       options: { whitebox: want.whitebox ? 'auto' : 'skip', family, analysis: want.analysis, api: want.api, ui: want.ui, static: want.static, design: want.design, url, ...(Object.keys(agents).length ? { agents } : {}), ...(route ? { route: route.address } : {}), budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0),
         ...(String(opts.commit || '').trim() ? { commit: String(opts.commit).trim().slice(0, 40) } : {}), ...(String(opts.expectVersion || '').trim() ? { expectVersion: String(opts.expectVersion).trim().slice(0, 80) } : {}),
-        ...(dataSet ? { dataSet } : {}),
+        ...(dataSet ? { dataSet } : {}), ...(at ? { at } : {}),
         ...(Number(opts.waitDeployMin) > 0 ? { waitDeployMin: Math.min(120, Number(opts.waitDeployMin)) } : {}),
         ...(/^https:\/\/\S+$/.test(String(opts.prUrl || '').trim()) ? { prUrl: String(opts.prUrl).trim().slice(0, 500) } : {}) },
       stages: null, steps: {},
@@ -517,7 +518,7 @@ function create(deps) {
     d.text = d.status === 'failed' ? d.text : left.length ? `${left.reduce((n, s) => n + s.records, 0)} record(s) are still on the environment. ${clip(left[0].text, 300)}` : '';
     save(c);
   }
-  const dataExtra = (c) => (c.data && c.data.status === 'ready' ? { dataBatch: c.data.batch } : {});
+  const dataExtra = (c) => ({ ...(c.data && c.data.status === 'ready' ? { dataBatch: c.data.batch } : {}), ...(c.options.at ? { at: c.options.at } : {}) });
 
   const stepList = (c, slot) => ((c.options && c.options.steps) || []).filter((x) => x.slot === slot);
   function beginStep(c, x, ctx) {
@@ -678,7 +679,7 @@ function create(deps) {
       }
       if (st.ui.status === 'pending') {
         const cr = creds.get(c.id);
-        begin(c, 'ui', agentFor(c, 'ui'), uiProcedure(plan), { url: c.options.url, ...dataExtra(c), ...(cr ? { credentials: cr } : {}) });
+        begin(c, 'ui', agentFor(c, 'ui'), uiProcedure(plan, { time: !!c.options.at || require('./clock').usable(require('./sources').read()) }), { url: c.options.url, ...dataExtra(c), ...(cr ? { credentials: cr } : {}) });
       }
     }
     // The tester's steps placed with the tracks start with them (after the environment check, when a track runs).

@@ -300,7 +300,7 @@ async function loadEnvStatus(sel='#qEnv'){
 $('#qGo').onclick=async()=>{
   $('#qErr').textContent='';$('#qGo').disabled=true;
   try{
-    const m=await post('/api/runs',{agent:'qamcp',url:(($('#qProcess').value.match(/https?:\/\/[^\s<>"')]+/)||[''])[0]),ticket:$('#qProcess').value,notes:$('#qNotes').value,dataFiles:FILES.qamcp});
+    const m=await post('/api/runs',{agent:'qamcp',url:(($('#qProcess').value.match(/https?:\/\/[^\s<>"')]+/)||[''])[0]),ticket:$('#qProcess').value,notes:$('#qNotes').value,at:$('#qAt').value,dataFiles:FILES.qamcp});
     $('#qBrief').innerHTML='';
     await open(m.id);
     FILE_UI.qamcp.clear();
@@ -476,6 +476,8 @@ async function open(id){
       +bad.map(p=>`<div class="vis-row"><div><span class="mono">${esc(p.path)}</span> ${esc(p.status)}${p.ratio?' · '+(p.ratio*100).toFixed(2)+' %':''}${p.size?' · '+esc(p.size):''}</div>${p.status==='changed'?`<div class="vis-imgs"><figure>${img('base',p.n)}<figcaption>baseline</figcaption></figure><figure>${img('now',p.n)}<figcaption>now</figcaption></figure><figure>${img('diff',p.n)}<figcaption>difference</figcaption></figure></div>`:''}</div>`).join('')]);}
   /* Accessibility of the visited pages (lib/ui-a11y.js): deterministic, outside the model and the report status. */
   if(m.a11y&&(m.a11y.pages||[]).length){const a=m.a11y;req.push(['Accessibility',esc(`${a.pages.filter(p=>!p.error).length} page(s), ${a.engine}: `)+(a.issues.length?esc(`${a.issues.length} issue(s)`):'no issues')+a.issues.slice(0,12).map(i=>`<br><span class="mono">${esc(i.impact)}</span> WCAG ${esc(i.wcag)} — ${esc(i.detail)} <small class="muted">${esc(i.pages.join(', '))}</small>`).join('')+(a.issues.length>12?`<br><small class="muted">and ${a.issues.length-12} more</small>`:'')+(a.stop?`<br><small class="muted">${esc(a.stop)}</small>`:'')]);}
+  /* The run worked at another time (lib/clock.js). */
+  if(m.at)req.push(['Date and time',esc(m.time?m.time.replace('T',' ').replace('Z',' UTC')+(m.time.startsWith(m.at.slice(0,10))?'':` (${m.at})`):m.at)]);
   /* What the application logged while the run worked on it (lib/inside.js). */
   if(m.appLog&&m.appLog.length)req.push(['Application log',`${m.appLog.length===1?'One error':m.appLog.length+' different errors'} during this run`+m.appLog.map(e=>`<details><summary><span class="mono">${esc(e.title)}</span>${e.times>1?` <small class="muted" style="white-space:nowrap">· ${e.times} times</small>`:''}</summary><pre class="mono">${esc(e.text)}</pre></details>`).join('')]);
   if(m.signals&&m.signals.length)req.push(['Browser signals',m.signals.slice(0,12).map(x=>`<span class="mono">${esc(x.line)}</span>${x.after?` <small class="muted">after ${esc(String(x.after).slice(0,60))}</small>`:''}`).join('<br>')+(m.signals.length>12?`<br><small class="muted">and ${m.signals.length-12} more</small>`:'')]);

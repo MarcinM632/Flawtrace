@@ -188,7 +188,7 @@ function parseReport(mode, text, status) {
 // Narzędzia serwera qa (general_*, technique_*) i nazwy endpointów z katalogu Sources (zaimportowane specyfikacje).
 const TOOL_RE = /\b(?:general|technique)_[a-z0-9_]+\b/g;
 const GENERAL = new Set(['general_get_status', 'general_read_list_endpoints', 'general_read_describe_endpoint', 'general_read_app_model',
-  'general_call_endpoint', 'general_read_get_coverage', 'technique_run_items', 'general_refresh_specs', 'data_read_tables', 'data_query', 'logs_read']);
+  'general_call_endpoint', 'general_read_get_coverage', 'technique_run_items', 'general_refresh_specs', 'data_read_tables', 'data_query', 'logs_read', 'time_set']);
 function knownEndpoints() {
   try { return (require('./sources').catalogue().endpoints || []).map((e) => e.name).filter((n) => /^[A-Za-z0-9_.:-]{3,}$/.test(n)); } catch (_) { return []; }
 }

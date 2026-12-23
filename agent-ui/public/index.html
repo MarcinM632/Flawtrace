@@ -251,6 +251,11 @@
           <div class="cnt" id="qCnt" hidden></div>
           <div id="qBrief"></div>
         </div>
+        <details class="u-login">
+          <summary>Date and time <span class="opt">optional</span></summary>
+          <p class="help">The time the application is at when the run starts: <span class="mono">+31d</span> or <span class="mono">-2h</span> from now, or a date like <span class="mono">2027-01-31 23:59</span> (UTC). Leave it empty for now: the agent can still move the time during the run. Needs Time of the application under Sources.</p>
+          <div class="field u-at"><input id="qAt" aria-label="Date and time" placeholder="Now. Or +31d, or 2027-01-31 23:59" autocomplete="off" spellcheck="false"></div>
+        </details>
         <textarea id="qNotes" hidden></textarea>
         <div class="kbd-hint">or press <kbd>Ctrl</kbd> + <kbd>Enter</kbd></div>
         <div class="err" id="qErr"></div>
@@ -348,6 +353,11 @@
           <summary>Site access <span class="u-acc-tag" id="uAccTag"></span></summary>
           <p class="help">For a site that stops the test browser with a bot check (Cloudflare and others), or whose sign-in needs you: a one-time code, a company account.</p>
           <div id="uAccBody"></div>
+        </details>
+        <details class="u-login">
+          <summary>Date and time <span class="opt">optional</span></summary>
+          <p class="help">For rules that depend on a date: what the page shows in a month, on the last day, after midnight. Write <span class="mono">+31d</span> or <span class="mono">-2h</span> from now, or a date like <span class="mono">2027-01-31 23:59</span> (UTC). The browser always follows; the application follows when Sources says how its time is set.</p>
+          <div class="field u-at"><input id="uAt" aria-label="Date and time" placeholder="Now. Or +31d, or 2027-01-31 23:59" autocomplete="off" spellcheck="false"></div>
         </details>
         <div class="field">
           <label for="uGoal">Scenario</label>
@@ -478,6 +488,7 @@
             <div class="field" id="ftDataBox" hidden><label for="ftData">Test data <span class="opt">created before execution, deleted when the test ends</span></label><select id="ftData"></select></div>
             <div class="field"><label for="ftBudget">Budget, USD <span class="opt">0 = none</span></label><input id="ftBudget" type="number" min="0" step="0.5" value="0"></div>
           </div>
+          <div class="field"><label for="ftAt">Date and time <span class="opt">optional: the time the application is at, in UTC</span></label><input id="ftAt" placeholder="Now. Or +31d, or 2027-01-31 23:59" autocomplete="off" spellcheck="false"></div>
           <div class="field"><label for="ftVersion">Expected version <span class="opt">optional: a commit or version the environment must report before execution</span></label><input id="ftVersion" placeholder="e.g. 3f2a9c1 or 2.14.0" autocomplete="off"></div>
           <div id="ftUiBox" hidden>
             <div class="field"><label for="ftUser">Sign in <span class="opt">optional, kept only in memory</span></label><div id="ftLogins"></div></div>
@@ -663,6 +674,17 @@
           <div class="field" data-local-only><label for="srcLog">Application log</label><input id="srcLog" placeholder="C:\shop\logs\app.log" autocomplete="off" spellcheck="false"><div class="help">A file, a folder with log files (the newest is read), or a Docker container as <span class="mono">docker:shop-api</span>.</div></div>
           <div class="src-save"><button type="button" class="btn" id="srcInsideSave">Save and check</button><span class="err" id="srcInsideErr"></span></div>
           <div id="srcInsideOut"></div>
+        </details>
+        <details class="u-login" id="srcClock">
+          <summary>Time of the application <span class="opt">optional</span></summary>
+          <p class="help">Lets a test move the date: the end of a trial, a code that expires, a due date. The application must offer a way to do it, usually only on a test environment. The time is always set back after the run.</p>
+          <div class="field"><label for="srcClockSet">How to set the time</label><input id="srcClockSet" class="mono" placeholder="X-Test-Time: {{time}}" autocomplete="off" spellcheck="false"><div class="help">A header that the application reads with every request, or a request that sets its clock: <span class="mono">POST /test/clock {"now":"{{time}}"}</span>. The value is <span class="mono">{{time}}</span> (2027-01-31T23:59:00Z), <span class="mono">{{date}}</span>, <span class="mono">{{seconds}}</span> or <span class="mono">{{ms}}</span>.</div></div>
+          <div class="row2">
+            <div class="field"><label for="srcClockReset">How to set it back <span class="opt">for a request</span></label><input id="srcClockReset" class="mono" placeholder="DELETE /test/clock" autocomplete="off" spellcheck="false"><div class="help">Empty: the same request with the real time.</div></div>
+            <div class="field"><label for="srcClockRead">Where the time is shown <span class="opt">for the check</span></label><input id="srcClockRead" class="mono" placeholder="GET /status" autocomplete="off" spellcheck="false"><div class="help">An address whose answer holds the current time of the application.</div></div>
+          </div>
+          <div class="src-save"><button type="button" class="btn" id="srcClockSave">Save and check</button><span class="err" id="srcClockErr"></span></div>
+          <div id="srcClockOut"></div>
         </details>
       </div>
     </section>

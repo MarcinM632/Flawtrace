@@ -25,6 +25,8 @@ const EMPTY = () => ({
   // The inside of the tested application (lib/inside.js): its database and its log.
   database: { url: '', password: '' },
   logs: { target: '' },
+  // How the time of the application is moved for a test (lib/clock.js).
+  clock: { set: '', reset: '', read: '' },
   repos: [],
   knowledgeDir: '',
   api: { baseUrl: '', authHeader: 'Authorization', authValue: '', specs: [], readOnly: false },
@@ -77,6 +79,8 @@ function save(patch) {
   }
   next.logs = { target: String((patch.logs && patch.logs.target !== undefined ? patch.logs.target : cur.logs.target) || '').trim() };
   if (next.logs.target) { if (HOSTED) throw new Error('Flawtrace Cloud cannot read a log on your computer.'); require('./app-logs').parse(next.logs.target); }
+  for (const k of ['set', 'reset', 'read']) next.clock[k] = String((patch.clock && patch.clock[k] !== undefined ? patch.clock[k] : cur.clock[k]) || '').trim();
+  require('./clock').parse(next.clock); // says what is wrong with it
   // A masked or missing secret means "keep the stored one".
   for (const [a, b] of SECRETS) if (!patch[a] || patch[a][b] === MASK || patch[a][b] === undefined) next[a][b] = cur[a][b];
   next.repos = Array.isArray(patch.repos) ? patch.repos.map(cleanRepo).filter(Boolean) : cur.repos;
@@ -734,7 +738,7 @@ async function fetchSpecs() {
       const doc = await fetchSpecDoc(s.url, headers);
       const parsed = openapi.parseSpec(doc, s.name);
       const contract = keepSpec(path.join(SPECS_DIR, s.name + '.json'), doc);
-      results.push({ label: s.name, ok: true, operations: parsed.endpoints.length, message: '', contract });
+      results.push({ label: s.name, ok: true, operations: parsed.endpoints.length, message: '', contract, ...(parsed.webhooks ? { webhooks: parsed.webhooks } : {}) });
     } catch (e) {
       results.push({ label: s.name, ok: false, operations: null, message: e.message });
     }
@@ -752,13 +756,13 @@ function uploadSpec(name, text) {
   if (!doc || (!doc.openapi && !doc.swagger)) throw new Error('The file is not an OpenAPI or Swagger document');
   const n = 'upload-' + (safeName(name).replace(/\.(json|ya?ml)$/, '') || 'api');
   fs.mkdirSync(SPECS_DIR, { recursive: true });
-  const operations = openapi.parseSpec(doc, n).endpoints.length; // before the old copy is replaced
-  return { name: n, operations, contract: keepSpec(path.join(SPECS_DIR, n + '.json'), doc) };
+  const { endpoints: { length: operations }, webhooks = 0 } = openapi.parseSpec(doc, n); // before the old copy is replaced
+  return { name: n, operations, webhooks, contract: keepSpec(path.join(SPECS_DIR, n + '.json'), doc) };
 }
 
 /** Specifications that have no address to download again: uploaded as a file, or observed by a Quick test. */
 const OWN_SPEC = /^(upload|observed)-[A-Za-z0-9._-]+\.json$/;
-const specFiles = () => catalogue().specs.filter((s) => OWN_SPEC.test(s.source + '.json')).map((s) => ({ name: s.source, title: s.title || '', operations: s.endpoints.length, observed: s.source.startsWith('observed-') }));
+const specFiles = () => catalogue().specs.filter((s) => OWN_SPEC.test(s.source + '.json')).map((s) => ({ name: s.source, title: s.title || '', operations: s.endpoints.length, webhooks: s.webhooks || 0, observed: s.source.startsWith('observed-') }));
 function removeSpec(name) {
   if (!OWN_SPEC.test(name + '.json') || !fs.existsSync(path.join(SPECS_DIR, name + '.json'))) throw Object.assign(new Error('There is no such specification.'), { status: 404 });
   fs.rmSync(path.join(SPECS_DIR, name + '.json'));
@@ -854,10 +858,10 @@ const MCP_DIR = path.join(APP_DIR, 'mcp');
 /** MCP server entries for a run. `qa` calls the test environment, `sources` reads the knowledge sources. */
 // sourceLog: a file where the sources server writes what it returned (ticket, comments, pages, knowledge), so the app
 // can check the quotes of a report against the real source text (lib/report-format.js auditSourceQuotes).
-function mcpServers({ api = false, knowledge = true, callLog = '', sourceLog = '', inside = false } = {}) {
+function mcpServers({ api = false, knowledge = true, callLog = '', sourceLog = '', inside = false, clock = null } = {}) {
   const servers = {};
   const env = { QA_DATA_DIR: DATA_DIR, QA_SOURCES_FILE: FILE, QA_SPECS_DIR: SPECS_DIR, QA_KNOWLEDGE_DIR: knowledgeDir(), QA_REPOS: JSON.stringify(repoList().map((r) => ({ name: r.name, path: r.path }))) };
-  if (api) servers.qa = { command: process.execPath, args: [path.join(MCP_DIR, 'api-server.js')], env: { ...env, ...(callLog ? { QA_CALL_LOG: callLog } : {}), ...(inside ? { QA_INSIDE: '1' } : {}) } };
+  if (api) servers.qa = { command: process.execPath, args: [path.join(MCP_DIR, 'api-server.js')], env: { ...env, ...(callLog ? { QA_CALL_LOG: callLog } : {}), ...(inside ? { QA_INSIDE: '1' } : {}), ...(clock ? { QA_CLOCK_MARK: clock.mark, QA_CLOCK_OFFSET: String(clock.offset) } : {}) } };
   if (knowledge) servers.sources = { command: process.execPath, args: [path.join(MCP_DIR, 'sources-server.js')], env: { ...env, ...(sourceLog ? { QA_SOURCE_LOG: sourceLog } : {}) } };
   return servers;
 }
@@ -885,8 +889,8 @@ function productBrief() {
 }
 
 /** What the agent is told about its sources. Only connected sources are listed. */
-/** inside: the run has the tools for the database and the log of the application. */
-function brief(mode, { inside = false } = {}) {
+/** inside: the run has the tools for the database and the log of the application. time: what it is told about the time (lib/clock.js). */
+function brief(mode, { inside = false, time = '' } = {}) {
   const s = status();
   const c = read();
   const k = knowledgeFiles();
@@ -904,6 +908,8 @@ function brief(mode, { inside = false } = {}) {
     if (on.database) lines.push('- Database of the application, read only: data_read_tables lists the tables, data_query runs one SELECT. After the writes that matter (create, change, delete, money, status, rights) check the stored row, not only the answer of the API: the values, what a refused request must not have left behind, records that depend on a deleted one, and doubles after a repeated request. A difference between the answer and the stored row is a finding: cite both calls. How a table is built is no requirement: never report a name, a type or a missing constraint by itself. A password whose hidden value has "no known hash or token format" may be kept as plain text: check its length against the password you sent.');
     if (on.logs) lines.push('- Log of the application: a call that made the application log an error carries it under _log. Read it before you judge the call: a stack trace tells the cause of a 5xx, and an error behind a 2xx answer is a finding when something was lost by it. Quote its first line and cite the call. An error that another user or a scheduled job caused is not a result of your test: say so. More with logs_read.');
   }
+  if (time) lines.push('- ' + time);
+  else if (mode === 'qa' && require('./clock').usable(c)) lines.push('- Time of the application: the agents that execute the tests can move it. A rule that depends on a date is therefore checked for real: plan just before the limit, exactly on it (the last valid day) and just after it, each with its own expected result, and never mark it as impossible to test.');
   if (s.api && !s.jira && !s.confluence && !s.repos && !s.rulesFilled) {
     lines.push(`API-ONLY MODE: the API specification is the only source. Before anything else read the application model (${mode === 'qamcp' ? 'mcp__qa__general_read_app_model' : 'mcp__sources__api_app_model'}): it lists the resources, what each can do, which resource must exist before another and the order to create test data in. From it, work out what the application is for and which business flows it supports (for example: create a customer, then an order for that customer, then pay and cancel it). Name each flow by its endpoints in order and pass ids from one answer to the next call. Expected results come from the contract: status codes, required fields, types, enums and formats. Everything the contract does not settle is an open question in the report, not an assumption.`);
   }

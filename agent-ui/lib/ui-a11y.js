@@ -137,7 +137,7 @@ function merge(perPage) {
  * Checks the visited pages. Returns null when there is nothing to check, otherwise
  * { engine, pages: [{ path, issues }], issues: [merged], seconds, stop }.
  */
-async function check({ url, navLines, storageFile = '', device = '', launch = null, deadlineMs = 60000, access = null, users = [] }) {
+async function check({ url, navLines, storageFile = '', device = '', launch = null, deadlineMs = 60000, access = null, users = [], time = null }) {
   // Several users (lib/ui-users.js): the pages each one visited, opened in that user's session. A page two users saw is
   // checked for both: it can show them different things.
   const { same } = require('./ui-users');
@@ -154,7 +154,7 @@ async function check({ url, navLines, storageFile = '', device = '', launch = nu
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(url);
   const context = require('./ui-context');
   const { settled } = require('./page-settle');
-  const first = await context.open({ url, access, launch, pw, device, storageFile });
+  const first = await context.open({ url, access, launch, pw, device, storageFile, time });
   const { browser } = first;
   try {
     const readOnly = (s) => s.ctx.route('**/*', (route) => {
@@ -168,7 +168,7 @@ async function check({ url, navLines, storageFile = '', device = '', launch = nu
     const sessions = new Map([[several ? users[0].label : '', first]]);
     const pageOf = async (user) => {
       const label = user ? user.label : '';
-      if (!sessions.has(label)) { const s = await context.session({ browser, url, access, pw, device, storageFile: user.storageFile || '' }); await readOnly(s); sessions.set(label, s); }
+      if (!sessions.has(label)) { const s = await context.session({ browser, url, access, pw, device, storageFile: user.storageFile || '', time }); await readOnly(s); sessions.set(label, s); }
       return sessions.get(label).page;
     };
     for (const { page: u, user } of list) {

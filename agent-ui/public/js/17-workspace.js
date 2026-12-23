@@ -40,7 +40,7 @@ function wsAgo(ts){if(!ts)return'never fetched';const m=Math.max(0,Math.round((D
 
 function renderWorkspace(){
   $('#wsSub').textContent=`Synced ${wsAgo(WS_META.fetchedAt)}${WS_META.busy?' · syncing…':''}`;
-  $('#wsErr').textContent=(WS_META.ok===false&&WS_META.error)?('Jira sync failed: '+WS_META.error):'';
+  $('#wsErr').textContent=(WS_META.ok===false&&WS_META.error)?jiraWhy(WS_META.error):'';
   const next=WS_TASKS[0];
   $('#wsNextBox').innerHTML=next?`
     <div class="panel-h"><h2>Test this next</h2><span class="meta-r">${esc(next.label)} · ${esc(next.key)}</span></div>
