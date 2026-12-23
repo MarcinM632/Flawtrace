@@ -337,7 +337,7 @@ test('the pipeline client on a push waits for the autotests and fails the job wh
       if (req.url === '/api/ci/push/' + ev.id) {
         gets++;
         const done = gets >= 2;
-        return res.end(JSON.stringify({ ...ev, autotests: done ? { state: 'done', api: { state: 'failed', text: 'API autotests: 3 passed, 1 failed', failures: [{ test: 'tests/test_cart.py::test_total', why: 'Total is 90' }] } } : ev.autotests }));
+        return res.end(JSON.stringify({ ...ev, autotests: done ? { state: 'done', api: { state: 'failed', text: 'API autotests: 3 passed, 1 failed', failures: [{ test: 'tests/test_cart.py::test_total', why: 'Total is 90' }] }, perf: { state: 'warn', text: 'Performance: slower than the reference', slower: [{ name: 'with 5 users', from: '200 ms', to: '380 ms' }] } } : ev.autotests }));
       }
       res.statusCode = 404; res.end('{}');
     });
@@ -356,7 +356,7 @@ test('the pipeline client on a push waits for the autotests and fails the job wh
   });
   srv.close();
   assert.equal(out.code, 1, out.o);
-  assert.match(out.o, /API autotests: failed/);
+  assert.match(out.o, /API autotests: failed/); assert.match(out.o, /SLOWER with 5 users: 200 ms -> 380 ms/); assert.match(out.o, /::warning title=Performance test::/);
   assert.match(out.o, /FAILED tests\/test_cart\.py::test_total: Total is 90/);
   assert.ok(gets >= 2, 'it polled until the autotests were done');
 });

@@ -741,7 +741,7 @@
         <p class="help">The agents check in the code what exists, what changed and which rules apply.</p>
         <p class="help">The clone address from the repository page, or a local folder. A private repository needs a token: connect the GitHub or GitLab account it belongs to, or give the repository its own token.</p>
         <div class="git-acct">
-          <div class="git-acct-h"><b class="tip-anchor">Git account</b><span class="help">One read-only token for every repository on that server. GitHub: a fine-grained token with read access to Contents and Metadata, or a classic token with the repo scope. GitLab: a personal or group access token with read_api and read_repository. The token is stored encrypted and never shown again.</span></div>
+          <div class="git-acct-h"><b class="tip-anchor">Git account</b><span class="help">One read-only token for every repository on that server. GitHub: a fine-grained token with read access to Contents and Metadata, or a classic token with the repo scope. GitLab: a personal or group access token with read_api and read_repository. The token stays in Flawtrace and is never shown again.</span></div>
           <div class="row3">
             <div class="field"><label for="srcGitProv">Service</label><select id="srcGitProv"><option value="">Not connected</option><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></div>
             <div class="field"><label for="srcGitUrl">Server <span class="opt">only for Enterprise or self-hosted</span></label><input id="srcGitUrl" placeholder="https://gitlab.example.com" autocomplete="off"></div>
@@ -1069,13 +1069,20 @@
         <label class="cx-radio" id="cxAtImpactRow"><input type="checkbox" id="cxAtImpact"> Run only the API tests the change can affect <small>(faster; tests of services that depend on the change run too, from the service map; when unsure, all of them run)</small></label>
         <details class="cx-more" id="cxAtFilesBox" hidden><summary>Only some API test files <span id="cxAtFilesN"></span></summary><div id="cxAtFiles" class="cx-files"></div></details>
       </div>
+      <div class="cx-group" id="cxPerfBox">
+        <div class="cx-gh"><b>Check the speed</b><small>minutes · repeats a performance test and compares it with its result</small></div>
+        <div class="cx-inline"><label for="cxPerf">Performance test</label> <select id="cxPerf"></select></div>
+        <div class="cx-inline" id="cxPerfSlowRow"><label for="cxPerfSlow">When it is slower or misses its goal</label> <select id="cxPerfSlow"><option value="warn">warn, the push still passes</option><option value="fail">fail the push</option></select></div>
+        <div class="cx-field" id="cxPerfAccRow"><label class="cx-lbl" for="cxPerfAcc">Accounts <small>one per line: user password</small></label><textarea id="cxPerfAcc" class="mono" rows="2" spellcheck="false" autocomplete="off"></textarea></div>
+        <small class="cx-hint" id="cxPerfInfo"></small>
+      </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Test your AI</b><small>after each push to the default branch, every night and by hand · needs the pipeline file</small></div>
         <div id="cxAi" class="cx-opts"></div>
         <small class="cx-hint" id="cxAiInfo"></small>
       </div>
       <div class="cx-group" id="cxEnv" hidden>
-        <div class="cx-gh"><b>Where is the change deployed?</b><small>UI tests and autotests run against the deployed app</small></div>
+        <div class="cx-gh"><b>Where is the change deployed?</b><small>UI tests, autotests and the performance test run against the deployed app</small></div>
         <div class="cx-grid">
           <div class="cx-field" id="cxUrlRow"><span class="cx-lbl">Page address</span><input id="cxUrl" placeholder="https://test.example.com"></div>
           <div class="cx-field"><span class="cx-lbl">Start the tests after <small>minutes, for the deploy</small></span><input id="cxDelay" type="number" min="0" max="60" value="0"></div>
@@ -1102,8 +1109,8 @@
         </div></div>
       <ol class="cx-todo" id="cxTodo"></ol>
       <div class="cx-group" id="cxWaitBox" hidden>
-        <div class="cx-inline">The pipeline job waits for <select id="cxWait"><option value="review">the change review only</option><option value="autotests">the change review and the autotests</option><option value="all">everything, the agents too</option></select></div>
-        <small class="help">The job fails when what it waits for fails. Put it after your deploy when it waits for the autotests.</small>
+        <div class="cx-inline">The pipeline job waits for <select id="cxWait"><option value="review">the change review only</option><option value="autotests">the change review, the autotests and the performance test</option><option value="all">everything, the agents too</option></select></div>
+        <small class="help">The job fails when what it waits for fails. Put it after your deploy when it waits for more than the change review.</small>
       </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Show the result on the commit</b><small>optional</small></div>
@@ -1113,7 +1120,7 @@
       <div class="cx-group">
         <div class="cx-gh"><b>Tell the team</b><small>optional · a message in your team chat after each push</small></div>
         <div class="cx-inline"><input id="cxNotify" type="password" autocomplete="off" placeholder="incoming webhook address (https://...)"><select id="cxNotifyOn"><option value="problems">only when something fails</option><option value="all">after every push</option></select><button class="btn sm" type="button" id="cxNotifySave">Save</button><button class="btn sm" type="button" id="cxNotifyTest">Send a test</button><span class="ci-msg" id="cxNotifyMsg"></span></div>
-        <small class="help">Create an incoming webhook in your team chat for the channel and paste its address. It is stored encrypted.</small>
+        <small class="help">Create an incoming webhook in your team chat for the channel and paste its address. It stays in Flawtrace and is never shown again.</small>
       </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Try it now</b><small>runs the checks on the newest commit, as if it had just been pushed</small></div>

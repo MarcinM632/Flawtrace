@@ -127,10 +127,11 @@ function register(router, d) {
     return json(res, 200, { url, reachable: !/^http:\/\/(localhost|127\.|\[::1\])/.test(url), tokens: ci.listTokens(), reviews: ci.list(), publish: require('../lib/repo-publish').view(), push: pushChecks.view() });
   })
   // Checks on push: rules, the webhook secret, a run from the app, the list of pushes.
-  .put('/api/cicd/push/rules', async (req, res) => { return json(res, 200, pushChecks.saveRule(await body(req, 16384) || {})); })
+  .put('/api/cicd/push/rules', async (req, res) => { return json(res, 200, pushChecks.saveRule(await body(req, 65536) || {})); })
   .delete(/^\/api\/cicd\/push\/rules\/([a-f0-9]{12})$/, async (req, res, { m }) => { return json(res, 200, pushChecks.removeRule(m[1])); })
   .post('/api/cicd/push/secret', async (req, res) => { return json(res, 200, pushChecks.regenerateSecret()); })
   .post('/api/cicd/push/notify-test', async (req, res) => { const b = await body(req, 4096) || {}; return json(res, 200, await pushChecks.testNotify(String(b.ruleId || ''))); })
+  .post('/api/cicd/push/reference', async (req, res) => { const b = await body(req, 4096) || {}; return json(res, 200, pushChecks.acceptReference(String(b.eventId || ''))); })
   .post('/api/cicd/push/run', async (req, res) => { const b = await body(req, 4096) || {}; return json(res, 202, await pushChecks.runNow(String(b.ruleId || ''), String(b.branch || ''))); })
   .delete(/^\/api\/cicd\/push\/events\/([a-f0-9]{12})$/, async (req, res, { m }) => { return json(res, 200, pushChecks.removeEvent(m[1])); })
   .post('/api/cicd/tokens', async (req, res) => { return json(res, 201, ci.createToken((await body(req, 4096) || {}).name)); })

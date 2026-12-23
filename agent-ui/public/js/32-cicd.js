@@ -203,8 +203,8 @@ function ciPubHelp() {
   const gl = document.getElementById('ciPubProv').value === 'gitlab';
   document.querySelector('#ciPub .ci-gl').hidden = !gl;
   document.getElementById('ciPubHelp').innerHTML = gl
-    ? 'Token: a project access token with the <code>api</code> scope and the Developer role. Stored encrypted, never written to the repository.'
-    : 'Token: a fine-grained token for this repository with <b>Contents</b> and <b>Pull requests</b> set to "Read and write". Stored encrypted, never written to the repository.';
+    ? 'Token: a project access token with the <code>api</code> scope and the Developer role. Kept in Flawtrace, never written to the repository.'
+    : 'Token: a fine-grained token for this repository with <b>Contents</b> and <b>Pull requests</b> set to "Read and write". Kept in Flawtrace, never written to the repository.';
 }
 function ciPubFill() {
   const p = CI.publish;

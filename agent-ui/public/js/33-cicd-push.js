@@ -9,11 +9,11 @@ const cxKey = (s) => {
   return /^[\w.-]+(\/[\w.-]+)+$/.test(v) ? v.replace(/\.git$/, '').toLowerCase() : '';
 };
 const cxVerdict = (e) => e.status === 'done'
-  ? (e.verdict === 'fail' ? ['bad', 'failed'] : e.verdict === 'error' ? ['warn', 'needs a look'] : ['ok', 'passed'])
+  ? (e.verdict === 'fail' ? ['bad', 'failed'] : e.verdict === 'error' ? ['warn', 'needs a look'] : e.warn ? ['warn', 'passed with a warning'] : ['ok', 'passed'])
   : e.status === 'running' ? ['warn', 'checking'] : e.status === 'queued' ? ['muted', 'waiting'] : e.status === 'failed' ? ['bad', 'could not start'] : ['muted', e.status];
 const cxWhat = (r) => {
   const at = r.autotests || {};
-  return [r.checks.review ? 'Change review' : '', r.apiChanges === 'fail' ? 'API changes' : '', ...CX_AGENTS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' : '', at.ui ? 'UI autotests' : '', ...cxAiNames(r)].filter(Boolean);
+  return [r.checks.review ? 'Change review' : '', r.apiChanges === 'fail' ? 'API changes' : '', ...CX_AGENTS.filter(([k]) => r.checks[k]).map(([, l]) => l), at.api ? 'API autotests' : '', at.ui ? 'UI autotests' : '', at.perf ? 'Performance' : '', ...cxAiNames(r)].filter(Boolean);
 };
 const CX_AI_KIND = { mcp: 'MCP server', ai: 'AI assistant', 'mcp-prompts': 'MCP prompts' };
 const cxAiNames = (r) => (r.aiTests || []).map((t) => `${CX_AI_KIND[t.kind] || t.kind}: ${(CX_AI.find((x) => x.kind === t.kind && x.target === t.target) || {}).label || t.target}`);
@@ -42,7 +42,7 @@ function cxAiRender(r) {
   $w('cxAi').querySelectorAll('[data-ai]').forEach((cb) => { cb.onchange = () => { const t = $w('cxAi').querySelector(`[data-ai-tok="${cb.dataset.ai}"]`); if (t) t.hidden = !cb.checked; }; });
   $w('cxAi').querySelectorAll('.cx-ai-tok').forEach((t) => { t.onclick = (e) => e.preventDefault(); });
   $w('cxAi').dataset.list = JSON.stringify(list.map(({ kind, target }) => ({ kind, target })));
-  $w('cxAiInfo').textContent = list.length ? 'They run from the pipeline file of step 3 and fail it on a critical finding. MCP tokens are stored encrypted in Flawtrace, not in the repository.'
+  $w('cxAiInfo').textContent = list.length ? 'They run from the pipeline file of step 3 and fail it on a critical finding. MCP tokens stay in Flawtrace, not in the repository.'
     : 'Nothing to choose yet. Run a test in AI Testing, MCP Testing or MCP Prompts first; it appears here.';
 }
 function cxAiBody() {
@@ -62,7 +62,7 @@ function ciPushRender() {
   document.getElementById('cxRepoList').innerHTML = P.repos.map((r) => `<option value="${esc(cxKey(r.url) || r.name)}">`).join('');
   const box = document.getElementById('cxRepos');
   if (!P.rules.length) {
-    box.innerHTML = `<div class="cx-empty"><b class="tip-anchor">No repositories</b><span class="help">Every push to an added repository gets a change review, the agents you pick and your saved autotests.</span></div>`;
+    box.innerHTML = `<div class="cx-empty"><b class="tip-anchor">No repositories</b><span class="help">Every push to an added repository gets a change review, the agents you pick, your saved autotests and a performance test.</span></div>`;
   } else {
     box.innerHTML = P.rules.map((r) => {
       const evs = P.events.filter((e) => e.ruleId === r.id);
@@ -134,6 +134,15 @@ function cxAutotests(e) {
     return `<span class="cx-res ${cls}"><b>${k} autotests</b> ${esc(head)}</span>${(p.failures || []).map((x) => `<div class="cx-fail${x.quarantined ? ' cx-dim' : ''}">${x.quarantined ? '○' : '✗'} ${esc(x.test)}${x.kind && CX_KIND[x.kind] ? ` <span class="tg">${CX_KIND[x.kind]}</span>` : ''}${x.quarantined ? ' <span class="tg">QUARANTINED</span>' : ''}${x.why ? ' — ' + esc(x.why) : ''}</div>`).join('')}${p.state === 'error' && p.text ? `<div class="cx-fail warn">${esc(p.text)}</div>` : ''}${p.impact ? `<div class="ci-push-meta">${esc(p.impact)}</div>` : ''}`;
   });
 }
+/** The performance test of a push, against the reference of its rule. */
+function cxPerf(e) {
+  const a = e.autotests, p = a && a.perf;
+  if (!p) return '';
+  const said = String(p.text || '').replace(/^Performance: /, ''), wait = p.state === 'waiting' ? (a.notBefore > Date.now() ? `starts at ${new Date(a.notBefore).toLocaleTimeString()} (after the deploy)` : 'waiting') : p.state === 'running' ? p.note || 'running' : '';
+  const cls = p.state === 'failed' ? 'bad' : p.state === 'warn' || p.state === 'error' ? 'warn' : p.state === 'passed' ? 'ok' : '';
+  const acts = [p.runId ? `<a href="#" data-cip-perf="${esc(p.runId)}">open the result</a>` : '', p.accepted ? '<span class="cx-dim">now the reference</span>' : p.canAccept ? `<button class="btn sm" type="button" data-cip-ref="${esc(e.id)}" title="From now on pushes are compared with this result">Use as reference</button>` : ''].filter(Boolean).join(' ');
+  return `<span class="cx-res ${cls}"><b>Performance</b> ${esc(wait || said)} ${acts}</span>`;
+}
 /** What the pushed specification files change for the callers of the API. */
 function cxContract(c) {
   return c.files.map((f) => (f.note && !f.breaking && !f.other ? `<div class="tl-ct"><b>${esc(f.file)}</b>: ${esc(f.note)}</div>` : contractHtml(f, f.file) + (f.note ? `<div class="tl-ct cx-dim">${esc(f.note)}</div>` : ''))).join('');
@@ -156,6 +165,7 @@ function cxPushes() {
       e.reviewId ? `<span class="cx-res"><b>Change review</b> <a href="#" data-cip-review="${esc(e.reviewId)}">open</a></span>` : '',
       e.caseId ? `<span class="cx-res"><b>Agents</b> <a href="#" data-cip-case="${esc(e.caseId)}">open the Full test</a></span>` : '',
       ...cxAutotests(e),
+      cxPerf(e),
       e.contract ? cxContract(e.contract) : '',
     ].filter(Boolean).join('');
     return `<div class="ci-push">
@@ -173,6 +183,11 @@ function cxPushes() {
   }).join('') : '<div class="cx-empty-s">No pushes yet.</div>';
   box.querySelectorAll('[data-cip-review]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); ciShowReview(a.dataset.cipReview); }; });
   box.querySelectorAll('[data-cip-case]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); FT.sel = a.dataset.cipCase; showTab('fulltest'); }; });
+  box.querySelectorAll('[data-cip-perf]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); PF.sel = a.dataset.cipPerf; showTab('performance'); loadPerformance().then(() => $w('pfOut').scrollIntoView({ block: 'center' })); }; });
+  box.querySelectorAll('[data-cip-ref]').forEach((b) => { b.onclick = async () => {
+    if (!confirm('Compare later pushes with this result?\n\nDo this when the change in speed is meant. The earlier reference is replaced.')) return;
+    try { CI.push = await api('/api/cicd/push/reference', { method: 'POST', body: JSON.stringify({ eventId: b.dataset.cipRef }) }); ciPushRender(); } catch (e) { toast(e.message, 'bad'); }
+  }; });
   box.querySelectorAll('[data-cip-del]').forEach((b) => { b.onclick = async () => { try { await api('/api/cicd/push/events/' + b.dataset.cipDel, { method: 'DELETE' }); await cipRefresh(); } catch (e) { toast(e.message, 'bad'); } }; });
   clearTimeout(CIP_T);
   if (P.events.some((e) => e.status === 'running' || e.status === 'queued')) CIP_T = setTimeout(() => { if (!document.getElementById('view-cicd').hidden) cipRefresh(); }, 5000);
@@ -217,6 +232,12 @@ function cxOpen(r, step = 1) {
   $w('cxAtUiInfo').textContent = L.ui ? `${L.uiSpecs} saved Playwright file(s), run on the deployed page.` : 'None saved yet. Accept a UI Tests run first.';
   $w('cxAtFiles').innerHTML = L.api.map((p) => `<label class="cx-radio"><input type="checkbox" value="${esc(p)}"${(at.apiFiles || []).includes(p) ? ' checked' : ''}> <span class="mono">${esc(p.replace(/^tests\//, ''))}</span></label>`).join('');
   $w('cxAtFilesBox').hidden = !L.api.length;
+  // The one that is set stays in the list, also when its test was deleted on the Performance page.
+  const perf = at.perf, tests = CI.push.performance, when = (x) => `${x.label}, up to ${x.users} user${x.users > 1 ? 's' : ''}, ${fmt(x.at)}`;
+  $w('cxPerfBox').hidden = !tests;
+  $w('cxPerf').innerHTML = '<option value="">None</option>' + (perf ? `<option value="set" selected>${esc(when(perf))} (current)</option>` : '') + (tests || []).map((x) => `<option value="${esc(x.id)}"${x.problem ? ' disabled' : ''}>${esc(when(x))}${x.problem ? ` (not possible: ${esc(x.problem)})` : ''}</option>`).join('');
+  $w('cxPerfSlow').value = (perf && perf.onSlow) || 'warn'; $w('cxPerfAcc').value = '';
+  W.perf = perf || null;
   $w('cxUrl').value = r.url; CX_LOGINS.set(r);
   $w('cxDelay').value = at.delayMin || 0;
   $w('cxName').value = r.name && r.name !== r.repo ? r.name : '';
@@ -259,7 +280,12 @@ function cxForm() {
       : 'This repository is not connected in Sources, so Whitebox and Static cannot read its code. <a href="#" id="cxToSources">Connect it in Sources</a>.';
     const ln = document.getElementById('cxToSources'); if (ln) ln.onclick = (e) => { e.preventDefault(); showTab('sources'); };
   } else hint.hidden = true;
-  const ui = agents.includes('ui') || $w('cxAtUi').checked, auto = $w('cxAtApi').checked || $w('cxAtUi').checked;
+  const pv = $w('cxPerf').value, tests = CI.push.performance || [], pt = pv === 'set' ? W.perf : tests.find((x) => x.id === pv);
+  $w('cxPerfSlowRow').hidden = !pt; $w('cxPerfAccRow').hidden = !(pt && pt.signsIn);
+  $w('cxPerfAcc').placeholder = pv === 'set' && pt && pt.accountsSet ? 'saved, type to replace' : 'anna@example.com password';
+  $w('cxPerfInfo').innerHTML = !pt ? (tests.length ? '' : 'Nothing to choose yet. Run a test in <a href="#performance" data-tab-link="performance">Performance</a> first; it appears here.')
+    : `Takes about ${Math.max(1, Math.ceil(pt.seconds / 60))} min, twice that when it looks slower: only a slowdown seen in both runs counts. Others who use the environment will notice the load.${pt.signsIn ? ' Accounts are kept in Flawtrace with this repository.' : ''}`;
+  const ui = agents.includes('ui') || $w('cxAtUi').checked, auto = !!pt || $w('cxAtApi').checked || $w('cxAtUi').checked;
   $w('cxEnv').hidden = !(ui || auto);
   $w('cxUrlRow').hidden = !ui; $w('cxLoginRow').hidden = !ui;
   const n = document.querySelectorAll('#cxAtFiles input:checked').length;
@@ -292,7 +318,7 @@ function cxBody() {
     branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value,
     budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, userLabel: '', users: [], ...login,
     apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked, apiChanges: $w('cxApiChanges').value,
-    autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
+    autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, perf: $w('cxPerf').value ? { id: $w('cxPerf').value === 'set' ? '' : $w('cxPerf').value, onSlow: $w('cxPerfSlow').value, accounts: $w('cxPerfAcc').value } : null, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
     aiTests: cxAiBody(),
     ...(password ? { password } : {}),
   };
@@ -304,11 +330,11 @@ $w('cxSave').onclick = async () => {
   try {
     CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify(b) });
     if (!W.id) W.id = (CI.push.rules.find((r) => !before.has(r.id)) || {}).id || '';
-    $w('cxMsg2').textContent = ''; CX_LOGINS.clear();
+    $w('cxMsg2').textContent = ''; CX_LOGINS.clear(); $w('cxPerfAcc').value = '';
     ciPushRender();
     cxStep(3);
   } catch (e) { $w('cxMsg2').textContent = e.message; }
-  function missing(x) { return Object.values(x.checks).some(Boolean) || x.autotests.api || x.autotests.ui || x.aiTests.length || x.apiChanges === 'fail' ? '' : 'Choose at least one thing to check.'; }
+  function missing(x) { return Object.values(x.checks).some(Boolean) || x.autotests.api || x.autotests.ui || x.autotests.perf || x.aiTests.length || x.apiChanges === 'fail' ? '' : 'Choose at least one thing to check.'; }
 };
 
 /* ---- step 3: connect ---- */
@@ -361,8 +387,8 @@ async function cxConnect() {
     };
   }
   todo.querySelectorAll('[data-cx-copy]').forEach((b) => { b.onclick = (e) => copyText(b.previousElementSibling.value, e.currentTarget); });
-  $w('cxTokHelp').innerHTML = gh ? 'A fine-grained token for this repository with <b>Commit statuses: Read and write</b>. Without it the result is shown only here. Stored encrypted.'
-    : 'A project access token with the <code>api</code> scope. Without it the result is shown only here. Stored encrypted.';
+  $w('cxTokHelp').innerHTML = gh ? 'A fine-grained token for this repository with <b>Commit statuses: Read and write</b>. Without it the result is shown only here. The token stays in Flawtrace.'
+    : 'A project access token with the <code>api</code> scope. Without it the result is shown only here. The token stays in Flawtrace.';
 }
 $w('cxWait').onchange = async () => {
   try { CI.push = await api('/api/cicd/push/rules', { method: 'PUT', body: JSON.stringify({ id: W.id, waitFor: $w('cxWait').value }) }); toast('Saved'); } catch (e) { toast(e.message, 'bad'); }

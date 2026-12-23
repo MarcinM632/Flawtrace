@@ -39,7 +39,7 @@ Tak samo w **Full test** (Options → Sign in) i w regule **Checks on push** (Lo
 - Kontrola środowiska loguje wszystkich naraz i mówi, kto nie może się zalogować, zanim zacznie się płatna faza.
 - Ponowne sprawdzenie defektu loguje tylko osoby, które biorą udział w jego krokach, a cytat z błędu szuka na stronach osoby, która go widziała.
 - Loginy Full testu są tylko w pamięci. Po restarcie aplikacji test zatrzymuje się i prosi o nie ponownie, zamiast sprawdzać aplikację jako gość.
-- W regule po pushu hasła są zapisane zaszyfrowane i nie wracają do przeglądarki.
+- W regule po pushu hasła są zapisane i nie wracają do przeglądarki. Na dysku są zaszyfrowane, gdy ustawiono `QA_MASTER_KEY`.
 
 ## Dostęp do strony: Cloudflare, SSO, kody jednorazowe
 
@@ -59,7 +59,7 @@ Aplikacja **nie udaje człowieka** i nie rozwiązuje zabezpieczeń: nie podmieni
 
 **2. Nagłówek dostępu (lokalnie i w chmurze)**
 
-Dla właściciela strony: do 4 nagłówków, np. token usługi Cloudflare Access (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) albo własny nagłówek, który przepuszcza reguła WAF. Wartości są zaszyfrowane na dysku i nie trafiają do promptu, raportu ani z powrotem do formularza. Aplikacja wysyła je tylko do tej witryny, także przy przekierowaniach, i nigdy po `http`, gdy testowana strona jest po `https`.
+Dla właściciela strony: do 4 nagłówków, np. token usługi Cloudflare Access (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) albo własny nagłówek, który przepuszcza reguła WAF. Wartości są zaszyfrowane na dysku, gdy ustawiono `QA_MASTER_KEY`, i nie trafiają do promptu, raportu ani z powrotem do formularza. Aplikacja wysyła je tylko do tej witryny, także przy przekierowaniach, i nigdy po `http`, gdy testowana strona jest po `https`.
 
 **Ograniczenia**
 - Telefon w oknie otwartym ręcznie to rozmiar ekranu i dotyk, bez zmiany nazwy przeglądarki.
@@ -84,7 +84,7 @@ Dzięki niej agent przechodzi ścieżki, w których aplikacja wysyła maila: pot
 
 **Skąd biorą się maile**
 - **Wbudowany odbiornik.** Flawtrace nasłuchuje SMTP (domyślnie `127.0.0.1:2525`; `0.0.0.0`, gdy środowisko testowe jest na innej maszynie albo w Dockerze). W środowisku testowym ustaw host SMTP na ten adres, bez TLS i logowania. Odbiornik tylko przyjmuje pocztę, niczego nie przekazuje dalej. Trzyma 500 ostatnich maili, nie dłużej niż 7 dni. W wersji hostowanej go nie ma.
-- **Mailpit albo MailHog zespołu.** Flawtrace czyta je przez API (adres interfejsu WWW, opcjonalnie login). Hasło jest zaszyfrowane na dysku.
+- **Mailpit albo MailHog zespołu.** Flawtrace czyta je przez API (adres interfejsu WWW, opcjonalnie login). Hasło jest zaszyfrowane na dysku, gdy ustawiono `QA_MASTER_KEY`.
 
 **Co dostaje agent** (narzędzia poza limitem kroków):
 - `mail_address`: świeży adres ze znacznikiem runu, np. `anna.ft1a2b3c@mail.flawtrace.test`;

@@ -1841,7 +1841,7 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .cx-steps li.on{color:var(--text-primary);font-weight:600}
 .cx-steps li.on span{background:var(--bg-inverse);color:var(--text-on-inverse);border-color:transparent}
 .cx-steps li.done span{background:var(--success-bg);color:var(--success);border-color:transparent}
-.cx-page{display:grid;gap:14px;max-width:860px}
+.cx-page{display:grid;gap:14px;max-width:860px;grid-template-columns:minmax(0,1fr)}
 .cx-page[hidden]{display:none}
 .cx-field{display:grid;gap:6px;margin:0;font-weight:400}
 .cx-field[hidden]{display:none}
@@ -1851,7 +1851,7 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .cx-radios{display:flex;flex-wrap:wrap;gap:6px 18px}
 #view-cicd label.cx-radio{display:inline-flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:400;cursor:pointer}
 #view-cicd .cx-radio input{width:auto;height:auto;margin:0;flex:none}
-.cx-group{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--border-subtle);border-radius:var(--r-sm,8px)}
+.cx-group{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--border-subtle);border-radius:var(--r-sm,8px);grid-template-columns:minmax(0,1fr)}
 .cx-group[hidden]{display:none}
 .cx-gh{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
 .cx-gh small{color:var(--text-secondary);font-size:12px}
@@ -1863,6 +1863,7 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .cx-opt small{color:var(--text-secondary);font-size:12px;line-height:1.4}
 .cx-inline{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
 .cx-inline[hidden]{display:none}
+.cx-inline label{margin:0}
 .cx-inline input:not([type=checkbox]){flex:1 1 220px;min-width:0;height:32px}
 .cx-inline select{width:auto;height:32px}
 #cxBudget{flex:0 0 90px}
@@ -1902,7 +1903,7 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .cx-fail.warn{color:var(--warning)}
 #ciPushes{display:grid;gap:8px}
 #view-cicd .go{width:auto;height:36px;margin:0;padding:0 18px;flex:none;border-radius:var(--r-sm,8px)}
-.cx-inline select{height:auto;min-height:32px;padding:5px 32px 5px 10px}
+.cx-inline select{max-width:100%;height:auto;min-height:32px;padding:5px 32px 5px 10px}
 #cxDelay{max-width:140px}
 #cxBudget{max-width:90px}
 

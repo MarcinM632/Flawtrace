@@ -8,12 +8,18 @@ const say = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const round = (n) => Math.round(n * 10) / 10;
 /** Value below which p % of the sorted times are (nearest rank). */
 const pct = (sorted, p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)] : 0);
+/** Between which times the 95 % mark lies, as far as this many answers can tell (ranks, 95 % sure). */
+function range95(sorted) {
+  const n = sorted.length; if (!n) return [0, 0];
+  const at = (r) => sorted[Math.max(0, Math.min(n - 1, r - 1))], d = 1.96 * Math.sqrt(n * 0.95 * 0.05);
+  return [at(Math.floor(n * 0.95 - d)), at(Math.ceil(n * 0.95 + d) + 1)];
+}
 
 /** What was measured with some users: a line for all requests and one for each path or step. rows: [index, ms, status, why]. */
 function sum(rs) {
   const ok = rs.filter((r) => r[2] && r[2] < 400).map((r) => r[1]).sort((a, b) => a - b), errors = {};
   for (const r of rs) if (!r[2] || r[2] >= 400) { const k = r[2] ? 'HTTP ' + r[2] : r[3]; errors[k] = (errors[k] || 0) + 1; }
-  return { requests: rs.length, failed: rs.length - ok.length, errors, p50: round(pct(ok, 50)), p95: round(pct(ok, 95)), p99: round(pct(ok, 99)), max: round(ok.length ? ok[ok.length - 1] : 0) };
+  return { requests: rs.length, failed: rs.length - ok.length, errors, p50: round(pct(ok, 50)), p95: round(pct(ok, 95)), range: range95(ok).map(round), p99: round(pct(ok, 99)), max: round(ok.length ? ok[ok.length - 1] : 0) };
 }
 /** Starts a step; the function it returns ends it. */
 function measure(names) {
@@ -108,4 +114,4 @@ if (require.main === module) {
   }).on('end', () => { ctl.stop = ctl.alone = true; });
 }
 
-module.exports = { pct, run };
+module.exports = { pct, range95, run };

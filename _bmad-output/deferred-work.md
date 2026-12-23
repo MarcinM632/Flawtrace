@@ -38,7 +38,7 @@ Open items below.
 
 ## From plan-performance.md (2026-12-22)
 - Performance scenarios (they exist since 2026-12-23): several scenarios with shares, files as test data, a draft from a QA MCP run.
-- A performance run after each push, with the slowdown as a result of the push check.
+- Performance after each push (exists since 2026-12-23): skip it when a push changes only documentation; a trend of the speed over pushes.
 
 ## From plan-test-data.md (2026-12-22)
 - Records left by UI tests and autotests: their requests are not logged by the app.

@@ -402,12 +402,14 @@ async function pushMain(pc) {
       continue;
     }
     for (const f of (e.contract && e.contract.files) || []) for (const x of f.items || []) log(`  API change that breaks callers (${f.file}): ${x}`);
-    for (const k of ['api', 'ui']) {
+    for (const [k, name] of [['api', 'API autotests'], ['ui', 'UI autotests'], ['perf', 'Performance test']]) {
       const p = e.autotests && e.autotests[k];
       if (!p) continue;
-      log(`${k.toUpperCase()} autotests: ${p.state} — ${p.text}`);
+      log(`${name}: ${p.state} — ${p.text}`);
       for (const f of p.failures || []) log(`  FAILED ${f.test}${f.why ? ': ' + f.why : ''}`);
+      for (const x of p.slower || []) log(`  SLOWER ${x.name}: ${x.from} -> ${x.to}`);
       if (p.state === 'failed') failed = true;
+      else if (p.state === 'warn') { if (env.GITHUB_ACTIONS) console.log(`::warning title=${name}::${p.text}`); }
       else if (p.state === 'skipped') { /* test impact: nothing this change affects */ }
       else if (p.state !== 'passed') { if (STRICT) failed = true; else log(`  (not a test failure: ${p.text}; FLAWTRACE_STRICT=1 fails the job on it)`); }
     }

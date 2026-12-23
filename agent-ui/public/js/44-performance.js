@@ -45,7 +45,7 @@ function pfRender(){
   $('#pfSuggest').innerHTML=sg.length?'<span>From your specification:</span>'+sg.map(s=>`<button type="button" class="btn sm mono" data-pf-add="${esc(s.path)}" title="${esc(s.summary)}">${esc(s.path)}</button>`).join(''):'';
   const r=d.runs.find(x=>x.id===PF.sel)||d.runs[0];
   $('#pfOut').innerHTML=r?pfResult(r,d.runs):'<div class="muted-note">No test yet. Start with a few paths your users open most.</div>';
-  $('#pfHist').innerHTML=d.runs.length>1?d.runs.map(x=>`<button type="button" class="pf-h${x===r?' on':''}" data-pf-run="${x.id}"><span class="qt-chip ${pfChip(x)[0]}">${pfChip(x)[1]}</span><span>${esc(fmt(x.at))}</span><span class="cx-dim">${pfWhat(x.plan)}, up to ${x.plan.users} user${x.plan.users>1?'s':''}</span></button>`).join(''):'';
+  $('#pfHist').innerHTML=d.runs.length>1?d.runs.map(x=>`<button type="button" class="pf-h${x===r?' on':''}" data-pf-run="${x.id}"><span class="qt-chip ${pfChip(x)[0]}">${pfChip(x)[1]}</span><span>${esc(fmt(x.at))}</span><span class="cx-dim">${pfWhat(x.plan)}, up to ${x.plan.users} user${x.plan.users>1?'s':''}${x.push?`, push ${esc(x.push.commit.slice(0,8))}`:''}</span></button>`).join(''):'';
   $('#pfHistBox').hidden=d.runs.length<2;
   clearTimeout(PF.timer);
   if(live)PF.timer=setTimeout(()=>{if(!$('#view-performance').hidden)loadPerformance()},1500);
@@ -53,7 +53,7 @@ function pfRender(){
 const pfWhat=p=>p.scenario?`scenario of ${p.scenario.steps.length} step${p.scenario.steps.length>1?'s':''}`:`${p.paths.length} path${p.paths.length>1?'s':''}`;
 const pfChip=r=>r.status==='running'?['','running']:r.status==='cancelled'?['warn','stopped']:r.status==='failed'?['bad','no result']:r.result.verdict==='pass'?['ok','goal met']:['bad','goal missed'];
 function pfResult(r,all){
-  const j=r.result,p=r.plan,old=j&&j.against&&all.find(x=>x.id===j.against);
+  const j=r.result,p=r.plan,old=r.against||j&&j.against&&all.find(x=>x.id===j.against);
   const good=s=>s.requests&&s.p95<=p.goalMs&&s.failed/s.requests*100<=p.goalErrors&&s.failed<s.requests;
   const delta=s=>{const o=old&&old.steps.find(x=>x.users===s.users);if(!o)return '';const list=j.slower.some(x=>x.users===s.users)?'bad':j.faster.some(x=>x.users===s.users)?'ok':'';const n=Math.round(s.p95-o.p95);return `<span class="pf-d ${list}">${n>0?'+':n<0?'−':'±'}${pfMs(Math.abs(n))}</span>`};
   const errs=s=>s.failed?`<span class="${good(s)?'':'pf-bad'}" title="${esc(Object.entries(s.errors).map(([k,n])=>k+': '+n).join('\n'))}">${Math.round(s.failed/s.requests*1000)/10} %</span>`:'0';
@@ -64,13 +64,13 @@ function pfResult(r,all){
   return `${j?`<p class="pf-say">${esc(j.text)}</p>`:r.status==='running'&&r.cleaning!==undefined?`<p class="pf-say">Deleting what the test created: ${r.cleaning} left.</p>`:r.status==='running'&&p.scenario&&r.stopping?'<p class="pf-say">Stopping. Open requests are finished first.</p>':r.status==='running'?`<p class="pf-say">Testing with ${p.steps[Math.min(r.steps.length,p.steps.length-1)]} user${p.steps[Math.min(r.steps.length,p.steps.length-1)]>1?'s':''} at once. About ${Math.max(1,Math.round(left*p.stepS))} s left.</p>`:''}
     ${r.error?`<div class="chk bad">${esc(r.error)}</div>`:''}${r.note?`<div class="chk warn">${esc(r.note)}</div>`:''}
     ${j&&j.note?`<div class="chk warn">${esc(j.note)}</div>`:''}${pfRecords(r)}
-    ${j&&j.slower.length?`<div class="chk bad">Slower than on ${esc(fmt(old?old.at:r.at))}: ${j.slower.map(x=>`with ${x.users} user${x.users>1?'s':''} ${pfMs(x.from)} → ${pfMs(x.to)}`).join(', ')}.</div>`:''}
+    ${j&&(j.slower.length||(j.slowerParts||[]).length)?`<div class="chk bad">Slower than on ${esc(fmt(old?old.at:r.at))}: ${[...j.slower.map(x=>`with ${x.users} user${x.users>1?'s':''} ${pfMs(x.from)} → ${pfMs(x.to)}`),...(j.slowerParts||[]).map(x=>`${esc(x.name)} ${pfMs(x.from)} → ${pfMs(x.to)}`)].join(', ')}.</div>`:''}
     ${j&&j.busy?'<div class="chk warn">This computer was busy during the test, so the times may be too high. Close other programs and run it again.</div>':''}
     ${r.steps.length?table('Users at once','Requests/s',r.steps.map(s=>row(s,s.users,true)).join('')):''}
     <p class="muted-note">Goal: 95 % of answers within ${pfMs(p.goalMs)}, at most ${p.goalErrors} % errors. ${p.stepS} s with each number of users.${old?` Change against ${esc(fmt(old.at))}.`:''}</p>
     ${worst&&worst.flows&&worst.flows.done?`<p class="muted-note">Whole scenario with ${worst.users} user${worst.users>1?'s':''}, without the pauses: half within ${pfMs(worst.flows.p50)}, 95 % within ${pfMs(worst.flows.p95)}. Finished ${worst.flows.done} time${worst.flows.done>1?'s':''}${worst.flows.broken?`, broken off ${worst.flows.broken}`:''}.</p>`:''}
     ${worst&&worst.paths.length>1?`<h3 class="pf-sub">${p.scenario?'Steps':'Paths'}, with ${worst.users} user${worst.users>1?'s':''}</h3>`+table(p.scenario?'Step':'Path','Requests',(p.scenario?worst.paths:[...worst.paths].sort((a,b)=>b.p95-a.p95)).map(s=>row(s,p.scenario?esc(s.path):`<span class="mono">${esc(s.path)}</span>`)).join('')):''}
-    ${r.status!=='running'?`<div class="pf-acts"><button type="button" class="btn sm" data-pf-again="${r.id}">Use these settings</button><button type="button" class="btn sm" data-pf-del="${r.id}">Delete</button></div>`:''}`;
+    ${r.status!=='running'?`<div class="pf-acts"><button type="button" class="btn sm" data-pf-again="${r.id}">Use these settings</button><button type="button" class="btn sm" data-pf-del="${r.id}">Delete</button>${r.push?`<span class="cx-dim">Started by push ${esc(r.push.commit.slice(0,8))} on ${esc(r.push.branch)}.</span>`:r.status==='done'?'<a href="#cicd" data-tab-link="cicd">Repeat it after each push</a>':''}</div>`:''}`;
 }
 /* What a scenario created, and whether it is gone. */
 function pfRecords(r){

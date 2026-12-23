@@ -171,9 +171,11 @@ async function fullTestEnvCheck({ url, tracks, expect, login }) {
 const quarantine = require('./lib/test-quarantine').create({ dataDir: DATA_DIR });
 const tm = require('./lib/test-management');
 const tmStore = tm.store(DATA_DIR);
+const load = require('./lib/load').create({ dataDir: DATA_DIR, api: () => sources.read().api, endpoints: () => sources.catalogue().endpoints, keep: testData.keeper });
 const pushChecks = require('./lib/push-checks').create({
   dataDir: DATA_DIR, workspaceId: ci.workspaceId, ci, fullTests, sources, repoPublish: require('./lib/repo-publish'),
   autotests: require('./lib/push-autotests').create({ autotestRepo: AUTOTEST_REPO, dataDir: DATA_DIR, suiteLib, uiRun: require('./lib/ui-run'), scrub: require('./lib/uitest').scrub, quarantine }),
+  performance: require('./lib/hosted').HOSTED ? null : require('./lib/push-performance').create({ load, api: () => sources.read().api }), // no load from a shared server
   serviceMap: () => { try { return JSON.parse(fs.readFileSync(path.join(sources.knowledgeDir(), 'services', 'map.json'), 'utf8')); } catch (_) { return null; } },
   publicUrl: () => String(process.env.QA_APP_URL || process.env.QA_PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/+$/, ''),
   onPushed: (ev) => defects.onPush(ev),
@@ -301,7 +303,7 @@ require('./routes/ci').register(router, { AUTOTEST_REPO, aiTest, ci, ciLib, ciLi
 const mailReceiver = require('./lib/mail-inbox').receiver(DATA_DIR, { hosted: require('./lib/hosted').HOSTED });
 mailReceiver.apply().then(() => { const st = mailReceiver.state(); if (st.listening) console.log(`Test mail inbox: SMTP on ${st.address}`); else if (st.error) console.log('Test mail inbox: ' + st.error); });
 require('./routes/test-data').register(router, { testData });
-require('./routes/performance').register(router, { sources, testData, load: require('./lib/load').create({ dataDir: DATA_DIR, api: () => sources.read().api, endpoints: () => sources.catalogue().endpoints, keep: testData.keeper }) });
+require('./routes/performance').register(router, { sources, testData, load });
 require('./routes/visual').register(router, { dir: path.join(DATA_DIR, 'ui-baselines'), runs, persist });
 require('./routes/ui-access').register(router, { dataDir: DATA_DIR, hosted: require('./lib/hosted').HOSTED });
 require('./routes/mail').register(router, { dataDir: DATA_DIR, mailReceiver, hosted: require('./lib/hosted').HOSTED });
