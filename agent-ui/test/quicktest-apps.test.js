@@ -11,6 +11,9 @@ const quick = require('../lib/quicktest');
 const { verdict } = require('../lib/form-runner');
 const { spec } = require('../lib/quicktest-export');
 const real = require('./fixtures/real-site/server');
+const { loadPlaywright } = require('../lib/pentest-browser');
+
+const opts = { skip: loadPlaywright() ? false : 'Playwright is not installed', timeout: 120000 }; // the "browser" job of CI runs them
 
 const page = (b) => `<!doctype html><html lang="en"><head><title>App</title><link rel="icon" href="data:,"></head><body>${b}</body></html>`;
 let srv, base, saved = [];
@@ -44,26 +47,26 @@ async function run(o) {
 }
 const titles = (j) => j.findings.map((f) => f.title).join('\n');
 
-test('a page drawn late by its script is waited for, and its routes are found', async () => {
+test('a page drawn late by its script is waited for, and its routes are found', opts, async () => {
   const j = await run({ url: base + '/late' });
   assert.deepEqual(j.map.pages.map((p) => p.route), ['/late', '/late#/things']); assert.match(titles(j), /JavaScript error on \/late#\/things/);
   assert.match(spec(j), /goto\(BASE \+ "\/late#\/things"\)/, 'the exported test opens the route, not only the page');
 });
 
-test('one page that does not open does not take the next ones with it; frames, blank pages and data', async () => {
+test('one page that does not open does not take the next ones with it; frames, blank pages and data', opts, async () => {
   const j = await run({ url: base + '/broken' }), by = Object.fromEntries(j.map.pages.map((p) => [p.route, p]));
   assert.deepEqual(['/after', '/blank', '/framed'].map((p) => by[p] && by[p].status), [200, 200, 200]);
   assert.match(titles(j), /Page \/blank is blank/); assert.match(titles(j), /Request failed on \/loop/); assert.doesNotMatch(titles(j), /lang attribute/, 'an XML document is no page');
 });
 
-test('fields known only by their id are filled, with the ones the application needs besides them', async () => {
+test('fields known only by their id are filled, with the ones the application needs besides them', opts, async () => {
   const j = await run({ url: base + '/ids' }), f = j.forms.forms[0];
   assert.equal(j.findings.length, 0, titles(j)); assert.deepEqual([f.control.verdict, f.items.map((i) => i.verdict)], ['pass', ['pass', 'pass', 'pass']]);
   assert.ok(saved.length >= 3 && saved.every((s) => s.amount === 10 && s.kind === 'a'), JSON.stringify(saved));
   const text = spec(j); assert.match(text, /\[id=\\"title\\"\]/); assert.match(text, /amount[^\n]*fill\("10"\)/); assert.match(text, /type=radio/);
 });
 
-test('a classic application: a redirect after the form means saved, the form again with a message means refused', async () => {
+test('a classic application: a redirect after the form means saved, the form again with a message means refused', opts, async () => {
   const j = await run({ url: base + '/classic' });
   const bad = j.findings.filter((f) => f.kind === 'form').map((f) => f.title);
   assert.ok(bad.some((t) => /age = 31 — must be refused/.test(t)), bad.join('\n')); assert.ok(bad.every((t) => /age = /.test(t)), 'the name is checked by the server: ' + bad.join('\n'));
@@ -72,7 +75,7 @@ test('a classic application: a redirect after the form means saved, the form aga
   assert.equal(verdict('reject', o({ navigated: true, error: true, message: 'Error', writes: [{ method: 'POST', path: '/a', status: 302, page: true }] }), null).verdict, 'pass');
 });
 
-test('a sign-in on another address works; an address where nothing opens is a failure, not an empty result', async () => {
+test('a sign-in on another address works; an address where nothing opens is a failure, not an empty result', opts, async () => {
   const s = await real.start();
   try { const j = await run({ url: s.url, username: real.USER.email, password: real.USER.password, maxPages: 3 }); assert.equal(j.status, 'done', j.error); assert.equal(j.map.login.ok, true, j.map.notes.join()); assert.ok(j.map.pages.length > 1); } finally { await s.stop(); }
   const j = await run({ url: base + '/loop' });
