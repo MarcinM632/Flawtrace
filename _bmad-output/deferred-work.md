@@ -53,3 +53,9 @@ Open items below.
 - Odpowiedzi `/api/tools` (3,7 MB) i `/api/sources/app-model` (1,4 MB) przy 3,5 tys. operacji idą w całości; lokalnie bez znaczenia, przez sieć warto stronicować.
 - Podpowiedzi ścieżek w Performance biorą się ze wszystkich specyfikacji, także z tych, których podłączony adres nie obsługuje.
 - Skan kodu nie rozpoznaje tras `@expose` (Flask-AppBuilder) ani tras Express budowanych funkcją (`router.get(wrapPath(...))`).
+
+## From plan-app-inside.md (2026-12-23)
+- The UI agent has no database tools: it works through the browser server only. A second server for it changes its prompt and cost, so it needs a measured run first.
+- SQL Server, Oracle and MongoDB; logs of Kubernetes pods and of log services (Loki, CloudWatch).
+- technique_run_items could check the stored row itself after each accepted item.
+- A first live QA MCP run with a database: check how many statements the agent spends and whether it reports only real differences.

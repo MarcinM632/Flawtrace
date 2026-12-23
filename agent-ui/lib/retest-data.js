@@ -54,9 +54,19 @@ function translator(pairs = []) {
     for (const r of moved()) { if (!kinds.has(r.label)) kinds.set(r.label, new Map()); kinds.get(r.label).set(String(r.old), String(r.now)); }
     return [...new Set([String(q), ...[...kinds.values()].map((map) => swap(String(q), map, (any) => `(?<![\\w.,-])(?:${any})(?!\\w|[.,]\\d)`))])];
   }
+  /** A SELECT with the ids of now: values compared with an id column ("id = 42", "o.order_id IN (42, 43)"), and long ids anywhere. */
+  function sql(text) {
+    const s = String(text), tables = new Map(); let first = '';
+    for (const m of s.matchAll(/\b(?:from|join)\s+([\w."`]+)(?:\s+(?:as\s+)?(\w+))?/gi)) { const t = m[1].replace(/["`]/g, '').split('.').pop(); first = first || t; tables.set(t.toLowerCase(), t); if (m[2]) tables.set(m[2].toLowerCase(), t); }
+    const one = (v, key, table) => (v[0] === "'" ? `'${value(v.slice(1, -1), key, table)}'` : String(value(Number.isSafeInteger(Number(v)) ? Number(v) : v, key, table)));
+    return s.replace(/((?:[\w"`]+\.)*)["`]?(\w+)["`]?(\s*(?:=|<>|!=|\bin\s*\()\s*)((?:'[^']*'|\d+)(?:\s*,\s*(?:'[^']*'|\d+))*)/gi, (all, q, col, op, list) => {
+      const alias = q.replace(/["`]/g, '').split('.').filter(Boolean).pop() || '';
+      return all.slice(0, all.length - list.length) + list.replace(/'[^']*'|\d+/g, (v) => one(v, col, tables.get(alias.toLowerCase()) || alias || first));
+    });
+  }
   /** Is this address on a record that was made again? */
   const known = (at) => { let p = ''; return model.segs(at).some((x) => { p += '/' + x; return byPath.has(p); }); };
-  return { add, code, known, params, texts, value };
+  return { add, any: () => byPath.size > 0, code, known, params, sql, texts, value };
 }
 
 /** Learns the id of a record the replay has just made, from the answer of the run and the answer now. */

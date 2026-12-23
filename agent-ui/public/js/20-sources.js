@@ -47,6 +47,9 @@ async function loadSources(){
   $('#srcAuthH').value=d.api.authHeader||'Authorization';
   $('#srcAuthV').value=d.api.authValue||'';
   $('#srcRO').checked=!!d.api.readOnly;
+  $('#srcDbUrl').value=d.database.url||'';$('#srcDbPass').value=d.database.password||'';$('#srcLog').value=d.logs.target||'';
+  if(d.database.url||d.logs.target)$('#srcInside').open=true;
+  document.querySelectorAll('#srcInside [data-local-only]').forEach(x=>{x.hidden=!!d.cloud});
   $('#srcJiraUrl').value=d.jira.url||'';$('#srcJiraProj').value=d.jira.projects||'';
   $('#srcJiraEmail').value=d.jira.email||'';$('#srcJiraToken').value=d.jira.token||'';
   $('#srcConfUrl').value=d.confluence.url||'';$('#srcConfSpaces').value=d.confluence.spaces||'';$('#srcConfPubSpace').value=d.confluence.publishSpace||'';$('#srcConfPubParent').value=d.confluence.publishParent||'';
@@ -122,6 +125,7 @@ function srcForm(){
     jira:{url:$('#srcJiraUrl').value,email:$('#srcJiraEmail').value,token:$('#srcJiraToken').value,projects:$('#srcJiraProj').value},
     confluence:{url:$('#srcConfUrl').value,email:$('#srcConfEmail').value,token:$('#srcConfToken').value,spaces:$('#srcConfSpaces').value,publishSpace:$('#srcConfPubSpace').value,publishParent:$('#srcConfPubParent').value},
     api:{baseUrl:$('#srcBase').value,authHeader:$('#srcAuthH').value||'Authorization',authValue:$('#srcAuthV').value,readOnly:$('#srcRO').checked,specs:SRC.specs},
+    database:{url:$('#srcDbUrl').value,password:$('#srcDbPass').value},logs:{target:$('#srcLog').value},
     repos:SRC.repos,
     git:{provider:$('#srcGitProv').value,url:$('#srcGitUrl').value,token:$('#srcGitToken').value},
     knowledgeDir:$('#srcKbDir').value,
@@ -143,6 +147,18 @@ $('#srcApiSave').onclick=async()=>{
     await loadSources();refreshAvailability();
   }catch(e){$('#srcApiErr').textContent=e.message}
   srcBusy(b,false,'Save and import endpoints');
+};
+/* The database and the log of the application (lib/inside.js): saved and tried at once. */
+const SRC_INSIDE={database:'Database',logs:'Application log'};
+$('#srcInsideSave').onclick=async()=>{
+  const b=$('#srcInsideSave');$('#srcInsideErr').textContent='';$('#srcInsideOut').innerHTML='';srcBusy(b,true,'Checking…');
+  try{
+    const d=await srcSave();
+    $('#srcDbUrl').value=d.database.url;$('#srcDbPass').value=d.database.password; // a password typed in the address moved to its field
+    const r=await post('/api/sources/inside',{}),rows=Object.entries(r).map(([k,v])=>({label:SRC_INSIDE[k]||k,...v}));
+    $('#srcInsideOut').innerHTML=rows.length?srcResult(rows):'<div class="src-res"><div class="muted-note">Saved. Nothing is connected.</div></div>';
+  }catch(e){$('#srcInsideErr').textContent=e.message}
+  srcBusy(b,false,'Save and check');
 };
 $('#srcSpecs').addEventListener('click',async e=>{
   const b=e.target.closest('[data-spec-rm]');if(!b)return;
@@ -250,7 +266,7 @@ $('#srcTest').onclick=async()=>{
   const b=$('#srcTest');srcBusy(b,true,'Testing…');
   try{
     const r=await api('/api/sources/test',{method:'POST'});
-    const names={jira:'Jira',confluence:'Confluence',api:'Test environment'};
+    const names={jira:'Jira',confluence:'Confluence',api:'Test environment',...SRC_INSIDE};
     const rows=Object.entries(r).map(([k,v])=>({label:names[k]||k,ok:v.ok,message:v.message}));
     $('#srcTestOut').innerHTML=rows.length?srcResult(rows):'<div class="src-res"><div class="muted-note">Nothing to test yet. Start with step 1.</div></div>';
     SRC.checked=rows.length>0&&rows.every(x=>x.ok)&&!!(SRC.data&&SRC.data.status.api);

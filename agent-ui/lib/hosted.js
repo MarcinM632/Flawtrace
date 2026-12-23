@@ -50,6 +50,10 @@ async function checkSources(patch) {
   for (const s of (patch.api && patch.api.specs) || []) if (s && s.url) list.push(['A specification address', s.url, ['http:', 'https:']]);
   for (const r of patch.repos || []) if (r && r.url) list.push(['A repository address', r.url, ['https:']]);
   if (patch.git && patch.git.url) list.push(['The Git server', patch.git.url, ['https:']]);
+  if (patch.database && patch.database.url) { // a database has its own scheme: its host is checked like that of an address
+    const db = require('./db-read');
+    try { const p = db.parse(db.split(patch.database.url).url); if (p.kind !== 'sqlite') list.push(['The database', db.httpOf(p), ['http:']]); } catch (_) { /* sources.save says what is wrong */ }
+  }
   for (const [what, url, schemes] of list) {
     try { await assertPublicUrl(url, { schemes }); } catch (e) { return `${what}: ${e.message}`; }
   }

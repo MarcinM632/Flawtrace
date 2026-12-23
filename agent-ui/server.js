@@ -62,7 +62,7 @@ const ci = ciLib.create({ dataDir: DATA_DIR, complete: (sys, input, o) => requir
 const demo = require('./lib/demo').create({ dataDir: DATA_DIR, ci, hosted: require('./lib/hosted').HOSTED, sharedUrl: process.env.QA_DEMO_URL || '' });
 process.on('exit', () => { try { demo.stop(); } catch (_) { /* gone */ } });
 const ciLimit = new Map(); // token id -> [timestamps]: reviews a pipeline may start per hour
-const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir() });
+const quickTest = require('./lib/quicktest').create({ dataDir: DATA_DIR, specsDir: () => sources.SPECS_DIR, knowledgeDir: () => sources.knowledgeDir(), appLog: (url) => require('./lib/inside').watch(sources.read(), url) });
 // MCP server test (MCPJam-style checks, tool calls with boundary values, widgets rendered in the browser).
 const mcpTest = require('./lib/mcptest').create({ dataDir: DATA_DIR, complete: (sys, input, o) => require('./lib/llm').complete(sys, input, o) });
 // MCP prompt tests: a model drives the server's tools with many prompts; real function calling where the provider has it.
@@ -677,6 +677,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && p === '/api/sources/test') {
       try { return json(res, 200, await sources.test()); } catch (e) { return json(res, 500, { error: e.message }); }
+    }
+    if (req.method === 'POST' && p === '/api/sources/inside') { // the database and the log of the application, tried now
+      try { return json(res, 200, await require('./lib/inside').check(sources.read())); } catch (e) { return json(res, 500, { error: e.message }); }
     }
     if (req.method === 'GET' && p === '/api/sources/git/repos') {
       // The repositories the connected GitHub or GitLab account can read, to add with one click.

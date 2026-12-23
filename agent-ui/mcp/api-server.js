@@ -20,6 +20,26 @@ const AUTH_HEADER = settings.authHeader || 'Authorization';
 const AUTH_VALUE = process.env.API_AUTH_VALUE || require('../lib/secrets').open(settings.authValue || '') || '';
 const READ_ONLY = !!settings.readOnly;
 
+// The database and the log of the application (lib/inside.js), for the runs that check it from the inside too.
+const inside = require('../lib/inside');
+const secrets = require('../lib/secrets');
+let within = { database: null, logs: null };
+if (process.env.QA_INSIDE === '1') try {
+  const s = JSON.parse(fs.readFileSync(SOURCES_FILE, 'utf8')), on = inside.usable(s);
+  within = { database: on.database ? inside.open({ url: s.database.url, password: secrets.open(s.database.password || '') }) : null, logs: on.logs ? inside.reader(s.logs.target).mark() : null };
+} catch (_) { /* the tools say what is wrong when they are used */ }
+const appLogs = require('../lib/app-logs');
+const hidden = require('../lib/hidden');
+const logged = []; // the entries of this run, oldest first
+/** The errors logged since the last look; undefined when there are none. */
+async function newErrors(status = 0) {
+  if (!within.logs) return undefined;
+  const look = async () => { try { const t = await within.logs.read(); logged.push(...appLogs.entries(t)); if (logged.length > 5000) logged.splice(0, logged.length - 5000); return appLogs.errors(t, { most: 5 }); } catch (_) { return []; } };
+  let e = await look();
+  if (!e.length && status >= 500) { await new Promise((r) => setTimeout(r, 300)); e = await look(); } // the answer can be faster than the log
+  return e.length ? e : undefined;
+}
+
 const cat = loadFolder(SPECS_DIR);
 const byName = new Map(cat.endpoints.map((e) => [e.name, e]));
 let seq = 0;
@@ -84,16 +104,49 @@ async function call(args) {
       body: data,
     };
     called.set(e.name, (called.get(e.name) || 0) + 1);
-    Object.assign(entry, { ok: true, response });
+    const errors = await newErrors(res.status);
+    Object.assign(entry, { ok: true, response, ...(errors ? { log: errors } : {}) });
     log(entry);
-    const out = JSON.stringify(response, null, 2);
+    const { body, ...head } = response; // the errors before the body: a long body is cut at the end
+    const out = JSON.stringify(errors ? { ...head, _log: { note: 'The application logged these errors since the previous call.', errors: errors.map((x) => ({ times: x.times, text: x.text })) }, body } : response, null, 2);
     return clip(out);
   } catch (err) {
     entry.error = err.message;
+    const errors = await newErrors(500); if (errors) entry.log = errors;
     log(entry);
-    throw new Error(`[${ref}] ${err.message}`);
+    throw new Error(`[${ref}] ${err.message}${errors ? '\nThe application logged: ' + errors.map((x) => x.text).join('\n').slice(0, 3000) : ''}`);
   }
 }
+
+/** A look inside as a numbered call: a report cites it like any other. */
+async function look(tool, args, fn) {
+  const ref = 'c' + (++seq), started = Date.now(), entry = { ref, tool, endpoint: tool, args, ok: false, at: new Date(started).toISOString() };
+  try { const body = await fn(); Object.assign(entry, { ok: true, response: { _call: ref, ms: Date.now() - started, body } }); log(entry); return clip(JSON.stringify(entry.response, null, 2)); } catch (err) { entry.error = err.message; log(entry); throw new Error(`[${ref}] ${err.message}`); }
+}
+const insideTools = [
+  ...(within.database ? [{
+    name: 'data_read_tables',
+    description: 'The tables of the database behind the application, with their columns. Read it before the first data_query.',
+    inputSchema: { type: 'object', properties: { filter: { type: 'string', description: 'Only tables with these words in their name or in the name of a column' } } },
+    handler: async (a) => inside.tables(within.database, (a || {}).filter),
+  }, {
+    name: 'data_query',
+    description: 'Reads the database of the application with one SELECT (at most 50 rows, 10 seconds). Read only: the database refuses a change. Use it to check what a call really saved, what must not have been saved, and links between records. The answer is a numbered call [cN] to cite. Passwords, tokens and card numbers come back as their kind and length.',
+    inputSchema: { type: 'object', properties: { sql: { type: 'string', description: 'One statement in the dialect of the database, for example SELECT id, status, total FROM orders WHERE id = 42' } }, required: ['sql'] },
+    handler: async (a) => look('data_query', { sql: String((a || {}).sql || '') }, async () => { const r = await within.database.query((a || {}).sql); return { rows: r.rows, ...(r.more ? { note: 'There are more rows: narrow the statement or count them.' } : {}) }; }),
+  }] : []),
+  ...(within.logs ? [{
+    name: 'logs_read',
+    description: 'The log of the application since this run started. general_call_endpoint already shows new errors under _log; use this for warnings, for lines about a record, or for errors of work done later in the background. A numbered call [cN] to cite.',
+    inputSchema: { type: 'object', properties: { contains: { type: 'string', description: 'Only entries with this text' }, errors_only: { type: 'boolean' }, before_run: { type: 'boolean', description: 'The end of the log also from before this run' }, limit: { type: 'number', description: '30 by default, 100 at most' } } },
+    handler: async (a) => look('logs_read', a || {}, async () => {
+      const x = a || {}, limit = Math.min(Number(x.limit) || 30, 100), has = String(x.contains || '').toLowerCase();
+      await newErrors();
+      const all = (x.before_run ? appLogs.entries(await within.logs.tail()) : logged).filter((e) => (!x.errors_only || e.level === 'error') && (!has || e.text.toLowerCase().includes(has)));
+      return { total: all.length, entries: all.slice(-limit).map((e) => ({ level: e.level, text: hidden.text(e.text).slice(0, 1500) })) };
+    }),
+  }] : []),
+];
 
 const listSchema = {
   type: 'object',
@@ -119,6 +172,7 @@ serve({
           baseUrl: BASE || '(not set)', endpoints: cat.endpoints.length, readOnly: READ_ONLY,
           specifications: cat.specs.map((s) => ({ source: s.source, title: s.title, version: s.version, endpoints: s.endpoints.length })),
           specErrors: cat.errors, loadedGroups: Object.keys(groups), groups, callsInThisRun: seq,
+          ...(within.database ? { database: `${within.database.label}, read with data_read_tables and data_query` } : {}), ...(within.logs ? { applicationLog: 'new errors come under _log of every call; more with logs_read' } : {}),
         };
       },
     },
@@ -208,8 +262,10 @@ serve({
           return ref;
         };
         const r = await exec.runItems({ baseUrl: BASE, docs, items, headers: AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}, onCall, readOnly: READ_ONLY, baseBody: a.base_body || {}, pathParams: a.path_params || {}, timeoutMs: 30000 });
+        const errors = await newErrors();
         return clip(JSON.stringify({
           summary: r.summary,
+          ...(errors ? { _log: { note: 'The application logged these errors while the items ran.', errors: errors.map((x) => ({ times: x.times, text: x.text })) } } : {}),
           unknownIds: unknown,
           note: 'fail = defect candidate (cite its _call numbers); blocked = could not run (fix base_body/path_params and run again), not a result; skip = not runnable here.',
           results: r.results.map((x) => ({ id: x.id, verdict: x.verdict, why: x.why, status: x.status, sent: x.sent, calls: x.calls })),
@@ -229,5 +285,6 @@ serve({
         return { calledEndpoints: Object.fromEntries(called), groups };
       },
     },
+    ...insideTools,
   ],
 });

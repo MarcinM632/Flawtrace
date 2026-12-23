@@ -653,6 +653,17 @@
         <label class="tl-chk"><input type="checkbox" id="srcRO" class="su-cb"> Read only. Agents may only send GET requests.</label>
         <div class="src-save"><button type="button" class="go" id="srcApiSave">Save and import endpoints</button><span class="err" id="srcApiErr"></span></div>
         <div id="srcApiOut"></div>
+        <details class="u-login" id="srcInside">
+          <summary>Database and log of the application <span class="opt">optional</span></summary>
+          <p class="help">API and UI answers show what the application says. With its database and log, QA MCP and Test Execution also check what was really stored, and read the error behind a failed call. Nothing is written. A database user with read access only is the safest choice.</p>
+          <div class="row2">
+            <div class="field"><label for="srcDbUrl">Database address</label><input id="srcDbUrl" placeholder="postgres://reader@db.example.com:5432/shop" autocomplete="off" spellcheck="false"><div class="help">PostgreSQL, MySQL or MariaDB. On your own computer also the path of an SQLite file.</div></div>
+            <div class="field"><label for="srcDbPass">Database password</label><input id="srcDbPass" type="password" autocomplete="new-password"></div>
+          </div>
+          <div class="field" data-local-only><label for="srcLog">Application log</label><input id="srcLog" placeholder="C:\shop\logs\app.log" autocomplete="off" spellcheck="false"><div class="help">A file, a folder with log files (the newest is read), or a Docker container as <span class="mono">docker:shop-api</span>.</div></div>
+          <div class="src-save"><button type="button" class="btn" id="srcInsideSave">Save and check</button><span class="err" id="srcInsideErr"></span></div>
+          <div id="srcInsideOut"></div>
+        </details>
       </div>
     </section>
 

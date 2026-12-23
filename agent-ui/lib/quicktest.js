@@ -14,7 +14,7 @@ const kb = require('./knowledge-base');
 const guard = require('./net-guard');
 
 /** @param {any} [opts] */
-function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore = explorer.explore, runForms = formRunner.run } = {}) {
+function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore = explorer.explore, runForms = formRunner.run, appLog = (_url) => null } = {}) {
   const root = path.join(dataDir, 'quicktests');
   const jobs = new Map();
   let chain = Promise.resolve();
@@ -31,6 +31,7 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
 
   async function runJob(j, secret) {
     j.status = 'running'; j.startedAt = new Date().toISOString(); save(j);
+    const watched = appLog(j.url); // the log of the application, when it is set for this address
     try {
       const map = await explore({
         url: j.url, maxPages: j.maxPages, login: secret.username ? { username: secret.username, password: secret.password } : null,
@@ -58,6 +59,9 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
           findings.push({ id: `X${findings.length + 1}`, kind: 'form', severity: 'Major', title: `Form "${f.name}" on ${f.page}: ${it.field} = ${JSON.stringify(it.value)} — ${it.expect === 'reject' ? 'must be refused' : 'must be accepted'}`, where: f.page, detail: it.why, evidence: `${it.id}${it.writes && it.writes.length ? ' · ' + it.writes.map((w) => `${w.method} ${w.path} → ${w.status}`).join(', ') : ''}${it.message ? ` · page: "${it.message}"` : ''}`, item: it.id });
         }
       } else if (j.mode === 'safe' && map.forms.length) log(j, `${map.forms.length} form(s) found; their boundary tests need the test-environment mode (they send data)`);
+      if (watched) try {
+        for (const e of await watched.errors()) findings.push({ id: `X${findings.length + 1}`, kind: 'app-log', severity: 'Major', title: `The application logged an error: ${e.title}`, where: watched.where, detail: `${e.times > 1 ? `${e.times} times ` : ''}while the test was going. The pages may show nothing of it.`, evidence: e.text });
+      } catch (e) { log(j, 'The log of the application could not be read: ' + e.message); }
       // Scenariusze dla agenta UI Tests z tego, co eksplorator zobaczył (jeden klik w zakładce wyniku).
       try { j.scenarios = require('./explore-scenarios').scenarios(j); } catch (_) { j.scenarios = []; }
       // An AI assistant on a page: offered for the AI assistant test (one click in the result).

@@ -188,7 +188,7 @@ function parseReport(mode, text, status) {
 // Narzędzia serwera qa (general_*, technique_*) i nazwy endpointów z katalogu Sources (zaimportowane specyfikacje).
 const TOOL_RE = /\b(?:general|technique)_[a-z0-9_]+\b/g;
 const GENERAL = new Set(['general_get_status', 'general_read_list_endpoints', 'general_read_describe_endpoint', 'general_read_app_model',
-  'general_call_endpoint', 'general_read_get_coverage', 'technique_run_items', 'general_refresh_specs']);
+  'general_call_endpoint', 'general_read_get_coverage', 'technique_run_items', 'general_refresh_specs', 'data_read_tables', 'data_query', 'logs_read']);
 function knownEndpoints() {
   try { return (require('./sources').catalogue().endpoints || []).map((e) => e.name).filter((n) => /^[A-Za-z0-9_.:-]{3,}$/.test(n)); } catch (_) { return []; }
 }
@@ -230,7 +230,7 @@ function loadCalls(workDir) {
   const calls = new Map();
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    try { const c = JSON.parse(line); calls.set(c.ref, JSON.stringify({ args: c.args, response: c.response, error: c.error })); } catch (_) { /* ucięta linia */ }
+    try { const c = JSON.parse(line); calls.set(c.ref, JSON.stringify({ args: c.args, response: c.response, error: c.error, log: c.log })); } catch (_) { /* ucięta linia */ }
   }
   return calls;
 }

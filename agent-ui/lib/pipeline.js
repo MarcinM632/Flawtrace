@@ -98,8 +98,9 @@ function evidenceOf(ref, c) {
   const res = c.response || {};
   return {
     ref, endpoint: c.endpoint || '', status: res.status != null ? res.status : null, url: res.url || '',
-    request: clip(JSON.stringify(c.args && (c.args.body !== undefined ? c.args.body : c.args.query || c.args.path_params || '') || ''), 400),
+    request: clip(c.args && c.args.sql ? c.args.sql : JSON.stringify(c.args && (c.args.body !== undefined ? c.args.body : c.args.query || c.args.path_params || '') || ''), 400),
     response: clip(c.error ? 'error: ' + c.error : JSON.stringify(res.body === undefined ? null : res.body), 600),
+    ...(c.log && c.log.length ? { log: clip(c.log[0].text, 600) } : {}), // what the application logged while the call ran
   };
 }
 
@@ -696,6 +697,9 @@ function create(deps) {
       const broken = ['api', 'ui'].filter((k) => st[k].status === 'failed' || st[k].status === 'cancelled');
       st.api.note = st.api.note || (am ? `${am.reportStatus || am.status}, ${items.filter((i) => i.layer === 'api').length} error(s)` : '');
       st.ui.note = st.ui.note || (um ? `${um.reportStatus || um.status}, ${items.filter((i) => i.layer === 'ui').length} failed${um.partial ? ', PARTIAL: ' + um.partial : ''}` : '');
+      const seen = new Map(); // errors in the log of the application, each once, whichever track met it
+      for (const e of [...((am && am.appLog) || []), ...((um && um.appLog) || [])]) if (!seen.has(e.sig)) seen.set(e.sig, { text: e.text, times: e.times });
+      if (seen.size) c.appLog = [...seen.values()].slice(0, 20);
       c.confirm.items = F.review(items, sm && sm.report ? F.staticTexts(sm.report) : []).map((i) => ({ ...i, decision: '' }));
       if (!items.length && !broken.length && !st.ui.partial) { c.confirm.status = 'done'; c.confirm.auto = true; }
       else { c.confirm.status = 'waiting'; c.status = 'waiting'; save(c); return; }
@@ -871,7 +875,7 @@ function create(deps) {
     refresh(c);
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
-      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, data: c.data ? { status: c.data.status, text: c.data.text, records: c.data.snapshot ? c.data.snapshot.records.length : 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
+      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, ...(c.appLog ? { appLog: c.appLog } : {}), env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, data: c.data ? { status: c.data.status, text: c.data.text, records: c.data.snapshot ? c.data.snapshot.records.length : 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
       hasLogin: creds.has(c.id), needsLogin: needsLogin(c),
     };
   }

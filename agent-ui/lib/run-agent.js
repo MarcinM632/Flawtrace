@@ -195,6 +195,8 @@ const keyIn = (text) => {
 // prompt (ramowanie: wykonanie procedury z Fazy 5, nie dowolne ad-hoc zlecenie) i osobna historia/zakładka.
 // Pentest reuses the whole QA MCP execution mechanism (same MCP server, same [cN] call log, same proof
 // discipline) — only the prompt (OWASP-based methodology, authorization boundaries) and tab/history differ.
+/** The runs that also read the database and the log of the application (lib/inside.js). */
+const seesInside = (mode) => mode === 'qamcp' || mode === 'execution';
 const isQamcpLike = (mode) => mode === 'qamcp' || mode === 'execution' || mode === 'pentest';
 
 function startRun(agentKey, ticket, notes, extra = {}) {
@@ -308,6 +310,8 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   if (monthNo) { meta.status = 'failed'; meta.error = monthNo; return finish(r); }
   // QA MCP, Execution, Pentest and Autotests reach the test environment through the qa MCP server (Sources > API).
   const usesApi = isQamcpLike(agent.mode) || agent.mode === 'autotest';
+  // What the application logs while the run works on it (its log is set under Sources).
+  if (isQamcpLike(agent.mode) || agent.mode === 'uitest') r.appLog = require('./inside').watch(sources.read(), agent.mode === 'uitest' ? extra.url : '');
   const glossary = isQamcpLike(agent.mode) ? glossaryFor(ticket + '\n' + (notes || '') + '\n' + (jiraText || '')) : null;
   if (glossary && (glossary.tlumaczenia.length || glossary.zakazy.length)) {
     meta.glossary = { tlumaczenia: glossary.tlumaczenia.map((e) => e.terms[0]), zakazy: glossary.zakazy.map((e) => e.terms[0]) };
@@ -530,7 +534,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     + (pentestSkills(mode) ? '\n\n' + pentestSkills(mode) : '')
     + (isQamcpLike(mode) && glossary ? glossaryPrompt(glossary) : '')
     + (mode === 'pentest' ? pentestEngineBlock() : '')
-    + '\n\n' + sources.brief(isQamcpLike(mode) ? 'qamcp' : mode === 'autotest' ? 'autotest' : 'qa');
+    + '\n\n' + sources.brief(isQamcpLike(mode) ? 'qamcp' : mode === 'autotest' ? 'autotest' : 'qa', { inside: seesInside(mode) });
 
   // Z katalogu autotests/ projektowy .mcp.json wisi na zatwierdzeniu i ma ścieżkę względną, więc serwer MCP
   // się nie łączył (CONNECTION_CLOSED). Podajemy go jawnie, z bezwzględną ścieżką.
@@ -561,7 +565,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   } else if (usesApi) {
     // QA MCP and Execution: the qa server calls the test environment, the sources server reads the knowledge sources.
     // Autotests: only the qa server, and the allowlist lets it read endpoint contracts, never call them.
-    const servers = sources.mcpServers({ api: true, knowledge: isQamcpLike(agent.mode), callLog: isQamcpLike(agent.mode) ? path.join(workDir, 'calls.jsonl') : '', sourceLog: path.join(workDir, SOURCE_LOG) });
+    const servers = sources.mcpServers({ api: true, knowledge: isQamcpLike(agent.mode), inside: seesInside(agent.mode), callLog: isQamcpLike(agent.mode) ? path.join(workDir, 'calls.jsonl') : '', sourceLog: path.join(workDir, SOURCE_LOG) });
     if (servers.qa && MCP_SERVER !== 'qa') { servers[MCP_SERVER] = servers.qa; delete servers.qa; }
     acpServers = { ...servers, ...playwrightServers };
     fs.writeFileSync(cfg, JSON.stringify({ mcpServers: acpServers }));
@@ -1266,6 +1270,16 @@ function keepLeftovers(r) {
   } catch (_) { /* a record, never a condition */ }
 }
 function finish(r) {
+  if (r.finishing) return;
+  if (r.appLog) { // the errors the application logged meanwhile are read first; the run ends in any case
+    const w = r.appLog; r.appLog = null; r.finishing = true;
+    w.errors().then((e) => {
+      if (!e.length) return;
+      r.meta.appLog = e;
+      emit(r, { type: 'status', text: `The application logged ${e.length === 1 ? 'an error' : e.length + ' different errors'} during this run: ${e[0].title}` });
+    }).catch((e) => emit(r, { type: 'status', text: 'The log of the application could not be read: ' + e.message })).finally(() => { r.finishing = false; finish(r); });
+    return;
+  }
   keepLeftovers(r);
   if (r.meta) delete r.meta.queued;
   if (r.secretsFile) { try { fs.rmSync(r.secretsFile, { force: true }); } catch (_) { /* best effort */ } r.secretsFile = null; }

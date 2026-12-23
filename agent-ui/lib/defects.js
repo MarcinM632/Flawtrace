@@ -16,6 +16,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { encode, howOf, withBody } = require('./schema');
+const appLogs = require('./app-logs');
+const inside = require('./inside');
 const { learn, same: sameAnswer, translator } = require('./retest-data');
 
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -36,24 +38,43 @@ function stable(v, depth = 0) {
 }
 const statusClass = (s) => (s == null ? 'none' : String(s)[0] + 'xx');
 
+const INSIDE = new Set(['data_query', 'logs_read']); // the tools that look inside the application (mcp/api-server.js)
+const logSigs = (body) => ((body && body.entries) || []).filter((e) => e.level === 'error').map((e) => appLogs.signature(e.text));
 /** The steps of an API defect: the calls of the run in order (c1, c2, …) up to the last call named in its evidence. */
 function apiSteps(calls, refs) {
   const num = (r) => Number(String(r).replace(/^c/, '')) || 0;
   const last = Math.max(0, ...(refs || []).map(num));
   if (!calls || !last) return [];
   return Object.values(calls).filter((c) => c && c.ref && num(c.ref) <= last).sort((a, b) => num(a.ref) - num(b.ref)).slice(-60)
-    .map((c) => ({ ref: c.ref, endpoint: c.endpoint || '', args: c.args || {}, status: c.response ? c.response.status : null, body: c.response ? c.response.body : undefined, error: c.error || '' }));
+    .map((c) => ({ ref: c.ref, endpoint: c.endpoint || '', args: c.args || {}, status: c.response ? c.response.status : null, body: c.response ? c.response.body : undefined, error: c.error || '',
+      ...(INSIDE.has(c.tool) ? { tool: c.tool, status: null } : {}), ...(c.log ? { log: c.log.map((e) => e.sig) } : {}) }))
+    .filter((s) => !s.tool || refs.includes(s.ref)); // a look into the database or the log changes nothing: only the evidence is repeated
 }
 
 /**
  * Replays API steps over HTTP. endpoints: name -> { method, path, read }. Returns { results: [{ ref, status, body, error }], stop }.
  */
-async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator() }) {
+async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator(), database = null, logs = null }) {
   const out = { results: [], stop: '' };
   if (!baseUrl) return { ...out, stop: 'no API address of the test environment under Sources' };
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(baseUrl); // in the cloud: never an internal host
   const deleted = []; // what the replay itself deleted: asking for it again is the point of such a check
+  if (logs) logs.mark();
+  const logged = []; // the signatures of the errors since the replay began
+  const newLog = async () => { const e = appLogs.errors(await logs.read(), { most: 50 }).map((x) => x.sig); logged.push(...e); return e; };
   for (const s of steps) {
+    if (s.tool) {
+      try {
+        if (s.tool === 'data_query') {
+          if (!database) { out.stop = `call ${s.ref} read the database, which is no longer set under Sources`; break; }
+          const r = await database.query(ids.sql(s.args.sql)); out.results.push({ ref: s.ref, status: null, body: { rows: r.rows } });
+        } else {
+          if (!logs) { out.stop = `call ${s.ref} read the log of the application, which is no longer set under Sources`; break; }
+          await new Promise((r) => setTimeout(r, 300)); await newLog(); out.results.push({ ref: s.ref, status: null, sigs: [...logged] });
+        }
+      } catch (x) { out.stop = `call ${s.ref}: ${clip((x && x.message) || x, 200)}`; break; }
+      continue;
+    }
     const e = endpoints.get(s.endpoint);
     if (!e) { out.stop = `the endpoint ${s.endpoint} of call ${s.ref} is no longer in the specification`; break; }
     if (readOnly && !e.read) { out.stop = `call ${s.ref} writes (${e.method}), and the environment is read only under Sources`; break; }
@@ -74,7 +95,8 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
       if (e.method === 'DELETE' && res.ok) deleted.push(p);
       // The record this call asks for was there in the run, is not there now, and neither made again nor deleted by the replay.
       const gone = [404, 410].includes(res.status) && s.status >= 200 && s.status < 300 && /\{/.test(e.path) && !ids.known(was) && !deleted.some((x) => p === x || p.startsWith(x + '/'));
-      out.results.push({ ref: s.ref, status: res.status, body: data, ...(gone ? { gone: was } : {}) });
+      let log; if (logs && s.log) { try { log = await newLog(); if (!log.length) { await new Promise((r) => setTimeout(r, 300)); log = await newLog(); } } catch (_) { /* judged without it */ } }
+      out.results.push({ ref: s.ref, status: res.status, body: data, ...(gone ? { gone: was } : {}), ...(log ? { log } : {}) });
     } catch (x) { out.results.push({ ref: s.ref, status: null, error: clip((x && x.message) || x, 160) }); out.stop = `call ${s.ref} got no answer`; break; }
   }
   return out;
@@ -92,18 +114,35 @@ function judgeApi(steps, replay, evidenceRefs, days = null, ids = null) {
     if (r.gone) return gone(r);
     if (statusClass(r.status) !== statusClass(s.status)) return { result: 'inconclusive', why: `the setup went differently than in the run: call ${s.ref} (${s.endpoint}) answered ${r.status == null ? 'nothing' : 'HTTP ' + r.status}, the run got HTTP ${s.status}` };
   }
-  const same = [], changed = [];
+  const same = [], changed = [], quiet = [], looked = steps.some((s) => s.tool && ev.has(s.ref));
   for (const s of steps.filter((x) => ev.has(x.ref))) {
     const r = got.get(s.ref);
     if (!r) return { result: 'inconclusive', why: replay.stop ? `the replay stopped before ${s.ref}: ${replay.stop}` : `call ${s.ref} was not replayed` };
     // A missing record says nothing about the defect that was seen on it.
     if (r.gone) return gone(r);
+    if (s.tool === 'logs_read') {
+      const was = logSigs(s.body); if (!was.length) return { result: 'inconclusive', why: `call ${s.ref} found no error in the log, so there is nothing to look for again` };
+      const again = was.some((x) => r.sigs.includes(x));
+      (again ? same : changed).push(again ? `${s.ref} the application logged the same error again` : `${s.ref} the application did not log the error of the run`);
+      continue;
+    }
+    if (s.tool) {
+      const was = (s.body && s.body.rows) || [], now = r.body.rows;
+      if (sameAnswer(stable(was), stable(now), days, ids)) { same.push(`${s.ref} the database holds the same as in the run`); continue; }
+      if (!/\bwhere\b/i.test(s.args.sql)) return { result: 'inconclusive', why: `call ${s.ref} read a whole table, which other tests change too: look at it yourself` };
+      if (was.length && !now.length && !(ids && ids.any())) return { result: 'inconclusive', why: `call ${s.ref} finds no row now: the record of the run is no longer there, so there is nothing to show the defect on` };
+      changed.push(`${s.ref} the database now holds ${clip(JSON.stringify(now), 200)} (the run found ${clip(JSON.stringify(was), 200)})`); continue;
+    }
     const sameStatus = r.status === s.status;
     const sameBody = sameAnswer(stable(s.body), stable(r.body), days, ids);
+    if (sameStatus && sameBody && s.status < 400 && s.log && r.log && !s.log.some((x) => r.log.includes(x))) quiet.push(s.ref);
     if (sameStatus && sameBody) same.push(`${s.ref} ${s.endpoint} answered HTTP ${r.status} with the same content as in the run`);
     else changed.push(`${s.ref} ${s.endpoint} now answers HTTP ${r.status == null ? '—' : r.status}${sameStatus ? ' with different content' : ''} (the run got HTTP ${s.status})`);
   }
   if (!same.length && !changed.length) return { result: 'inconclusive', why: 'the defect names no call of the run to compare' };
+  // Seen from the inside: the defect is the difference between the answer and what was stored or logged, so it is gone when either changed.
+  if (looked && changed.length) return { result: 'not reproduced', why: changed.join('; ') };
+  if (!looked && quiet.length) return { result: 'inconclusive', why: `${quiet.join(', ')} answered as in the run, but the application did not log the error of the run this time: check whether the defect was the answer or the error` };
   return same.length ? { result: 'reproduces', why: same.join('; ') } : { result: 'not reproduced', why: changed.join('; ') };
 }
 
@@ -131,9 +170,9 @@ function jiraText(d, appUrl = '') {
   if (d.text && d.text !== d.title) L.push('h3. Result of the test', clip(d.text, 3000), '');
   if (d.layer === 'api' && d.steps.length) {
     L.push('h3. Steps (calls of the run, in order)');
-    d.steps.forEach((s, i) => L.push(`# ${s.endpoint} ${clip(JSON.stringify(s.args.body !== undefined ? s.args.body : s.args.query || s.args.path_params || {}), 300)} → HTTP ${s.status}${d.evidenceRefs.includes(s.ref) ? ' *(the failing call)*' : ''}`));
+    d.steps.forEach((s, i) => L.push(s.tool ? `# ${s.tool === 'data_query' ? `Database: ${clip(s.args.sql, 500)}` : 'Log of the application'}${d.evidenceRefs.includes(s.ref) ? ' *(the evidence)*' : ''}` : `# ${s.endpoint} ${clip(JSON.stringify(s.args.body !== undefined ? s.args.body : s.args.query || s.args.path_params || {}), 300)} → HTTP ${s.status}${d.evidenceRefs.includes(s.ref) ? ' *(the failing call)*' : ''}`));
     L.push('');
-    for (const s of d.steps.filter((x) => d.evidenceRefs.includes(x.ref))) L.push(`{code:title=${s.ref} answer (HTTP ${s.status})}${clip(JSON.stringify(s.body, null, 2), 2000)}{code}`);
+    for (const s of d.steps.filter((x) => d.evidenceRefs.includes(x.ref))) L.push(`{code:title=${s.ref} ${s.tool === 'data_query' ? 'rows' : s.tool ? 'log' : `answer (HTTP ${s.status})`}}${clip(JSON.stringify(s.body, null, 2), 2000)}{code}`);
   }
   if (d.layer === 'ui') {
     if (d.members && d.members.length) { L.push('h3. Failed checks'); d.members.forEach((m) => L.push(`* [${m.ref}] ${m.text}`)); L.push(''); }
@@ -300,7 +339,10 @@ function create(deps) {
         return judgeUi(d.evidence, r, d.seenBy, ids);
       } else {
         const cfg = deps.sources.read().api || {};
-        const r = await replayApi(d.steps, { endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids });
+        const src = deps.sources.read(), on = inside.usable(src), look = (tool) => d.steps.some((s) => s.tool === tool || (tool === 'logs_read' && s.log));
+        const database = on.database && look('data_query') ? inside.open(src.database) : null;
+        let r;
+        try { r = await replayApi(d.steps, { database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
         return judgeApi(d.steps, r, d.evidenceRefs, days, ids);
       }
     };

@@ -2209,6 +2209,7 @@ ul.lint .tg{margin-right:4px}
 .u-login>summary::-webkit-details-marker{display:none}
 .u-login>summary::before{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s;margin-right:2px}
 .u-login[open]>summary::before{transform:rotate(45deg)}
+.u-login>.row2{margin-top:12px}
 .u-login>summary:hover{color:var(--text-primary)}
 .u-logins .u-cred{max-width:520px}
 .u-login .u-logins{margin-top:10px}

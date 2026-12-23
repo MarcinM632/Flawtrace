@@ -121,7 +121,7 @@ function ftShots(list,src){return (list||[]).length?'<div class="fail-shots">'+l
 /* Evidence beside a result to confirm: the calls the error cites (request and answer), or the run with the browser steps. */
 function ftEvidence(i){
   if(i.evidence&&i.evidence.length)return '<details class="ft-ev"><summary>Evidence: '+i.evidence.map(e=>esc(e.ref+' '+(e.endpoint||'')+(e.status!=null?' → '+e.status:''))).join(', ')+'</summary>'
-    +i.evidence.map(e=>'<div class="mono"><b>'+esc(e.ref)+'</b> '+esc(e.url||e.endpoint)+(e.request?'<pre>sent: '+esc(e.request)+'</pre>':'')+'<pre>answer: '+esc(e.response)+'</pre></div>').join('')+'</details>';
+    +i.evidence.map(e=>'<div class="mono"><b>'+esc(e.ref)+'</b> '+esc(e.url||e.endpoint)+(e.request?'<pre>sent: '+esc(e.request)+'</pre>':'')+'<pre>answer: '+esc(e.response)+'</pre>'+(e.log?'<pre>logged: '+esc(e.log)+'</pre>':'')+'</div>').join('')+'</details>';
   if(i.noEvidence)return '<div class="ft-sub chk warn">No evidence: the error cites no call of this run. Check it yourself before you confirm it as a defect.</div>';
   if(i.runId)return ftShots(i.shots,f=>'/api/runs/'+encodeURIComponent(i.runId)+'/replay/'+encodeURIComponent(f))+'<div class="ft-sub"><button type="button" class="linkbtn" data-tab="uitest" data-open-run="'+esc(i.runId)+'">Open the UI run with every browser step</button></div>';
   return '';
@@ -197,7 +197,13 @@ function ftCompareHtml(v){
   return `<div class="ft-cmp"><span class="tip-anchor">Compared with the run of ${esc(new Date(c.prevAt).toLocaleString())}: ${parts.join(', ')}.</span><span class="help">The same ticket was tested before. Results are matched by their wording, layer by layer, only where both runs executed that layer. A defect of the last run that this run did not see again may be fixed, or this run did not reach it.</span>`
     +(c.gone.length?`<details class="ft-ev"><summary>Not seen again (fixed?)</summary><ul class="ft-list">${c.gone.map(g=>`<li>${g.layer.toUpperCase()} · ${esc(g.title)}</li>`).join('')}</ul></details>`:'')+'</div>';
 }
-function ftConfirmHtml(v){
+/* Errors in the log of the application during the tests (lib/inside.js): shown beside the results, never a result by themselves. */
+function ftAppLogHtml(v){
+  const l=v.appLog||[];if(!l.length)return '';
+  return `<details class="ft-ev"><summary>The application logged ${l.length===1?'an error':l.length+' different errors'} during the tests</summary>${l.map(e=>`<pre class="mono">${e.times>1?e.times+' times: ':''}${esc(e.text)}</pre>`).join('')}</details>`;
+}
+function ftConfirmHtml(v){return ftAppLogHtml(v)+ftConfirmBody(v)}
+function ftConfirmBody(v){
   const c=v.confirm;
   if(c.status==='pending')return '<div class="ft-sub">Appears when the execution tracks have finished.</div>';
   if(c.status==='done'){

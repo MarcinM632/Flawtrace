@@ -15,13 +15,16 @@ const SPECS_DIR = path.join(DATA_DIR, 'specs');
 const REPOS_DIR = path.join(DATA_DIR, 'repos');
 const DEFAULT_KNOWLEDGE = path.join(ROOT, 'knowledge');
 const MASK = '********';
-const SECRETS = [['jira', 'token'], ['confluence', 'token'], ['api', 'authValue'], ['git', 'token']];
+const SECRETS = [['jira', 'token'], ['confluence', 'token'], ['api', 'authValue'], ['git', 'token'], ['database', 'password']];
 
 const EMPTY = () => ({
   jira: { url: '', email: '', token: '', projects: '' },
   confluence: { url: '', email: '', token: '', spaces: '', publishSpace: '', publishParent: '' },
   // A GitHub or GitLab account: one read token for the private repositories on that host, and the list to pick from.
   git: { provider: '', url: '', token: '' },
+  // The inside of the tested application (lib/inside.js): its database and its log.
+  database: { url: '', password: '' },
+  logs: { target: '' },
   repos: [],
   knowledgeDir: '',
   api: { baseUrl: '', authHeader: 'Authorization', authValue: '', specs: [], readOnly: false },
@@ -54,13 +57,26 @@ function view() {
   const c = read();
   for (const [a, b] of SECRETS) c[a][b] = c[a][b] ? MASK : '';
   c.repos = c.repos.map((r) => ({ ...r, token: r.token ? MASK : '' }));
-  return { ...c, knowledgeDefault: rel(DEFAULT_KNOWLEDGE), specFiles: specFiles(), status: status() };
+  return { ...c, cloud: !!HOSTED, knowledgeDefault: rel(DEFAULT_KNOWLEDGE), specFiles: specFiles(), status: status() };
 }
 
 function save(patch) {
   const cur = read();
   const next = EMPTY();
   for (const k of ['jira', 'confluence', 'api', 'git']) next[k] = { ...cur[k], ...(patch[k] || {}) };
+  // The password of the database is kept apart from its address, and only for the same host and user.
+  next.database = { ...cur.database, ...(patch.database || {}) };
+  if (patch.database && patch.database.url !== undefined) {
+    const db = require('./db-read'), s = db.split(patch.database.url);
+    if (s.url) { const p = db.parse(s.url); if (HOSTED && p.kind === 'sqlite') throw new Error('Flawtrace Cloud cannot read a database file. Use the address of a database server.'); }
+    const who = (u) => { try { const p = db.parse(u); return `${p.host}|${p.user}`; } catch (_) { return ''; } };
+    next.database.url = s.url;
+    const typed = patch.database.password !== undefined && patch.database.password !== MASK ? patch.database.password : undefined;
+    patch = { ...patch, database: { url: s.url, password: !s.url ? '' : s.password || (typed !== undefined ? typed : who(s.url) === who(cur.database.url) ? MASK : '') } };
+    next.database.password = patch.database.password;
+  }
+  next.logs = { target: String((patch.logs && patch.logs.target !== undefined ? patch.logs.target : cur.logs.target) || '').trim() };
+  if (next.logs.target) { if (HOSTED) throw new Error('Flawtrace Cloud cannot read a log on your computer.'); require('./app-logs').parse(next.logs.target); }
   // A masked or missing secret means "keep the stored one".
   for (const [a, b] of SECRETS) if (!patch[a] || patch[a][b] === MASK || patch[a][b] === undefined) next[a][b] = cur[a][b];
   next.repos = Array.isArray(patch.repos) ? patch.repos.map(cleanRepo).filter(Boolean) : cur.repos;
@@ -830,7 +846,7 @@ async function test() {
     return keys.length ? `Connected, space ${keys.join(', ')}.` : 'Connected.';
   });
   if (c.api.baseUrl) await run('api', async () => { const r = await fetch(c.api.baseUrl, { method: 'GET', signal: AbortSignal.timeout(15000), headers: c.api.authValue ? { [c.api.authHeader || 'Authorization']: c.api.authValue } : {} }); return 'Reachable, HTTP ' + r.status; });
-  return out;
+  return { ...out, ...(await require('./inside').check(c)) };
 }
 
 const MCP_DIR = path.join(APP_DIR, 'mcp');
@@ -838,10 +854,10 @@ const MCP_DIR = path.join(APP_DIR, 'mcp');
 /** MCP server entries for a run. `qa` calls the test environment, `sources` reads the knowledge sources. */
 // sourceLog: a file where the sources server writes what it returned (ticket, comments, pages, knowledge), so the app
 // can check the quotes of a report against the real source text (lib/report-format.js auditSourceQuotes).
-function mcpServers({ api = false, knowledge = true, callLog = '', sourceLog = '' } = {}) {
+function mcpServers({ api = false, knowledge = true, callLog = '', sourceLog = '', inside = false } = {}) {
   const servers = {};
   const env = { QA_DATA_DIR: DATA_DIR, QA_SOURCES_FILE: FILE, QA_SPECS_DIR: SPECS_DIR, QA_KNOWLEDGE_DIR: knowledgeDir(), QA_REPOS: JSON.stringify(repoList().map((r) => ({ name: r.name, path: r.path }))) };
-  if (api) servers.qa = { command: process.execPath, args: [path.join(MCP_DIR, 'api-server.js')], env: { ...env, ...(callLog ? { QA_CALL_LOG: callLog } : {}) } };
+  if (api) servers.qa = { command: process.execPath, args: [path.join(MCP_DIR, 'api-server.js')], env: { ...env, ...(callLog ? { QA_CALL_LOG: callLog } : {}), ...(inside ? { QA_INSIDE: '1' } : {}) } };
   if (knowledge) servers.sources = { command: process.execPath, args: [path.join(MCP_DIR, 'sources-server.js')], env: { ...env, ...(sourceLog ? { QA_SOURCE_LOG: sourceLog } : {}) } };
   return servers;
 }
@@ -869,7 +885,8 @@ function productBrief() {
 }
 
 /** What the agent is told about its sources. Only connected sources are listed. */
-function brief(mode) {
+/** inside: the run has the tools for the database and the log of the application. */
+function brief(mode, { inside = false } = {}) {
   const s = status();
   const c = read();
   const k = knowledgeFiles();
@@ -882,6 +899,11 @@ function brief(mode) {
   const repos = repoList().filter((r) => r.ready);
   if (repos.length) lines.push(`- Code repositories (local copies, read only): ${repos.map((r) => `${r.name} at "${r.path}"`).join('; ')}.${mode === 'qa' ? ' Read them with Read, Grep, Glob and git -C <path> log/show/diff.' : ' List them with mcp__sources__repo_list.'}`);
   if (s.api) lines.push(`- Test environment API: ${c.api.baseUrl}, ${s.endpoints} endpoints from the imported OpenAPI specifications.${mode === 'qamcp' ? ' Call them only through the qa MCP server.' : ' Endpoint contracts are listed by mcp__sources__api_endpoints.'}`);
+  if (inside) {
+    const on = require('./inside').usable(c);
+    if (on.database) lines.push('- Database of the application, read only: data_read_tables lists the tables, data_query runs one SELECT. After the writes that matter (create, change, delete, money, status, rights) check the stored row, not only the answer of the API: the values, what a refused request must not have left behind, records that depend on a deleted one, and doubles after a repeated request. A difference between the answer and the stored row is a finding: cite both calls. How a table is built is no requirement: never report a name, a type or a missing constraint by itself. A password whose hidden value has "no known hash or token format" may be kept as plain text: check its length against the password you sent.');
+    if (on.logs) lines.push('- Log of the application: a call that made the application log an error carries it under _log. Read it before you judge the call: a stack trace tells the cause of a 5xx, and an error behind a 2xx answer is a finding when something was lost by it. Quote its first line and cite the call. An error that another user or a scheduled job caused is not a result of your test: say so. More with logs_read.');
+  }
   if (s.api && !s.jira && !s.confluence && !s.repos && !s.rulesFilled) {
     lines.push(`API-ONLY MODE: the API specification is the only source. Before anything else read the application model (${mode === 'qamcp' ? 'mcp__qa__general_read_app_model' : 'mcp__sources__api_app_model'}): it lists the resources, what each can do, which resource must exist before another and the order to create test data in. From it, work out what the application is for and which business flows it supports (for example: create a customer, then an order for that customer, then pay and cancel it). Name each flow by its endpoints in order and pass ids from one answer to the next call. Expected results come from the contract: status codes, required fields, types, enums and formats. Everything the contract does not settle is an open question in the report, not an assumption.`);
   }
