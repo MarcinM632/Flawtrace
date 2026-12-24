@@ -21,6 +21,7 @@ const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const RUN = Array.from({ length: 4 }, () => 'abcdefghijklmnop'[Math.floor(Math.random() * 16)]).join('');
 const ERROR_RE = /\b(error|invalid|must|required|not allowed|too (short|long|big|small|large)|at least|at most|between|failed|could not|cannot|can't|wrong|taken|niepoprawn\w*|wymagan\w*|błąd|nie można|musi)\b/i;
 const SUCCESS_RE = /\b(success\w*|saved|created|thank(s| you)|welcome|done|submitted|zapisano|dziękujemy|utworzono)\b/i;
+const CAPTCHA_RE = /captcha|cf-turnstile|arkose/i;
 const MSG_SELECTORS = '[role=alert],[role=status],[aria-live],.error,.err,.errors,.invalid-feedback,.help-block,.alert,.toast,.notification,.message,.msg,.success,.ok';
 
 const PASSWORD = 'Qa-Test-2026!'; // passes the usual rules: length, upper and lower case, digit, special character
@@ -57,7 +58,13 @@ async function fill(page, formSel, f, value, omit) {
     if (omit) { const has = await loc.evaluate((el) => [...el.options].some((o) => o.value === '')); if (!has) return { ok: false, prevented: true, why: 'the list has no empty choice' }; await loc.selectOption(''); return { ok: true }; }
     try { await loc.selectOption(String(value), { timeout: 2000 }); return { ok: true }; } catch (_) { return { ok: false, prevented: true, why: `"${value}" is not one of the choices` }; }
   }
-  if (/checkbox/.test(tag)) { if (value) await loc.check(); else await loc.uncheck(); return { ok: true }; }
+  if (/checkbox/.test(tag)) {
+    const want = !!value && !omit;
+    if (await loc.isChecked().catch(() => false) === want) return { ok: true };
+    // A drawn checkbox often covers the real one: then its label takes the click, as it does for a user.
+    try { await loc.setChecked(want, { timeout: 2000 }); } catch (_) { await loc.evaluate((el) => { const l = el.labels && el.labels[0]; (l || el).click(); }).catch(() => {}); }
+    return await loc.isChecked().catch(() => !want) === want ? { ok: true } : { ok: false, prevented: true, why: 'the checkbox does not change' };
+  }
   const text = omit || value == null ? '' : String(value);
   try { await loc.fill(text, { timeout: 3000 }); } catch (_) { return { ok: false, prevented: true, why: `the field does not take "${text.slice(0, 30)}"` }; }
   const now = await loc.inputValue();
@@ -67,18 +74,19 @@ async function fill(page, formSel, f, value, omit) {
 
 /** Fields without a limit in the code are filled too when they are empty: the application may still need them. */
 async function fillRest(page, formSel, known, n) {
-  const rest = await page.locator(formSel).evaluate((form, names) => {
+  const all = page.locator(formSel).locator('input, textarea'), done = [];
+  const rest = (await page.locator(formSel).evaluate((form) => {
     const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }, groups = new Set(), out = [];
     [...form.querySelectorAll('input, textarea')].forEach((e, i) => {
       const t = (e.type || 'text').toLowerCase();
-      if (!vis(e) || e.disabled || e.readOnly || names.includes(e.name || e.id || e.getAttribute('data-testid') || e.getAttribute('aria-label'))) return;
-      if (t === 'radio') { if (groups.has(e.name) || form.querySelector(`input[type=radio][name="${CSS.escape(e.name)}"]:checked`)) return; groups.add(e.name); out.push({ i, radio: true, name: e.name, value: e.value }); return; }
+      if (!vis(e) || e.disabled || e.readOnly) return;
+      const raw = { name: e.name, id: e.id, testid: e.getAttribute('data-testid'), aria: e.getAttribute('aria-label'), control: e.getAttribute('formcontrolname') };
+      if (t === 'radio') { if (groups.has(e.name) || form.querySelector(`input[type=radio][name="${CSS.escape(e.name)}"]:checked`)) return; groups.add(e.name); out.push({ i, raw, radio: true, name: e.name, value: e.value }); return; }
       if (e.value || !/^(text|tel|number|password|textarea|)$/.test(t)) return;
-      out.push({ i, name: e.name || e.id || e.getAttribute('data-testid') || e.getAttribute('aria-label') || '', type: t, mode: e.inputMode || '', hint: [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels && e.labels[0] && e.labels[0].innerText].join(' ') });
+      out.push({ i, raw, name: '', type: t, mode: e.inputMode || '', hint: [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels && e.labels[0] && e.labels[0].innerText].join(' ') });
     });
     return out;
-  }, known).catch(() => []);
-  const all = page.locator(formSel).locator('input, textarea'), done = [];
+  }).catch(() => [])).map((f) => ({ ...f, name: f.radio ? f.name : tech.fieldName(f.raw.name) || tech.fieldId(f.raw.id) || f.raw.control || f.raw.testid || f.raw.aria || f.raw.id || '' })).filter((f) => !known.includes(f.name));
   for (const f of rest) {
     const it = all.nth(f.i);
     if (f.radio) { await it.check({ timeout: 2000 }).catch(() => {}); done.push({ name: f.name, value: f.value, radio: true }); continue; }
@@ -97,7 +105,10 @@ async function submitAndObserve(page, form, origin) {
   page.on('response', onRes);
   const before = page.url();
   const btn = form.submit && form.submit.selector ? page.locator(form.submit.selector).first() : page.locator(`${form.selector} button[type=submit], ${form.selector} input[type=submit], ${form.selector} button:not([type])`).first();
-  if (await btn.count()) await btn.click({ timeout: 4000 }).catch(() => {}); else await page.locator(`${form.selector} input`).last().press('Enter').catch(() => {});
+  // Many frameworks keep the button off until every field is right: nobody can send this, and a click would only wait.
+  let disabled = false;
+  if (await btn.count()) for (let i = 0; i < 10; i++) { disabled = await btn.isDisabled().catch(() => false); if (!disabled) break; await page.waitForTimeout(100); }
+  if (disabled) { /* nothing to click */ } else if (await btn.count()) await btn.click({ timeout: 4000 }).catch(() => {}); else await page.locator(`${form.selector} input`).last().press('Enter').catch(() => {});
   await settled(page, 8000);
   page.off('response', onRes);
   const state = await page.evaluate(({ sel, ms }) => {
@@ -109,7 +120,7 @@ async function submitAndObserve(page, form, origin) {
   }, { sel: form.selector, ms: MSG_SELECTORS }).catch(() => ({ msgs: [], invalid: [], novalidate: false, present: false }));
   const message = state.msgs.join(' | ');
   return {
-    writes, message, url: page.url(), navigated: page.url() !== before,
+    writes, message, disabled, url: page.url(), navigated: page.url() !== before,
     // Przeglądarka sama zablokowała wysłanie: brak zapisu, pole nieważne, a formularz bez novalidate.
     browserBlocked: !writes.length && !state.novalidate && state.invalid.length > 0,
     invalid: state.invalid, stayed: state.present && writes.some((w) => w.page),
@@ -129,6 +140,7 @@ function verdict(expect, o, prevented) {
     if (prevented) return { verdict: 'pass', why: `the field does not accept it: ${prevented}` };
     if (w2) return { verdict: 'fail', why: `the form saved a value it must refuse (${o.writes.map((w) => `${w.method} ${w.path} → ${w.status}`).join(', ')})${o.message ? `; the page says "${o.message.slice(0, 80)}"` : ''}` };
     if (w4 && !o.error) return { verdict: 'fail', why: `the server refused it (${w4.method} ${w4.path} → ${w4.status}) but the page ${o.success ? `says "${o.message.slice(0, 80)}"` : 'shows no error'}` };
+    if (o.disabled) return { verdict: 'pass', why: `the button stays off${o.error ? `: "${o.message.slice(0, 80)}"` : ''}` };
     if (o.browserBlocked) return { verdict: 'pass', why: `the browser blocked sending: ${o.invalid.map((x) => x.message).filter(Boolean)[0] || 'invalid field'}` };
     if (o.error) return { verdict: 'pass', why: `refused with "${o.message.slice(0, 80)}"` };
     if (o.success) return { verdict: 'fail', why: `nothing was sent, but the page says "${o.message.slice(0, 80)}"` };
@@ -136,6 +148,7 @@ function verdict(expect, o, prevented) {
   }
   if (prevented) return { verdict: 'fail', why: `a valid value could not be entered: ${prevented}` };
   if (w4) return { verdict: 'fail', why: `a valid value was refused by the server: ${w4.method} ${w4.path} → ${w4.status}${o.message ? ` ("${o.message.slice(0, 80)}")` : ''}` };
+  if (o.disabled) return { verdict: 'fail', why: `the button to send stays off with a valid value${o.error ? ` ("${o.message.slice(0, 80)}")` : ''}` };
   if (o.browserBlocked) return { verdict: 'fail', why: `the browser blocked a valid value: ${o.invalid.map((x) => `${x.name}: ${x.message}`).join('; ')}` };
   if (o.error && !w2) return { verdict: 'fail', why: `a valid value was refused: "${o.message.slice(0, 80)}"` };
   if (w2 || o.success || o.navigated) return { verdict: 'pass', why: w2 ? `saved (${o.writes.map((w) => w.status).join(', ')})` : o.success ? `"${o.message.slice(0, 60)}"` : 'moved on' };
@@ -164,13 +177,14 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
     const page = await ctx.newPage();
     await require('./ui-session').seed(page, storageState);
     watch(page);
-    page.on('dialog', (d) => d.dismiss().catch(() => {}));
+    page.on('dialog', (d) => (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {})); // "leave without saving?": yes, or the next page never opens
     for (const form of forms) {
       const fields = tech.formFields(form.html);
       const items = tech.formItems(form.name, form.html, { bva }).slice(0, maxItemsPerForm);
       const res = { name: form.name, page: form.page, fields: fields.map((f) => f.name), control: null, items: [], rest: [] };
       out.forms.push(res);
       if (!fields.length) { res.control = { verdict: 'skip', why: 'no field with a constraint' }; continue; }
+      try {
       const once = async (target, value, omit) => {
         n++;
         await page.goto(form.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
@@ -193,6 +207,7 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
       const c = await once(null);
       if (c.missing) { res.control = { verdict: 'blocked', why: c.why || `the form is no longer on ${form.page}` }; continue; }
       res.control = verdict('accept', c.o, null);
+      if (res.control.verdict !== 'pass' && CAPTCHA_RE.test(form.html)) { res.control = { verdict: 'blocked', why: 'this form asks for a CAPTCHA, which is there to stop automatic tests. Turn it off on the test environment to test the form.' }; out.summary.blocked += items.length; continue; }
       if (res.control.verdict !== 'pass') { res.control = { verdict: 'blocked', why: `a fully valid submission did not go through (${res.control.why}) — the other results would mean nothing` }; out.summary.blocked += items.length; continue; }
       for (const it of items) {
         onProgress({ step: 'form', text: `Form "${form.name}": ${it.id}` });
@@ -200,6 +215,12 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
         const v = r.missing ? { verdict: 'blocked', why: r.why || 'the form disappeared' } : verdict(it.expect, r.o, r.prevented);
         res.items.push({ id: it.id, technique: it.technique, field: it.field, label: it.label, value: it.omit ? '(empty)' : it.value, expect: it.expect, ...v, writes: r.o ? r.o.writes : [], message: r.o ? r.o.message : '' });
         out.summary.items++; out.summary[v.verdict] = (out.summary[v.verdict] || 0) + 1;
+      }
+      } catch (e) {
+        // One form that cannot be used is a result of that form, never the end of the whole test.
+        if (page.isClosed() || /cancelled/.test(e.message)) throw e;
+        res.control = res.items.length ? res.control : { verdict: 'blocked', why: `the form could not be used: ${String(e.message).split('\n')[0].slice(0, 160)}` };
+        if (!res.items.length) out.summary.blocked += items.length;
       }
     }
     await ctx.close();

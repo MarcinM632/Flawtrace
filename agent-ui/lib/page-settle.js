@@ -3,17 +3,20 @@
 // page would be read before the answer of the server is shown. This counts the open requests of the page instead.
 const pages = new WeakMap();
 const LONG = /^(websocket|eventsource)$/;
+// A live connection kept up by asking again and again (Socket.IO, SockJS, SignalR without a WebSocket): it never ends,
+// so it is not the page loading. The same for the script of a shared worker: the browser never says that it has come.
+const LIVE = /\/(socket\.io|engine\.io|sockjs(-node)?|signalr|_blazor)(\/|\?|$)|[?&]transport=(polling|longpolling)\b|shared-?worker[^/]*\.m?js/i;
 
 /** Starts counting the requests of a page. Call it when the page is created; settled() does it at the latest. */
 function watch(page) {
   let s = pages.get(page);
   if (s) return s;
-  s = { open: new Set(), last: 0 };
+  s = { open: new Set(), last: 0, live: false };
   pages.set(page, s);
   page.on('request', (r) => {
-    if (LONG.test(r.resourceType())) return;
+    if (LONG.test(r.resourceType()) || LIVE.test(r.url())) { s.live = true; return; }
     // A new document: what the last one left open is gone with it, and the browser does not always say so.
-    try { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) s.open.clear(); } catch (_) { /* a page that is only now opening */ }
+    try { if (r.isNavigationRequest() && r.frame() === page.mainFrame()) { s.open.clear(); s.live = false; } } catch (_) { /* a page that is only now opening */ }
     s.open.add(r); s.last = Date.now();
   });
   const done = (r) => { if (s.open.delete(r)) s.last = Date.now(); };
@@ -29,10 +32,12 @@ function watch(page) {
 async function settled(page, ms = 5000, quiet = 300) {
   const s = watch(page);
   const start = Date.now(), end = start + ms;
-  await page.waitForLoadState('networkidle', { timeout: ms }).catch(() => {});
+  // The browser counts a live connection too and would never call such a page idle: there the own count decides alone.
+  let idle = false;
+  page.waitForLoadState('networkidle', { timeout: ms }).catch(() => {}).then(() => { idle = true; });
   while (!page.isClosed()) {
     const now = Date.now();
-    if (!s.open.size && now - Math.max(s.last, start) >= quiet) return true;
+    if ((idle || s.live) && !s.open.size && now - Math.max(s.last, start) >= (idle ? quiet : Math.max(quiet, 500))) return true;
     if (now >= end) { s.open.clear(); return false; }
     await new Promise((r) => { setTimeout(r, 50); });
   }
@@ -57,4 +62,7 @@ async function drawn(page, ms = 4000) {
   return false;
 }
 
-module.exports = { drawn, settled, watch };
+/** Is there something on the page to use, and no sign that it is still loading? */
+const shown = (page) => page.evaluate(LOOK).catch(() => false);
+
+module.exports = { drawn, settled, shown, watch };

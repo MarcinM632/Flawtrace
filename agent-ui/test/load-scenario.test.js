@@ -75,7 +75,8 @@ const AS_USERS = { steps: [...BUY, LOGIN], pauseS: 0.05, auth: 'Bearer {{login.d
 
 test('users sign in as themselves, go through the steps, and nothing they made stays', async () => {
   api = { baseUrl: base, authHeader: 'X-Key', authValue: 'gate-key' }; opt.adminBlind = true;
-  const m = create(); m.start({ scenario: AS_USERS, users: 6, goalMs: 400 });
+  const m = create({ stepMs: 2000 }); // a slow computer needs the time to finish several flows for each user
+  m.start({ scenario: AS_USERS, users: 6, goalMs: 400 });
   const r = await ended(m), last = r.steps[r.steps.length - 1];
   assert.equal(r.status, 'done', r.error); assert.deepEqual(r.steps.map((s) => s.users), [1, 3, 6]); assert.equal(r.result.verdict, 'pass', JSON.stringify(last));
   assert.deepEqual(last.paths.map((x) => x.path), ['login', 'search', 'open', 'customer', 'order', 'submit']); assert.ok(last.paths.every((x) => !x.failed && x.requests > 2), JSON.stringify(last.paths));

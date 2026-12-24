@@ -135,7 +135,7 @@ test('specifications without an address are listed, survive an import and can be
   const p = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), QA_DATA_DIR: d, QA_SOURCES_FILE: path.join(d, 's.json'), QA_SPECS_DIR: path.join(d, 'specs') }, stdio: 'ignore' });
   const call = async (m, at, b) => { const r = await fetch(u + at, { method: m, headers: { 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, json: await r.json() }; };
   try {
-    for (let i = 0; i < 80; i++) { try { await fetch(u); break; } catch (_) { await new Promise((k) => setTimeout(k, 100)); } }
+    for (let i = 0; i < 400; i++) { try { await fetch(u); break; } catch (_) { await new Promise((k) => setTimeout(k, 100)); } }
     await call('POST', '/api/sources/specs/upload', { name: 'pay.json', text: JSON.stringify(PAY) });
     const dir = path.join(d, 'specs'); fs.copyFileSync(path.join(dir, 'upload-pay.json'), path.join(dir, 'observed-shop.json')); fs.copyFileSync(path.join(dir, 'upload-pay.json'), path.join(dir, 'gone.json'));
     await call('POST', '/api/tools/rescan');

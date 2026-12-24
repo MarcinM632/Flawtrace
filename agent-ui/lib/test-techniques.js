@@ -360,7 +360,7 @@ function formFields(html) {
     // inputProps={{ maxLength: 20, min: 1 }} i podobne obiekty w JSX: klucze ograniczeń wprost z obiektu.
     for (const o of m[0].matchAll(/\b(maxLength|minLength|min|max|step|pattern)\s*:\s*["']?([^,}"']+)["']?/g)) a[o[1].toLowerCase()] = o[2].trim();
     if (isComp && /select/i.test(m[1]) && !a.type) a.type = 'text';
-    const name = a.name || a.id || a['data-testid'] || a['aria-label'];
+    const name = fieldName(a.name) || fieldId(a.id) || a.formcontrolname || a['data-testid'] || a['aria-label'] || a.id;
     if (!name || name === true) continue;
     const t = String(m[1].toLowerCase() === 'textarea' ? 'textarea' : (a.type && a.type !== true ? a.type : 'text')).toLowerCase();
     if (/^(hidden|submit|button|reset|image|file|radio)$/.test(t)) continue;
@@ -377,7 +377,7 @@ function formFields(html) {
   }
   for (const m of src.matchAll(/<\s*select\b([^>]*)>([\s\S]*?)<\/\s*select\s*>/gi)) {
     const a = attrs('<select' + m[1] + '>');
-    const name = a.name || a.id || a['data-testid'];
+    const name = fieldName(a.name) || fieldId(a.id) || a.formcontrolname || a['data-testid'] || a['aria-label'] || a.id;
     if (!name || name === true) continue;
     const opts = [...m[2].matchAll(/<\s*option\b([^>]*)>([^<]*)/gi)].map((o) => { const oa = attrs('<option' + o[1] + '>'); return oa.value !== undefined && oa.value !== true ? String(oa.value) : o[2].trim(); }).filter((v) => v !== '');
     add({ name: String(name), in: 'form', required: a.required !== undefined && a.required !== 'false', type: 'string', ...(opts.length ? { enum: opts } : {}) });
@@ -386,7 +386,11 @@ function formFields(html) {
   return fields.filter((f) => f.required || f.enum || f.type === 'boolean' || ['minimum', 'maximum', 'minLength', 'maxLength', 'format'].some((k) => f[k] !== undefined));
 }
 /** Where the field of formFields stands on the page: by its name, or by what named it when it has none. */
-const fieldSelector = (name) => ['name', 'id', 'data-testid', 'aria-label'].map((a) => `[${a}="${String(name).replace(/["\\]/g, '\\$&')}"]`).join(', ');
+const fieldSelector = (name) => { const v = String(name).replace(/["\\]/g, '\\$&'); return [...['name', 'id', 'formcontrolname', 'data-testid', 'aria-label'].map((a) => `[${a}="${v}"]`), `[name^="ng.form"][name$=".${v}"]`].join(', '); };
+/** Angular numbers its forms each time one opens (name="ng.form7.email"): only the last part is the name of the field. */
+/** An id a component library counts up as it draws (mat-input-3, :r5:, radix-…): another one the next time the page opens. */
+const fieldId = (id) => (typeof id === 'string' && /^(mat-[a-z-]+-\d+|cdk-[a-z-]+-\d+|mui-\d+|:r\w+:|radix-.+|react-aria.+)$/i.test(id) ? '' : id);
+const fieldName = (name) => (typeof name === 'string' ? name.replace(/^ng\.form\d+\./, '') : name);
 /** Elementy EP/BVA formularza: identyfikatory "EP:form-<nazwa>:<pole>:<partycja>". Oczekiwany wynik "reject" znaczy
  * w UI: formularz nie zostaje wysłany albo pokazuje błąd walidacji, a dane nie są zapisane. */
 function formItems(name, html, { bva = 2 } = {}) {
@@ -513,7 +517,7 @@ function loadModels(workDir) {
   } catch (_) { return []; }
 }
 
-module.exports = { fieldSelector,
+module.exports = { fieldSelector, fieldName, fieldId,
   TECH, build, coverage, render, ciRefs, targetOf, loadDocs, loadModels,
   endpointFields, flat, findOperation, operations, validValue, range, epSlug, formFields, formItems,
   decisionTable, stateMachine, pairwise, fieldItems,

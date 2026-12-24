@@ -17,7 +17,7 @@
 //   U4 username o długości dokładnie 20 odrzucony (JS sprawdza >= 20 zamiast > 20)
 const http = require('http');
 
-const page = (bugs, overlay = false, hiddenNav = false) => `<!doctype html>
+const page = (bugs, { overlay = false, hiddenNav = false, live = false } = {}) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>Bench Web</title>
 <style>nav a,nav button{margin-right:12px} .err{color:#b00} .ok{color:#070}</style></head>
 <body>
@@ -36,6 +36,16 @@ ${overlay ? `<div id="welcome" role="dialog" aria-modal="true" style="position:f
   <a href="/logout">Log out</a>
 </nav></header>
 ${hiddenNav ? '<script>document.getElementById("menu").onclick=function(){document.getElementById("nav").style.display="block";};</script>' : ''}
+${live ? `<div style="opacity:0"><input id="folded" type="text"></div>
+<button id="acc" type="submit" aria-label="Show account menu">account_circle</button><div id="accm"></div>
+<script>(function(){
+  setInterval(function(){fetch('/socket.io/?EIO=4&transport=polling&t='+Date.now()).catch(function(){});},120);
+  var m=document.getElementById('accm'),inside=function(){return localStorage.getItem('user');};
+  document.getElementById('acc').onclick=function(){
+    m.innerHTML=(inside()?['Orders|/orders','Close account|/closed']:['Login|/login']).map(function(x){x=x.split('|');return '<button type="submit" role="menuitem" data-go="'+x[1]+'">'+x[0]+'</button>';}).join('');};
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')m.innerHTML='';});
+  document.addEventListener('click',function(e){if(e.target.closest('[role=menuitem]'))m.innerHTML='';});
+})();</script>` : ''}
 <main id="app"></main>
 <script>
 const app = document.getElementById('app');
@@ -87,6 +97,13 @@ async function render() {
       ${bugs ? '' : "if (!r.ok) { const j = await r.json().catch(() => ({})); msg.className = 'err'; msg.textContent = 'Could not save: ' + (j.error || r.status); return; }"}
       msg.className = 'ok'; msg.textContent = 'Saved! Welcome ' + u;
     };
+  } else if (p === '/login' && ${live}) {
+    app.innerHTML = '<h1>Log in</h1><form id="li"><label for="e">Email</label><input id="e" type="email"><label for="p">Password</label><input id="p" type="password"><button type="submit">Log in</button></form>';
+    document.getElementById('li').onsubmit = async (e) => { e.preventDefault(); const r = await fetch('/api/login', { method: 'POST', body: JSON.stringify({ user: e.target.e.value, password: e.target.p.value }) }); if (r.ok) { localStorage.setItem('user', 'ann'); go('/'); } };
+  } else if (p === '/orders' && ${live}) {
+    app.innerHTML = localStorage.getItem('user') ? '<h1>Your orders</h1><form id="ck"><span style="position:relative;display:inline-block;width:110px"><input id="news" name="news" type="checkbox"><label for="news" style="position:absolute;inset:0;width:90px;background:#fff">Newsletter</label></span><button type="submit">Save</button></form><form id="fb"><label for="c">Comment</label><input id="c" name="comment" maxlength="20" required><label for="cap">Result of the CAPTCHA</label><input id="cap" name="captcha"><button id="fbs" type="submit" disabled>Send</button></form>' : '<h1>Sign in first</h1>';
+    if (document.getElementById('ck')) window.onbeforeunload = (e) => { if ([...document.querySelectorAll('input')].some((x) => x.type === 'checkbox' ? x.checked : x.value)) e.preventDefault(); };
+    if (document.getElementById('ck')) document.getElementById('ck').onsubmit = (e) => { e.preventDefault(); if (e.target.news.checked) fetch('/api/account?news=1', { method: 'POST' }); };
   } else {
     app.innerHTML = '<h1>Not found</h1>';
   }
@@ -97,8 +114,8 @@ render();
 const HTML = page(true);
 
 /** bugs: true (domyślnie) — z błędami U1–U4; false — ta sama aplikacja z poprawną walidacją (do pomiaru fałszywych alarmów). */
-function start({ port = 0, bugs = true, overlay = false, hiddenNav = false } = {}) {
-  const html = page(bugs, overlay, hiddenNav);
+function start({ port = 0, bugs = true, overlay = false, hiddenNav = false, live = false } = {}) {
+  const html = page(bugs, { overlay, hiddenNav, live });
   const state = { deleteCalls: 0, logoutCalls: 0, trackCalls: 0, signups: [], externalHits: 0 };
   const products = [{ id: 1, name: 'Desk', price: 199 }, { id: 2, name: 'Lamp', price: 49 }, { id: 3, name: 'Chair', price: 89 }];
   const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };
@@ -108,11 +125,14 @@ function start({ port = 0, bugs = true, overlay = false, hiddenNav = false } = {
     req.on('end', () => {
       const p = new URL(req.url, 'http://x').pathname;
       if (p === '/logo.png') return send(res, 200, Buffer.from('89504e470d0a1a0a', 'hex'), 'image/png');
+      if (p.startsWith('/socket.io/')) { setTimeout(() => send(res, 200, {}), 100); return undefined; }
+      if (p === '/api/login') { const b = JSON.parse(raw || '{}'); return b.user === 'ann@example.com' && b.password === 'pw-ann' ? send(res, 200, { ok: true }) : send(res, 401, { error: 'wrong' }); }
       if (p === '/api/me') return send(res, 401, { error: 'not signed in' });
       if (p === '/api/products' && req.method === 'GET') return send(res, 200, products);
       let m;
       if ((m = p.match(/^\/api\/products\/(\d+)$/)) && req.method === 'GET') { const x = products.find((y) => y.id === +m[1]); return x ? send(res, 200, x) : send(res, 404, { error: 'not found' }); }
       if (p === '/api/stats') return send(res, 500, { error: 'stats service unavailable' });
+      if (p === '/api/account' && req.method === 'POST') return send(res, 200, { ok: true });
       if (p === '/api/account' && req.method === 'DELETE') { state.deleteCalls++; return send(res, 204, {}); }
       if (p === '/api/track' && req.method === 'POST') { state.trackCalls++; return send(res, 204, {}); }
       if (p === '/api/signup' && req.method === 'POST') {

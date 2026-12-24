@@ -8,7 +8,8 @@ Tester podaje tylko adres aplikacji webowej (opcjonalnie login i hasło). Nie po
    - zapisuje nagłówki, linki i formularze z ich kodem;
    - rejestruje wywołania API: metodę, szablon ścieżki, status i kształt JSON;
    - zbiera błędy konsoli, wyjątki, nieudane żądania, czasy ładowania i zrzuty ekranu;
-   - sam znajduje formularz logowania.
+   - sam znajduje formularz logowania, także schowany w menu (np. Account → Login);
+   - zamyka okno powitalne leżące na stronie i wchodzi do tras z rozwijanych menu; przycisków w rodzaju „Close account” nie klika.
 2. **Defekty bez źródeł** (`lib/explore-findings.js`), każdy z dowodem z przeglądarki:
    - nieobsłużone wyjątki JS;
    - 5xx z wywołań API samej aplikacji;
@@ -68,4 +69,6 @@ Pilnuje tego `agent-ui/test/explorer.test.js`.
 - Benchmark jest „przyjazny”: aplikację testową napisał ten sam zespół co eksplorator. Liczby wyżej dowodzą poprawności mechaniki, a nie skuteczności na obcej aplikacji.
 - Eksplorator nie wypełnia formularzy wielokrokowych (kreatorów) ani nie przechodzi ścieżek wymagających danych biznesowych, np. „kup produkt z koszyka”. Do tego służą agenci UI Tests z opisem scenariusza.
 - Ograniczeń pól, których nie ma w kodzie formularza (walidacja tylko na serwerze), silnik nie zna. Specyfikacja z ruchu zna typy, nie zakresy.
+- Formularza z CAPTCHA nie da się przetestować: wynik mówi to wprost. Na środowisku testowym trzeba ją wyłączyć.
+- Strona, która bez przerwy odpytuje serwer w nieznany sposób, nie ma podanego czasu ładowania (znane połączenia, np. Socket.IO, są pomijane). Lepszy brak liczby niż fałszywe „wolna strona”.
 - Logowanie przez zewnętrznego dostawcę tożsamości (Google, Microsoft, SSO) nie jest obsługiwane: eksplorator zostaje wtedy na tym, co widzi użytkownik anonimowy, i mówi o tym w wyniku.

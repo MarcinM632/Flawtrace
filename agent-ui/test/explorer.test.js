@@ -59,6 +59,36 @@ test('eksplorator: trasy odsłonięte dopiero po kliknięciu menu (nawigacja SPA
   } finally { await app.close(); }
 });
 
+test('an app like the real ones: background polling is no slow page, Log in inside a menu, items of a menu, a folded field, a CAPTCHA', { skip: noBrowser, timeout: 120000 }, async () => {
+  const app = await web.start({ live: true });
+  try {
+    const m = await require('../lib/explorer').explore({ url: app.url, maxPages: 12, login: { username: 'ann@example.com', password: 'pw-ann' }, site: { headers: {} } });
+    const routes = m.pages.map((p) => p.route);
+    assert.equal(m.login.ok, true, m.notes.join(' ')); assert.ok(routes.includes('/orders'), `the item of the account menu: ${routes}`);
+    assert.ok(!routes.includes('/closed'), 'Close account is never clicked');
+    assert.deepEqual(m.pages.filter((p) => !(p.loadMs < 3000)).map((p) => [p.route, p.loadMs]), []);
+    assert.ok(!m.pages.some((p) => p.a11y.some((a) => /folded/.test(a.target + a.detail))), 'a field nobody sees');
+    const r = await require('../lib/form-runner').run({ forms: m.forms.filter((f) => f.page === '/orders'), origin: app.url, storageState: m.storageState });
+    assert.match(r.forms.find((f) => /comment/.test(f.fields.join())).control.why, /CAPTCHA/);
+    const box = r.forms.find((f) => f.fields.includes('news'));
+    assert.equal(box.control.verdict, 'pass', `a checkbox under its own label: ${JSON.stringify(box.control)}`);
+  } finally { await app.close(); }
+});
+
+test('a field keeps its name when the framework numbers its forms and ids anew each time', () => {
+  const tech = require('../lib/test-techniques');
+  const names = (h) => tech.formFields(h).map((f) => f.name);
+  assert.deepEqual(names('<input name="ng.form7.email" type="email"><input id="mat-input-3" aria-label="Caption" required><input id="mat-input-4" required><input id="city" required>'), ['email', 'Caption', 'mat-input-4', 'city']);
+  assert.match(tech.fieldSelector('email'), /\[name\^="ng\.form"\]\[name\$="\.email"\]/);
+});
+
+test('a window over the page is closed only by a button that says just that', () => {
+  const src = require('node:fs').readFileSync(require.resolve('../lib/explorer'), 'utf8');
+  const re = new RegExp(/** @type {any} */ (/const MODAL_CLOSE = '(.*)';/.exec(src))[1], 'i');
+  for (const t of ['Close', 'Dismiss', 'Close Welcome Banner', 'Close dialog', 'No thanks', 'Got it!', 'Skip for now', 'Zamknij okno']) assert.ok(re.test(t), t);
+  for (const t of ['Close account', 'Close issue', 'Close the ticket', 'Continue', 'Get started', 'OK, delete it', 'Skip payment']) assert.ok(!re.test(t), t);
+});
+
 test('defekty z mapy: 401 i zablokowane zapisy to nie defekty; dostępność raz na element; kolejność wg ważności', () => {
   const map = {
     pages: [{ route: '/', a11y: [{ rule: 'img-alt', wcag: '1.1.1', target: 'img', detail: 'image /a.png has no alt text' }], loadMs: 4200 }, { route: '/b', a11y: [{ rule: 'img-alt', wcag: '1.1.1', target: 'img', detail: 'image /a.png has no alt text' }], loadMs: 300 }],
