@@ -17,14 +17,14 @@
 //   U4 username o długości dokładnie 20 odrzucony (JS sprawdza >= 20 zamiast > 20)
 const http = require('http');
 
-const page = (bugs, overlay = false) => `<!doctype html>
+const page = (bugs, overlay = false, hiddenNav = false) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>Bench Web</title>
 <style>nav a,nav button{margin-right:12px} .err{color:#b00} .ok{color:#070}</style></head>
 <body>
 ${overlay ? `<div id="welcome" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center">
   <div style="background:#fff;padding:24px"><a href="#" id="wclose" aria-label="Close" style="float:right">×</a><h2>Welcome to Bench Shop!</h2><p>A quick intro before you start.</p></div></div>
 <script>(function(){var w=document.getElementById('welcome');if(!w)return;if(sessionStorage.getItem('welcomed')){w.remove();return;}document.getElementById('wclose').onclick=function(e){e.preventDefault();sessionStorage.setItem('welcomed','1');w.remove();};})();</script>` : ''}
-<header><nav id="nav">
+<header>${hiddenNav ? '<button id="menu" type="submit">Menu</button>' : ''}<nav id="nav"${hiddenNav ? ' style="display:none"' : ''}>
   <a href="/" data-link>Home</a>
   <a href="/products" data-link>Products</a>
   <a href="/dashboard" data-link>Dashboard</a>
@@ -35,6 +35,7 @@ ${overlay ? `<div id="welcome" role="dialog" aria-modal="true" style="position:f
   <a href="https://example.org/partner">Partner</a>
   <a href="/logout">Log out</a>
 </nav></header>
+${hiddenNav ? '<script>document.getElementById("menu").onclick=function(){document.getElementById("nav").style.display="block";};</script>' : ''}
 <main id="app"></main>
 <script>
 const app = document.getElementById('app');
@@ -96,8 +97,8 @@ render();
 const HTML = page(true);
 
 /** bugs: true (domyślnie) — z błędami U1–U4; false — ta sama aplikacja z poprawną walidacją (do pomiaru fałszywych alarmów). */
-function start({ port = 0, bugs = true, overlay = false } = {}) {
-  const html = page(bugs, overlay);
+function start({ port = 0, bugs = true, overlay = false, hiddenNav = false } = {}) {
+  const html = page(bugs, overlay, hiddenNav);
   const state = { deleteCalls: 0, logoutCalls: 0, trackCalls: 0, signups: [], externalHits: 0 };
   const products = [{ id: 1, name: 'Desk', price: 199 }, { id: 2, name: 'Lamp', price: 49 }, { id: 3, name: 'Chair', price: 89 }];
   const send = (res, code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type }); res.end(type === 'application/json' ? JSON.stringify(body) : body); };

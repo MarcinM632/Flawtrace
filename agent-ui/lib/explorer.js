@@ -61,8 +61,11 @@ const PAGE_SCAN = () => {
   for (const f of /** @type {NodeListOf<any>} */ (document.querySelectorAll('iframe[src]'))) if (vis(f) && /^https?:/.test(f.src)) links.push({ href: f.src, text: f.title || 'frame', spa: false });
   const html = /html/.test(document.contentType);
   const blank = html && !(document.body && document.body.innerText || '').trim() && ![...document.querySelectorAll('img, svg, canvas, video, iframe, input, button, select, textarea, object, embed')].some(vis);
+  // Przyciski do klikania: poza formularzem (przyciski w formularzu obsługuje form-runner). NIE odrzucamy po
+  // type="submit", bo Angular/React Material domyślnie nadaje przyciskom type="submit" także poza formularzem
+  // (hamburger, pasek narzędzi, karty) — odrzucenie ich uziemiało eksplorację SPA na stronie startowej.
   const clickables = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button], [role=tab], [role=menuitem], [data-go], [onclick]'))]
-    .filter((el) => vis(el) && !el.closest('form') && !el.disabled && el.type !== 'submit').slice(0, 40)
+    .filter((el) => vis(el) && !el.closest('form') && !el.disabled).slice(0, 40)
     .map((el) => ({ selector: cssPath(el), text: text(el) }));
   const forms = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('form'))].filter(vis).map((f, i) => ({
     name: f.getAttribute('name') || f.id || (f.querySelector('h1,h2,legend,button[type=submit],button:not([type])') ? text(f.querySelector('h1,h2,legend,button[type=submit],button:not([type])')) : '') || `form-${i + 1}`,
@@ -432,6 +435,19 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
           }
           await settled(page, 3000);
           const after = page.url();
+          // Linki odsłonięte przez kliknięcie BEZ zmiany adresu (np. hamburger/menu otwiera panel boczny SPA z trasami
+          // routerLink jako <a href="#/..."> — tak nawigują Angular/React). Bez tego eksplorator kończyłby na stronie
+          // startowej. Zbieramy świeżo widoczne kotwice tego samego pochodzenia i kolejkujemy je.
+          try {
+            const revealed = await page.evaluate(() => [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('a[href]'))]
+              .filter((a) => { const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+              .map((a) => ({ href: a.href, text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80) })));
+            for (const l of revealed) {
+              if (DESTRUCTIVE.test(l.text) || /log-?out|sign-?out|wyloguj|delete|remove/i.test(l.href)) continue;
+              try { const n = normUrl(new URL(l.href, page.url()).toString()); map.lastFrom = map.lastFrom || {}; if (!map.lastFrom[n]) map.lastFrom[n] = { page: tpl, text: l.text, click: true }; } catch (_) { /* zły adres */ }
+              enqueue(l.href, page.url());
+            }
+          } catch (_) { /* strona w trakcie zmiany */ }
           if (after !== before) {
             // How a user gets there: the page and the button (the UI Tests agent reads it from its site map).
             try { const n = normUrl(after); map.lastFrom = map.lastFrom || {}; if (!map.lastFrom[n]) map.lastFrom[n] = { page: tpl, text: c.text, click: true }; } catch (_) { /* bad address */ }

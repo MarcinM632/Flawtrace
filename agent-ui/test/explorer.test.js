@@ -46,6 +46,19 @@ test('eksplorator: okno powitalne nad stroną nie zatrzymuje zwiedzania (zamyka 
   } finally { await app.close(); }
 });
 
+test('eksplorator: trasy odsłonięte dopiero po kliknięciu menu (nawigacja SPA bez linków na starcie) są odwiedzane', { skip: noBrowser, timeout: 120000 }, async () => {
+  const ex = require('../lib/explorer');
+  const app = await web.start({ hiddenNav: true });
+  try {
+    const m = await ex.explore({ url: app.url, maxPages: 15 });
+    const routes = m.pages.map((p) => p.route);
+    // Na starcie menu jest ukryte (jak hamburger w Angular/React); przycisk „Menu” ma type="submit" poza formularzem,
+    // jak przyciski Material. Linki do tras pojawiają się w DOM dopiero po jego kliknięciu.
+    assert.ok(routes.includes('/products') && routes.includes('/dashboard') && routes.includes('/contact'), `trasy zza menu nieodwiedzone: ${routes}`);
+    assert.deepEqual([app.state.deleteCalls, app.state.logoutCalls], [0, 0]);
+  } finally { await app.close(); }
+});
+
 test('defekty z mapy: 401 i zablokowane zapisy to nie defekty; dostępność raz na element; kolejność wg ważności', () => {
   const map = {
     pages: [{ route: '/', a11y: [{ rule: 'img-alt', wcag: '1.1.1', target: 'img', detail: 'image /a.png has no alt text' }], loadMs: 4200 }, { route: '/b', a11y: [{ rule: 'img-alt', wcag: '1.1.1', target: 'img', detail: 'image /a.png has no alt text' }], loadMs: 300 }],
