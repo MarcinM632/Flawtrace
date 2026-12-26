@@ -67,7 +67,7 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
       // An AI assistant on a page: offered for the AI assistant test (one click in the result).
       j.aiChats = map.pages.filter((p) => p.chat).slice(0, 5).map((p) => ({ url: p.url, route: p.route, ...p.chat }));
       if (j.aiChats.length) log(j, `An AI assistant / chat was found on ${j.aiChats.map((c) => c.route).join(', ')}`);
-      j.status = 'done';
+      j.status = 'done'; j.gaps = gapsOf(j);
       log(j, `Done: ${map.pages.length} page(s), ${map.api.length} API endpoint(s), ${findings.length} finding(s), ${j.scenarios.length} suggested UI test(s)`);
     } catch (e) {
       j.status = e && e.message === 'cancelled' ? 'cancelled' : 'failed';
@@ -92,7 +92,7 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
     chain = chain.then(() => runJob(j, secret), () => runJob(j, secret));
     return summary(j);
   }
-  const summary = (j) => ({ id: j.id, url: j.url, mode: j.mode, status: j.status, progress: j.progress, createdAt: j.createdAt, finishedAt: j.finishedAt, error: j.error, signedIn: j.signedIn,
+  const summary = (j) => ({ id: j.id, url: j.url, mode: j.mode, status: j.status, progress: j.progress, createdAt: j.createdAt, finishedAt: j.finishedAt, error: j.error, signedIn: j.signedIn, gaps: (j.gaps || []).length,
     stats: j.map ? j.map.stats : null, findings: (j.findings || []).length, critical: (j.findings || []).filter((f) => f.severity === 'Critical').length, forms: j.forms ? j.forms.summary : null });
   const list = () => [...jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50).map(summary);
   const get = (id) => { const j = jobs.get(id); if (!j) throw Object.assign(new Error('Not found'), { status: 404 }); return j; };
@@ -103,4 +103,23 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
   return { start, list, get, summary, cancel, remove, screenshot, idle };
 }
 
-module.exports = { create };
+/** What a finished Quick test did not test: [{ what, why }]. A test with gaps is never shown as plainly done. */
+function gapsOf(j) {
+  const m = j.map, out = [];
+  if (!m || j.status !== 'done') return out;
+  if (m.login && !m.login.ok) out.push({ what: 'Everything behind the sign-in', why: 'the sign-in did not succeed, so only what an anonymous user sees was tested' });
+  for (const n of m.notes || []) if (/^Stopped at/.test(n)) out.push({ what: 'More pages', why: n });
+  const closed = (m.pages || []).filter((p) => p.error && !p.status);
+  if (closed.length) out.push({ what: closed.slice(0, 5).map((p) => p.route).join(', ') + (closed.length > 5 ? ` and ${closed.length - 5} more` : ''), why: 'the page did not open' });
+  if (j.mode !== 'test' && (m.forms || []).length) out.push({ what: `${m.forms.length} form(s)`, why: 'the safe mode sends nothing; test them on a test environment' });
+  const done = (j.forms && j.forms.forms) || [];
+  for (const f of done) {
+    const c = f.control || {}, cut = (f.items || []).filter((x) => ['blocked', 'unclear'].includes(x.verdict)).length;
+    if (c.verdict === 'blocked' || (c.verdict === 'skip' && !/^no field with a constraint/.test(c.why || ''))) out.push({ what: `Form "${f.name}" on ${f.page}`, why: c.why });
+    else if (cut) out.push({ what: `Form "${f.name}" on ${f.page}`, why: `${cut} of ${f.items.length} case(s) gave no answer` });
+  }
+  if (j.mode === 'test' && (m.forms || []).length > done.length) out.push({ what: `${m.forms.length - done.length} form(s)`, why: 'the test ended before their turn' });
+  return out;
+}
+
+module.exports = { create, gapsOf };

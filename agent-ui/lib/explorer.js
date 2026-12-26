@@ -14,15 +14,28 @@ const path = require('path');
 const guard = require('./net-guard');
 const { loadPlaywright } = require('./pentest-browser');
 const siteLib = require('./ui-site');
-const { drawn, settled, shown, watch } = require('./page-settle');
+const { LIVE, drawn, settled, shown, watch } = require('./page-settle');
 const uiSession = require('./ui-session');
 
 // Tekst przycisku/linku, którego eksplorator nigdy nie kliknie sam (szkoda, wylogowanie, płatność, wysłanie).
 const DESTRUCTIVE = /\b(delete|remove|destroy|erase|drop|purge|deactivate|close account|cancel (subscription|order|account)|unsubscribe|log ?out|sign ?out|wyloguj|usuń|usun|skasuj|pay|buy|purchase|checkout|order now|place order|zapłać|kup|zamów|submit|send|wyślij|confirm|zatwierdź|transfer|withdraw|reset)\b/i;
+const OUR_BLOCK = /failed to fetch|networkerror when attempting to fetch|network ?error|load failed|request failed|err_blocked_by_client|\bxhr post error/i;
+// Service workers are off in the test (they would hide the traffic), so a page that registers one complains about it.
+const OUR_WORKER = /service ?worker/i;
 const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** /orders/42/items/3fa8… → /orders/{id}/items/{id} (szablon ścieżki strony i API). */
 const template = (p) => String(p).split('?')[0].split('/').map((s) => (/^\d+$/.test(s) || /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(s) || /^[0-9a-f]{24}$/i.test(s) ? '{id}' : s)).join('/') || '/';
+// Writes that keep the user signed in or the page connected. Stopped, they would sign the user out or show "connection
+// lost", and the safe mode would report its own damage as a defect of the application.
+const KEEPS_ALIVE = /(^|[/_.-])(renew|refresh|refresh[_-]?tokens?|tokens?[/_-]refresh|keep-?alive|heartbeat|ping)\/?$/i;
+const alive = (u) => LIVE.test(u) || KEEPS_ALIVE.test(new URL(u).pathname);
+/** The part of a query that chooses the page: ?controller=board&action=show, ?c=config, ?page=users. Records and filters are not. */
+const ROUTE_KEY = /^(c|a|m|controller|action|module|page|view|route|section|tab|do|task|option|plugin|p)$/i;
+function routeQuery(search) {
+  const q = [...new URLSearchParams(search)].filter(([k, v]) => ROUTE_KEY.test(k) && /^[a-z][\w./-]{0,40}$/i.test(v));
+  return q.length ? '?' + q.map(([k, v]) => `${k}=${v}`).join('&') : '';
+}
 const { SECRET_FIELD } = require('./secrets');
 /** Kształt wartości JSON (typy, bez danych): do specyfikacji z obserwacji. bare: bez przykładów (ruch logowania). */
 function shape(v, depth = 0, bare = false) {
@@ -42,8 +55,10 @@ const normUrl = (u) => { const x = new URL(u); x.hash = /^#\/./.test(x.hash) ? x
 
 /** Wszystko, co strona pokazuje, odczytane w przeglądarce (nagłówki, linki, kandydaci do kliknięcia, formularze, a11y). */
 const PAGE_SCAN = () => {
-  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const text = (el) => (el.innerText || el.value || el.getAttribute('aria-label') || el.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const vis = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && el.checkVisibility(); };
+  // The name of a font icon is text too, and it sticks to the label: "exit_to_appLogout" is "Logout".
+  const plain = (t) => String(t || '').replace(/\b[a-z]+(_[a-z0-9]+)+(?![a-z0-9_])/g, ' ').replace(/\s+/g, ' ').trim();
+  const text = (el) => ([el.innerText || el.value, el.getAttribute('aria-label'), el.title].map(plain).find(Boolean) || String(el.innerText || '').replace(/\s+/g, ' ').trim()).slice(0, 80);
   const cssPath = (el) => {
     if (el.id) return `#${CSS.escape(el.id)}`;
     const parts = [];
@@ -84,7 +99,10 @@ const PAGE_SCAN = () => {
     const labelled = el.labels && el.labels.length || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.title;
     if (!labelled) a11y.push({ rule: 'label', wcag: '1.3.1 / 4.1.2', target: cssPath(el), detail: `field "${el.name || el.id || el.placeholder || el.type}" has no label (a placeholder is not a label)` });
   }
-  for (const b of /** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button]'))) if (vis(b) && !text(b)) a11y.push({ rule: 'button-name', wcag: '4.1.2', target: cssPath(b), detail: 'button has no accessible name' });
+  // A picture with a text alternative names its button too, and so does another element or a label.
+  const named = (b) => !!(b.labels && b.labels.length) || [...b.querySelectorAll('img[alt], svg > title, [aria-label], [title]')].some((x) => (x.getAttribute('alt') || x.getAttribute('aria-label') || x.getAttribute('title') || (x.tagName.toLowerCase() === 'title' ? x.textContent : '') || '').trim())
+    || (b.getAttribute('aria-labelledby') || '').split(/\s+/).some((id) => id && document.getElementById(id) && document.getElementById(id).textContent.trim());
+  for (const b of /** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button]'))) if (vis(b) && !text(b) && !named(b)) a11y.push({ rule: 'button-name', wcag: '4.1.2', target: cssPath(b), detail: 'button has no accessible name' });
   if (html && !blank && !document.documentElement.getAttribute('lang')) a11y.push({ rule: 'html-lang', wcag: '3.1.1', target: 'html', detail: 'the page has no lang attribute' });
   // An AI assistant / chat on the page (for the AI assistant test): a chat input, a chat bubble, or a chat vendor.
   const chatRe = /chat|assistant|czat|asystent|\bbot\b|ask (us|ai|anything)|zapytaj/i;
@@ -103,7 +121,7 @@ const PAGE_SCAN = () => {
 
 /** What a click showed without changing the address: the links on the page now and the items of an open menu. */
 const REVEALED = () => {
-  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.checkVisibility(); };
   const text = (el) => (el.innerText || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   return {
     links: [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('a[href]'))].filter(vis).map((a) => ({ href: a.href, text: text(a) })),
@@ -236,7 +254,9 @@ async function closeModal(page) {
     const clean = (t) => String(t || '').replace(/\b[a-z]+(_[a-z0-9]+)+\b/g, ' ').replace(/\s+/g, ' ').trim();
     const names = (b) => [clean(b.innerText || b.value), clean(b.getAttribute('aria-label')), clean(b.title)];
     const cand = [...overlay.querySelectorAll('button, a, [role=button]')].filter((b) => {
-      const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0;
+      const r = b.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
+      // The button of a window lies on top; one of the page behind it does not ("Close search" under an open side panel).
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !top || b.contains(top) || top.contains(b);
     });
     const pick = cand.find((b) => names(b).some((n) => closeRe.test(n)) && !names(b).some((n) => destrRe.test(n)));
     if (!pick) return null;
@@ -250,6 +270,18 @@ async function closeModal(page) {
 }
 
 /** Zamyka to, co leży na stronie, zanim eksplorator ją odczyta i klika: baner cookie i/lub okno powitalne/modalne. */
+/** Runs in the page: is something else lying on this element, or is it gone? A click there would only wait for its time limit. */
+const COVERED = (sel) => {
+  let el; try { el = document.querySelector(sel); } catch (_) { return false; } // a selector only the browser library knows
+  if (!el) return true;
+  el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const r = el.getBoundingClientRect(); if (!r.width || !r.height) return true;
+  const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+  return !!top && !el.contains(top) && !top.contains(el);
+};
+/** Does this page ask to sign in: a form with one password and a button that says so? */
+const signInShown = (scan) => scan.forms.some((f) => (f.html.match(/type=["']?password/gi) || []).length === 1 && /\b(log ?in|sign ?in|zaloguj)\b/i.test(`${f.submit ? f.submit.text : ''} ${f.html.replace(/<[^>]*>/g, ' ')} ${(f.html.match(/value=["'][^"']*/gi) || []).join(' ')}`) && !changesOrAdds.test(f.html));
+const changesOrAdds = /new.?password|current.?password|confirm|register|sign ?up/i;
 async function dismissOverlays(page) {
   let any = false;
   try { if (await closeConsent(page)) any = true; } catch (_) { /* brak banera */ }
@@ -305,9 +337,9 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         // (SSO, usługa logowania) jest wyjątkiem, ale tylko na czas samego logowania.
         if ((req.isNavigationRequest() || req.method() !== 'GET') && !(site && phase === 'login') && !check) return route.abort('blockedbyclient');
       }
-      if (WRITE.has(req.method()) && !allowWrites && phase !== 'login' && !check) {
+      if (WRITE.has(req.method()) && !allowWrites && phase !== 'login' && !check && !alive(u)) {
         let pg = current || phase;
-        try { const fu = new URL(req.frame().url()); if (fu.origin === origin) pg = template(fu.pathname) + (/^#\//.test(fu.hash) ? fu.hash : ''); } catch (_) { /* bez ramki */ }
+        try { const fu = new URL(req.frame().url()); if (fu.origin === origin) pg = template(fu.pathname) + routeQuery(fu.search) + (/^#\//.test(fu.hash) ? fu.hash : ''); } catch (_) { /* bez ramki */ }
         map.blockedWrites.push({ method: req.method(), path: template(new URL(u).pathname), page: pg });
         return route.abort('blockedbyclient');
       }
@@ -318,13 +350,15 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     watch(page);
     page.on('dialog', (d) => (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {})); // "leave without saving?": yes, or the next page never opens
     // Błąd należy do strony, na której przeglądarka JEST w chwili błędu (kliknięcie mogło już przejść na inną trasę SPA).
-    const here = () => { try { const x = new URL(page.url()); return template(x.pathname) + (/^#\//.test(x.hash) ? x.hash : ''); } catch (_) { return current; } };
+    const here = () => { try { const x = new URL(page.url()); return template(x.pathname) + routeQuery(x.search) + (/^#\//.test(x.hash) ? x.hash : ''); } catch (_) { return current; } };
     const seenErr = new Set();
     page.on('console', (m) => {
       if (m.type() !== 'error' || map.console.length >= 200) return;
       const e = { page: here(), text: m.text().slice(0, 300) };
       // Błąd ładowania zasobu (404/500) już jest w map.failed z adresem — w konsoli to duplikat.
       if (/^Failed to load resource/i.test(e.text)) return;
+      // The page complains about a write that WE stopped.
+      if (OUR_WORKER.test(e.text) || (OUR_BLOCK.test(e.text) && map.blockedWrites.some((b) => b.page === e.page))) return;
       const k = e.page + e.text; if (seenErr.has(k)) return; seenErr.add(k);
       map.console.push(e);
     });
@@ -332,17 +366,18 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (map.pageErrors.length >= 100) return;
       const e = { page: here(), text: String(err && err.message || err).slice(0, 300), stack: String(err && err.stack || '').split('\n').slice(0, 3).join(' | ').slice(0, 400) };
       // Odrzucony fetch, który SAMI zablokowaliśmy w trybie bezpiecznym, to nie defekt aplikacji.
-      if (/failed to fetch|networkerror when attempting to fetch|load failed|err_blocked_by_client/i.test(e.text) && map.blockedWrites.some((b) => b.page === e.page)) return;
+      if (OUR_WORKER.test(e.text) || (OUR_BLOCK.test(e.text) && map.blockedWrites.some((b) => b.page === e.page))) return;
       const k = 'x' + e.page + e.text; if (seenErr.has(k)) return; seenErr.add(k);
       map.pageErrors.push(e);
     });
     page.on('requestfailed', (r) => { const f = r.failure(); if (f && !/blocked_?by_?client|ERR_ABORTED/i.test(f.errorText) && r.url().startsWith(origin)) map.failed.push({ page: current, url: r.url(), method: r.method(), error: f.errorText }); });
+    let probing = false;
     page.on('response', async (res) => {
       const signingIn = phase === 'login';
       try {
         const req = res.request();
         const u = new URL(res.url());
-        if (!own(u.href, u.origin)) return;
+        if (!own(u.href, u.origin) || probing) return;
         const type = req.resourceType();
         if (type === 'document' && res.status() >= 400) map.failed.push({ page: current, url: res.url(), method: req.method(), status: res.status(), kind: 'document', from: map.lastFrom && map.lastFrom[normUrl(res.url())] });
         if (type !== 'fetch' && type !== 'xhr') {
@@ -394,6 +429,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     const skip = (pg, text, why) => { if (!map.skippedClicks.some((x) => x.text === text)) map.skippedClicks.push({ page: pg, text, why }); };
     const queue = [normUrl(site ? map.start : start.toString())];
     const seen = new Set();
+    let relogins = 0;
     const clicked = new Map(); // button (place and text) -> on how many pages it was clicked
     const tplSeen = new Map(); // szablon trasy → ile stron o tym szablonie odwiedzono (/products/1, /products/2 … to ta sama strona)
     const enqueue = (u, from) => {
@@ -409,7 +445,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       const u = queue.shift();
       if (seen.has(u)) continue;
       seen.add(u);
-      const tpl = template(new URL(u).pathname) + (new URL(u).hash || '');
+      const tpl = template(new URL(u).pathname) + routeQuery(new URL(u).search) + (new URL(u).hash || '');
       if ((tplSeen.get(tpl) || 0) >= 2) continue; // trzecia /products/{id} nic nowego nie powie
       tplSeen.set(tpl, (tplSeen.get(tpl) || 0) + 1);
       current = tpl;
@@ -439,6 +475,17 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       if (screenshotDir) {
         try { fs.mkdirSync(screenshotDir, { recursive: true }); shot = `p${map.pages.length + 1}.jpg`; await page.screenshot({ path: path.join(screenshotDir, shot), type: 'jpeg', quality: 55 }); } catch (_) { shot = ''; }
       }
+      // Signed out on the way (a button that did it, a short session): sign in again, or the rest would be a stranger's view.
+      if (map.login && map.login.ok && relogins < 3 && signInShown(scan)) {
+        relogins++; phase = 'login';
+        try {
+          await signIn(page, { start: site ? map.start : start.toString(), login, map, site: !!site });
+          await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 }); await settled(page, 5000); await drawn(page); scan = await page.evaluate(PAGE_SCAN);
+        } catch (_) { /* judged below */ }
+        phase = 'explore';
+        if (signInShown(scan)) { map.login.ok = false; map.notes.push(`The session ended on ${tpl} and signing in again did not help: from there the map shows what an anonymous user sees.`); }
+        else if (relogins === 1) map.notes.push('The session ended during the test; the test signed in again and went on.');
+      }
       const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, ...(quiet ? {} : { busy: true }), a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, ...(scan.blank ? { blank: true } : {}), chat: scan.chat || null, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
       map.pages.push(pg);
       // Nazwa formularza z trasy strony ("signup"), bo id elementu bywa przypadkowe ("su", "form-1").
@@ -459,10 +506,18 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       let clicks = 0, menuOpen = false;
       const todo = [...scan.clickables], known = new Set(todo.map((c) => c.text));
       const again = async () => { await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 }); await settled(page, 4000); };
+      /** Makes the element clickable: Escape, closing a window, and at last the page opened again. False when nothing helps. */
+      const clear = async (sel) => {
+        for (const fix of [() => page.waitForTimeout(300), () => page.keyboard.press('Escape').then(() => page.waitForTimeout(300)), () => dismissOverlays(page), again, () => dismissOverlays(page), null]) {
+          if (!(await page.evaluate(COVERED, sel))) return true;
+          if (fix) await fix();
+        }
+        return false;
+      };
       for (let k = 0; k < todo.length; k++) {
         const c = todo[k];
         if (clicks >= maxClicksPerPage || deadline()) break;
-        if (!c.text || DESTRUCTIVE.test(c.text)) { if (c.text) skip(tpl, c.text, 'looks destructive'); continue; }
+        if (!c.text || DESTRUCTIVE.test(c.text) || /[#_-](log-?out|sign-?out|delete|remove)\b/i.test(c.selector)) { if (c.text) skip(tpl, c.text, 'looks destructive'); continue; }
         // The same button in the same place (a header, a menu) was tried on two pages: a third one says nothing new.
         const key = `${c.selector}|${c.text}`, tried = clicked.get(key) || 0;
         if (tried >= (c.via ? 1 : 2)) continue;
@@ -471,10 +526,11 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         try {
           const before = page.url();
           if (c.via) { // an item of a menu: open the menu again when it is no longer there
-            if (!(await page.evaluate(MARK_ITEM, c.text))) { await page.keyboard.press('Escape'); await page.click(c.via, { timeout: 3000 }); await settled(page, 1000); }
+            if (!(await page.evaluate(MARK_ITEM, c.text))) { await page.keyboard.press('Escape'); if (!(await clear(c.via))) continue; await page.click(c.via, { timeout: 3000 }); await settled(page, 1000); }
             if (!(await page.evaluate(MARK_ITEM, c.text))) continue;
           } else if (menuOpen) { await page.keyboard.press('Escape'); menuOpen = false; }
           const target = c.via ? '[data-ft-item]' : c.selector;
+          if (!c.via && !(await clear(target))) continue;
           try { await page.click(target, { timeout: 3000 }); }
           catch (err) {
             // Kliknięcie zasłonięte przez okno modalne/powitalne: zamknij je i spróbuj raz jeszcze.
@@ -508,6 +564,13 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     }
     if (queue.length && map.pages.length >= maxPages) map.notes.push(`Stopped at ${maxPages} pages; ${queue.length} more address(es) were found but not visited.`);
     if (deadline()) map.notes.push('Stopped at the time limit.');
+    // Some servers answer 404 for an address that their scripts then draw as a real page. What does this application show
+    // for an address that surely does not exist? Only a page that looks the same is a dead link.
+    if (map.pages.some((p) => p.status === 404 || p.status === 410)) try {
+      probing = true;
+      await page.goto(origin + '/flawtrace-no-such-page', { waitUntil: 'domcontentloaded', timeout: 15000 }); await settled(page, 4000); await drawn(page);
+      const s = await page.evaluate(PAGE_SCAN); map.notFound = { title: s.title, headings: s.headings, text: s.text };
+    } catch (_) { /* no comparison: 404 stays 404 */ }
     // Sesja po zalogowaniu dla testów formularzy — tylko w pamięci, pole nienumerowalne: JSON.stringify jej nie zapisze.
     if ((map.login && map.login.ok) || (site && site.storageState)) {
       const session = await uiSession.read([page], start.href);
@@ -524,4 +587,4 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   return map;
 }
 
-module.exports = { explore, template, shape, DESTRUCTIVE, PAGE_SCAN };
+module.exports = { explore, routeQuery, template, shape, DESTRUCTIVE, PAGE_SCAN };

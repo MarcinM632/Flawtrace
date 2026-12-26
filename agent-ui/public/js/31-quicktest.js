@@ -2,6 +2,11 @@
    strony ze zrzutami, API zaobserwowane w ruchu, testy formularzy, dziennik i eksport testów Playwright. */
 let QT_SEL = null, QT_T = null, QT_VIEW = 'findings';
 const qtSev = (s) => s === 'Critical' ? 'bad' : s === 'Major' ? 'warn' : 'muted';
+/* Done, but not everything was tested: said in the state itself. */
+/** Notes that the "Not tested" box does not already say. */
+const qtNotes = (j) => (j.map.notes || []).filter((n) => !(Array.isArray(j.gaps) && j.gaps.some((g) => g.why === n)));
+const qtGaps = (j) => j.status === 'done' && (Array.isArray(j.gaps) ? j.gaps.length : j.gaps) > 0;
+const qtChip = (j) => qtGaps(j) ? '<span class="qt-chip warn">done, with gaps</span>' : `<span class="qt-chip ${qtSt(j.status)}${['running', 'queued'].includes(j.status) ? ' live' : ''}">${esc(j.status)}</span>`;
 const qtSt = (s) => s === 'done' ? 'ok' : s === 'running' || s === 'queued' ? 'warn' : s === 'failed' ? 'bad' : 'muted';
 const qtWhen = (iso) => { try { return new Date(iso).toLocaleString(); } catch (e) { return iso || ''; } };
 
@@ -12,7 +17,7 @@ async function qtLoad() {
   try { r = await api('/api/quicktest'); } catch (e) { box.innerHTML = `<div class="chk bad">${esc(e.message)}</div>`; return; }
   const items = r.items || [];
   box.innerHTML = items.length ? items.map((j) => `<button class="qt-row${j.id === QT_SEL ? ' on' : ''}" data-qt="${esc(j.id)}">
-      <span class="qt-chip ${qtSt(j.status)}">${esc(j.status)}</span><span class="qt-row-url">${esc(j.url)}</span>
+      ${qtChip(j)}<span class="qt-row-url">${esc(j.url)}</span>
       <span class="qt-row-meta">${j.stats ? `${j.stats.pages} pages · ` : ''}${j.findings} finding(s)${j.critical ? ` · <b class="qt-crit">${j.critical} critical</b>` : ''} · ${esc(j.mode === 'test' ? 'test env' : 'safe')} · ${esc(qtWhen(j.createdAt))}</span></button>`).join('')
     : '<div class="muted-note">No tests yet. Give an address above.</div>';
   box.querySelectorAll('[data-qt]').forEach((b) => { b.onclick = () => qtOpen(b.dataset.qt); });
@@ -29,7 +34,7 @@ async function qtOpen(id) {
   qtRender(r.job);
   document.querySelectorAll('#qtList [data-qt]').forEach((b) => b.classList.toggle('on', b.dataset.qt === id));
   if (r.status === 'running' || r.status === 'queued') QT_T = setTimeout(() => { qtOpen(id); }, 2000);
-  else if (document.querySelector('#qtList .qt-chip.warn')) qtLoad();
+  else if (document.querySelector('#qtList .qt-chip.live')) qtLoad();
 }
 
 function qtRender(j) {
@@ -47,7 +52,7 @@ function qtRender(j) {
   el.innerHTML = `<div class="panel qt-job">
     <div class="qt-head">
       <div><div class="qt-title">${esc(j.url)}</div>
-        <div class="qt-sub"><span class="qt-chip ${qtSt(j.status)}">${esc(j.status)}</span> ${esc(j.mode === 'test' ? 'Test environment' : 'Safe mode')}${j.signedIn ? ' · signed in' + (m && m.login && !m.login.ok ? ' (failed)' : '') : ' · anonymous'} · ${esc(qtWhen(j.createdAt))}</div></div>
+        <div class="qt-sub">${qtChip(j)} ${esc(j.mode === 'test' ? 'Test environment' : 'Safe mode')}${j.signedIn ? ' · signed in' + (m && m.login && !m.login.ok ? ' (failed)' : '') : ' · anonymous'} · ${esc(qtWhen(j.createdAt))}</div></div>
       <div class="qt-actions">
         ${live ? `<button class="btn ghost sm" id="qtStop">Stop</button>` : ''}
         ${j.status === 'done' ? `<a class="btn sm" href="/api/quicktest/${esc(j.id)}/playwright.spec.ts" download>Download Playwright tests</a> <button class="btn sm ghost" type="button" data-ci-send="quicktest" data-id="${esc(j.id)}" title="A new branch and a pull/merge request in your repository (set up in CI/CD)">Send to repository</button>` : ''}
@@ -57,7 +62,8 @@ function qtRender(j) {
     ${live ? `<div class="qt-progress"><span class="qt-spin"></span>${esc(j.progress || 'Starting')}</div>` : ''}
     ${j.error ? `<div class="chk bad">${esc(j.error)}</div>` : ''}
     ${cards.length ? `<div class="qt-cards">${cards.map(([k, v, c]) => `<div class="qt-card ${c || ''}"><b>${v}</b><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
-    ${m && (m.notes || []).length ? `<div class="qt-notes">${m.notes.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
+    ${qtGaps(j) ? `<div class="ft-gaps"><b>Not tested</b><ul>${j.gaps.map((x) => `<li><b>${esc(x.what)}</b>: ${esc(x.why)}</li>`).join('')}</ul></div>` : ''}
+    ${m && qtNotes(j).length ? `<div class="qt-notes">${qtNotes(j).map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
     ${j.spec || j.kb ? `<div class="qt-notes"><div>The rest of Flawtrace can now use this application: ${j.spec ? `observed API saved as <b class="mono">${esc(j.spec)}</b>` : ''}${j.spec && j.kb ? ', ' : ''}${j.kb ? `knowledge base <b class="mono">${esc(j.kb)}</b>` : ''} — Test design, QA MCP and the knowledge base read them like an uploaded specification.</div></div>` : ''}
     ${(j.aiChats || []).length ? `<div class="chk ai-found">An AI assistant / chat is on ${j.aiChats.map((c) => `<b>${esc(c.route)}</b>`).join(', ')} (${esc(j.aiChats[0].hint)}). <button class="btn sm" type="button" data-ai-from="${esc(j.aiChats[0].url)}">Test the assistant</button></div>` : ''}
     ${m ? `<div class="qt-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-v="${k}" aria-selected="${QT_VIEW === k}">${esc(l)}</button>`).join('')}</div><div class="qt-body">${qtBody(j)}</div>` : ''}

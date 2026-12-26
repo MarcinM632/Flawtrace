@@ -29,6 +29,8 @@ Tester podaje tylko adres aplikacji webowej (opcjonalnie login i hasło). Nie po
    - odmowa serwera pokazana jako „Zapisano” to defekt;
    - wartość poprawna musi przejść.
 
+   Formularza zmieniającego hasło konta testowego nie wysyłamy, bo zablokowałby resztę testu. Pola, którego nikt teraz nie widzi (zwinięta sekcja, pole zależne od innego wyboru), nie testujemy i tak to zapisujemy.
+
    Najpierw idzie wysłanie kontrolne (wszystko poprawne). Gdy nie przejdzie, wynik formularza to „blocked”, a nie defekt. Wartości są unikalne przy każdym wysłaniu, więc „nazwa zajęta” nie udaje defektu.
 5. **Eksport testów Playwright** (`lib/quicktest-export.js`):
    - test ładowania każdej strony;
@@ -44,8 +46,18 @@ Tester podaje tylko adres aplikacji webowej (opcjonalnie login i hasło). Nie po
 
    Każdy można poprawić i jednym kliknięciem (albo „Run all”) oddać agentowi UI Tests. Agent wykonuje scenariusz z podglądem na żywo i odtworzeniem krok po kroku. Zaliczony przebieg można przyjąć jako test Playwright.
 
+## Czego test nie sprawdził
+Zakończony test z lukami ma etykietę **„done, with gaps”** i ramkę **„Not tested”** z powodem każdej luki. Lukami są:
+- nieudane logowanie (widać było tylko to, co widzi anonimowy);
+- strony ponad limit i strony, które się nie otworzyły;
+- formularze pominięte lub zablokowane (CAPTCHA, zmiana hasła, wysłanie kontrolne nie przeszło);
+- w trybie bezpiecznym wszystkie formularze.
+
+## Jeden problem, jedna pozycja
+Ten sam błąd konsoli na wielu stronach i ta sama reguła WCAG złamana przez wiele elementów to jedna pozycja z listą miejsc. Strona, która działa, choć serwer odpowiada pod jej adresem 404, to drobna uwaga `wrong-status`, a nie martwy link. Gdy sesja skończy się w trakcie, test loguje się ponownie (do 3 razy) i to zapisuje.
+
 ## Bezpieczeństwo
-- **Eksploracja zawsze jest bez zapisów.** Każde POST/PUT/PATCH/DELETE zostaje przerwane w przeglądarce, poza logowaniem. Kliknięcia omijają przyciski niszczące i wylogowanie.
+- **Eksploracja zawsze jest bez zapisów.** Każde POST/PUT/PATCH/DELETE zostaje przerwane w przeglądarce. Wyjątki: logowanie, odnowienie sesji lub tokenu i połączenie na żywo, bez których strona wylogowałaby test albo nie pokazała treści. Kliknięcia omijają przyciski niszczące i wylogowanie.
 - **Tylko to samo pochodzenie.** Inne pochodzenia dostają wyłącznie zasoby GET. W chmurze każdy adres przechodzi przez strażnika SSRF.
 - **Tryb środowiska testowego wysyła dane przez formularze** i wymaga wyraźnego potwierdzenia.
 - **Hasło i sesja żyją tylko w pamięci.** Na dysk trafia wynik bez nich i bez tekstu stron.
@@ -65,8 +77,11 @@ Aplikacja testowa to SPA z 6 problemami do znalezienia przy zwiedzaniu, 4 błęd
 
 Pilnuje tego `agent-ui/test/explorer.test.js`.
 
+## Na obcych aplikacjach
+`npm run apps` uruchamia w Dockerze dziesięć prawdziwych aplikacji (Gitea, Juice Shop, Kanboard, Grafana, File Browser, linkding, Vikunja, FreshRSS, Uptime Kuma, Gogs) i sprawdza, czy Quick test dociera w nich co najmniej tak daleko, jak zapisano w `agent-ui/bench/apps.json` (`floor`). Listę defektów trzeba przeczytać: tych aplikacji nikt wcześniej nie opisał, więc nie ma klucza odpowiedzi. Przebieg idzie co tydzień (`.github/workflows/apps.yml`).
+
 ## Ograniczenia, uczciwie
-- Benchmark jest „przyjazny”: aplikację testową napisał ten sam zespół co eksplorator. Liczby wyżej dowodzą poprawności mechaniki, a nie skuteczności na obcej aplikacji.
+- Benchmark wyżej jest „przyjazny”: aplikację testową napisał ten sam zespół co eksplorator. Te liczby dowodzą poprawności mechaniki, a nie skuteczności na obcej aplikacji.
 - Eksplorator nie wypełnia formularzy wielokrokowych (kreatorów) ani nie przechodzi ścieżek wymagających danych biznesowych, np. „kup produkt z koszyka”. Do tego służą agenci UI Tests z opisem scenariusza.
 - Ograniczeń pól, których nie ma w kodzie formularza (walidacja tylko na serwerze), silnik nie zna. Specyfikacja z ruchu zna typy, nie zakresy.
 - Formularza z CAPTCHA nie da się przetestować: wynik mówi to wprost. Na środowisku testowym trzeba ją wyłączyć.

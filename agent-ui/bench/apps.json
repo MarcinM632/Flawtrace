@@ -1,0 +1,181 @@
+{
+  "about": "Real open-source applications Quick test is run against (npm run apps). floor: what a run must reach; raise it when a run is better, never lower it to get green without saying why.",
+  "apps": [
+    {
+      "id": "gitea",
+      "image": "gitea/gitea:1.22",
+      "port": 3000,
+      "env": {
+        "GITEA__security__INSTALL_LOCK": "true",
+        "GITEA__database__DB_TYPE": "sqlite3"
+      },
+      "exec": [
+        [
+          "su-exec",
+          "git",
+          "gitea",
+          "admin",
+          "user",
+          "create",
+          "--username",
+          "anna",
+          "--password",
+          "Trial-pass-1",
+          "--email",
+          "anna@example.com",
+          "--must-change-password=false"
+        ]
+      ],
+      "user": "anna",
+      "password": "Trial-pass-1",
+      "floor": {
+        "signedIn": true,
+        "pages": 20,
+        "forms": 6,
+        "formsTested": 5
+      }
+    },
+    {
+      "id": "juice-shop",
+      "image": "bkimminich/juice-shop",
+      "port": 3000,
+      "user": "jim@juice-sh.op",
+      "password": "ncc-1701",
+      "floor": {
+        "signedIn": true,
+        "pages": 9,
+        "forms": 4,
+        "formsTested": 1
+      }
+    },
+    {
+      "id": "kanboard",
+      "image": "kanboard/kanboard",
+      "port": 80,
+      "user": "admin",
+      "password": "admin",
+      "floor": {
+        "signedIn": true,
+        "pages": 14,
+        "forms": 5,
+        "formsTested": 2
+      }
+    },
+    {
+      "id": "grafana",
+      "image": "grafana/grafana-oss",
+      "port": 3000,
+      "env": {
+        "GF_SECURITY_ADMIN_PASSWORD": "Trial-pass-1",
+        "GF_ANALYTICS_REPORTING_ENABLED": "false"
+      },
+      "user": "admin",
+      "password": "Trial-pass-1",
+      "floor": {
+        "signedIn": true,
+        "pages": 20,
+        "forms": 6
+      }
+    },
+    {
+      "id": "filebrowser",
+      "image": "filebrowser/filebrowser",
+      "port": 80,
+      "args": [
+        "--username",
+        "admin",
+        "--password",
+        "$2a$10$hQowwXXYLq9pa4LTtpXEweeMw8chfkcGiX7vzryWUaopdkELd36xe"
+      ],
+      "user": "admin",
+      "password": "Trial-pass-1",
+      "floor": {
+        "signedIn": true,
+        "pages": 7,
+        "forms": 7,
+        "formsTested": 2
+      }
+    },
+    {
+      "id": "linkding",
+      "image": "sissbruecker/linkding",
+      "port": 9090,
+      "env": {
+        "LD_SERVER_HOST": "0.0.0.0",
+        "LD_SUPERUSER_NAME": "anna",
+        "LD_SUPERUSER_PASSWORD": "Trial-pass-1"
+      },
+      "user": "anna",
+      "password": "Trial-pass-1",
+      "floor": {
+        "signedIn": true,
+        "pages": 20,
+        "forms": 30,
+        "formsTested": 4
+      }
+    },
+    {
+      "id": "vikunja",
+      "image": "vikunja/vikunja",
+      "port": 3456,
+      "env": {
+        "VIKUNJA_SERVICE_PUBLICURL": "http://127.0.0.1:{port}/",
+        "VIKUNJA_SERVICE_JWTSECRET": "trial-secret",
+        "VIKUNJA_DATABASE_PATH": "/tmp/v.db",
+        "VIKUNJA_FILES_BASEPATH": "/tmp"
+      },
+      "post": [
+        {
+          "path": "/api/v1/register",
+          "body": {
+            "username": "anna",
+            "email": "anna@example.com",
+            "password": "Trial-pass-1"
+          }
+        }
+      ],
+      "user": "anna",
+      "password": "Trial-pass-1",
+      "floor": {
+        "signedIn": true,
+        "pages": 20,
+        "forms": 1
+      }
+    },
+    {
+      "id": "freshrss",
+      "image": "freshrss/freshrss",
+      "port": 80,
+      "env": {
+        "FRESHRSS_INSTALL": "--api-enabled --base-url http://127.0.0.1:{port} --db-type sqlite --default-user anna --language en",
+        "FRESHRSS_USER": "--api-password Trial-pass-1 --language en --password Trial-pass-1 --user anna"
+      },
+      "user": "anna",
+      "password": "Trial-pass-1",
+      "floor": {
+        "signedIn": true,
+        "pages": 20,
+        "forms": 30,
+        "formsTested": 5
+      }
+    },
+    {
+      "id": "uptime-kuma",
+      "image": "louislam/uptime-kuma:1",
+      "port": 3001,
+      "floor": {
+        "pages": 1,
+        "forms": 1
+      }
+    },
+    {
+      "id": "gogs",
+      "image": "gogs/gogs",
+      "port": 3000,
+      "floor": {
+        "pages": 1,
+        "forms": 1
+      }
+    }
+  ]
+}

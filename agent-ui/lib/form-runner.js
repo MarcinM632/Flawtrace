@@ -21,12 +21,17 @@ const WRITE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const RUN = Array.from({ length: 4 }, () => 'abcdefghijklmnop'[Math.floor(Math.random() * 16)]).join('');
 const ERROR_RE = /\b(error|invalid|must|required|not allowed|too (short|long|big|small|large)|at least|at most|between|failed|could not|cannot|can't|wrong|taken|niepoprawn\w*|wymagan\w*|błąd|nie można|musi)\b/i;
 const SUCCESS_RE = /\b(success\w*|saved|created|thank(s| you)|welcome|done|submitted|zapisano|dziękujemy|utworzono)\b/i;
+/** A form that changes the password of the signed-in user: sent, it would lock the test account out. */
+const changesPassword = (html) => (html.match(/type=["']?password/gi) || []).length > 1 && /\b(new|old|current|change|confirm new)[\s_-]*(your[\s_-]*)?pass(word|wd)?/i.test(html);
 const CAPTCHA_RE = /captcha|cf-turnstile|arkose/i;
 const MSG_SELECTORS = '[role=alert],[role=status],[aria-live],.error,.err,.errors,.invalid-feedback,.help-block,.alert,.toast,.notification,.message,.msg,.success,.ok';
 
 const PASSWORD = 'Qa-Test-2026!'; // passes the usual rules: length, upper and lower case, digit, special character
 /** Poprawna, unikalna wartość pola (n = numer wysłania). */
+/** A plain text field that wants an address of a page by its name (type="text" name="url"). */
+const wantsUrl = (f) => f.type === 'string' && !f.format && !f.enum && !f.secret && !f.pattern && /(^|[_.[-])(url|website|homepage|web_?site)\]?$/i.test(f.name || '') && (f.maxLength == null || f.maxLength >= 40);
 function uniqueValue(f, n) {
+  if (wantsUrl(f)) return `https://example.com/q${RUN}${n}`;
   if (f.enum && f.enum.length) return f.enum[0];
   if (f.type === 'boolean') return true;
   if (f.type === 'integer' || f.type === 'number') return tech.validValue(f);
@@ -46,14 +51,20 @@ function uniqueValue(f, n) {
 function sameLengthUnique(v, n, f = {}) {
   if (f.enum || f.format || (f.type && f.type !== 'string')) return v; // wartości z listy, e-mail, liczby — bez zmian
   if (typeof v !== 'string' || v.length < 3 || !/^[a-z0-9]+$/i.test(v)) return v;
+  if (wantsUrl(f) && v.length > 24) return ('https://e.co/' + `${n.toString(36)}${RUN}` + v).slice(0, v.length); // the length is tested, so it must be an address
   // Zmieniające się znaki na początku (numer, potem przebieg), żeby skrócenie do długości ich nie ucięło.
   return (`${n.toString(36)}${RUN}` + v).slice(0, v.length);
 }
 
-async function fill(page, formSel, f, value, omit) {
+async function fill(page, formSel, f, value, omit, folded = new Set()) {
   const loc = page.locator(formSel).locator(tech.fieldSelector(f.name)).first();
   if (!(await loc.count())) return { ok: false, missing: true, why: `field ${f.name} not found` };
   const tag = await loc.evaluate((el) => el.tagName.toLowerCase() + ':' + (el.type || ''));
+  // (A closed <details> still gives its content a size; only checkVisibility knows that it is not drawn.)
+  // Not on the page now, neither the field nor its label (a folded section, a field of another choice), so nobody can set it here.
+  const look = () => loc.evaluate((el) => { const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden' && e.checkVisibility(); }; return vis(el) || [...(el.labels || [])].some(vis); }).catch(() => true);
+  // The first time it may only be late: looked at again after a moment.
+  if (!(await look()) && (folded.has(f.name) || (await page.waitForTimeout(400), !(await look())))) { folded.add(f.name); return { ok: true, hidden: true }; }
   if (tag.startsWith('select')) {
     if (omit) { const has = await loc.evaluate((el) => [...el.options].some((o) => o.value === '')); if (!has) return { ok: false, prevented: true, why: 'the list has no empty choice' }; await loc.selectOption(''); return { ok: true }; }
     try { await loc.selectOption(String(value), { timeout: 2000 }); return { ok: true }; } catch (_) { return { ok: false, prevented: true, why: `"${value}" is not one of the choices` }; }
@@ -76,7 +87,7 @@ async function fill(page, formSel, f, value, omit) {
 async function fillRest(page, formSel, known, n) {
   const all = page.locator(formSel).locator('input, textarea'), done = [];
   const rest = (await page.locator(formSel).evaluate((form) => {
-    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }, groups = new Set(), out = [];
+    const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && e.checkVisibility(); }, groups = new Set(), out = [];
     [...form.querySelectorAll('input, textarea')].forEach((e, i) => {
       const t = (e.type || 'text').toLowerCase();
       if (!vis(e) || e.disabled || e.readOnly) return;
@@ -99,11 +110,13 @@ async function fillRest(page, formSel, known, n) {
 }
 
 /** Wynik jednego wysłania: zapisy (status), komunikat, blokada przeglądarki, zmiana adresu. */
-async function submitAndObserve(page, form, origin) {
+/** The lines a user reads on the page, to tell what a submission added. */
+const linesOf = (page) => page.evaluate(() => [...new Set((document.body ? document.body.innerText : '').split('\n').map((x) => x.trim()).filter((x) => x && x.length < 200))].slice(0, 3000)).catch(() => []);
+async function submitAndObserve(page, form, origin, opened = page.url()) {
   const writes = [];
   const onRes = (res) => { const r = res.request(); if (WRITE.has(r.method()) && res.url().startsWith(origin)) writes.push({ method: r.method(), path: new URL(res.url()).pathname, status: res.status(), ...(r.isNavigationRequest() ? { page: true } : {}) }); };
   page.on('response', onRes);
-  const before = page.url();
+  const before = opened, lines = new Set(await linesOf(page));
   const btn = form.submit && form.submit.selector ? page.locator(form.submit.selector).first() : page.locator(`${form.selector} button[type=submit], ${form.selector} input[type=submit], ${form.selector} button:not([type])`).first();
   // Many frameworks keep the button off until every field is right: nobody can send this, and a click would only wait.
   let disabled = false;
@@ -113,11 +126,13 @@ async function submitAndObserve(page, form, origin) {
   page.off('response', onRes);
   const state = await page.evaluate(({ sel, ms }) => {
     const f = document.querySelector(sel);
-    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' && el.checkVisibility(); };
     const msgs = [...document.querySelectorAll(ms)].filter(vis).map((e) => e.innerText.trim()).filter(Boolean);
     const invalid = f ? [...f.querySelectorAll('input,select,textarea')].filter((e) => !e.checkValidity()).map((e) => ({ name: e.name, message: e.validationMessage })) : [];
     return { msgs: [...new Set(msgs)].slice(0, 5), invalid, novalidate: f ? f.noValidate : false, present: !!f };
   }, { sel: form.selector, ms: MSG_SELECTORS }).catch(() => ({ msgs: [], invalid: [], novalidate: false, present: false }));
+  // An error can stand anywhere, in an element no list of class names knows: what is new on the page and reads like one.
+  if (!state.msgs.some((m) => ERROR_RE.test(m))) state.msgs.push(...(await linesOf(page)).filter((l) => !lines.has(l) && ERROR_RE.test(l)).slice(0, 2));
   const message = state.msgs.join(' | ');
   return {
     writes, message, disabled, url: page.url(), navigated: page.url() !== before,
@@ -180,28 +195,36 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
     page.on('dialog', (d) => (d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {})); // "leave without saving?": yes, or the next page never opens
     for (const form of forms) {
       const fields = tech.formFields(form.html);
-      const items = tech.formItems(form.name, form.html, { bva }).slice(0, maxItemsPerForm);
+      const urls = new Set(fields.filter(wantsUrl).map((f) => f.name));
+      // A short text is no address: refused for that, it says nothing about the length.
+      const items = tech.formItems(form.name, form.html, { bva }).filter((i) => !(urls.has(i.field) && i.expect === 'accept' && String(i.value).length <= 24)).slice(0, maxItemsPerForm);
       const res = { name: form.name, page: form.page, fields: fields.map((f) => f.name), control: null, items: [], rest: [] };
       out.forms.push(res);
+      if (storageState && changesPassword(form.html)) { res.control = { verdict: 'skip', why: 'it changes the password of the test account, which the other tests need' }; continue; }
       if (!fields.length) { res.control = { verdict: 'skip', why: 'no field with a constraint' }; continue; }
       try {
+      const folded = new Set();
       const once = async (target, value, omit) => {
         n++;
-        await page.goto(form.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        const open = () => page.goto(form.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        // The last answer may still be moving the page on by itself: then it is opened once more.
+        await open().catch(async (e) => { if (!/interrupted by another navigation|ERR_ABORTED/.test(e.message)) throw e; await settled(page, 3000); await open(); });
         await settled(page, 5000);
         if (!(await page.locator(form.selector).count())) await drawn(page);
         if (!(await page.locator(form.selector).count())) return { prevented: null, o: null, missing: true };
+        const opened = page.url(); // a list that sends the form by itself moves the page on before the button is clicked
         let prevented = null, lost = '';
         const same = fields.find((f) => f.name === target && f.secret); // "repeat the password" gets the same value
         for (const f of fields) {
           const isTarget = target && (f.name === target || (same && f.secret));
-          const r = await fill(page, form.selector, f, isTarget ? sameLengthUnique(value, n, f) : uniqueValue(f, n), isTarget && omit);
+          const r = await fill(page, form.selector, f, isTarget ? sameLengthUnique(value, n, f) : uniqueValue(f, n), isTarget && omit, folded);
           if (r.missing) lost = r.why;
+          if (r.hidden && isTarget) lost = 'this field shows only after another choice';
           if (isTarget && (r.prevented || !r.ok)) prevented = r.why;
         }
         if (lost) return { prevented: null, o: null, missing: true, why: lost };
         res.rest = await fillRest(page, form.selector, fields.map((f) => f.name), n);
-        return { prevented, o: await submitAndObserve(page, form, origin) };
+        return { prevented, o: await submitAndObserve(page, form, origin, opened) };
       };
       onProgress({ step: 'form', text: `Form "${form.name}": control submission` });
       const c = await once(null);
@@ -228,4 +251,4 @@ async function run({ forms = [], origin, launch = null, bva = 2, maxItemsPerForm
   return out;
 }
 
-module.exports = { run, verdict, uniqueValue, sameLengthUnique, ERROR_RE, SUCCESS_RE };
+module.exports = { changesPassword, run, verdict, uniqueValue, sameLengthUnique, ERROR_RE, SUCCESS_RE };

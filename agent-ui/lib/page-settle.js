@@ -20,6 +20,12 @@ function watch(page) {
     s.open.add(r); s.last = Date.now();
   });
   const done = (r) => { if (s.open.delete(r)) s.last = Date.now(); };
+  // The page got the answer and does not read it (a save that only looks at the status): the browser never says that this
+  // request has finished. A small answer that has come is over soon after its headers.
+  page.on('response', (res) => {
+    const r = res.request(), n = Number(res.headers()['content-length']);
+    if (s.open.has(r) && /^(xhr|fetch)$/.test(r.resourceType()) && n >= 0 && n < 100000) setTimeout(() => done(r), 400).unref();
+  });
   page.on('requestfinished', done);
   page.on('requestfailed', done);
   return s;
@@ -65,4 +71,4 @@ async function drawn(page, ms = 4000) {
 /** Is there something on the page to use, and no sign that it is still loading? */
 const shown = (page) => page.evaluate(LOOK).catch(() => false);
 
-module.exports = { drawn, settled, shown, watch };
+module.exports = { LIVE, drawn, settled, shown, watch };

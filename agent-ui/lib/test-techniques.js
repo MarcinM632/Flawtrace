@@ -379,7 +379,7 @@ function formFields(html) {
     const a = attrs('<select' + m[1] + '>');
     const name = fieldName(a.name) || fieldId(a.id) || a.formcontrolname || a['data-testid'] || a['aria-label'] || a.id;
     if (!name || name === true) continue;
-    const opts = [...m[2].matchAll(/<\s*option\b([^>]*)>([^<]*)/gi)].map((o) => { const oa = attrs('<option' + o[1] + '>'); return oa.value !== undefined && oa.value !== true ? String(oa.value) : o[2].trim(); }).filter((v) => v !== '');
+    const opts = [...m[2].matchAll(/<\s*option\b([^>]*)>([^<]*)/gi)].filter((o) => attrs('<option' + o[1] + '>').disabled === undefined).map((o) => { const oa = attrs('<option' + o[1] + '>'); return oa.value !== undefined && oa.value !== true ? String(oa.value) : o[2].trim(); }).filter((v) => v !== '');
     add({ name: String(name), in: 'form', required: a.required !== undefined && a.required !== 'false', type: 'string', ...(opts.length ? { enum: opts } : {}) });
   }
   // Pola bez żadnego ograniczenia nie dają elementów pokrycia poza "valid" — zostawiamy tylko te z ograniczeniem.
