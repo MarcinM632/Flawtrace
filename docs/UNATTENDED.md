@@ -28,7 +28,8 @@ Panel podaje, ile decyzji sprawdzono, ile było złych i ile brakuje do dowodu. 
 najwyżej 2% decyzji może być złych (z pewnością 95%). Dwie drogi:
 - tryb Compare na własnych zadaniach;
 - `npm run eval:trust` w `agent-ui`: benchmark ze znanymi defektami, na prawdziwym modelu, **płatny**. Każdy przebieg
-  dopisuje linię do `eval/trust.jsonl` i podaje, ile jeszcze potrzeba i ile to w przybliżeniu kosztuje.
+  dopisuje linię do `eval/trust.jsonl` i podaje, ile jeszcze potrzeba i ile to w przybliżeniu kosztuje. Bez własnego
+  komputera: workflow „Trust measurement” na GitHubie (sekret `ANTHROPIC_API_KEY`; z zaznaczonym `stand_in` darmowa próba).
 
 **Dopóki dowodu nie ma, panel to mówi.** Zacznij od Compare.
 
