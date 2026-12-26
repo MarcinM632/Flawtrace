@@ -1,0 +1,50 @@
+name: Real applications
+
+# Quick test against real open-source applications (agent-ui/bench/apps.json), each in its own container. No model and no
+# tokens. It runs every Sunday and by hand; it fails when an application falls below its floor.
+on:
+  schedule:
+    - cron: '41 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Applications (comma separated), empty = all'
+        default: ''
+
+concurrency:
+  group: real-applications
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: agent-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Playwright and Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright
+          sudo apt-get update -q
+          npx playwright install --with-deps chromium
+      - name: Quick test on every application
+        env:
+          ONLY: ${{ inputs.only }}
+        run: node scripts/apps.js --mirror mirror.gcr.io --list --out apps.json ${ONLY:+--only "$ONLY"}
+      - name: A long run without a person
+        run: node scripts/soak.js --tests 150 --kill 8
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: applications-${{ github.run_id }}
+          path: agent-ui/apps.json
+          if-no-files-found: ignore

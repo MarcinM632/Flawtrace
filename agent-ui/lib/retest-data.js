@@ -98,4 +98,26 @@ function same(a, b, days, ids) {
   return sameText(a, b, days, ids);
 }
 
-module.exports = { learn, same, translator };
+/**
+ * The records a run made carry names like autotest-x-api01: repeated as they are, the application answers "already exists"
+ * and the failure cannot be seen again. This gives each such name another one of the same length and kind (letters stay
+ * letters, digits digits, capitals capitals), the same everywhere, and a name that begins like another still does.
+ */
+function fresh(value, salt) {
+  const crypto = require('crypto');
+  const rename = (s) => s.replace(/(autotest[-_])([a-z0-9]+(?:[-_][a-z0-9]+)*)/gi, (_, head, tail) => {
+    let out = '';
+    for (let i = 0; i < tail.length; i++) {
+      const ch = tail[i];
+      if (/[-_]/.test(ch)) { out += ch; continue; }
+      const n = crypto.createHash('sha1').update(`${salt}|${tail.slice(0, i + 1).toLowerCase()}`).digest()[0];
+      const now = /\d/.test(ch) ? String(n % 10) : 'abcdefghijklmnopqrstuvwxyz'[n % 26];
+      out += /[A-Z]/.test(ch) ? now.toUpperCase() : now;
+    }
+    return head + out;
+  });
+  const walk = (v) => (typeof v === 'string' ? rename(v) : Array.isArray(v) ? v.map(walk) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+  return walk(value);
+}
+
+module.exports = { fresh, learn, same, translator };

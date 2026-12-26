@@ -144,7 +144,7 @@ function ftRelated(i){
 function ftRenderList(){
   $('#ftListCount').textContent=FT.cases.length?String(FT.cases.length):'';
   $('#ftList').innerHTML=FT.cases.length?FT.cases.map(c=>`<div class="item ${c.id===FT.sel?'on':''}" data-ft="${c.id}" title="${esc(c.ticket)}">
-    <div class="top"><span class="tk">${esc(String(c.ticket).length>70?String(c.ticket).slice(0,69).trimEnd()+"…":c.ticket)}</span>${c.sample?'<span class="ft-tag">Sample</span>':''}${ftPill(c.status)}</div>
+    <div class="top"><span class="tk">${esc(String(c.ticket).length>70?String(c.ticket).slice(0,69).trimEnd()+"…":c.ticket)}</span>${c.sample?'<span class="ft-tag">Sample</span>':''}${ftEnd(c)}</div>
     <small>${esc(FT_STAGE_OF[c.stage]||'')}${c.stage?' · ':''}${new Date(c.createdAt).toLocaleString()} · ${ftMoney(c.costUsd)}</small></div>`).join('')
     :'<div class="list-empty">No full tests yet. Run the first one above.</div>';
   /* Test Flow is inside Full test now; the runs of its earlier chains stay readable from here. */
@@ -205,22 +205,38 @@ function ftAppLogHtml(v){
 function ftConfirmHtml(v){return ftAppLogHtml(v)+ftConfirmBody(v)}
 function ftConfirmBody(v){
   const c=v.confirm;
+  if(v.checking)return '<div class="ft-sub">Repeating the failed calls without the model, to see whether they fail again…</div>';
   if(c.status==='pending')return '<div class="ft-sub">Appears when the execution tracks have finished.</div>';
   if(c.status==='done'){
-    if(c.auto)return '<div class="ft-sub">Nothing failed, so nothing needed confirmation.</div>';
-    return ftCompareHtml(v)+'<ul class="ft-list">'+c.items.filter(i=>i.decision!=='defect').map(i=>`<li>Not a defect · ${i.layer.toUpperCase()} · ${esc(i.title)}</li>`).join('')+'</ul>'+(c.note?`<div class="ft-sub">Your note: ${esc(c.note)}</div>`:'')+ftDefectsHtml();
+    if(c.auto)return `<div class="ft-sub">${v.outcome==='reviewed'?'No test was executed: only the phases above ran.':v.gaps.length?'Nothing failed in what was tested.':'Nothing failed, so nothing needed confirmation.'}</div>`;
+    return ftCompareHtml(v)+ftAloneHtml(v)+'<ul class="ft-list">'+c.items.filter(i=>i.decision!=='defect').map(i=>`<li>Not a defect · ${i.layer.toUpperCase()} · ${esc(i.title)}</li>`).join('')+'</ul>'+(c.note?`<div class="ft-sub">Your note: ${esc(c.note)}</div>`:'')+ftDefectsHtml();
   }
   const broken=['api','ui'].filter(k=>['failed','cancelled'].includes(v.stages[k].status));
   return `<div class="ft-sub">Decide for each result: one row is one problem, the surest first. Confirmed defects go to the documentation, and autotests will assert the correct behaviour for them. Nothing is run again.</div>`
     +ftCompareHtml(v)+(broken.length?`<div class="ft-warn">${broken.map(k=>k.toUpperCase()).join(' and ')} track did not finish, so its results are missing.</div>`:'')
     +(c.items.some(i=>i.layer==='step')?'<div class="ft-sub">A STEP row is one of your own steps from the process draft. It is kept in this test, but not filed in the Bug registry: it has no calls or page steps to retest.</div>':'')
-    +c.items.map(i=>{const d=FT.decisions[i.id]||'defect';return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${i.layer.toUpperCase()}</span>${ftTags(i)}${ftSeenTag(v,i)}</div><b>${esc(i.title)}</b>${i.detail?`<div class="ft-sub">${esc(i.detail)}</div>`:''}${ftRelated(i)}${ftEvidence(i)}</div>
+    +ftAloneHtml(v)+c.items.filter(i=>!i.decision).map(i=>{const d=FT.decisions[i.id]||'defect';return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${i.layer.toUpperCase()}</span>${ftTags(i)}${ftSeenTag(v,i)}</div><b>${esc(i.title)}</b>${i.detail?`<div class="ft-sub">${esc(i.detail)}</div>`:''}${v.options.autopilot==='on'&&i.because?`<div class="ft-sub">Needs you: ${esc(i.because)}.</div>`:''}${ftRelated(i)}${ftEvidence(i)}</div>
       <div class="seg" data-ft-dec="${esc(i.id)}"><button data-v="defect" class="${d==='defect'?'on':''}">Defect</button><button data-v="not-defect" class="${d==='not-defect'?'on':''}">Not a defect</button></div></div>`}).join('')
     +`<div class="field"><label for="ftNote">Note <span class="opt">optional</span></label><textarea id="ftNote" rows="2" placeholder="Anything the autotests and the documentation should know."></textarea></div>
       <button class="go" data-ft-act="confirm">Confirm results</button>`;
 }
+/* What the app settled without a person: shown with the reason, and a person can take it back or agree. */
+function ftAloneHtml(v){
+  const l=v.confirm.items.filter(i=>i.auto==='confirmed'&&i.decision&&(v.options.autopilot==='on'||i.judged));if(!l.length)return '';
+  if(v.options.autopilot!=='on')return '';
+  return `<div class="ft-sub">Settled by the app: ${l.length}. Look at a few of them now and then: each answer counts for the trust figure below.</div>`+l.map(i=>`<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${i.layer.toUpperCase()}</span>${ftTags(i)}<span class="ft-tag ${i.decision==='defect'?'ok':'warn'}">${i.decision==='defect'?'Confirmed by the app':'Taken back by you'}</span></div><b>${esc(i.title)}</b><div class="ft-sub">${esc(i.because||'')}.</div>${ftEvidence(i)}</div>
+    <div class="seg" data-ft-judge="${esc(i.id)}"><button data-v="defect" class="${i.judged&&i.decision==='defect'?'on':''}">Right</button><button data-v="not-defect" class="${i.decision==='not-defect'?'on':''}">Not a defect</button></div></div>`).join('');
+}
+/* What the test planned and did not check. */
+function ftGapsHtml(v){
+  const g=v.gaps||[];if(!g.length)return '';
+  return `<div class="ft-gaps"><b>Not tested</b><div class="ft-sub">This test says nothing about these parts:</div><ul>${g.map(x=>`<li><b>${esc(x.what)}</b>: ${esc(enS(x.why))}</li>`).join('')}</ul></div>`;
+}
+/* The end of a test in one word: a test with gaps is never shown as plainly done. */
+const FT_OUT={defects:['p-failed','Defects found'],incomplete:['p-queued','Incomplete'],passed:['p-done','Passed'],reviewed:['p-done','Reviewed']};
+const ftEnd=c=>{const o=c.status==='done'&&FT_OUT[c.outcome];return o?`<span class="pill ${o[0]}"><span class="d"></span>${o[1]}</span>`:ftPill(c.status)};
 /* Confirmed defects: filed in Jira with the evidence, retested without a model after the fix (lib/defects.js). */
-const FT_DSTATE={open:['Open',''],retesting:['Retesting…',''],reproduces:['Still reproduces','warn'],fixed:['No longer reproduces','ok']};
+const FT_DSTATE={open:['Open',''],retesting:['Retesting…',''],reproduces:['Still reproduces','warn'],fixed:['No longer reproduces','ok'],rejected:['Not a defect after all','warn']};
 function ftDefectsHtml(){
   const ds=FT.defects||[];if(!ds.length)return '';
   const can=ds.some(d=>d.state!=='fixed'&&!d.retestable&&d.state!=='retesting'&&!d.pending);
@@ -228,7 +244,7 @@ function ftDefectsHtml(){
     +'<div class="ft-sub">Confirmed defects. A retest replays the steps of the run without a model (API calls over HTTP, browser actions in a fresh browser) and looks for the same faulty behaviour. It also runs by itself when the Jira issue moves to a done status, or when a push names the issue and its commit is deployed.</div>'
     +ds.map(d=>{const [st,cl]=FT_DSTATE[d.state]||[d.state,''];const last=d.retests[0];
       return `<div class="ft-item"><div class="ft-main"><div class="ft-tags"><span class="rv-kind">${d.layer.toUpperCase()}</span><span class="ft-tag ${cl}">${esc(st)}</span>${d.jira?`<a href="${esc(d.jira.url)}" target="_blank" rel="noopener">${esc(d.jira.key)}</a>${d.jira.status?` <span class="muted-note">${esc(d.jira.status)}</span>`:''}`:''}${d.azure?` <a href="${esc(d.azure.url)}" target="_blank" rel="noopener">Azure #${esc(d.azure.id)}</a>`:''}${d.linear?` <a href="${esc(d.linear.url)}" target="_blank" rel="noopener">${esc(d.linear.id)}</a>`:''}</div>
-        <b>${esc(d.title)}</b>${ftShots(d.shots,f=>'/api/defects/'+encodeURIComponent(d.id)+'/shots/'+encodeURIComponent(f))}${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
+        <b>${esc(d.title)}</b>${d.sameAs?'<div class="ft-sub">The same as a defect found before, which is still open, so no second issue was filed.</div>':''}${d.filing?`<div class="ft-sub">Waiting to be filed${d.filing.error?': '+esc(d.filing.error):''}.</div>`:''}${d.fileError?`<div class="ft-warn">Could not be filed: ${esc(d.fileError)}</div>`:''}${ftShots(d.shots,f=>'/api/defects/'+encodeURIComponent(d.id)+'/shots/'+encodeURIComponent(f))}${last?`<div class="ft-sub">Last retest (${esc(last.reason)}, ${new Date(last.at).toLocaleString()}): <b>${esc(last.result)}</b>, ${esc(last.why)}${last.commentError?` <span class="ft-warn">Jira comment failed: ${esc(last.commentError)}</span>`:''}</div>`:''}
         ${d.pending?`<div class="ft-sub">Retest queued: ${esc(d.pending.reason)}${d.pending.note?', '+esc(d.pending.note):''}</div>`:''}${d.retestable?`<div class="ft-sub">No retest without a model: ${esc(d.retestable)}.</div>`:''}</div>
         <div class="ft-side"><button class="btn sm" data-df-file="${esc(d.id)}" ${d.jira||!FT.jira?'disabled':''} title="${FT.jira?'':'Connect Jira with a token under Sources'}">${d.jira?'Filed':'File in Jira'}</button>
         ${FT.azure||d.azure?`<button class="btn sm" data-df-azure="${esc(d.id)}" ${d.azure?'disabled':''}>${d.azure?'In Azure':'File in Azure'}</button>`:''}
@@ -305,12 +321,12 @@ function ftRenderDetail(){
   const pst=v.pause&&/^step:/.test(v.pause.stage)?((v.options.steps||[]).find(x=>x.id===v.pause.stage.slice(5))||null):null;
   const pname=pst?pst.name:(FT_STAGE_OF[v.pause&&v.pause.stage]||'Flow');
   const pause=v.pause&&v.pause.stage==='login'?`<div class="ft-pause"><b>Sign-in</b>: ${esc(v.pause.reason)}${ftLoginHtml(v)}
-    <div class="ft-actions"><button class="go" data-ft-act="retry">Sign in and go on</button><button class="btn" data-ft-act="continue">Go on without a login</button></div></div>`:v.pause?`<div class="ft-pause"><b>${esc(pname)}</b>: ${esc(v.pause.reason)}
+    <div class="ft-actions"><button class="go" data-ft-act="retry">Sign in and go on</button><button class="btn" data-ft-act="continue">Go on without a login</button></div></div>`:v.pause?`<div class="ft-pause"><b>${esc(pname)}</b>: ${esc(v.pause.reason)}${v.pause.retryAt?`<div class="ft-sub">It tries again by itself at ${new Date(v.pause.retryAt).toLocaleTimeString()} (try ${esc(v.pause.retry)}).</div>`:''}
     <div class="ft-actions">${v.pause.actions.includes('continue')?`<button class="go" data-ft-act="continue">${v.pause.stage==='env'?'Run anyway':v.pause.stage==='data'?'Go on without data':pst&&pst.kind==='human'?'Go on':'Continue'}</button>`:''}${v.pause.actions.includes('retry')?`<button class="btn" data-ft-act="retry">${v.pause.stage==='env'?'Check again':v.pause.stage==='data'?'Try again':pst?'Retry this step':'Retry this phase'}</button>`:''}</div></div>`:'';
   const origin=v.options.rerunOf?`<div class="ft-sub ft-origin">Run again from ${esc(FT_FROM_NAME[v.options.rerunOf.from]||v.options.rerunOf.from)}. The earlier phases are kept from <button class="linkish" data-ft-go="${esc(v.options.rerunOf.id)}">the earlier test</button>.</div>`:'';
   const gate=v.static&&v.static.verdict?`<span class="rv-kind">${esc(enS(v.static.verdict))}</span>`:'';
-  box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftPill(v.status)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}${v.costUsd&&(FT.defects||[]).length?' · '+ftMoney(v.costUsd/FT.defects.length)+' per confirmed defect':''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
-  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}${v.pause&&v.pause.stage==='login'?'':ftLoginHtml(v)}${origin}
+  box.innerHTML=`<div class="panel-h"><h2>${esc(v.ticket)}</h2>${ftEnd(v)}<span class="grow"></span><span class="muted-note">${ftMoney(v.costUsd)}${v.options.budgetUsd?' of '+ftMoney(v.options.budgetUsd):''}${v.costUsd&&(FT.defects||[]).length?' · '+ftMoney(v.costUsd/FT.defects.length)+' per confirmed defect':''}</span>${busy?'<button class="btn sm danger" data-ft-act="stop">Stop</button>':''}</div>
+  <div class="panel-b ft-body">${v.sample?'<div class="ft-sample"><b class="tip-anchor">Sample data</b><span class="help">Written by hand from the demo shop\'s known defects, not from a live run. It never feeds the lessons, defects or accuracy figures.</span> <button class="btn sm" type="button" data-ft-sample-del>Remove sample</button></div>':''}${pause}${v.pause&&v.pause.stage==='login'?'':ftLoginHtml(v)}${origin}${ftGapsHtml(v)}
     <h5 class="ft-h">1 · Run ${gate}</h5>${ftStepRows(v,'start')}${ftRowsWith(v,FT_STAGES.slice(0,4))}${ftEnvRow(v)}${ftDataRow(v)}${FT_STAGES.slice(4).map(s=>ftStageRow(v,s)).join('')}${ftStepRows(v,'execute')}
 ${!busy&&!v.sample?ftRerunHtml(v):''}
     <h5 class="ft-h">2 · Confirm results</h5>${ftConfirmHtml(v)}${ftStepRows(v,'confirm')}
@@ -356,7 +372,25 @@ async function ftLoadAccuracy(){
     :`<div class="acc-foot"><span>No decisions yet: confirm the results of a Full test and precision shows here.</span><span>${bl}</span></div>`;
   if(b.latest&&b.latest.efficiency)box.insertAdjacentHTML('beforeend',ftEffHtml(b.latest.efficiency));
   if(sp)box.insertAdjacentHTML('beforeend',ftSpendHtml(sp));
+  ftLoadAuto();
   ftBench();
+}
+/* Working without a person: the mode, where confirmed defects go, and how far the app can be trusted (lib/autopilot.js). */
+const FT_AUTO=[['off','You decide','You decide on every result.'],['compare','Compare','You still decide on every result. The app writes down what it would have said and compares it with you.'],['on','Without you','The app confirms what it is sure of and calls you only for the rest.']];
+async function ftLoadAuto(save){
+  const box=$('#ftAuto');if(!box)return;
+  let a;try{a=await api('/api/autopilot',save?{method:'POST',body:JSON.stringify(save)}:undefined)}catch(e){if(save)toast(e.message,'bad');return}
+  const pc=x=>(Math.round(x*1000)/10)+'%',t=a.trust,b=a.bench,line=(name,r)=>r.judged?`${name}: ${r.judged} checked, ${r.wrong} wrong; at most ${pc(r.upper)} can be wrong.${r.proven?' Proven.':` ${r.missing} more without a mistake to prove ${pc(r.target)}.`}`:`${name}: nothing checked yet, ${r.missing} without a mistake needed to prove ${pc(r.target)}.`;
+  const proven=t.proven||b.proven;
+  box.innerHTML=`<div class="seg" role="group" aria-label="Who decides">${FT_AUTO.map(([k,n,d])=>`<button type="button" data-auto-mode="${k}" title="${esc(d)}" class="${a.mode===k?'on':''}" aria-pressed="${a.mode===k}">${n}</button>`).join('')}</div>
+    <div class="ft-sub">${esc((FT_AUTO.find(x=>x[0]===a.mode)||FT_AUTO[0])[2])}</div>
+    ${a.mode==='on'?`<div class="field"><label for="ftFileTo">File confirmed defects in</label><select id="ftFileTo"><option value="">Nowhere, keep them here</option>${[['jira','Jira'],['azure','Azure Boards'],['linear','Linear']].map(([k,n])=>`<option value="${k}" ${a.fileTo===k?'selected':''} ${a.trackers[k]?'':'disabled'}>${n}${a.trackers[k]?'':' (not connected)'}</option>`).join('')}</select></div>`:''}
+    <div class="ft-sub">${esc(line('In your tests',t))}</div><div class="ft-sub">${esc(line('In the benchmark',b))}</div>
+    ${a.mode==='on'&&!proven?'<div class="ft-warn">Not proven yet: look at what it settles, or use Compare first.</div>':''}`;
+  box.querySelectorAll('[data-auto-mode]').forEach(x=>{x.onclick=()=>{
+    if(x.dataset.autoMode==='on'&&a.mode!=='on'&&!proven&&!confirm('It is not proven yet how often the app is right on its own. Switch it on anyway? You can take back each decision.'))return;
+    ftLoadAuto({mode:x.dataset.autoMode})}});
+  const f=$('#ftFileTo');if(f)f.onchange=()=>ftLoadAuto({fileTo:f.value});
 }
 /* How each phase of the last benchmark worked (lib/stage-efficiency.js): tokens, turns, tool calls, skills, problems left. */
 function ftEffHtml(e){
@@ -552,6 +586,10 @@ $('#ftDetail').onclick=async e=>{
     try{const d=await post('/api/defects/'+id+'/'+(retest?'retest':'file'),retest?ftLogin():{});toast(retest?'Retest: '+((d.retests[0]||{}).result||d.state):'Filed: '+d.jira.key)}catch(err){toast(err.message,'err')}
     await ftRefresh(true);return;
   }
+  const jd=e.target.closest('[data-ft-judge] button');
+  if(jd){const item=jd.parentElement.dataset.ftJudge,to=jd.dataset.v;
+    if(to==='not-defect'&&!confirm('Take this decision back? If an issue was filed, it gets a comment that says so.'))return;
+    try{FT.view=await api('/api/fulltest/'+FT.sel+'/judge',{method:'POST',body:JSON.stringify({item,decision:to})});await ftRefresh(true);ftLoadAuto()}catch(x){toast(x.message,'bad')}return}
   const dec=e.target.closest('[data-ft-dec] button');
   if(dec){const id=dec.parentNode.dataset.ftDec;FT.decisions[id]=dec.dataset.v;dec.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===dec));return}
   const at=e.target.closest('[data-ft-at]');

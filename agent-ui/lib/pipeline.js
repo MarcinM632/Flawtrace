@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const F = require('./findings');
+const AP = require('./autopilot');
 /** One ticket across runs: its key (PRJ-123) when it has one, else its text. */
 const ticketKey = (t) => { const m = String(t || '').match(/^\s*([A-Z][A-Z0-9_]+-\d+)\b/); return m ? m[1] : String(t || '').trim().toLowerCase().replace(/\s+/g, ' '); };
 
@@ -156,11 +157,12 @@ function docModel(c, info) {
   if (info.design) add('Test design', ['Points of the blackbox design that was executed:'], info.design);
   if (c.confirm.status === 'done') {
     const own = c.confirm.items.filter((i) => i.layer !== 'step');
-    const defects = own.filter((i) => i.decision === 'defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}${i.detail ? ' (' + i.detail + ')' : ''}`);
+    const defects = own.filter((i) => i.decision === 'defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}${i.detail ? ' (' + i.detail + ')' : ''}${i.auto === 'confirmed' && !i.judged ? ' (confirmed by the app itself)' : ''}`);
     const noise = own.filter((i) => i.decision === 'not-defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}`);
-    add('Results confirmed by the tester', [c.confirm.auto ? 'Nothing failed, so nothing needed confirmation.' : '', c.confirm.note ? 'Tester note: ' + c.confirm.note : ''],
+    add(c.confirm.alone ? 'Results confirmed without a person' : 'Results confirmed by the tester', [c.confirm.auto ? 'Nothing failed, so nothing needed confirmation.' : '', c.confirm.note ? 'Tester note: ' + c.confirm.note : ''],
       [...defects.map((x) => 'Defect: ' + x), ...noise.map((x) => 'Not a defect: ' + x)]);
   }
+  if ((c.gaps || []).length) add('Not tested', ['What this test planned and did not check. It says nothing about these parts:'], c.gaps.map((g) => `${g.what}: ${g.why}`));
   const at = c.autotests || {};
   const atRows = ['api', 'ui'].filter((k) => at[k]).map((k) => `${k.toUpperCase()}: ${at[k].state}${at[k].runId ? ' (run ' + at[k].runId + ')' : ''}${at[k].error ? ', ' + at[k].error : ''}`);
   add('Automated tests', [atRows.length ? '' : 'No autotests were created from this flow.'], atRows);
@@ -293,6 +295,10 @@ function create(deps) {
   const LOGIN_MSG = 'The logins of this test were kept only in memory and are gone since the app restarted. Enter them again and retry, or continue without signing in.';
   const needsLogin = (c) => !!c.options.ui && !!(c.options.signIn || c.options.users) && !creds.has(c.id);
 
+  /** off | compare | on: asked for with the test, else the setting of the app (lib/autopilot.js). */
+  const modeFor = (asked) => (AP.MODES.includes(asked) ? asked : deps.autopilot ? deps.autopilot().mode : 'off');
+  const alone = (c) => (c.options || {}).autopilot === 'on';
+
   /** Creates a case and starts it. opts: { whitebox: 'auto'|'skip', family: 'core'|'svc'|'mcp', agents: { phase: agent }, analysis, api, ui, url, budgetUsd, username, password, userLabel, users, commit, expectVersion, waitDeployMin, prUrl } */
   function createCase(task, details, opts = {}) {
     const raw = String(task || '').trim();
@@ -325,7 +331,7 @@ function create(deps) {
       id, ticket: short, taskText: longText, createdAt: now(), updatedAt: now(), status: 'running', pause: null,
       options: { whitebox: want.whitebox ? 'auto' : 'skip', family, analysis: want.analysis, api: want.api, ui: want.ui, static: want.static, design: want.design, url, ...(Object.keys(agents).length ? { agents } : {}), ...(route ? { route: route.address } : {}), budgetUsd: Math.max(0, Number(opts.budgetUsd) || 0),
         ...(String(opts.commit || '').trim() ? { commit: String(opts.commit).trim().slice(0, 40) } : {}), ...(String(opts.expectVersion || '').trim() ? { expectVersion: String(opts.expectVersion).trim().slice(0, 80) } : {}),
-        ...(dataSet ? { dataSet } : {}), ...(at ? { at } : {}),
+        ...(dataSet ? { dataSet } : {}), ...(at ? { at } : {}), ...(modeFor(opts.autopilot) === 'off' ? {} : { autopilot: modeFor(opts.autopilot) }),
         ...(Number(opts.waitDeployMin) > 0 ? { waitDeployMin: Math.min(120, Number(opts.waitDeployMin)) } : {}),
         ...(/^https:\/\/\S+$/.test(String(opts.prUrl || '').trim()) ? { prUrl: String(opts.prUrl).trim().slice(0, 500) } : {}) },
       stages: null, steps: {},
@@ -406,7 +412,7 @@ function create(deps) {
     const s = c.stages[key];
     try {
       const m = startRun(agentKey, ticketText, notes, { source: 'fulltest:' + c.id, ...rest });
-      s.runId = m.id; s.status = 'running'; s.startedAt = now(); s.note = '';
+      s.runId = m.id; if (!(c.runIds || (c.runIds = [])).includes(m.id)) c.runIds.push(m.id); s.status = 'running'; s.startedAt = now(); s.note = '';
     } catch (e) { s.status = 'failed'; s.note = 'Could not start: ' + clip((e && e.message) || e, 200); s.finishedAt = now(); }
   }
   const files = (...f) => f.filter((x) => x && x.text).map((x) => ({ name: x.name, buffer: Buffer.from(x.text, 'utf8'), binary: false }));
@@ -440,7 +446,15 @@ function create(deps) {
   const report = (c, k) => { const m = runMeta(c.stages[k].runId); return m ? String(m.report || '') : ''; };
   const usable = (m) => !!m && !!m.report && !/PRZERWANO/i.test(m.reportStatus || '');
 
-  const pause = (c, stage, reason, actions) => { c.status = 'paused'; c.pause = { stage, reason, actions }; };
+  // Without a person a pause is tried again by itself, later each time; after the last try, and for what only a person can
+  // decide (a budget, a task that cannot be built), it waits as before.
+  const RETRY_MS = deps.retryMs || AP.waits([60000, 5 * 60000, 15 * 60000]);
+  const pause = (c, stage, reason, actions) => {
+    c.status = 'paused'; c.pause = { stage, reason, actions };
+    if (!alone(c) || c.sample || !actions.includes('retry') || stage === 'login') return;
+    const tries = c.tries || (c.tries = {}), n = tries[stage] || 0;
+    if (n < RETRY_MS.length) { tries[stage] = n + 1; c.pause.retryAt = now() + RETRY_MS[n]; c.pause.retry = `${n + 1} of ${RETRY_MS.length}`; }
+  };
   const overBudget = (c) => c.options.budgetUsd > 0 && c.costUsd >= c.options.budgetUsd + (c.ack.budget || 0);
 
   /**
@@ -666,6 +680,7 @@ function create(deps) {
     if (st.api.status === 'pending' || st.ui.status === 'pending') {
       if (overBudget(c)) { pause(c, 'execute', BUDGET_MSG, ['continue', 'stop']); save(c); return; }
       // The logins are kept in memory only: after a restart of the app the UI track would run as a visitor.
+      if (st.ui.status === 'pending' && needsLogin(c) && deps.loginFor) setLogin(c, deps.loginFor(c.id)); // a push rule keeps its sign-in sealed
       if (st.ui.status === 'pending' && needsLogin(c) && !c.ack.login) { pause(c, 'login', LOGIN_MSG, ['retry', 'continue', 'stop']); save(c); return; }
       // 4a. Is the environment ready (up, the sign-in and the key work, the right version deployed)? Seconds, no model.
       if (!envReady(c)) { save(c); return; }
@@ -687,7 +702,10 @@ function create(deps) {
     if (st.api.status === 'running' || st.ui.status === 'running' || stepsRunning(c, 'execute')) { save(c); return; }
     if (!runSteps(c, 'execute', ctx)) { save(c); return; }
 
-    // 5. The user confirms what the tracks found.
+    // Without a person: a track that broke (a lost run, a model that did not answer) is run again, twice at most, before anything is decided.
+    if (alone(c) && c.confirm.status === 'pending' && retryTracks(c)) { save(c); return; }
+
+    // 5. What the tracks found: the user confirms it, or the app what is certain (lib/autopilot.js).
     if (c.confirm.status === 'pending') {
       const am = runMeta(st.api.runId), um = runMeta(st.ui.runId);
       const calls = am && deps.callsOf ? deps.callsOf(am.id) : null;
@@ -695,19 +713,74 @@ function create(deps) {
       const stepItems = ((c.options && c.options.steps) || []).filter((x) => x.slot !== 'confirm' && c.steps[x.id] && ['fail', 'broken'].includes(c.steps[x.id].result))
         .map((x) => ({ id: 'step:' + x.id, layer: 'step', title: `${x.name}: ${c.steps[x.id].result === 'fail' ? 'failed' : 'did not finish'}`, detail: c.steps[x.id].note || '', runId: c.steps[x.id].runId || '' }));
       const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id, ...withShots(i, um) })) : []), ...stepItems];
+      if (!repeated(c, items)) { save(c); return; }
       const broken = ['api', 'ui'].filter((k) => st[k].status === 'failed' || st[k].status === 'cancelled');
       st.api.note = st.api.note || (am ? `${am.reportStatus || am.status}, ${items.filter((i) => i.layer === 'api').length} error(s)` : '');
       st.ui.note = st.ui.note || (um ? `${um.reportStatus || um.status}, ${items.filter((i) => i.layer === 'ui').length} failed${um.partial ? ', PARTIAL: ' + um.partial : ''}` : '');
       const seen = new Map(); // errors in the log of the application, each once, whichever track met it
       for (const e of [...((am && am.appLog) || []), ...((um && um.appLog) || [])]) if (!seen.has(e.sig)) seen.set(e.sig, { text: e.text, times: e.times });
       if (seen.size) c.appLog = [...seen.values()].slice(0, 20);
-      c.confirm.items = F.review(items, sm && sm.report ? F.staticTexts(sm.report) : []).map((i) => ({ ...i, decision: '' }));
-      if (!items.length && !broken.length && !st.ui.partial) { c.confirm.status = 'done'; c.confirm.auto = true; }
-      else { c.confirm.status = 'waiting'; c.status = 'waiting'; save(c); return; }
+      c.gaps = AP.gaps(c, { meta: { api: am, ui: um }, calls, parseReport, notChecked: require('./uitest').notChecked });
+      const mode = (c.options || {}).autopilot || 'off', found = (c.repeats && c.repeats.results) || {};
+      const judged = mode === 'off' ? items : items.map((i) => ({ ...i, ...AP.judge(i, { meta: i.layer === 'ui' ? um : am, repeat: found[i.id] || null }) }));
+      delete c.repeats;
+      c.confirm.items = F.review(judged, sm && sm.report ? F.staticTexts(sm.report) : []).map((i) => ({ ...i, decision: mode === 'on' && i.auto === 'confirmed' ? 'defect' : '' }));
+      const open = c.confirm.items.filter((i) => !i.decision), noCalls = c.gaps.some((g) => /made no (call|check)/.test(g.why));
+      // Alone, a test with gaps ends too, as incomplete: waiting for a person would not fill them.
+      if (!open.length && (mode === 'on' || (!broken.length && !st.ui.partial && !noCalls))) {
+        c.confirm.status = 'done'; c.confirm.at = now();
+        if (!items.length) c.confirm.auto = true; else c.confirm.alone = true;
+      }
+      if (c.confirm.items.length > open.length) settle(c); // the certain ones do not wait for the rest
+      if (c.confirm.status !== 'done') { c.confirm.status = 'waiting'; c.status = 'waiting'; save(c); return; }
     }
     // The tester's steps placed after the confirmation.
     if (!runSteps(c, 'confirm', ctx)) { save(c); return; }
     c.status = 'done'; save(c);
+  }
+
+  /** What was decided goes to the lessons and the defects (idempotent per result: called again after a person decided the rest). */
+  function settle(c) {
+    if (c.sample) return;
+    if (deps.lessons && c.confirm.status === 'done') { try { deps.lessons.record({ ticket: c.ticket, items: c.confirm.items, note: c.confirm.note }); } catch (_) { /* a lesson is never worth failing the confirmation */ } }
+    // Confirmed defects become retestable records (lib/defects.js); the UI login goes along, in memory only.
+    if (deps.onConfirmed) { try { deps.onConfirmed(c, creds.get(c.id) || null); } catch (_) { /* never worth failing the confirmation */ } }
+  }
+
+  /** Runs a broken execution track again, twice at most. True when one was started again. */
+  function retryTracks(c) {
+    const tries = c.tries || (c.tries = {});
+    const keys = ['api', 'ui'].filter((k) => c.stages[k].status === 'failed' && (tries['track-' + k] || 0) < 2);
+    if (!keys.length || overBudget(c)) return false;
+    for (const k of keys) { tries['track-' + k] = (tries['track-' + k] || 0) + 1; c.stages[k] = again(c.stages[k]); }
+    c.env = null; if (c.ack) c.ack.env = false; // whatever broke the run may have been the environment
+    setImmediate(() => { try { advance(c); } catch (_) { /* the next tick tries again */ } });
+    return true;
+  }
+
+  const repeating = new Map(); // caseId -> token of the check that runs now: after a restart there is none and it starts again
+  /**
+   * The app repeats the calls of each API result, without a model, while the data of the test still exists. True when done
+   * (or not needed). A UI result was repeated at the end of its run (lib/ui-confirm.js).
+   */
+  function repeated(c, items) {
+    if (((c.options || {}).autopilot || 'off') === 'off' || !deps.repeat) return true;
+    const api = items.filter((i) => i.layer === 'api' && (i.evidence || []).length && i.confidence !== 'check');
+    if (!api.length || (c.repeats && c.repeats.done)) return true;
+    if (repeating.has(c.id)) return false;
+    const token = crypto.randomBytes(4).toString('hex'); repeating.set(c.id, token);
+    (async () => {
+      const results = {};
+      for (const i of api) { try { results[i.id] = await deps.repeat(c, i); } catch (e) { results[i.id] = { result: 'inconclusive', why: clip((e && e.message) || e, 200) }; } }
+      return results;
+    })().then((results) => {
+      if (repeating.get(c.id) !== token) return;
+      repeating.delete(c.id);
+      if (TERMINAL.has(c.status)) return;
+      c.repeats = { done: true, results };
+      try { advance(c); } catch (_) { /* the next tick tries again */ }
+    });
+    return false;
   }
 
   /* ---- user actions ---- */
@@ -750,18 +823,32 @@ function create(deps) {
     if (action === 'confirm') {
       if (c.status !== 'waiting') throw Object.assign(new Error('There is nothing to confirm now.'), { status: 409 });
       const dec = (b.decisions && typeof b.decisions === 'object') ? b.decisions : {};
-      c.confirm.items.forEach((i) => { i.decision = dec[i.id] === 'not-defect' ? 'not-defect' : 'defect'; });
+      for (const i of c.confirm.items) {
+        // What the app settled itself stays, unless the person says otherwise about it.
+        if (i.auto === 'confirmed' && i.decision && !dec[i.id]) continue;
+        const was = i.decision;
+        i.decision = dec[i.id] === 'not-defect' ? 'not-defect' : 'defect';
+        if (i.auto) i.judged = true;
+        if (was === 'defect' && i.decision === 'not-defect' && deps.onOverruled) { try { deps.onOverruled(c, i); } catch (_) { /* the decision itself counts */ } }
+      }
       c.confirm.note = clip(b.note, 1000); c.confirm.status = 'done'; c.confirm.at = now();
       // The tester's steps placed after the confirmation run before the test is announced as done.
       const later = !c.sample && stepList(c, 'confirm').some((x) => c.steps[x.id] && c.steps[x.id].status === 'pending');
       c.status = later ? 'running' : 'done'; save(c);
       // A sample (lib/sample-case.js) stops here: it is no evidence about the user's product.
       if (c.sample) return view(c);
-      // What the tester decided is kept for the next runs (confirmed defects, false alarms).
-      if (deps.lessons) { try { deps.lessons.record({ ticket: c.ticket, items: c.confirm.items, note: c.confirm.note }); } catch (_) { /* a lesson is never worth failing the confirmation */ } }
-      // Confirmed defects become retestable records (lib/defects.js); the UI login goes along, in memory only.
-      if (deps.onConfirmed) { try { deps.onConfirmed(c, creds.get(c.id) || null); } catch (_) { /* never worth failing the confirmation */ } }
+      settle(c);
       if (later) advance(c);
+      return view(c);
+    }
+    // A person looks at what the app settled alone: agrees, or takes it back. Both count for the trust (lib/autopilot.js).
+    if (action === 'judge') {
+      const i = c.confirm.items.find((x) => x.id === b.item);
+      if (!i || i.auto !== 'confirmed') throw Object.assign(new Error('The app did not settle that result itself.'), { status: 404 });
+      const was = i.decision;
+      i.decision = b.decision === 'not-defect' ? 'not-defect' : 'defect'; i.judged = true;
+      if (was !== i.decision && i.decision === 'not-defect' && deps.onOverruled) deps.onOverruled(c, i);
+      save(c); if (was !== i.decision) settle(c);
       return view(c);
     }
     throw Object.assign(new Error('Unknown action'), { status: 400 });
@@ -877,11 +964,11 @@ function create(deps) {
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
       ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, ...(c.appLog ? { appLog: c.appLog } : {}), env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, data: c.data ? { status: c.data.status, text: c.data.text, records: c.data.snapshot ? c.data.snapshot.records.length : 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
-      hasLogin: creds.has(c.id), needsLogin: needsLogin(c),
+      hasLogin: creds.has(c.id), needsLogin: needsLogin(c), gaps: c.gaps || [], outcome: AP.outcome(c), checking: repeating.has(c.id),
     };
   }
   // The history needs a few fields: no view() per case, whose comparison with earlier runs scans every case again.
-  const list = () => [...cases.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => { refresh(c); return { id: c.id, ...(c.sample ? { sample: true } : {}), ticket: c.ticket, status: c.status, createdAt: c.createdAt, costUsd: Math.round(c.costUsd * 1e4) / 1e4, stage: currentStage(c) }; });
+  const list = () => [...cases.values()].sort((a, b) => b.createdAt - a.createdAt).map((c) => { refresh(c); return { id: c.id, ...(c.sample ? { sample: true } : {}), ticket: c.ticket, status: c.status, createdAt: c.createdAt, costUsd: Math.round(c.costUsd * 1e4) / 1e4, stage: currentStage(c), outcome: AP.outcome(c) }; });
   function currentStage(c) {
     if (c.status === 'done') return 'done';
     if (c.env && ['running', 'deploy-wait'].includes(c.env.status)) return 'env';
@@ -891,7 +978,23 @@ function create(deps) {
     return c.status === 'waiting' ? 'confirm' : '';
   }
 
-  function tick() { for (const c of cases.values()) if (TERMINAL.has(c.status) && c.data && !c.data.over) { try { settleData(c); } catch (_) { /* the next tick tries again */ } } else if (c.status === 'running') { try { advance(c); } catch (e) { pause(c, 'internal', 'Internal error: ' + clip((e && e.message) || e, 200), ['stop']); save(c); } } }
+  const tidying = new Set();
+  /** Alone: what the runs of a finished test left on the environment is deleted, so nightly runs do not fill it. */
+  function tidy(c) {
+    if (!alone(c) || c.sample || c.tidied || tidying.size || !deps.tidy) return; // one test at a time: they share the environment
+    tidying.add(c.id); // marked as done only afterwards: the app may stop in the middle, and then it starts again
+    Promise.resolve().then(() => deps.tidy(c)).then(() => { c.tidied = true; save(c); }, (e) => { if (e && e.code === 'BUSY') return; c.tidied = true; save(c); /* it stays listed in Test data */ }).finally(() => tidying.delete(c.id));
+  }
+  /** A pause that is tried again by itself. */
+  const due = (c) => c.status === 'paused' && c.pause && c.pause.retryAt && now() >= c.pause.retryAt;
+  function tick() {
+    for (const c of cases.values()) {
+      if (TERMINAL.has(c.status)) tidy(c);
+      if (due(c)) { try { delete c.pause.retryAt; act(c.id, 'retry'); } catch (_) { /* it waits for a person */ } }
+    }
+    tickCases();
+  }
+  function tickCases() { for (const c of cases.values()) if (TERMINAL.has(c.status) && c.data && !c.data.over) { try { settleData(c); } catch (_) { /* the next tick tries again */ } } else if (c.status === 'running') { try { advance(c); } catch (e) { pause(c, 'internal', 'Internal error: ' + clip((e && e.message) || e, 200), ['stop']); save(c); } } }
   function start(intervalMs = 3000) { load(); if (!timer) { timer = setInterval(tick, intervalMs); if (timer.unref) timer.unref(); } tick(); }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 

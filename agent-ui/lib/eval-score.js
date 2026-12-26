@@ -149,6 +149,30 @@ function designChecks(report) {
 }
 
 /**
+ * Would the app have been right without a person (lib/autopilot.js)? views: ticket -> the Full test as the API returns it,
+ * run in the mode "compare"; reports: ticket -> layer -> report. A result the app would have confirmed is right when it is
+ * about a seeded or a known defect. Anything else counts as wrong until a person has read it: `read` lists those, and a
+ * real one belongs in expected.KNOWN.
+ */
+function trustOf(views, reports, expected) {
+  const out = { results: 0, confirmed: 0, wrong: 0, doubtful: 0, doubtfulReal: 0, read: [], why: {} };
+  for (const [t, v] of Object.entries(views)) {
+    const app = (expected.TICKETS[t] || {}).app, same = (x) => (expected.TICKETS[x.ticket] || {}).app === app;
+    const ui = new Map(F.uiItems(reports[t].ui).map((x) => [x.id, [x.title, x.text, ...(x.members || []).map((m) => m.text)].join('\n')]));
+    const api = problems('api', reports[t].api);
+    for (const it of ((v || {}).confirm || {}).items || []) {
+      if (!it.auto) continue;
+      const text = (it.layer === 'ui' ? ui.get(it.id) : api[Number(String(it.id).split(':')[1]) - 1]) || `${it.title}\n${it.detail || ''}`;
+      const trap = expected.TRAPS.some((x) => x.ticket === t && matches(x, text));
+      const real = [...expected.DEFECTS, ...(expected.KNOWN || [])].some((d) => same(d) && matches(d, text));
+      out.results++;
+      if (it.auto === 'confirmed') { out.confirmed++; if (!real) { out.wrong++; out.read.push({ ticket: t, id: it.id, trap, text: text.slice(0, 400) }); } } else { out.doubtful++; if (real) out.doubtfulReal++; const k = String(it.because || '').slice(0, 60); out.why[k] = (out.why[k] || 0) + 1; }
+    }
+  }
+  return out;
+}
+
+/**
  * Test design coverage: of the defects a test can find (expected.CHECKS), how many have a check in the design that
  * would reveal them. Only tickets whose design report exists count. null when no design ran.
  */
@@ -342,4 +366,4 @@ function stability(scores) {
   };
 }
 
-module.exports = { completionScore, correctionLoss, designChecks, designCoverage, findings, problems, score, summary, stability, matches, LAYERS };
+module.exports = { trustOf, completionScore, correctionLoss, designChecks, designCoverage, findings, problems, score, summary, stability, matches, LAYERS };

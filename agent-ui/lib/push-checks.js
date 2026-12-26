@@ -263,7 +263,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       id: r.id, name: r.name, enabled: r.enabled !== false, provider: r.provider || 'any', repo: r.repo || '', branches: r.branches || '', sourceRepo: r.sourceRepo || '',
       checks: { review: !!r.checks.review, static: !!r.checks.static, whitebox: !!r.checks.whitebox, analysis: !!r.checks.analysis, design: !!r.checks.design, api: !!r.checks.api, ui: !!r.checks.ui },
       family: r.family || 'core', url: r.url || '', username: r.username || '', passwordSet: !!r.password, ...(r.users && r.users.length ? { userLabel: r.userLabel || '', users: r.users.map((u) => ({ label: u.label, username: u.username, passwordSet: !!u.password })) } : {}), budgetUsd: r.budgetUsd || 0,
-      failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, apiChanges: r.apiChanges || 'report', statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
+      daily: r.daily || '', failOn: r.failOn || 'critical', failOnProblems: r.failOnProblems !== false, apiChanges: r.apiChanges || 'report', statusTokenSet: !!tok, statusTokenHint: tok ? '…' + tok.slice(-4) : '', apiUrl: r.apiUrl || '',
       autotests: autotestsOf(r), waitFor: r.waitFor || 'review', aiTests: (r.aiTests || []).map((t) => ({ kind: t.kind, target: t.target, tokenSet: !!t.token })),
       notifySet: !!r.notifyUrl, notifyHint: r.notifyUrl ? hostOf(secrets.open(r.notifyUrl)) : '', notifyOn: r.notifyOn || 'problems',
     };
@@ -364,6 +364,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
       delete r.users; delete r.userLabel;
       if (others.length) { r.userLabel = l.credentials.label; r.users = others.map((u) => ({ label: u.label, username: u.username, ...(u.password ? { password: secrets.seal(u.password) } : {}) })); }
     }
+    if (b.daily !== undefined) { const v = String(b.daily || '').trim(); if (v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw err('The daily time is HH:MM in UTC, e.g. 02:15.'); if (v !== (old.daily || '')) r.lastDaily = v && new Date(now()).toISOString().slice(11, 16) >= v ? new Date(now()).toISOString().slice(0, 10) : ''; r.daily = v; }
     if (b.budgetUsd !== undefined) r.budgetUsd = Math.max(0, Math.min(500, Number(b.budgetUsd) || 0));
     r.failOn = ['critical', 'major', 'minor', 'never'].includes(b.failOn) ? b.failOn : (old.failOn || 'critical');
     r.failOnProblems = b.failOnProblems === undefined ? old.failOnProblems !== false : !!b.failOnProblems;
@@ -770,6 +771,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
   async function tick() {
     if (ticking) return; ticking = true;
     try {
+      daily();
       for (const e of events.filter((x) => x.status === 'running' && !starting.has(x.id))) {
         let rv = null, cs = null;
         if (e.reviewId) { try { rv = ci.get(e.reviewId); } catch (_) { rv = { status: 'error', error: 'review lost' }; } }
@@ -795,6 +797,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
           parts.push(cs.text);
           if (cs.status === 'failed' || cs.status === 'cancelled') broken = true;
           if (cs.status === 'paused') broken = true;
+          if (cs.incomplete) broken = true; // what was not tested is not passed
           if (cs.problems > 0 && rule.failOnProblems !== false) fail = true;
         }
         for (const k of Object.keys(AUTO)) {
@@ -870,6 +873,32 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     return onPush(ev);
   }
 
+  /**
+   * A rule with a time runs every day by itself, on the newest commit of its branch (UTC). A day the app was off at that
+   * time is made up for once, when it runs again.
+   */
+  function daily() {
+    const day = new Date(now()).toISOString().slice(0, 10), time = new Date(now()).toISOString().slice(11, 16);
+    for (const r of cfg().rules) {
+      if (!r.daily || r.enabled === false || r.lastDaily === day || time < r.daily) continue;
+      if (events.some((e) => e.ruleId === r.id && ['running', 'queued'].includes(e.status))) continue; // it starts when that one is done
+      const all = cfg(), mine = all.rules.find((x) => x.id === r.id);
+      mine.lastDaily = day; writeJson(cfgFile, all);
+      const branch = String(r.branches || '').split(/[\n,]/).map((s) => s.trim()).find((s) => s && !/[*?!]/.test(s)) || '';
+      runNow(r.id, branch).catch((x) => {
+        events.unshift({ id: crypto.randomBytes(6).toString('hex'), at: now(), finishedAt: now(), via: 'daily', provider: r.provider || 'any', repo: r.repo || r.sourceRepo || '', branch, before: '', after: '', commits: [], urls: [], webUrl: '', compareUrl: '', pusher: 'daily run', ruleId: r.id, ruleName: r.name, status: 'failed', skipped: [], note: 'The daily run did not start: ' + clip(x && x.message, 200) });
+        saveEvents();
+      });
+    }
+  }
+  /** The sign-in of the rule that started a Full test: kept sealed, so the test can go on after a restart of the app. */
+  function loginForCase(caseId) {
+    const e = events.find((x) => x.caseId === caseId), r = e && cfg().rules.find((x) => x.id === e.ruleId);
+    if (!r) return null;
+    const l = require('./ui-users').parse(loginOf(r));
+    return l.error ? null : l.credentials;
+  }
+
   /** "Run now" from the app: the newest commit of a branch of the connected repository, as if it had just been pushed. */
   async function runNow(ruleId, branch) {
     const rule = cfg().rules.find((r) => r.id === ruleId);
@@ -913,7 +942,7 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     }
     return out;
   }
-  return { acceptReference, aiTestsFor, view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, testNotify, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
+  return { acceptReference, aiTestsFor, view, saveRule, removeRule, regenerateSecret, webhook, fromPipeline, onPush, runNow, loginForCase, testNotify, tick, startTimer, stopTimer, removeEvent, events: () => events.map(publicEvent) };
 }
 
 module.exports = { create, repoKey, branchMatches, ticketKeys, fromGithub, fromGitlab, verifyGithub, verifyGitlab, taskFor, changedFiles, areasOfTestFile, impactedApiFiles, serviceWords, chatBody };

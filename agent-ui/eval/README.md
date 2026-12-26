@@ -54,6 +54,10 @@ The run uses its own Flawtrace instance with a temporary data folder: your sourc
 
 Do not tune prompts to the exact wording of these tickets. The benchmark measures the method, so a change that helps only here is a regression.
 
+## Can the app be left alone?
+
+`npm run eval:trust` runs the tickets with the phases that execute something, in the mode "Compare": for each result the app writes down whether it would have confirmed it without a person (it repeated the failure itself, the evidence is in the run, the second agent agrees). The scorer knows the seeded defects, so it can say how often that was right. Each run adds a line to `trust.jsonl`; Full tests, "Who decides", shows the sum. 149 settled results without a mistake prove that at most 2 % are wrong (95 % sure). A settled result that matches no known defect counts as wrong until you have read it.
+
 ## Regression gate and nightly run
 
 Every run appends one line to `eval/history.jsonl`. `node scripts/eval-gate.js` compares the latest line with `eval/baseline.json` and fails when recall drops by more than 5 points (`--tolerance 0.1` for 10) or there is more than one extra false alarm. With no baseline it passes. When a result is good enough to become the bar, accept it with `node scripts/eval-gate.js --accept` and commit `eval/baseline.json`. The gate compares only runs of the same tickets.

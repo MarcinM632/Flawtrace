@@ -19,7 +19,7 @@ const { encode, howOf, withBody } = require('./schema');
 const appLogs = require('./app-logs');
 const inside = require('./inside');
 const clocks = require('./clock');
-const { learn, same: sameAnswer, translator } = require('./retest-data');
+const { fresh, learn, same: sameAnswer, translator } = require('./retest-data');
 
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
 const KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
@@ -55,7 +55,7 @@ function apiSteps(calls, refs) {
 /**
  * Replays API steps over HTTP. endpoints: name -> { method, path, read }. Returns { results: [{ ref, status, body, error }], stop }.
  */
-async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator(), database = null, logs = null, clock = null }) {
+async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator(), database = null, logs = null, clock = null, onSent = null }) {
   const out = { results: [], stop: '' };
   if (!baseUrl) return { ...out, stop: 'no API address of the test environment under Sources' };
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(baseUrl); // in the cloud: never an internal host
@@ -100,6 +100,7 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
       // The record this call asks for was there in the run, is not there now, and neither made again nor deleted by the replay.
       const gone = [404, 410].includes(res.status) && s.status >= 200 && s.status < 300 && /\{/.test(e.path) && !ids.known(was) && !deleted.some((x) => p === x || p.startsWith(x + '/'));
       let log; if (logs && s.log) { try { log = await newLog(); if (!log.length) { await new Promise((r) => setTimeout(r, 300)); log = await newLog(); } } catch (_) { /* judged without it */ } }
+      if (onSent) onSent({ ref: s.ref, endpoint: s.endpoint, tool: 'general_call_endpoint', args: { ...a, path_params: ids.params(e.path, pp) }, response: { status: res.status, url: p, body: data } });
       out.results.push({ ref: s.ref, status: res.status, body: data, ...(gone ? { gone: was } : {}), ...(log ? { log } : {}) });
     } catch (x) { out.results.push({ ref: s.ref, status: null, error: clip((x && x.message) || x, 160) }); out.stop = `call ${s.ref} got no answer`; break; }
   }
@@ -168,7 +169,7 @@ function judgeUi(evidence, replay, seenBy = {}, ids = translator(), since = {}) 
 /** The description of the Jira issue: what happened, how to see it, the evidence, built from the data (no model). */
 function jiraText(d, appUrl = '') {
   const L = [];
-  L.push('Found by Flawtrace in a Full test and confirmed as a defect by the tester.', '');
+  L.push(d.auto ? `Found by Flawtrace in a Full test and confirmed without a person: ${typeof d.auto === 'string' ? d.auto : 'the failure was repeated'}.` : 'Found by Flawtrace in a Full test and confirmed as a defect by the tester.', '');
   if (d.ticket) L.push(`*Tested ticket:* ${d.ticket}`);
   if (d.url) L.push(`*Page:* ${d.url}`);
   if (d.at) L.push(`*Time of the application in the test:* ${d.at}`);
@@ -236,6 +237,42 @@ function create(deps) {
     return fs.existsSync(p) ? p : '';
   }
 
+  /** What is needed to show the failure of a result again, copied from its run. */
+  function record(c, i, { shots = true } = {}) {
+    const fp = c.id + ':' + i.id;
+    const stage = c.stages[i.layer] || {};
+    const runId = i.runId || stage.runId || '';
+    const m = runId ? deps.runMeta(runId) : null;
+    const d = {
+      id: 'd' + crypto.randomBytes(4).toString('hex'), fingerprint: fp, caseId: c.id, ticket: c.ticket, layer: i.layer, title: i.title, detail: i.detail || '',
+      text: i.text || '', severity: i.severity || '', runId, url: (m && m.url) || c.options.url || '', device: (m && m.device) || '', members: i.members || [],
+      evidence: [], evidenceRefs: [], steps: [], state: 'open', lastResult: '', jira: null, retests: [], createdAt: now(), pending: null,
+    };
+    if (m && m.at) d.at = m.at; // the time the run started at
+    if (c.data && c.data.snapshot) d.dataSet = c.data.snapshot;
+    if (i.layer === 'ui') {
+      const refs = new Set((i.members || []).map((x) => x.ref).concat([String(i.id).replace(/^ui:/, '').replace(/-\d+$/, '')]));
+      const fails = (m && m.confirm && m.confirm.fails) || [];
+      const own = fails.filter((f) => refs.has(f.ref));
+      d.evidence = [...new Set(own.flatMap((f) => f.evidence || []))].slice(0, 6);
+      const since = Object.fromEntries(own.filter((f) => f.since).flatMap((f) => (f.evidence || []).map((q) => [q, f.since])));
+      if (Object.keys(since).length) d.since = since;
+      if (m && m.users) {
+        d.users = m.users;
+        const seenBy = Object.fromEntries(own.filter((f) => f.user).flatMap((f) => (f.evidence || []).map((q) => [q, f.user])));
+        if (Object.keys(seenBy).length) d.seenBy = seenBy;
+      }
+      // Only texts the replay check found on the page of the run: a quote of the result may be the EXPECTED text.
+      d.steps = (deps.uiSteps && runId ? deps.uiSteps(runId) : null) || [];
+      // Its failure screenshots are copied to the defect, so the prune of old replays does not take them.
+      if (shots && i.shots && i.shots.length && deps.shotFile) d.shots = copyShots(d.id, runId, i.shots);
+    } else {
+      d.evidenceRefs = (i.evidence || []).map((e) => e.ref).filter(Boolean);
+      d.steps = apiSteps(deps.callsOf ? deps.callsOf(runId) : null, d.evidenceRefs);
+    }
+    return d;
+  }
+
   /** Defects from the confirmed results of a Full test (decision "defect"). Idempotent per case and result. */
   function fromCase(c, login = null) {
     const added = [];
@@ -243,43 +280,53 @@ function create(deps) {
       if (i.decision !== 'defect') continue;
       // A step of the tester's own (System map draft) has no calls or page steps to retest: it stays in the case.
       if (i.layer === 'step') continue;
-      const fp = c.id + ':' + i.id;
-      if (list.some((d) => d.fingerprint === fp)) continue;
-      const stage = c.stages[i.layer] || {};
-      const runId = i.runId || stage.runId || '';
-      const m = runId ? deps.runMeta(runId) : null;
-      const d = {
-        id: 'd' + crypto.randomBytes(4).toString('hex'), fingerprint: fp, caseId: c.id, ticket: c.ticket, layer: i.layer, title: i.title, detail: i.detail || '',
-        text: i.text || '', severity: i.severity || '', runId, url: (m && m.url) || c.options.url || '', device: (m && m.device) || '', members: i.members || [],
-        evidence: [], evidenceRefs: [], steps: [], state: 'open', lastResult: '', jira: null, retests: [], createdAt: now(), pending: null,
-      };
-      if (m && m.at) d.at = m.at; // the time the run started at
-      if (c.data && c.data.snapshot) d.dataSet = c.data.snapshot;
-      if (i.layer === 'ui') {
-        const refs = new Set((i.members || []).map((x) => x.ref).concat([String(i.id).replace(/^ui:/, '').replace(/-\d+$/, '')]));
-        const fails = (m && m.confirm && m.confirm.fails) || [];
-        const own = fails.filter((f) => refs.has(f.ref));
-        d.evidence = [...new Set(own.flatMap((f) => f.evidence || []))].slice(0, 6);
-        const since = Object.fromEntries(own.filter((f) => f.since).flatMap((f) => (f.evidence || []).map((q) => [q, f.since])));
-        if (Object.keys(since).length) d.since = since;
-        if (m && m.users) {
-          d.users = m.users;
-          const seenBy = Object.fromEntries(own.filter((f) => f.user).flatMap((f) => (f.evidence || []).map((q) => [q, f.user])));
-          if (Object.keys(seenBy).length) d.seenBy = seenBy;
-        }
-        // Only texts the replay check found on the page of the run: a quote of the result may be the EXPECTED text.
-        d.steps = (deps.uiSteps && runId ? deps.uiSteps(runId) : null) || [];
-        // Its failure screenshots are copied to the defect, so the prune of old replays does not take them.
-        if (i.shots && i.shots.length && deps.shotFile) d.shots = copyShots(d.id, runId, i.shots);
-      } else {
-        d.evidenceRefs = (i.evidence || []).map((e) => e.ref).filter(Boolean);
-        d.steps = apiSteps(deps.callsOf ? deps.callsOf(runId) : null, d.evidenceRefs);
+      const old = list.find((d) => d.fingerprint === c.id + ':' + i.id);
+      if (old) { if (old.state === 'rejected') { old.state = old.lastResult || 'open'; added.push(old); } continue; }
+      const d = record(c, i);
+      if (i.auto === 'confirmed') {
+        d.auto = i.because || true;
+        const same = twin(d);
+        if (same) d.sameAs = same.id; // seen before and not fixed: one issue is enough
+        else if (deps.fileTo && deps.fileTo()) d.filing = { to: deps.fileTo(), tries: 0, nextAt: 0 };
       }
       list.push(d); added.push(d);
       if (login) creds.set(d.id, login);
     }
     if (added.length) save();
     return added.map(view);
+  }
+
+  /** An open defect that is the same one: same layer and place, and the same evidence or nearly the same words. */
+  function twin(d) {
+    const words = (t) => new Set(String(t || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
+    const alike = (a, b) => { const A = words(a), B = words(b); const both = [...A].filter((w) => B.has(w)).length; return both / (A.size + B.size - both || 1); };
+    const calls = (x) => x.steps.filter((s) => x.evidenceRefs.includes(s.ref)).map((s) => `${s.endpoint} ${s.status}`).sort().join('|');
+    const page = (x) => { try { const u = new URL(x.url); return u.origin + u.pathname.replace(/\/\d+(?=\/|$)/g, '/{id}'); } catch (_) { return x.url; } };
+    return list.find((x) => {
+      if (x.layer !== d.layer || ['fixed', 'rejected'].includes(x.state) || x.sameAs) return false;
+      if (d.layer === 'api') return !!calls(d) && calls(x) === calls(d) && alike(x.title, d.title) >= 0.5;
+      return page(x) === page(d) && (alike(x.title, d.title) >= 0.6 || (d.evidence.some((q) => x.evidence.includes(q)) && alike(x.title, d.title) >= 0.35));
+    }) || null;
+  }
+
+  /** The app repeats an API result now, without a model and without keeping a defect: { result, why }. */
+  async function check(c, i) {
+    const d = record(c, i, { shots: false }), why = retestable(d);
+    if (why) return { result: 'inconclusive', why };
+    delete d.dataSet; // the prepared records of this test are still there
+    // Each call is written down at once: the app may stop in the middle, and what was created is deleted all the same.
+    const file = repeatLog(c.id);
+    const note = (x) => { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(x) + '\n'); } catch (_) { /* a record, never a condition */ } };
+    return replayOf(d, null, translator(), { was: now(), now: now() }, false, note);
+  }
+  const repeatLog = (caseId) => path.join(deps.dataDir, 'repeat-calls', path.basename(String(caseId)) + '.jsonl');
+
+  /** A person says it is no defect after all: no more retests, and the issue filed for it says so. */
+  function overrule(c, i) {
+    const d = list.find((x) => x.fingerprint === c.id + ':' + i.id);
+    if (!d) return;
+    d.state = 'rejected'; d.pending = null; delete d.filing; save();
+    if (d.jira && deps.sources.jiraRest()) Promise.resolve(deps.sources.jiraComment(d.jira.key, 'A person looked at this result in Flawtrace: it is *not a defect*. Please close the issue.')).catch(() => { /* shown in the app */ });
   }
 
   /** Project of the new issue: the tested ticket's project when it is one of Sources, else the first project there. */
@@ -298,7 +345,7 @@ function create(deps) {
     if (!project) throw Object.assign(new Error('No Jira project: add one under Sources (Projects).'), { status: 409 });
     const ticket = (String(d.ticket).match(/\b[A-Z][A-Z0-9_]*-\d+\b/) || [])[0] || '';
     try {
-      const r = await deps.sources.jiraCreateBug({ project, summary: d.title, description: jiraText(d, deps.appUrl ? deps.appUrl() : ''), labels: ['flawtrace'], linkTo: ticket });
+      const r = await deps.sources.jiraCreateBug({ project, summary: d.title, description: jiraText(d, deps.appUrl ? deps.appUrl() : ''), labels: ['flawtrace', 'flawtrace-' + d.id], linkTo: ticket });
       d.jira = { key: r.key, url: r.url, status: '', category: '', filedAt: now(), linked: r.linked };
     } catch (e) { throw Object.assign(new Error('Jira refused the issue: ' + clip((e && e.message) || e, 300)), { status: 502 }); }
     save();
@@ -334,6 +381,29 @@ function create(deps) {
     return view(d);
   }
 
+  /** The steps of a defect again, once, without a model: { result, why }. */
+  function replayOf(d, cr, ids0, days0, held0 = false, onSent = null) {
+    const sent = []; // the calls as they went, so what they created can be deleted
+    // A run that worked at another time is repeated at that time (lib/clock.js). With prepared data the environment is held already.
+    const again = (ids, days, held = false) => clocks.during({ source: clockSource(d), mark: clocks.markFile(deps.dataDir), at: d.at || '', moves: d.steps.some((s) => s.tool === 'time_set' || s.kind === 'time'), lock: held || process.env.QA_ENV_LOCK === '0' ? null : require('./env-lock'), label: 'Retest of ' + clip(d.title, 60), fetchImpl: deps.fetchImpl || fetch }, (clock) => once(ids, days, clock));
+    const once = async (ids, days, clock) => {
+      if (d.layer === 'ui') {
+        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId), ...(clock ? { time: clock, at: d.at || '' } : {}) });
+        return judgeUi(d.evidence, r, d.seenBy, ids, d.since);
+      } else {
+        const cfg = deps.sources.read().api || {};
+        const src = deps.sources.read(), on = inside.usable(src), look = (tool) => d.steps.some((s) => s.tool === tool || (tool === 'logs_read' && s.log));
+        const database = on.database && look('data_query') ? inside.open(src.database) : null;
+        const steps = fresh(d.steps, crypto.randomBytes(4).toString('hex')); // names the environment has not seen yet
+        let r;
+        try { r = await replayApi(steps, { onSent: onSent || ((x) => sent.push(x)), clock, database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
+        if (deps.testData && deps.testData.addRun && sent.length) { try { deps.testData.addRun({ id: `repeat-${d.caseId}-${crypto.randomBytes(3).toString('hex')}`, label: 'Repeated calls: ' + clip(d.title, 60), base: cfg.baseUrl, entries: sent }); } catch (_) { /* a record, never a condition */ } }
+        return judgeApi(steps, r, d.evidenceRefs, days, ids);
+      }
+    };
+    return again(ids0, days0, held0);
+  }
+
   /** The retest itself. Never throws for a failing replay: the result says what happened. */
   async function retest(id, { login = null, reason = 'by hand' } = {}) {
     const d = get(id);
@@ -344,25 +414,9 @@ function create(deps) {
     busy.add(id); const before = d.state; d.state = 'retesting'; save();
     const t0 = now();
     let v;
-    // A run that worked at another time is repeated at that time (lib/clock.js). With prepared data the environment is held already.
-    const again = (ids, days, held = false) => clocks.during({ source: clockSource(d), mark: clocks.markFile(deps.dataDir), at: d.at || '', moves: d.steps.some((s) => s.tool === 'time_set' || s.kind === 'time'), lock: held || process.env.QA_ENV_LOCK === '0' ? null : require('./env-lock'), label: 'Retest of ' + clip(d.title, 60), fetchImpl: deps.fetchImpl || fetch }, (clock) => once(ids, days, clock));
-    const once = async (ids, days, clock) => {
-      if (d.layer === 'ui') {
-        const cr = creds.get(id);
-        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId), ...(clock ? { time: clock, at: d.at || '' } : {}) });
-        return judgeUi(d.evidence, r, d.seenBy, ids, d.since);
-      } else {
-        const cfg = deps.sources.read().api || {};
-        const src = deps.sources.read(), on = inside.usable(src), look = (tool) => d.steps.some((s) => s.tool === tool || (tool === 'logs_read' && s.log));
-        const database = on.database && look('data_query') ? inside.open(src.database) : null;
-        let r;
-        try { r = await replayApi(d.steps, { clock, database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
-        return judgeApi(d.steps, r, d.evidenceRefs, days, ids);
-      }
-    };
     try {
       // The defect was seen on data prepared for the test: the same records are made again, and deleted afterwards.
-      v = d.dataSet && deps.testData ? await deps.testData.withData(d.dataSet, (pairs, days) => again(translator(pairs), days, true)) : await again(translator(), { was: d.createdAt, now: now() });
+      v = d.dataSet && deps.testData ? await deps.testData.withData(d.dataSet, (pairs, days) => replayOf(d, creds.get(id), translator(pairs), days, true)) : await replayOf(d, creds.get(id), translator(), { was: d.createdAt, now: now() });
     } catch (e) { v = { result: 'inconclusive', why: 'the retest could not run: ' + clip((e && e.message) || e, 200) }; }
     finally { busy.delete(id); }
     const entry = { at: now(), result: v.result, why: clip(v.why, 600), reason, seconds: Math.round((now() - t0) / 1000) };
@@ -386,7 +440,7 @@ function create(deps) {
   function retestCase(caseId, { login = null } = {}) {
     const all = list.filter((d) => d.caseId === caseId);
     if (!all.length) throw Object.assign(new Error('This test has no confirmed defects.'), { status: 404 });
-    const ds = all.filter((d) => d.state !== 'fixed' && !retestable(d) && !busy.has(d.id) && d.state !== 'retesting' && !d.pending);
+    const ds = all.filter((d) => !['fixed', 'rejected'].includes(d.state) && !retestable(d) && !busy.has(d.id) && d.state !== 'retesting' && !d.pending);
     if (!ds.length) throw Object.assign(new Error('Nothing to retest: each defect of this test is fixed, already queued or being retested, or cannot be replayed without a model.'), { status: 409 });
     for (const d of ds) {
       if (login) creds.set(d.id, login);
@@ -401,7 +455,7 @@ function create(deps) {
     const text = (e.commits || []).map((c) => c.message || '').join('\n');
     const hit = [];
     for (const d of list) {
-      if (d.state === 'fixed' || retestable(d)) continue;
+      if (['fixed', 'rejected'].includes(d.state) || retestable(d)) continue;
       const named = (d.jira && new RegExp('\\b' + d.jira.key + '\\b').test(text)) || new RegExp('\\b' + d.id + '\\b').test(text);
       if (named) { d.pending = { reason: `push ${String(e.after || '').slice(0, 7)} names it`, commit: e.after || '', since: now(), nextAt: 0 }; hit.push(d.id); }
     }
@@ -409,8 +463,32 @@ function create(deps) {
     return hit;
   }
 
+  const FILE = { jira: file, azure: fileAzure, linear: fileLinear };
+  const FILE_WAIT = require('./autopilot').waits([60000, 5 * 60000, 15 * 60000, 60 * 60000]);
+  /** Files what the app confirmed itself. A tracker that does not answer is tried again later; one issue per defect. */
+  async function fileWaiting() {
+    for (const d of list.filter((x) => x.filing && !x[x.filing.to] && now() >= x.filing.nextAt)) {
+      const f = d.filing;
+      try {
+        // The app may have stopped between the answer of Jira and the note of it: the label tells.
+        if (f.to === 'jira' && f.tries && deps.sources.jiraSearch) {
+          const had = await deps.sources.jiraSearch(`labels = "flawtrace-${d.id}"`, 1);
+          const hit = (had && (had.issues || had)[0]) || null;
+          if (hit && hit.key) { d.jira = { key: hit.key, url: `${String((deps.sources.read().jira || {}).url || '').replace(/\/+$/, '')}/browse/${hit.key}`, status: '', category: '', filedAt: now(), linked: false }; delete d.filing; save(); continue; }
+        }
+        f.tries += 1; save();
+        await FILE[f.to](d.id); delete d.filing; save();
+      } catch (e) {
+        f.error = clip((e && e.message) || e, 200);
+        if (f.tries > FILE_WAIT.length) { d.fileError = f.error; delete d.filing; if (deps.onStuck) deps.onStuck(d); } else f.nextAt = now() + FILE_WAIT[f.tries - 1];
+        save();
+      }
+    }
+  }
+
   /** Called every few seconds: deploy checks of pushed fixes, the Jira status poll, the retests they start. */
   async function tick() {
+    await fileWaiting();
     for (const d of list.filter((x) => x.pending && !busy.has(x.id))) {
       if (now() < (d.pending.nextAt || 0)) continue;
       const api = deps.sources.read().api || {};
@@ -424,7 +502,7 @@ function create(deps) {
       await retest(d.id, { reason }).catch((e) => { d.pending = null; d.retests.unshift({ at: now(), result: 'inconclusive', why: clip(e.message, 300), reason }); save(); });
     }
     // Jira: an issue that moved to a done status is retested once per move.
-    const filed = list.filter((d) => d.jira && d.state !== 'fixed' && !busy.has(d.id));
+    const filed = list.filter((d) => d.jira && !['fixed', 'rejected'].includes(d.state) && !busy.has(d.id));
     if (!filed.length || !deps.sources.jiraRest() || now() - lastPoll < pollMinutes() * 60000) return;
     lastPoll = now();
     let st = {};
@@ -441,7 +519,7 @@ function create(deps) {
 
   const listView = (filter = {}) => list.filter((d) => !filter.caseId || d.caseId === filter.caseId).sort((a, b) => b.createdAt - a.createdAt).map(view);
 
-  return { fromCase, shotPath, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
+  return { fromCase, check, repeatLog, overrule, shotPath, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
 }
 
 module.exports = { create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };

@@ -139,7 +139,7 @@ test('confirmed API defect: filed in Jira with steps and evidence, retested over
   assert.equal(f.jira.key, 'APP-101', 'in the project of the tested ticket');
   const issue = jira.issues['APP-101'];
   assert.equal(issue.issuetype.name, 'Bug');
-  assert.deepEqual(issue.labels, ['flawtrace']);
+  assert.equal(issue.labels[0], 'flawtrace'); assert.match(issue.labels[1], /^flawtrace-d[0-9a-f]{8}$/, 'finds the issue again after a restart');
   assert.match(issue.description, /Tested ticket:\* APP-7/);
   assert.match(issue.description, /# login .* → HTTP 200\n# createOrder \{"sku":"X","qty":-3\} → HTTP 201 \*\(the failing call\)\*/);
   assert.match(issue.description, /c2 answer \(HTTP 201\)/);
@@ -287,4 +287,32 @@ test('a confirmed UI defect keeps copies of its failure screenshots; only those 
   assert.ok(s.shotPath(d.id, 'fail-1.jpeg'), 'the defect still has it');
   assert.equal(s.shotPath(d.id, 'fail-2.jpeg'), '');
   assert.equal(s.shotPath(d.id, '../defects.json'), '');
+});
+
+test('without a person: the same defect of another test is not filed again, Jira that refuses or loses its answer gets one issue, a person can take it back', async () => {
+  fixed = false;
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-defects-alone-')); let t = 1e12, mode = 'refuse'; const made = [], said = [], stuck = [];
+  const sources = { ...require('../lib/sources'), read: () => ({ jira: { url: jbase }, api: { baseUrl: abase, authHeader: 'X-Api-Key', authValue: 'k1' } }), jiraRest: () => true, jiraProjectKeys: () => ['APP'], jiraStatuses: async () => ({}),
+    jiraCreateBug: async (b) => { if (mode === 'refuse') throw new Error('HTTP 503'); made.push(b); if (mode === 'lose') throw new Error('socket hang up'); return { key: 'APP-9', url: 'x', linked: false }; },
+    jiraSearch: async (q) => ({ issues: made.filter((b) => b.labels.some((l) => q.includes(`"${l}"`))).map(() => ({ key: 'APP-9' })) }), jiraComment: async (k, b) => { said.push([k, b]); } };
+  const mk = () => store({ dataDir: own, sources, now: () => t, fileTo: () => 'jira', onStuck: (d) => stuck.push(d.id) });
+  const alone = (id) => { const c = apiCase(); c.id = id; c.autopilot = { mode: 'on' }; c.confirm.items[0].auto = 'confirmed'; return c; };
+  let s = mk(); const d = s.fromCase(alone('a1'))[0]; const get = () => s.list().find((x) => x.id === d.id);
+  await s.tick(); assert.equal(made.length, 0); assert.equal(get().filing.tries, 1);
+  await s.tick(); assert.equal(get().filing.tries, 1, 'not before its time');
+  mode = 'lose'; t += 61000; await s.tick(); assert.equal(made.length, 1); assert.ok(!get().jira);
+  mode = 'ok'; s = mk(); t += 6 * 60000; await s.tick(); assert.equal(get().jira.key, 'APP-9'); assert.equal(made.length, 1, 'the label finds the issue that was made');
+  const second = s.fromCase(alone('a2'))[0]; assert.equal(second.sameAs, d.id); await s.tick(); assert.equal(made.length, 1, 'known already');
+  const c = alone('a1'); s.overrule(c, c.confirm.items[0]); assert.equal(get().state, 'rejected'); assert.match(said[0][1], /not a defect/);
+  // Tracker down for good: a person is told, once.
+  mode = 'refuse'; const own2 = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-defects-stuck-')); const x = store({ dataDir: own2, sources, now: () => t, fileTo: () => 'jira', onStuck: (y) => stuck.push(y.id) }); x.fromCase(alone('b1'));
+  for (let i = 0; i < 8; i++) { await x.tick(); t += 2 * 3600000; } assert.equal(stuck.length, 1); assert.match(x.list()[0].fileError, /503/);
+});
+
+test('the app repeats an API failure before it settles it, and writes down each call it made', async () => {
+  fixed = false; const s = store(), c = apiCase(); c.id = 'chk1';
+  const r = await s.check(c, c.confirm.items[0]); assert.equal(r.result, 'reproduces', r.why);
+  const log = fs.readFileSync(s.repeatLog('chk1'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); assert.deepEqual(log.map((x) => [x.endpoint, x.response.status, x.response.url]), [['login', 200, '/login'], ['createOrder', 201, '/orders']]);
+  fixed = true; assert.equal((await s.check(c, c.confirm.items[0])).result, 'not reproduced'); fixed = false;
+  assert.ok(!s.list().some((x) => x.caseId === 'chk1'), 'looking is not recording');
 });

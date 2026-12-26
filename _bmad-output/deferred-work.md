@@ -60,3 +60,8 @@ Open items below.
 - Autotests written from a run that moved the time: the writer is told how, but no live run has proved the generated test.
 - Pentest and Quick test do not move the time.
 - A first live UI Tests run with the time of the application: check that the agent moves it only where the task needs a date.
+
+## From plan-unattended.md (2026-12-26)
+- The trust figure of the real agents: `npm run eval:trust` (paid) has never been run. Until then nothing proves the 2 %.
+- Unattended pentest runs: the engine waits its turn and says what it missed, but nothing starts it by itself.
+- Quick test in the daily run of a push rule (today it starts Full tests only).

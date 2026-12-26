@@ -540,3 +540,16 @@ test('API changes: the pushed specification against the one before, without a mo
   await send(broken, commit(spec('boolean'), 'another type'));
   assert.match(calls.cases[0].details, /Breaking changes of the API[^]*the type changed from string to boolean/);
 });
+
+test('daily: starts once a day at its time, also when the app was off then; gaps in a test never give a pass', async () => {
+  const fx = repoFixture(); const h = harness({ clone: fx.clone });
+  const v = h.m.saveRule({ name: 'n', provider: 'any', sourceRepo: 'shop-api', branches: 'main', checks: { whitebox: true }, daily: '02:15' }).rules[0];
+  assert.equal(v.daily, '02:15'); assert.throws(() => h.m.saveRule({ id: v.id, daily: '25:00' }), /HH:MM/);
+  // Yesterday is the last day it ran; the time of today is one minute after midnight, so it is due now.
+  const file = fs.readdirSync(h.dataDir, { recursive: true }).map((f) => path.join(h.dataDir, String(f))).find((f) => fs.statSync(f).isFile() && fs.readFileSync(f, 'utf8').includes('"daily"'));
+  const j = JSON.parse(fs.readFileSync(file, 'utf8')); Object.assign(j.rules[0], { daily: '00:00', lastDaily: '2020-01-01' }); fs.writeFileSync(file, JSON.stringify(j));
+  for (let i = 0; i < 40 && !h.calls.cases.length; i++) { await h.m.tick(); await new Promise((r) => setTimeout(r, 25)); }
+  assert.equal(h.calls.cases.length, 1); h.cases.set('case0', { status: 'done', problems: 0, incomplete: true, text: 'not everything was tested' });
+  for (let i = 0; i < 10; i++) { await h.m.tick(); await new Promise((r) => setTimeout(r, 10)); }
+  assert.equal(h.calls.cases.length, 1, 'once a day'); const e = h.m.events()[0]; assert.notEqual(e.verdict, 'pass', JSON.stringify(e)); assert.equal(e.status, 'done');
+});

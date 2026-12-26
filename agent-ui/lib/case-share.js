@@ -30,6 +30,9 @@ function parsePr(input) {
 
 /** The verdict in a few words, from the case and its confirmed defects. */
 function verdictOf(v, defects) {
+  const holes = (v.gaps || []).length;
+  if (v.status === 'done' && holes && !defects.length) return `Incomplete: nothing failed in what was tested, but ${holes} part${holes === 1 ? ' was' : 's were'} not tested`;
+  if (v.status === 'done' && v.outcome === 'reviewed') return 'Reviewed: no test was executed';
   if (v.status === 'done' && v.confirm && v.confirm.auto) return 'Passed: nothing failed';
   if (v.status === 'done') return defects.length ? `${defects.length} confirmed defect${defects.length === 1 ? '' : 's'}` : 'Passed: the results were checked, no defect confirmed';
   if (v.status === 'waiting') return 'Results found, waiting for the tester to confirm them';
@@ -61,6 +64,7 @@ function summary(v, { defects = [], link = '', flavor = 'md' } = {}) {
   }
   const rejected = ((v.confirm && v.confirm.items) || []).filter((i) => i.decision === 'not-defect').length;
   if (rejected) out.push('', `${rejected} result${rejected === 1 ? ' was' : 's were'} judged by the tester as not a defect.`);
+  if ((v.gaps || []).length) out.push('', b('Not tested'), ...v.gaps.slice(0, 10).map((g) => `- ${g.what}: ${clip(g.why, 200)}`), ...(v.gaps.length > 10 ? [`- and ${v.gaps.length - 10} more`] : []));
   if (v.options && v.options.rerunOf) out.push('', 'This was a run again from ' + v.options.rerunOf.from + '; the earlier phases were kept.');
   if (link) out.push('', `Details: ${link}`);
   return out.join('\n');

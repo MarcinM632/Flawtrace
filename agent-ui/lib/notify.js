@@ -141,12 +141,15 @@ function create({ dataDir, publicUrl = () => '', fetchImpl = fetch, mailUrl = pr
     if (!c || c.sample || c.status === prev) return null;
     const t = clip(c.ticket, 80);
     if (c.status === 'waiting') {
-      const n = ((c.confirm && c.confirm.items) || []).length;
-      return emit({ kind: 'needs-you', title: `Full test of ${t}: results to confirm`, text: `${n} result${n === 1 ? '' : 's'} to decide on: defect or not. Autotests and the documentation are written after you confirm.`, tab: 'fulltest' });
+      const all = (c.confirm && c.confirm.items) || [], n = all.filter((i) => !i.decision).length, sure = all.length - n;
+      return emit({ kind: 'needs-you', title: `Full test of ${t}: results to confirm`, text: `${n} result${n === 1 ? '' : 's'} to decide on: defect or not.${sure ? ` ${sure} more ${sure === 1 ? 'is' : 'are'} settled already.` : ''} Autotests and the documentation are written after you confirm.`, tab: 'fulltest' });
     }
+    if (c.status === 'paused' && c.pause && c.pause.retryAt) return null; // it tries again by itself first
     if (c.status === 'paused') return emit({ kind: 'needs-you', title: `Full test of ${t}: paused`, text: (c.pause && c.pause.reason) || 'It needs your decision to go on.', tab: 'fulltest' });
     if (c.status === 'done') {
       const d = ((c.confirm && c.confirm.items) || []).filter((i) => i.decision === 'defect').length;
+      const holes = (c.gaps || []).length;
+      if (holes) return emit({ kind: 'done', title: `Full test of ${t}: incomplete`, text: `${d ? `${d} confirmed defect${d === 1 ? '' : 's'}. ` : ''}Not tested: ${c.gaps.slice(0, 3).map((g) => `${g.what} (${g.why})`).join('; ')}${holes > 3 ? `; and ${holes - 3} more` : ''}.`, tab: 'fulltest' });
       return emit({ kind: 'done', title: `Full test of ${t}: done`, text: c.confirm && c.confirm.auto ? 'Nothing failed.' : `${d} confirmed defect${d === 1 ? '' : 's'}.`, tab: 'fulltest' });
     }
     if (c.status === 'failed') return emit({ kind: 'failed', title: `Full test of ${t}: failed`, text: (c.pause && c.pause.reason) || 'The case could not go on.', tab: 'fulltest' });

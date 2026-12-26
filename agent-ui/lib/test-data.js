@@ -196,6 +196,15 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     };
   }
 
+  /** Deletes what runs left on the environment, those match() picks, one after another; a held environment is waited for. */
+  async function tidy(match) {
+    for (const b of data.batches.filter((x) => x.run && x.status === 'left' && match(x.run))) {
+      for (let i = 0; ; i++) {
+        try { clean(b.id); await live.done; break; } catch (e) { if (e.code !== 'BUSY') break; if (i > 240) throw e; await new Promise((r) => { setTimeout(r, 250).unref(); }); }
+      }
+    }
+  }
+
   const ready = (base) => data.batches.filter((b) => b.status === 'ready' && !b.owner && b.base === base && b.records.length);
   /** For a Full test: 'preparing' | 'cleaning' | 'ready' | 'left' | 'gone', and how the last operation ended. */
   function state(id) {
@@ -265,7 +274,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       requests: eps.filter((e) => ['POST', 'PUT', 'PATCH'].includes(e.method)).map((e) => ({ endpoint: `${e.method} ${e.path}`, summary: e.summary })),
     };
   }
-  return { addRun, brief, keeper, busy: () => !!live || !!lock.current(), clean, draft, forget, prepare, readPaths, removeSet, saveSet, sets: () => data.sets.map((s) => ({ id: s.id, name: s.name, about: s.steps.map((x) => `${x.name}: ${x.count}`).join(', ') })), snapshot, state, stop, view, withData, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
+  return { addRun, tidy, brief, keeper, busy: () => !!live || !!lock.current(), clean, draft, forget, prepare, readPaths, removeSet, saveSet, sets: () => data.sets.map((s) => ({ id: s.id, name: s.name, about: s.steps.map((x) => `${x.name}: ${x.count}`).join(', ') })), snapshot, state, stop, view, withData, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
 }
 
 /** The one instance of this app: the page and the agents' runs share it. */

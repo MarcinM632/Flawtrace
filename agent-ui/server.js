@@ -94,7 +94,10 @@ function callsOf(runId) {
 }
 // Defects confirmed in Full tests: filed in Jira with the evidence, retested without a model after the fix (lib/defects.js).
 const testData = require('./lib/test-data').instance({ dataDir: DATA_DIR, sources });
-const defects = require('./lib/defects').create({ testData, azure: () => tmStore.get('azure'), linear: () => tmStore.get('linear'),
+const autopilotLib = require('./lib/autopilot');
+const autopilot = autopilotLib.settings(DATA_DIR);
+const defects = require('./lib/defects').create({ testData, fileTo: () => { const a = autopilot.read(); return a.mode === 'on' ? a.fileTo : ''; },
+  onStuck: (d) => notify.emit({ kind: 'needs-you', title: 'A confirmed defect could not be filed', text: `${d.title}: ${d.fileError}. File it from the Full test.`, tab: 'fulltest' }), azure: () => tmStore.get('azure'), linear: () => tmStore.get('linear'),
   dataDir: DATA_DIR, sources, callsOf,
   runMeta: (id) => { const r = runs.get(id); return r ? r.meta : null; },
   uiSteps: (runId) => require('./lib/ui-baseline').readSteps(path.join(DATA_DIR, 'ui-baselines'), runId),
@@ -117,7 +120,7 @@ const defects = require('./lib/defects').create({ testData, azure: () => tmStore
 let defectsTicking = false;
 /** One pass over the queued retests; a pass already running is not doubled. */
 const defectsTick = () => { if (defectsTicking) return; defectsTicking = true; defects.tick().catch(() => {}).finally(() => { defectsTicking = false; }); };
-if (process.env.QA_DEFECT_RETEST !== '0') setInterval(defectsTick, 20000).unref();
+if (process.env.QA_DEFECT_RETEST !== '0') setInterval(defectsTick, Number(process.env.QA_TICK_MS) || 20000).unref();
 const agentRoutes = require('./lib/agent-routes').create({ file: path.join(DATA_DIR, 'agent-routes.json'), AGENTS });
 const benchmark = require('./lib/benchmark-runner').create({ app: __dirname, dataDir: DATA_DIR });
 // Notifications to the tester: the page, a team chat, e-mail (the cloud's gateway, or the team's own SMTP server) (lib/notify.js).
@@ -126,7 +129,20 @@ const fullTests = require('./lib/pipeline').create({
   testData,
   callsOf, routes: agentRoutes,
   onStatus: (c, prev) => notify.fromCase(c, prev),
-  onConfirmed: (c, login) => defects.fromCase(c, login),
+  onConfirmed: (c, login) => { defects.fromCase(c, login); defectsTick(); }, onOverruled: (c, i) => defects.overrule(c, i),
+  // Without a person (lib/autopilot.js): the mode, the repeat of an API failure, the sign-in of a push rule after a restart, the clean-up.
+  autopilot: () => autopilot.read(), repeat: (c, i) => defects.check(c, i),
+  loginFor: (id) => { try { return pushChecks.loginForCase(id); } catch (_) { return null; } },
+  tidy: (c) => {
+    // From the logs of the calls, also those of a run that was cut off and of the repeats: nothing is lost with a restart.
+    const ids = new Set(c.runIds || []), base = (sources.read().api || {}).baseUrl;
+    for (const [id, file] of [...[...ids].map((x) => [x, path.join(RUNS_DIR, 'work', x, 'calls.jsonl')]), [`repeat-${c.id}`, defects.repeatLog(c.id)]]) {
+      let entries = [];
+      try { entries = fs.readFileSync(file, 'utf8').split('\n').map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter(Boolean); } catch (_) { continue; }
+      if (entries.length) testData.addRun({ id, label: `Full test: ${c.ticket}`, base, entries });
+    }
+    return testData.tidy((run) => ids.has(run) || run === `repeat-${c.id}`).then(() => { try { fs.unlinkSync(defects.repeatLog(c.id)); } catch (_) { /* none */ } });
+  },
   lessons: { record: (x) => lessonsLib.record(sources.knowledgeDir(), x) },
   dir: path.join(DATA_DIR, 'fulltests'), runs, AGENTS, agentAvailable, startRun, autotestsFromRun, persistRun: persist, uiTest: uiTestLib, onUiAccepted: (meta) => { try { return require('./lib/ui-baseline').accept(path.join(DATA_DIR, 'ui-baselines'), meta); } catch (_) { return false; } },
   sources, parseAnalysis, parseDesign, parseReport,
@@ -185,11 +201,13 @@ const pushChecks = require('./lib/push-checks').create({
     const v = fullTests.view(c);
     const wr = v.stages.whitebox.runId && runs.get(v.stages.whitebox.runId);
     const white = wr && wr.meta.report ? parseAnalysis(String(wr.meta.report), '').cases.length : 0;
-    const confirm = (v.confirm.items || []).length;
+    const items = v.confirm.items || [], alone = (v.options || {}).autopilot === 'on';
+    const sure = items.filter((i) => i.decision === 'defect').length, open = items.filter((i) => !i.decision).length;
+    const confirm = alone ? sure : items.length;
     const parts = [];
     for (const k of ['static', 'whitebox', 'design', 'api', 'ui']) { const s = v.stages[k]; if (s.status !== 'skipped') parts.push(`${k} ${s.status}${s.note ? ' (' + s.note + ')' : ''}`); }
-    const text = (v.status === 'paused' ? `needs a decision in Flawtrace: ${(v.pause && v.pause.reason) || ''}; ` : '') + `agents: ${white} whitebox finding(s), ${confirm} result(s) to confirm; ` + parts.join(', ');
-    return { status: v.status, problems: white + confirm, text, costUsd: v.costUsd };
+    const text = (v.status === 'paused' ? `needs a decision in Flawtrace: ${(v.pause && v.pause.reason) || ''}; ` : '') + `agents: ${white} whitebox finding(s), ${alone ? `${sure} confirmed defect(s)${open ? `, ${open} for a person to decide` : ''}` : `${confirm} result(s) to confirm`}; ` + (v.gaps.length ? `not everything was tested (${v.gaps.length}): ${v.gaps[0].what}, ${v.gaps[0].why}; ` : '') + parts.join(', ');
+    return { status: v.status, problems: white + confirm, incomplete: v.gaps.length > 0, text, costUsd: v.costUsd };
   },
 });
 // Process metrics and the improvement cycle read the same data: runs, Full tests, registry, defects, suite, Jira.
@@ -495,7 +513,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 201, fullTests.createCase(b.task, b.details, { steps, whitebox: b.whitebox, stages: b.stages, family: b.family, api: b.api, ui: b.ui, url: b.url, budgetUsd: b.budgetUsd, username: b.username, password: b.password, userLabel: b.userLabel, users: b.users, at: b.at, expectVersion: b.expectVersion, prUrl: b.prUrl, dataSet: String(b.dataSet || ''), agents: b.agents && typeof b.agents === 'object' ? b.agents : undefined }));
         }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)$/)) && req.method === 'GET') return json(res, 200, fullTests.view(fullTests.get(m[1])));
-        if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));
+        if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/(continue|retry|stop|confirm|judge)$/)) && req.method === 'POST') return json(res, 200, fullTests.act(m[1], m[2], await body(req).catch(() => ({}))));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/share$/)) && req.method === 'GET') return json(res, 200, caseShare.view(m[1]));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/share$/)) && req.method === 'POST') { const b = await body(req).catch(() => ({})); return json(res, 200, await caseShare.share(m[1], { jira: !!b.jira, pr: String(b.pr || '').trim().slice(0, 500) })); }
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/rerun$/)) && req.method === 'POST') { const b = await body(req).catch(() => ({})); return json(res, 200, fullTests.rerun(m[1], String(b.from || ''), b)); }
@@ -503,6 +521,14 @@ const server = http.createServer(async (req, res) => {
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/docs$/)) && req.method === 'GET') return json(res, 200, fullTests.docsDraft(m[1]));
         if ((m = p.match(/^\/api\/fulltest\/([\w-]+)\/publish$/)) && req.method === 'POST') return json(res, 200, await fullTests.publish(m[1]));
       } catch (e) { return fail(e); }
+    }
+    // Working without a person: the mode, where confirmed defects are filed, how far it can be trusted (lib/autopilot.js).
+    if (p === '/api/autopilot') {
+      try {
+        if (req.method === 'POST') autopilot.save(await body(req, 4096));
+        const s = autopilot.read();
+        return json(res, 200, { ...s, trust: autopilotLib.trust([...fullTests.cases.values()]), bench: autopilotLib.benchTrust(path.join(__dirname, 'eval')), trackers: { jira: !!sources.jiraRest(), azure: tm.ready('azure', tmStore.get('azure')), linear: tm.ready('linear', tmStore.get('linear')) } });
+      } catch (e) { return json(res, e.status || 500, { error: e.message }); }
     }
     // This month's spend on agent runs against the monthly budget, and the cost of one confirmed defect (lib/spend.js).
     if (p === '/api/spend' && req.method === 'GET') {
@@ -1426,7 +1452,7 @@ function listenWithRetry(srv, port, host, cb, triesLeft = 15, optional = false) 
 loadAll();
 // A run that a crash cut off may have left the time of the application moved.
 clocks.restore(sources.read(), clocks.markFile(DATA_DIR)).then((why) => { if (why) console.error('The time of the application could not be set back: ' + why); });
-fullTests.start();
+fullTests.start(Number(process.env.QA_TICK_MS) || 3000);
 pushChecks.startTimer();
 pruneWork();
 listenWithRetry(server, PORT, HOST, () => {

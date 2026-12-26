@@ -1544,6 +1544,8 @@ body.modal-open{overflow:hidden}
 .ft-tag.warn{color:var(--warning);background:var(--warning-bg);border-color:var(--warning-border)}
 .ft-tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:3px}
 .ft-tag::first-letter{text-transform:uppercase}
+.ft-gaps{border:1px solid var(--warning-border);background:var(--warning-bg);border-radius:var(--r-md,8px);padding:10px 14px;margin:0 0 12px}.ft-gaps ul{margin:6px 0 0;padding-left:18px}.ft-gaps li{margin:2px 0;overflow-wrap:anywhere}
+#ftAuto{display:flex;flex-direction:column;gap:8px;align-items:flex-start}#ftAuto .field{margin:0;width:100%;max-width:420px}
 .ft-tag.bad{color:var(--danger);background:var(--danger-bg);border-color:var(--danger-border)}
 .ft-item .seg{flex:none}
 .ft-item .ft-main{min-width:0;overflow-wrap:anywhere}
@@ -2302,7 +2304,7 @@ ul.lint .tg{margin-right:4px}
 .acc-eff th{font-weight:500;color:var(--text-secondary)}
 .acc-eff td{color:var(--text-primary)}
 .acc-eff td.warn{color:var(--warning)}
-#ftAccPanel,#ftRoutesPanel{grid-column:1/-1}
+#ftAccPanel,#ftAutoPanel,#ftRoutesPanel{grid-column:1/-1}
 /* "Advanced": the single-agent tools and the rarely used pages, folded */
 .nav button.nav-toggle{min-height:0;padding:18px 10px 6px;font-size:11.5px;font-weight:500;color:var(--text-tertiary);gap:6px;background:transparent}
 .nav button.nav-toggle:hover{background:transparent;color:var(--text-primary)}

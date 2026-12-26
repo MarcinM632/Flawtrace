@@ -223,7 +223,7 @@ function cxOpen(r, step = 1) {
   $w('cxReview').checked = !!r.checks.review;
   $w('cxFailOn').value = r.failOn || 'critical'; $w('cxApiChanges').value = r.apiChanges || 'report';
   document.querySelectorAll('#cxWiz [data-ck]').forEach((c) => { c.checked = !!r.checks[c.dataset.ck]; });
-  $w('cxBudget').value = r.budgetUsd;
+  $w('cxBudget').value = r.budgetUsd; $w('cxDaily').value = r.daily || '';
   const at = r.autotests || {};
   $w('cxAtApi').checked = !!at.api; $w('cxAtUi').checked = !!at.ui; $w('cxAtImpact').checked = !!at.impact;
   $w('cxNotify').value = ''; $w('cxNotify').placeholder = r.notifySet ? `saved (${r.notifyHint}), type to replace` : 'incoming webhook address (https://...)';
@@ -316,7 +316,7 @@ function cxBody() {
   return {
     id: W.id || undefined, name: $w('cxName').value.trim() || $w('cxRepo').value, provider: W.prov, repo: $w('cxRepo').value,
     branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value,
-    budgetUsd: $w('cxBudget').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, userLabel: '', users: [], ...login,
+    budgetUsd: $w('cxBudget').value, daily: $w('cxDaily').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, userLabel: '', users: [], ...login,
     apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked, apiChanges: $w('cxApiChanges').value,
     autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, perf: $w('cxPerf').value ? { id: $w('cxPerf').value === 'set' ? '' : $w('cxPerf').value, onSlow: $w('cxPerfSlow').value, accounts: $w('cxPerfAcc').value } : null, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },
     aiTests: cxAiBody(),

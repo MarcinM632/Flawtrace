@@ -503,6 +503,10 @@
       <div class="panel-h"><h2>Accuracy and cost</h2><p class="help">How often a reported result was a real defect, from your own decisions when you confirm results. Recall (how many real defects were found) is known only on the benchmark shop, which you can run below. The cost line shows this month's spend against the monthly budget.</p></div>
       <div class="panel-b" id="ftAcc"></div>
     </section>
+    <section class="panel" id="ftAutoPanel">
+      <div class="panel-h"><h2>Who decides</h2><p class="help">The app confirms a defect by itself only when it repeated the failure without the model, the evidence is in the run, and a second agent agrees. Everything else waits for you. It never decides that something is not a defect.</p></div>
+      <div class="panel-b" id="ftAuto"></div>
+    </section>
     <section class="panel" id="ftRoutesPanel">
       <div class="panel-h"><h2>Agents by address</h2><p class="help">Assign an agent to each phase for an application address. A Full test of that address, or of a page under it, runs with these agents. The most specific address wins.</p><button type="button" class="btn sm" id="arAdd">Add address</button></div>
       <div class="panel-b">
@@ -875,7 +879,7 @@
         <p class="help">The password is used only during this test and is never saved.</p>
       </details>
       <fieldset class="qt-mode">
-        <label><input type="radio" name="qtMode" value="safe" checked> <span><b>Safe</b> — explore and find defects; nothing is sent to the application (every write is blocked)</span></label>
+        <label><input type="radio" name="qtMode" value="safe" checked> <span><b>Safe</b> — explore and find defects; nothing is sent to the application (writes are blocked, except signing in and keeping the session alive)</span></label>
         <label><input type="radio" name="qtMode" value="test"> <span><b>Test environment</b> — also test the forms with boundary values; <em>this submits data</em></span></label>
         <label class="qt-confirm" hidden><input type="checkbox" id="qtConfirm"> This address is a test environment, data may be created there</label>
       </fieldset>
@@ -1059,6 +1063,7 @@
         </div>
         <small class="cx-hint" id="cxCodeHint"></small>
         <div class="cx-inline" id="cxBudgetRow">At most <input id="cxBudget" type="number" min="0" step="0.5" value="5"> USD per push <small>(0 = no limit)</small></div>
+        <div class="cx-inline" id="cxDailyRow">Also every day at <input id="cxDaily" type="time" aria-label="Time of the daily run, UTC"> UTC <small>(empty = only on a push)</small></div>
       </div>
       <div class="cx-group">
         <div class="cx-gh"><b>Run your saved autotests</b><small>regression · the tests you already accepted in Flawtrace</small></div>

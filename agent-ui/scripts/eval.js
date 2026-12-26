@@ -35,7 +35,7 @@ const net = require('net');
 const { spawn, execFileSync } = require('child_process');
 const { build } = require('../eval/build-shop');
 const expected = require('../eval/expected');
-const { score, summary, stability, completionScore, correctionLoss, LAYERS } = require('../lib/eval-score');
+const { score, summary, stability, completionScore, correctionLoss, LAYERS , trustOf } = require('../lib/eval-score');
 
 const APP = path.join(__dirname, '..');
 const EVAL = path.join(APP, 'eval');
@@ -105,7 +105,7 @@ function login(t) {
 async function runCase(base, ticket, shopBase, budget, timeoutMin) {
   const t = expected.TICKETS[ticket];
   const text = fs.readFileSync(path.join(EVAL, 'tickets', t.file), 'utf8');
-  const phases = typeof opt('phases') === 'string' ? opt('phases').split(',').map((x) => x.trim()) : null;
+  const phases = typeof opt('phases') === 'string' ? opt('phases').split(',').map((x) => x.trim()) : opt('trust') ? ['design', 'api', 'ui'] : null; // --trust: only what executes
   const stages = phases ? Object.fromEntries(Object.entries(t.stages).map(([k, v]) => [k, v && phases.includes(k)])) : t.stages;
   const c = await http(base, 'POST', '/api/fulltest', {
     task: text, details: '', stages, family: 'core', url: shopBase + t.page, ...login(t), budgetUsd: budget || 0, ...(AGENT_SWAP ? { agents: AGENT_SWAP } : {}),
@@ -203,6 +203,15 @@ const completionText = (cs) => 'Completion entries:\n' + Object.entries(cs).map(
   + `${c.notInRun ? `, ${c.notInRun} the run did not find` : ''}${c.traps ? `, ${c.traps} trap(s)` : ''}${c.other ? `, ${c.other} not placed` : ''}`
   + `; numbers of "Stan testów" in the reports ${c.numbersInReports}/${c.numbers}${c.numbersNotInReports.length ? ' (not: ' + c.numbersNotInReports.join(' ') + ')' : ''}; ${c.chars} characters`).join('\n');
 
+/** What this run and all runs before it say about leaving the app alone. */
+function trustText(t) {
+  const all = require('../lib/autopilot').benchTrust(EVAL), pc = (x) => (Math.round(x * 1000) / 10) + '%', per = all.runs && all.judged ? all.judged / all.runs : 0;
+  return `Without a person: ${t.confirmed} of ${t.results} results the app would have settled itself, ${t.wrong} of them not about a known defect; ${t.doubtful} left to a person (${t.doubtfulReal} real).`
+    + (t.read.length ? '\nRead these, they count as wrong until then (a real one belongs in eval/expected.js, KNOWN; the line in eval/trust.jsonl can then be corrected):\n' + t.read.map((x) => `  ${x.ticket} ${x.id}${x.trap ? ' TRAP' : ''}: ${x.text.split('\n')[0].slice(0, 160)}`).join('\n') : '')
+    + (Object.keys(t.why).length ? '\nWhy the rest needs a person:\n' + Object.entries(t.why).sort((a, b) => b[1] - a[1]).map(([k, n]) => `  ${n} x ${k}`).join('\n') : '')
+    + `\nAll runs together: ${all.judged} settled, ${all.wrong} wrong, so at most ${pc(all.upper)} can be wrong (95 % sure). ${all.proven ? 'Proven: at most ' + pc(all.target) + '.' : `${all.missing} more without a mistake to prove ${pc(all.target)}${per ? `, about ${Math.ceil(all.missing / per)} more run(s) like these, about $${Math.ceil(all.missing / per * all.costUsd / all.runs)}` : ''}.`}`;
+}
+
 const lossText = (l) => `Report corrections (after the app's check and the verifier): ${l.lost.length ? 'LOST ' + l.lost.map((x) => `${x.id} (${x.ticket} ${x.layer})`).join(', ') : 'no seeded defect lost'}`
   + `${l.gained.length ? '; gained ' + l.gained.map((x) => `${x.id} (${x.ticket} ${x.layer})`).join(', ') : ''}`;
 
@@ -257,6 +266,8 @@ async function main() {
       repos: [{ name: app, url: shop.originUrl, branch: 'develop' }], knowledgeDir: knowledge,
       api: { baseUrl: shopBase, authHeader: 'Authorization', authValue: '', specs: [], readOnly: false },
     }, null, 2));
+    // The app writes down what it would have settled without a person; the run itself is not changed by it.
+    fs.writeFileSync(path.join(dataDir, 'autopilot.json'), JSON.stringify({ mode: 'compare', fileTo: '' }));
     children.push(startChild(process.execPath, [path.join(APP, 'server.js')], { PORT: String(appPort), QA_DATA_DIR: dataDir, QA_SOURCES_FILE: '', HOST: '127.0.0.1', ...engineEnv }, path.join(resultsDir, 'app.log')));
     await waitUp(base, '/api/sources');
     await http(base, 'POST', '/api/sources/specs/upload', { name: app, text: fs.readFileSync(path.join(shop.app, 'openapi.json'), 'utf8') });
@@ -371,10 +382,18 @@ async function main() {
     const minutes = Math.round((Date.now() - started) / 60000);
     const effTotals = efficiency.sum(Object.values(eff));
     fs.writeFileSync(path.join(resultsDir, 'score.json'), JSON.stringify({ ...s, cases, uiNav, uiApp, efficiency: eff, ...(cs ? { completion: cs } : {}), ...(loss ? { correction: loss } : {}), ...(Object.keys(auto).length ? { autotest: auto } : {}) }, null, 2));
-    const text = summary(s, { costUsd: cost, minutes }) + (cs ? '\n' + completionText(cs) : '') + (loss ? '\n' + lossText(loss) : '')
+    const left = LAYERS.filter((l) => !s.phase[l].ran && s.missedList.some((d) => d.primary === l));
+    const text = (left.length ? `Not run here: ${left.join(', ')}. Their defects count as missed below, so read the lines per phase, not the total.\n` : '') + summary(s, { costUsd: cost, minutes }) + (cs ? '\n' + completionText(cs) : '') + (loss ? '\n' + lossText(loss) : '')
       + Object.entries(auto).map(([t, a]) => `\n${t}: ${require('../eval/autotest-check').text(a)}`).join('');
     fs.writeFileSync(path.join(resultsDir, 'summary.txt'), text + '\n');
-    fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
+    // How far the app could be left alone (lib/autopilot.js): one line per run, added up over all runs.
+    const tr = trustOf(Object.fromEntries(only.filter((t) => outcomes[t] && outcomes[t].view).map((t) => [t, outcomes[t].view])), reports, expected);
+    if (tr.results) {
+      fs.writeFileSync(path.join(resultsDir, 'trust.json'), JSON.stringify(tr, null, 2));
+      fs.appendFileSync(path.join(EVAL, 'trust.jsonl'), JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, results: tr.results, confirmed: tr.confirmed, wrong: tr.wrong, doubtful: tr.doubtful, doubtfulReal: tr.doubtfulReal, costUsd: Math.round(cost * 100) / 100 }) + '\n');
+      console.log('\n' + trustText(tr));
+    }
+    if (!opt('trust')) fs.appendFileSync(historyFile, JSON.stringify({ at: new Date().toISOString(), commit: commit(), engine, tickets: only, recall: s.recall, found: s.found, total: s.total, falseAlarms: s.falseAlarms, precision: s.precision, problems: s.review.problems, problemsMatched: s.review.matched, uiDoubted: s.review.doubted, uiDoubtedMatched: s.review.doubtedMatched,
       ...(typeof opt('phases') === 'string' ? { phases: opt('phases') } : {}), ...(s.ui ? { ui: { found: s.ui.found, expected: s.ui.expected, falseAlarms: s.ui.falseAlarms, missed: s.ui.missed } } : {}), ...(Object.keys(uiApp).length ? { uiApp } : {}),
       ...(s.clean ? { clean: s.clean.problems } : {}), phase: Object.fromEntries(LAYERS.map((l) => [l, s.phase[l].ran ? `${s.phase[l].found}/${s.phase[l].expected}` : null])), costUsd: Math.round(cost * 100) / 100, minutes, missed: s.missedList.map((d) => d.id),
       ...(s.design && s.design.expected ? { design: `${s.design.covered}/${s.design.expected}`, designMissed: s.design.missed } : {}), problemsKnown: s.review.known,
