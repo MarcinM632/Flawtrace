@@ -138,12 +138,36 @@ function noSign(s, r, want) {
   return '';
 }
 
+/** Does a call use what another one made: the id of its record, a code from its answer, or a name it gave? */
+function uses(s, x) {
+  const of = (v, out = [], depth = 0) => { if (v && typeof v === 'object') { if (depth < 6) for (const y of Object.values(v)) of(y, out, depth + 1); } else if (v !== undefined && v !== null) out.push(String(v)); return out; };
+  const id = require('./test-data-plan').idOf(x.body, {}), own = (t) => t.length >= 6 && /\d/.test(t) && !/^\d{4}-\d{2}-\d{2}/.test(t), old = of((x.args || {}).path_params);
+  const made = new Set([...(id === undefined ? [] : [String(id)]), ...[...of((x.args || {}).body), ...of(x.body)].filter(own)].filter((t) => !old.includes(t)));
+  return of(s.args).some((t) => made.has(t) || made.has(t.replace(/^\w+\s+/, ''))); // "Bearer <token>"
+}
+
 /**
  * The verdict of an API retest: setup calls must go as in the run, the evidence calls are compared with the faulty
  * answers. about: the text of the defect. Several examples of a failure ("7 bytes gave 201 [c10], 1 byte gave 201 [c14]"):
  * one that still fails is enough. A look at the result beside them ("no link was created [c19]") does not decide.
  */
 function judgeApi(steps, replay, evidenceRefs, days = null, ids = null, about = '') {
+  /** @type {any[]} */
+  const other = []; // calls before the evidence that went another way than in the run
+  const v = judgeCalls(steps, replay, evidenceRefs, days, ids, about, other);
+  if (!other.length) return { result: v.result, why: v.why };
+  // The run tried the same endpoint with other values too, and one of them is refused (or accepted) now, with all that hung
+  // on its record. That is another check and no setup: the verdict stands when the evidence calls use nothing of it and
+  // answer what the defect asks for (a missing record or right gives 401 to 404 by itself), or the same error of the server.
+  const now = new Map(replay.results.map((r) => [r.ref, r.status])), want = expected(about), plain = (n) => n >= 200 && n < 500 && !ACCESS.has(n);
+  const first = other.filter((x, i) => !other.slice(0, i).some((y) => uses(x.step, y.step)));
+  const apart = v.by && v.by.every((s) => !s.tool && !other.some((x) => uses(s, x.step))) && first.every((x) => plain(now.get(x.step.ref)) && v.by.some((s) => s.endpoint === x.step.endpoint));
+  if (apart && (v.result === 'not reproduced' ? v.by.every((s) => plain(now.get(s.ref)) && now.get(s.ref) !== s.status && want.named(now.get(s.ref))) : v.result === 'reproduces' && v.by.some((s) => s.status >= 500 && now.get(s.ref) === s.status))) return { result: v.result, why: v.why };
+  return { result: 'inconclusive', why: other[0].why };
+}
+
+/** The comparison itself: { result, why, by: the calls that decided }. other: gets the calls before them that went another way. */
+function judgeCalls(steps, replay, evidenceRefs, days, ids, about, other) {
   const gone = (r) => ({ result: 'inconclusive', why: `${r.gone} answers HTTP ${r.status}: the record of the run is no longer there, so there is nothing to show the defect on` });
   const ev = new Set(evidenceRefs);
   const got = new Map(replay.results.map((r) => [r.ref, r])), want = expected(about);
@@ -156,13 +180,13 @@ function judgeApi(steps, replay, evidenceRefs, days = null, ids = null, about = 
     if (ev.has(s.ref)) { after = after || turned(s, r); continue; }
     if (!r || after) break;
     if (r.gone) return gone(r);
-    if (statusClass(r.status) !== statusClass(s.status)) return { result: 'inconclusive', why: `the setup went differently than in the run: call ${s.ref} (${s.endpoint}) answered ${r.status == null ? 'nothing' : 'HTTP ' + r.status}, the run got HTTP ${s.status}` };
+    if (statusClass(r.status) !== statusClass(s.status)) other.push({ step: s, why: `the setup went differently than in the run: call ${s.ref} (${s.endpoint}) answered ${r.status == null ? 'nothing' : 'HTTP ' + r.status}, the run got HTTP ${s.status}` });
   }
   const evidence = steps.filter((x) => ev.has(x.ref) && x.tool !== 'time_set'), looked = evidence.some((s) => s.tool), reads = (s) => !!(got.get(s.ref) || {}).read;
   // The calls whose status is the failure decide alone, when there are such; first those that did something.
   const bad = looked ? [] : evidence.filter((s) => (want.any ? s.status != null && !want.named(s.status) : s.status >= 500)), acts = bad.filter((s) => !reads(s));
   const decide = acts.length ? acts : bad.length ? bad : evidence;
-  const same = [], changed = [], quiet = [], unclear = [], sameCalls = new Set();
+  const by = decide, same = [], changed = [], quiet = [], unclear = [], sameCalls = new Set();
   let settled = false; // a call before this one is refused now, plainly: whatever came of its record in the run cannot come now
   after = false;
   for (const s of decide) {
@@ -197,41 +221,65 @@ function judgeApi(steps, replay, evidenceRefs, days = null, ids = null, about = 
     if (sameStatus && sameBody && s.status < 400 && s.log && r.log && !s.log.some((x) => r.log.includes(x))) quiet.push(s.ref);
     if (sameStatus && sameBody) { sameCalls.add(s); same.push(`${s.ref} ${s.endpoint} answered HTTP ${r.status} ${equal ? 'with the same content as in the run' : `again${want.any ? ` (expected: ${want.text})` : ', with another text'}`}`); } else changed.push(`${s.ref} ${s.endpoint} now answers HTTP ${r.status}${sameStatus ? ' with different content' : ''} (the run got HTTP ${s.status})`);
   }
-  if (unclear.length && (looked || !same.length)) return { result: 'inconclusive', why: unclear.join('; ') };
+  if (unclear.length && (looked || !same.length)) return { result: 'inconclusive', why: unclear.join('; '), by };
   if (!same.length && !changed.length) return { result: 'inconclusive', why: 'the defect names no call of the run to compare' };
   // Seen from the inside: the defect is the difference between the answer and what was stored or logged, so it is gone when either changed.
-  if (looked && changed.length) return { result: 'not reproduced', why: changed.join('; ') };
-  if (!looked && quiet.length) return { result: 'inconclusive', why: `${quiet.join(', ')} answered as in the run, but the application did not log the error of the run this time: check whether the defect was the answer or the error` };
+  if (looked && changed.length) return { result: 'not reproduced', why: changed.join('; '), by };
+  if (!looked && quiet.length) return { result: 'inconclusive', why: `${quiet.join(', ')} answered as in the run, but the application did not log the error of the run this time: check whether the defect was the answer or the error`, by };
   // "The change is accepted [c3], but it is not there [c4]": the first call answers the same before and after a fix.
   if (!looked && same.length && changed.length && decide === evidence) {
     const did = evidence.filter((s) => !reads(s)), saw = evidence.filter(reads);
-    if (did.some((s) => turned(s, got.get(s.ref))) && !did.some((s) => sameCalls.has(s))) return { result: 'not reproduced', why: changed.join('; ') };
-    if (did.length && did.every((s) => sameCalls.has(s)) && !saw.some((s) => sameCalls.has(s))) return { result: 'inconclusive', why: `${same.join('; ')}, but ${changed.join('; ')}: look at it yourself` };
+    if (did.some((s) => turned(s, got.get(s.ref))) && !did.some((s) => sameCalls.has(s))) return { result: 'not reproduced', why: changed.join('; '), by };
+    if (did.length && did.every((s) => sameCalls.has(s)) && !saw.some((s) => sameCalls.has(s))) return { result: 'inconclusive', why: `${same.join('; ')}, but ${changed.join('; ')}: look at it yourself`, by };
   }
-  return same.length ? { result: 'reproduces', why: same.join('; ') } : { result: 'not reproduced', why: changed.join('; ') };
+  return same.length ? { result: 'reproduces', why: same.join('; '), by } : { result: 'not reproduced', why: changed.join('; '), by };
+}
+
+const inQuotes = (list, most = 3) => list.slice(0, most).map((q) => `"${q}"`).join(', ');
+/**
+ * The same for the failed lines of the run, each with what the repeat right after it saw (lib/ui-shown.js failed): the
+ * texts and when they were on the page, those that were missing, the states of controls. One line that fails again is
+ * enough. When a line did not fail in that repeat already, that it does not now says nothing about a fix.
+ */
+function judgeLines(lines, replay, ids, trouble) {
+  const shown = require('./ui-shown'), st = shown.story(replay), stopped = !!replay.stop || replay.ran < replay.of;
+  const all = lines.map((l) => ({ l, c: shown.compare(l, st, { texts: ids.texts, stopped, ran: replay.ran }) })), again = all.filter((x) => x.c.result === 'same'), known = all.filter((x) => x.l.result === 'reproduced');
+  const only = (list) => [...new Set(list)], stateOf = (l) => Object.entries(l.states || {}).map(([q, s]) => `"${q}" is again ${shown.inWords(Object.values(s).pop() || [])}`);
+  if (again.length) {
+    const texts = only(again.flatMap((x) => x.c.again)), missing = only(again.flatMap((x) => (x.l.absent || []).filter((a) => a.no).map((a) => a.q)));
+    return { result: 'reproduces', why: texts.length ? `the page shows again: ${inQuotes(texts)}` : missing.length ? `the page again does not show ${inQuotes(missing)}` : again.flatMap((x) => stateOf(x.l)).slice(0, 3).join('; ') };
+  }
+  const how = `the replay did ${stopped ? `${replay.ran} of ${replay.of}` : `all ${replay.of}`} action(s)`;
+  if (!known.length) return { result: 'inconclusive', why: `${how}${replay.stop ? ': ' + replay.stop : ''}. The failure was not shown, but the repeat right after the test did not show it either, so that is no sign of a fix` };
+  if (known.some((x) => x.c.result === 'late')) return { result: 'inconclusive', why: `${how}${replay.stop ? ': ' + replay.stop : ''}` };
+  const gone = only(known.flatMap((x) => x.c.gone)), came = only(known.flatMap((x) => x.c.came)), states = only(known.flatMap((x) => x.c.states).map((s) => `"${s.q}" is now ${shown.inWords(s.now)} (in the test: ${shown.inWords(s.was)})`));
+  const seen = [gone.length && `no longer shows ${inQuotes(gone)}${known.some((x) => x.c.gone.length && x.l.stays) ? ' where the test showed it' : ''}`, came.length && `now shows ${inQuotes(came)}, which was missing`].filter(Boolean);
+  const text = [seen.length && `the page ${seen.join(' and ')}`, ...states.slice(0, 3)].filter(Boolean).join('; ');
+  if (known.some((x) => x.c.result === 'unclear')) return { result: 'inconclusive', why: `${how}: ${text}. Only a part of the failure changed: look at it yourself` };
+  const failed = (replay.trouble || []).filter((t) => !trouble.includes(t));
+  if (failed.length) return { result: 'inconclusive', why: `${text}, but the application itself failed on the way (${failed.slice(0, 3).join('; ')}), so that is no sign of a fix` };
+  return { result: 'not reproduced', why: `${how}${stopped ? ', past the one after which the test showed the failure,' : ''} and ${text}${replay.stop ? `. Then it stopped: ${replay.stop}` : ''}` };
 }
 
 /**
  * The verdict of a UI retest: the evidence texts the page showed when it failed, looked for in the replay.
  * after: how many actions of the run it took until the failure was on the page; trouble: how the application failed on
- * the way in the run already.
+ * the way in the run already; lines: the failed lines of the run (a defect from before they were kept has none).
  */
-function judgeUi(evidence, replay, seenBy = {}, ids = translator(), since = {}, { after = 0, trouble = [] } = {}) {
-  const { normText } = require('./uitest');
-  const { same } = require('./ui-users');
+function judgeUi(evidence, replay, seenBy = {}, ids = translator(), since = {}, { after = 0, trouble = [], lines = null } = {}) {
+  if (lines && lines.length) return judgeLines(lines, replay, ids, trouble);
   // Several users: a text one of them saw is looked for on that user's pages only (an e-mail belongs to nobody).
-  const who = replay.who || [], pages = new Map();
   // A run that moved the time: a text that was right before the move is evidence only on the pages after it.
-  const when = replay.when || [];
-  const page = (user, from = 0) => { const k = `${from}|${user}`; if (!pages.has(k)) pages.set(k, normText((replay.texts || []).filter((_, i) => (!user || !who[i] || same(who[i], user)) && (when[i] || 0) >= from).join('\n'))); return pages.get(k); };
-  const still = evidence.filter((q) => ids.texts(q).some((t) => page(seenBy[q] || '', since[q]).includes(normText(t))));
-  if (still.length) return { result: 'reproduces', why: `the page shows again: ${still.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
+  const { BACK, story, track } = require('./ui-shown'), st = story(replay), level = new Map(evidence.map((q) => [q, track(st, ids.texts(q), { user: seenBy[q] || '', from: since[q] || 0 }).level]));
+  const still = evidence.filter((q) => level.get(q) >= BACK), typed = evidence.filter((q) => level.get(q) && level.get(q) < BACK);
+  if (still.length) return { result: 'reproduces', why: `the page shows again: ${inQuotes(still)}` };
+  if (typed.length) return { result: 'inconclusive', why: `the page has ${inQuotes(typed)} only in the field it was typed into, which says nothing about the failure: look at it yourself` };
   const failed = (replay.trouble || []).filter((t) => !trouble.includes(t));
-  if (failed.length) return { result: 'inconclusive', why: `the page did not show ${evidence.slice(0, 2).map((q) => `"${q}"`).join(', ')} again, but the application itself failed on the way (${failed.slice(0, 3).join('; ')}), so that is no sign of a fix` };
+  if (failed.length) return { result: 'inconclusive', why: `the page did not show ${inQuotes(evidence, 2)} again, but the application itself failed on the way (${failed.slice(0, 3).join('; ')}), so that is no sign of a fix` };
   // Past the action after which the failure was on the page: what comes later may need the record that is refused now.
-  if (after && replay.ran >= after && replay.ran < replay.of) return { result: 'not reproduced', why: `the replay did ${replay.ran} of ${replay.of} action(s), past the one after which the run showed ${evidence.slice(0, 3).map((q) => `"${q}"`).join(', ')}, and the page did not show it${replay.stop ? `. Then it stopped: ${replay.stop}` : ''}` };
+  if (after && replay.ran >= after && replay.ran < replay.of) return { result: 'not reproduced', why: `the replay did ${replay.ran} of ${replay.of} action(s), past the one after which the run showed ${inQuotes(evidence)}, and the page did not show it${replay.stop ? `. Then it stopped: ${replay.stop}` : ''}` };
   if (replay.stop || replay.ran < replay.of) return { result: 'inconclusive', why: `the replay did ${replay.ran} of ${replay.of} action(s)${replay.stop ? ': ' + replay.stop : ''}` };
-  return { result: 'not reproduced', why: `the replay did all ${replay.of} action(s) and the page no longer shows ${evidence.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
+  return { result: 'not reproduced', why: `the replay did all ${replay.of} action(s) and the page no longer shows ${inQuotes(evidence)}` };
 }
 
 /** The description of the Jira issue: what happened, how to see it, the evidence, built from the data (no model). */
@@ -283,8 +331,8 @@ function create(deps) {
   let lastPoll = 0;
 
   const get = (id) => { const d = list.find((x) => x.id === id); if (!d) throw Object.assign(new Error('No such defect'), { status: 404 }); return d; };
-  const view = (d) => ({ ...d, steps: undefined, dataSet: d.dataSet ? { name: d.dataSet.name } : undefined, stepCount: d.steps.length, retestable: retestable(d), hasLogin: creds.has(d.id) });
-  const retestable = (d) => (d.layer === 'ui' ? (d.steps.length ? (d.evidence.length ? '' : 'the failure quoted no text of the page to look for') : 'the browser actions of the run were not kept')
+  const view = (d) => ({ ...d, steps: undefined, lines: undefined, dataSet: d.dataSet ? { name: d.dataSet.name } : undefined, stepCount: d.steps.length, retestable: retestable(d), hasLogin: creds.has(d.id) });
+  const retestable = (d) => (d.layer === 'ui' ? (d.steps.length ? (d.evidence.length || (d.lines || []).length ? '' : 'the failure quoted no text of the page to look for') : 'the browser actions of the run were not kept')
     : d.steps.length ? '' : 'the run kept no call log for this error');
 
   const shotDir = (id) => path.join(deps.dataDir, 'defect-shots', id);
@@ -329,6 +377,9 @@ function create(deps) {
       const shown = own.filter((f) => (f.evidence || []).length);
       if (shown.length && shown.every((f) => f.after)) d.after = Math.max(...shown.map((f) => f.after));
       if (m && m.confirm && m.confirm.trouble) d.trouble = m.confirm.trouble;
+      // The failed lines, each with what the repeat right after the run saw: a retest compares with that.
+      const lines = own.filter((f) => f.result !== 'no evidence' && (f.acts || f.absent || f.states)).map(({ ref, result, evidence, user, since: from, after, acts, need, absent, states, stays }) => JSON.parse(JSON.stringify({ ref, result, evidence, user, since: from, after, acts, need, absent, states, stays })));
+      if (lines.length) d.lines = lines;
       if (m && m.users) {
         d.users = m.users;
         const seenBy = Object.fromEntries(own.filter((f) => f.user).flatMap((f) => (f.evidence || []).map((q) => [q, f.user])));
@@ -461,8 +512,8 @@ function create(deps) {
     const again = (ids, days, held = false) => clocks.during({ source: clockSource(d), mark: clocks.markFile(deps.dataDir), at: d.at || '', moves: d.steps.some((s) => s.tool === 'time_set' || s.kind === 'time'), lock: held || process.env.QA_ENV_LOCK === '0' ? null : require('./env-lock'), label: 'Retest of ' + clip(d.title, 60), fetchImpl: deps.fetchImpl || fetch }, (clock) => once(ids, days, clock));
     const once = async (ids, days, clock) => {
       if (d.layer === 'ui') {
-        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code), ...(l.rows ? { rows: ids.rows(l.rows) } : {}) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId, JSON.stringify(d.steps)), allow: ids.now(), ...(clock ? { time: clock, at: d.at || '' } : {}) });
-        return judgeUi(d.evidence, r, d.seenBy, ids, d.since, { after: d.after, trouble: d.trouble });
+        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code), ...(l.rows ? { rows: ids.rows(l.rows) } : {}) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId, JSON.stringify(d.steps)), allow: ids.now(), expect: d.lines ? require('./ui-shown').expectLines(d.lines, ids.texts) : null, ...(clock ? { time: clock, at: d.at || '' } : {}) });
+        return judgeUi(d.evidence, r, d.seenBy, ids, d.since, { after: d.after, trouble: d.trouble, lines: d.lines });
       } else {
         const cfg = deps.sources.read().api || {};
         const src = deps.sources.read(), on = inside.usable(src), look = (tool) => d.steps.some((s) => s.tool === tool || (tool === 'logs_read' && s.log));

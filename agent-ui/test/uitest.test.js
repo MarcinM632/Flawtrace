@@ -209,6 +209,13 @@ test('auditReport: status must follow the lines, FAIL needs Findings, sections a
   assert.deepEqual(codes('STATUS: VERIFIED\n[s1] PASS — x\n[a1] PASS — y', 'VERIFIED', { actions: 1 }), ['missing-section']);
 });
 
+test('quoted: a quoted text too short to prove anything still ends where it ends', () => {
+  assert.deepEqual(ui.quoted('[s2] PASS — click button "OK" → the page shows "Saved" and "No" is gone'), ['Saved']);
+  assert.deepEqual(ui.quoted('[a1] PASS — row "7" of table "Orders" has „Zapisano” and "Order 13…"'), ['Orders', 'Zapisano', 'Order 13']);
+  const report = '## Steps\n[s1] PASS — click button "OK" → the page shows "Saved"\n## Checks\n[a1] PASS — heading "Saved" (after s1)\n## Findings\nNone';
+  assert.deepEqual(ui.auditReport(report, 'VERIFIED', { seen: ['- heading "Saved"'], actions: 1 }), [], 'the words between two quotes are no evidence that is missing');
+});
+
 test('auditReport: quoted texts of PASS lines must have been shown by the browser or typed by the agent', () => {
   const r = '## Steps\n[s1] PASS — fill textbox "Email" with "a@b.test" → heading "Welcome"\n[s2] FAIL — click "Next" → page "Nowhere"\n## Checks\n[a1] PASS — text "Order 42 placed" (after s1)\n## Findings\n- Next is broken';
   const seen = ['- textbox "Email" [ref=e2]\n- heading "Welcome" [level=1]\n- button "Next"', '{"element":"Email","text":"a@b.test"}'];

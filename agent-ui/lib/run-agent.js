@@ -1041,14 +1041,20 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
         if (meta.nav) emit(r, { type: 'status', text: uiNav.text(meta.nav) });
         // The actions of the run are kept: a fully passed run can become the baseline of the scenario on accept
         // (lib/ui-baseline.js), a failed one is replayed to retest a confirmed defect after the fix (lib/defects.js).
-        if (meta.report && meta.status !== 'cancelled') try { require('./ui-baseline').saveSteps(path.join(DATA_DIR, 'ui-baselines'), meta.id, navLines); } catch (_) { /* accepting then keeps no baseline */ }
+        // was: what the page showed after each action (lib/ui-shown.js). Its pages lie in the working folder and go with it.
+        const shown = require('./ui-shown'), was = shown.ofRun(navLines, path.join(workDir, 'shots'), uiUsers.secrets(cred));
+        if (meta.report && meta.status !== 'cancelled') try {
+          const passed = /^VERIFIED\b/i.test(meta.reportStatus || '') && !meta.partial;
+          require('./ui-baseline').saveSteps(path.join(DATA_DIR, 'ui-baselines'), meta.id, navLines, passed ? shown.facts(meta.report, was, shown.seenPage(r.seen || [], was.typed)) : null);
+        } catch (_) { /* accepting then keeps no baseline */ }
         // Is each FAIL real? The app replays the recorded actions without a model and looks for the evidence again
         // (lib/ui-confirm.js). Only when the report has FAIL lines; it never changes the report or its status.
-        if (process.env.QA_UI_CONFIRM !== '0' && meta.report && meta.status !== 'cancelled' && !refused) {
+        if (process.env.QA_UI_CONFIRM !== '0' && require('./ui-confirm').hasFail(meta.report) && meta.status !== 'cancelled' && !refused) {
           const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
           const clock = r.clock || null;
-          const replayFails = async (storageFile, users) => {
-            const c = await require('./ui-confirm').confirm({ report: meta.report, seen: r.seen || [], navLines, url: extra.url, secrets: uiUsers.secrets(cred), storageFile: storageFile || '', users: users || [], device: dev, tag: uiTest.dataTag(meta.id), mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null, access: r.access || null, time: clock, at: meta.at || '' });
+          const replayFails = async (storageFile, users, leave = false) => {
+            await renewSessions(r, { cred, extra, navLines, storageFile, users });
+            const c = await require('./ui-confirm').confirm({ report: meta.report, seen: r.seen || [], navLines, was, url: extra.url, secrets: uiUsers.secrets(cred), storageFile: storageFile || '', users: users || [], device: dev, tag: uiTest.dataTag(meta.id), mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null, access: r.access || null, time: clock, at: meta.at || '', leave });
             if (c) { meta.confirm = c; emit(r, { type: 'status', text: require('./ui-confirm').text(c) }); }
           };
           // Parts that share an account: a replay now would change its data while the next part works on it (2026-12-17:
@@ -1056,14 +1062,14 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
           if (extra.uiPart && extra.uiPart.shared) r.replayLater = replayFails;
           else {
             emit(r, { type: 'status', text: 'Replaying the run without the model to confirm the FAIL lines…' });
-            await replayFails(r.storageFile, r.users);
+            await replayFails(r.storageFile, r.users, true); // the accessibility check below goes on in the same sessions
           }
         }
         // Accessibility of the pages the agent visited (lib/ui-a11y.js): checked by the app, without the model, outside
         // the step budget; shown next to the report, never part of its status.
         if (process.env.QA_UI_A11Y !== '0' && meta.status !== 'cancelled' && navLines.length) {
           emit(r, { type: 'status', text: 'Checking the accessibility of the visited pages…' });
-          if (r.clock && (meta.at || navLines.some((l) => l.kind === 'time'))) await r.clock.start(meta.at).catch(() => {}); // the session is from that time
+          await renewSessions(r, { cred, extra, navLines });
           const dev = meta.device ? (require('./browsers').DEVICE_PRESETS[meta.device] || {}).device || '' : '';
           const a = await require('./ui-a11y').check({ url: extra.url, navLines, storageFile: r.storageFile || '', users: r.users || [], device: dev, access: r.access || null, time: r.clock || null }).catch((e) => ({ engine: '', pages: [], issues: [], seconds: 0, stop: String(e && e.message || e).slice(0, 200) }));
           if (a) { meta.a11y = { ...a, issues: a.issues.slice(0, 40) }; emit(r, { type: 'status', text: require('./ui-a11y').text(a) }); }
@@ -1203,7 +1209,8 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       return next();
     }).catch((e) => { if (meta.finishedAt) return; if (meta.status !== 'cancelled') meta.status = 'failed'; meta.error = 'Could not prepare the run: ' + (e && e.message || e); finish(r); });
     const next = () => {
-      return replayBaseline(r, { cred, extra, ticket }).then((ended) => {
+      // A part of a split run has a copy of the session, and the other parts have one too.
+      return (inherited ? renewSessions(r, { cred, extra }) : Promise.resolve()).then(() => replayBaseline(r, { cred, extra, ticket })).then((ended) => {
         if (ended) return;
         if (extra.uiPart || meta.status === 'cancelled' || (r.clock && r.clock.global) || !require('./ui-split').wantsSplit(ticket)) return begin(null, null);
         splitUi(r, { cred, extra, workDir }).then((done) => { if (!done) begin(null, null); })
@@ -1299,6 +1306,18 @@ async function splitUi(r, { cred, extra }) {
 }
 
 /**
+ * UI Tests: the sessions of the sign-in before the run, for the next browser (lib/ui-preflight.js renew): the one before
+ * may have used them up, or they ended while the agent worked. A session is from the time the run started at.
+ */
+async function renewSessions(r, { cred, extra, navLines = [], storageFile = r.storageFile || '', users = r.users || [] }) {
+  const p = r.uiPre, meta = r.meta;
+  if (r.clock && (meta.at || navLines.some((l) => l.kind === 'time'))) await r.clock.start(meta.at).catch(() => {});
+  if (!p || meta.status === 'cancelled') return;
+  const again = await require('./ui-preflight').renewAll({ url: extra.url, credentials: cred, storageFile, users: users || [], signedIn: p.signedIn, byHand: p.byHand, access: r.access || null, time: r.clock || null }).catch(() => []);
+  if (again.length) emit(r, { type: 'status', text: `The session from before the run had ended: signed in again as ${again.join(', ')}.` });
+}
+
+/**
  * UI Tests: the accepted run of the same scenario is replayed first, without the model (lib/ui-baseline.js). When every
  * check shows its evidence again the run ends VERIFIED here; otherwise the agent gets told what changed. Resolves true
  * when the run ended.
@@ -1315,6 +1334,7 @@ async function replayBaseline(r, { cred, extra, ticket }) {
   let c;
   try { c = await bl.check({ time: r.clock || null, baseline, url: extra.url, secrets: require('./ui-users').secrets(cred), storageFile: r.storageFile || '', users: r.users || [], device: dev, mail: process.env.QA_UI_MAIL !== '0' ? require('./mail-inbox').runConfig(DATA_DIR, { tag: '' }) : null, visual: process.env.QA_UI_VISUAL !== '0' ? { dir, key: bl.key(extra.url, ticket), runId: meta.id } : null, access: r.access || null }); } catch (e) {
     emit(r, { type: 'status', text: 'Replay of the accepted run failed (' + String(e && e.message || e).slice(0, 160) + '); the agent verifies the scenario.' });
+    await renewSessions(r, { cred, extra });
     return false;
   }
   if (r.clock && baseline.steps.some((s) => s.kind === 'time')) await r.clock.start(meta.at); // the replay moved it
@@ -1322,7 +1342,7 @@ async function replayBaseline(r, { cred, extra, ticket }) {
   emit(r, { type: 'status', text: bl.text(c) });
   if (c.visual) emit(r, { type: 'status', text: require('./ui-visual').text(c.visual) });
   if (meta.status === 'cancelled') return false; // begin() ends a cancelled run
-  if (!c.allHeld) { r.baselineHint = bl.promptText(c); return false; }
+  if (!c.allHeld) { r.baselineHint = bl.promptText(c); await renewSessions(r, { cred, extra }); return false; }
   const day = new Date(c.acceptedAt).toISOString().slice(0, 10);
   meta.report = `Replayed without the model: the accepted run ${c.runId} (${day}) of this scenario, ${c.ran} action(s) in ${c.seconds} s. Every check showed the same evidence again, so the agent did not run.${c.visual && c.visual.changed ? `\nVisual check: ${c.visual.changed} of ${c.visual.points.length} checkpoint(s) look different; see the run view.` : ''}\n\n${baseline.report}`;
   meta.reportStatus = 'VERIFIED';

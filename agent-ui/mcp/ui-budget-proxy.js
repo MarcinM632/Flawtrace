@@ -16,6 +16,9 @@
 // agent's screenshot budget. The file name goes on the action's line of the navigation log, which makes the replay.
 // Failure evidence: a screenshot the agent asks for with the file name fail-<n>.jpeg is saved in the output folder, and
 // its answer reaches the agent as a short text instead of the image, so the model pays no tokens for it (lib/ui-budget.js).
+// The pages of the run: the browser server writes the page after an action to a file of the output folder and names it in
+// its answer; a whole page read by the agent comes in the answer, so the proxy writes that one there (seen-<n>.yml). The
+// file's name goes on the line of the navigation log: a repeat of the run is compared with these pages (lib/ui-shown.js).
 // limitFile is written when a call is first refused. When it already exists (the correction turn resumes the session
 // with a new process), the budget stays used up.
 const fs = require('fs');
@@ -42,6 +45,15 @@ const [command, ...args] = argv.slice(sep + 1);
 // Playwright MCP server against the client's working folder (it landed in the repository root), not the output folder.
 const outDir = args.indexOf('--output-dir') >= 0 ? args[args.indexOf('--output-dir') + 1] : '';
 const shotPath = (name) => (outDir ? require('path').join(outDir, name) : name);
+const born = Date.now().toString(36); // a correction turn starts a new proxy, which must not write over the pages of the first
+let seenN = 0;
+/** The file with the whole page of an answer, for the navigation log. */
+function pageFile(text) {
+  const there = nav.snapshotFile(text), page = there || !outDir ? '' : nav.snapshotIn(text);
+  if (!page) return there || undefined;
+  const name = `seen-${born}-${++seenN}.yml`;
+  try { fs.mkdirSync(outDir, { recursive: true }); fs.writeFileSync(path.join(outDir, name), page); return name; } catch (_) { return undefined; /* the run goes on without it */ }
+}
 let exhausted = '';
 try { exhausted = JSON.parse(fs.readFileSync(limitFile, 'utf8')).reason || 'The browser budget is used up.'; } catch (_) { /* a fresh run */ }
 const b = budget({ actions: Number(actions), reads: Number(reads), exhausted, origin, ...(shots ? { shots: Number(shots) } : {}) });
@@ -191,7 +203,8 @@ input.on('line', (line) => {
     const t = b.take(tool, m.params.arguments, s.lastUrl);
     // sel: a locator the agent passed as the target (not a run-local ref), so the memory of controls can forget one that fails.
     const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, a), from: s.lastUrl || undefined, user: s.label, sel: typeof a.target === 'string' && !REF.test(a.target) ? a.target.slice(0, 300) : undefined,
-      rows: nav.kindOf(tool) === 'action' ? rowsOf(s.page, a) : undefined }; // whose row it acts in, for a repeat without the model
+      rows: nav.kindOf(tool) === 'action' ? rowsOf(s.page, a) : undefined, // whose row it acts in, for a repeat without the model
+      answer: tool === 'browser_handle_dialog' ? { accept: a.accept === true || a.accept === 'true', ...(a.promptText === undefined ? {} : { text: String(a.promptText) }) } : undefined };
     if (!t.ok) {
       logCall({ ...entry, ms: 0, refused: t.kind || 'budget', error: true });
       if (t.reason) try { fs.writeFileSync(limitFile, JSON.stringify({ reason: t.reason })); } catch (_) { /* the refusal still reaches the agent */ }
@@ -207,7 +220,7 @@ input.on('line', (line) => {
       m.params.arguments = { ...a, type: 'jpeg', filename: shotPath(fail) };
       line = JSON.stringify(m);
     }
-    pending.set(m.id, { s, entry });
+    pending.set(m.id, { s, entry, part: tool === 'browser_snapshot' && !!(a.target || a.depth || a.filename) });
     return s.send(line);
   }
   // A cancelled call belongs to the browser that got it; everything else is between the agent and the first one.
@@ -274,7 +287,7 @@ function fromBrowser(s, line) {
     if (!failed && (call.tool === 'browser_snapshot' || text.includes('[ref='))) s.unread = false;
     if (!failed && text.includes('[ref=')) s.page = text; // what the refs of the next call name
     const shot = call.kind === 'action' && !failed && replayN < REPLAY ? `replay-${++replayN}.jpeg` : undefined;
-    const done = { ...call, ms: Date.now() - call.t, url: url || undefined, error: failed || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined, shot };
+    const done = { ...call, ms: Date.now() - call.t, url: url || undefined, error: failed || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined, shot, page: failed || wait.part ? undefined : pageFile(text) };
     // Zrzut do odtworzenia przebiegu: żądanie proxy (id "fxr-…"), odpowiedź połykana niżej.
     if (shot) s.send(JSON.stringify({ jsonrpc: '2.0', id: `fxr-${replayN}`, method: 'tools/call', params: { name: 'browser_take_screenshot', arguments: { type: 'jpeg', filename: shotPath(shot) } } }));
     if (SIGNALS && call.kind === 'action' && !failed && m.result) {

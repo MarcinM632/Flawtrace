@@ -160,7 +160,7 @@ async function check({ url, navLines, storageFile = '', device = '', launch = nu
     const readOnly = (s) => s.ctx.route('**/*', (route) => {
       const req = route.request();
       // Styles, fonts and scripts come from other hosts too: without them the colours and texts are not the user's.
-      if (!/^(GET|HEAD|OPTIONS)$/.test(req.method())) return route.abort();
+      if (!/^(GET|HEAD|OPTIONS)$/.test(req.method()) && !require('./explorer').alive(req.url())) return route.abort(); // a refresh of the session may go out
       return route.continue();
     });
     await readOnly(first);

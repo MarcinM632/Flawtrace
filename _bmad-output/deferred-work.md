@@ -70,3 +70,8 @@ Open items below.
 - Records made through the page (a UI run, its replay) are not listed under Test data; only their tag (`ft…`, `fr…`) tells them.
 - Agents on ACP are not asked again for a missing report, nor after the time limit.
 - The same defect found through the API and on the page stays two results when the words differ.
+- A repeat without a model stops at an uploaded file, at code the agent ran on the page and at a new tab. The agent has no files to upload at all, so uploads cannot be tested.
+- The accessibility check and the page reader stop every POST, so an application that reads through GraphQL shows them little.
+- A short goal with the word "password" is taken for a sign-in scenario (`aboutLogin`).
+- What is typed into a rich text editor without the role of a text box counts as shown by the application.
+- A message that repeats the name of a deleted record ("X was deleted") keeps an accepted scenario from passing without the agent.

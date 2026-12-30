@@ -13,7 +13,8 @@ const skip = !pw ? 'no Playwright' : false;
 const HTML = `<!doctype html><html lang="en"><head><title>Portal</title></head><body><main></main><script>
 const main = document.querySelector('main');
 async function draw() {
-  const token = sessionStorage.getItem('token');
+  const token = sessionStorage.getItem('token'), once = sessionStorage.getItem('once');
+  if (once) { const r = await fetch('/api/renew', { method: 'POST', body: once }); if (r.ok) sessionStorage.setItem('once', (await r.json()).once); }
   const me = token && await (await fetch('/api/me', { headers: { authorization: 'Bearer ' + token } })).json();
   if (me && me.name) {
     main.innerHTML = '<h1>Hello ' + me.name + '</h1><button id="out">Sign out</button><form id="f"><label>Nick <input name="nick" required maxlength="10"></label><button>Save</button></form>';
@@ -22,21 +23,23 @@ async function draw() {
     return;
   }
   main.innerHTML = '<h1>Sign in</h1><form id="l"><label>User <input name="username" autocomplete="username"></label><label>Password <input type="password" name="password"></label><button>Sign in</button></form>';
-  document.querySelector('#l').onsubmit = async (e) => { e.preventDefault(); const r = await fetch('/api/login', { method: 'POST', body: e.target.password.value }); if (r.ok) { sessionStorage.setItem('token', (await r.json()).token); draw(); } };
+  document.querySelector('#l').onsubmit = async (e) => { e.preventDefault(); const r = await fetch('/api/login', { method: 'POST', body: e.target.password.value }); if (r.ok) { const t = await r.json(); sessionStorage.setItem('token', t.token); if (t.once) sessionStorage.setItem('once', t.once); draw(); } };
 }
 draw();
 </script></body></html>`;
 
-/** o.busy: how many sign-ins are refused for their pace first; o.after: the wait it asks for (s). */
+/** o.busy: how many sign-ins are refused for their pace first; o.after: the wait it asks for (s); o.once: each load of the page uses up a refresh token and gets the next one. */
 async function start(o = {}) {
-  const asked = []; let busy = o.busy || 0;
+  const asked = [], good = new Set(); let busy = o.busy || 0, seq = 0;
+  const next = () => { good.add('r' + ++seq); return { once: 'r' + seq }; };
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     asked.push(req.url);
     const json = (code, b) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
     const ok = req.headers.authorization === 'Bearer tok-9f3a';
     if (req.url === '/api/login' && busy) { busy--; res.setHeader('retry-after', String(o.after)); return json(429, {}); }
-    if (req.url === '/api/login') return raw === 'Secret-1' ? json(200, { token: 'tok-9f3a' }) : json(401, {});
+    if (req.url === '/api/login') return raw === 'Secret-1' ? json(200, { token: 'tok-9f3a', ...(o.once ? next() : {}) }) : json(401, {});
+    if (req.url === '/api/renew') { const fine = good.delete(raw); if (!fine) asked.push('refused'); return json(fine ? 200 : 401, fine ? next() : {}); }
     if (req.url === '/api/me') return json(ok ? 200 : 401, ok ? { name: 'Anna' } : {});
     if (req.url === '/api/nick') return json(ok && raw.trim() && raw.trim().length <= 10 ? 200 : 400, {});
     res.writeHead(200, { 'content-type': 'text/html' }); res.end(HTML);
@@ -77,6 +80,25 @@ test('the sign-in before the run carries sessionStorage to the replay and to the
     assert.equal(await heading(page), 'Hello Anna');
     assert.ok(!app.asked.some((u) => /flawtrace/.test(u)), 'the site is not asked for the empty page');
   } finally { process.argv = argv; if (browser) await browser.close(); app.stop(); fs.rmSync(workDir, { recursive: true, force: true }); }
+});
+
+test('a sign-in the browser before has used up is made again, and one that still works is kept', { skip, timeout: 90000 }, async () => {
+  const app = await start({ once: true }), workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-session-')), { preflight, renewAll } = require('../lib/ui-preflight');
+  const user = { username: 'anna', password: 'Secret-1' }, count = (what) => app.asked.filter((u) => u === what).length;
+  try {
+    const p = await preflight({ url: app.url, credentials: user, goal: 'save a nick', workDir, cacheDir: '', map: false }), given = { url: app.url, credentials: user, storageFile: p.storageFile, signedIn: true };
+    assert.equal(p.signedIn, true, p.notes.join(' | '));
+    /** The next browser of the run, as the agent's or the one of the replay. */
+    const visit = async () => { const s = await require('../lib/ui-context').open({ url: app.url, pw, storageFile: p.storageFile }); try { await s.page.goto(app.url); await s.page.locator('h1', { hasText: 'Hello Anna' }).waitFor(); } finally { await s.browser.close(); } };
+    await visit(); assert.deepEqual([count('/api/login'), count('refused')], [1, 0]);
+    await visit(); assert.equal(count('refused'), 1, 'the page still knows the user, but its refresh token was used up');
+    assert.deepEqual(await renewAll(given), ['anna']); assert.deepEqual([count('/api/login'), count('refused')], [2, 2]);
+    assert.deepEqual(await renewAll(given), [], 'nobody has used this one yet'); await visit(); assert.deepEqual([count('/api/login'), count('refused')], [2, 2]);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(p.storageFile).mode & 0o77, 0, 'the file is private');
+    // Made by hand, or without a password: nothing the app could sign in with. A user who can no longer sign in: the run goes on.
+    assert.deepEqual(await renewAll({ ...given, byHand: true }), []); assert.deepEqual(await renewAll({ ...given, credentials: null }), []); assert.equal(count('/api/login'), 2);
+    assert.deepEqual(await renewAll({ ...given, credentials: { ...user, password: 'changed' } }), []); assert.equal(count('/api/login'), 3);
+  } finally { app.stop(); fs.rmSync(workDir, { recursive: true, force: true }); }
 });
 
 test('an application that limits how often one can sign in: the app waits as asked, and says so when the wait is too long', { skip, timeout: 120000 }, async () => {

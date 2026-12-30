@@ -51,5 +51,13 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Po poprawce powtórka zatrzymywała się na kroku, który potrzebuje błędnie utworzonego rekordu, i nic nie orzekała | jeśli doszła dalej niż miejsce, w którym błąd było widać, orzeka „poprawione" |
 | Znacznik danych był ten sam dla wszystkich przebiegów z jednego miesiąca („ft202612"), więc drugi trafiał na dane pierwszego | każdy przebieg ma własny |
 | Dokumentacja Full testu: defekt ze strony bez opisu | jest to, co pokazały jego sprawdzenia |
+| Powtórka kroków gubiła przycisk w części strony, w której jest też lista (formularz „Create" nad listą linków) | rozpoznaje tę część po tym, co jest w niej stałe |
+| Aplikacja z jednorazową sesją: powtórka i test dostępności startowały z sesji zużytej już przez przeglądarkę agenta i trafiały na stronę logowania | sesja jest przed nimi odświeżana |
+| Poprawiony błąd zostawał „Still reproduces": jego tekst stał w polu, do którego powtórka sama go wpisała, albo na stronie sprzed usunięcia | liczy się to, co pokazuje aplikacja, i po której akcji |
+| Zapisany scenariusz przechodził bez agenta, choć zapis, usuwanie albo stan przycisku był zepsuty: wystarczał tekst gdziekolwiek na którejś stronie | porównanie akcja po akcji: co było widać, co zniknęło, który przycisk był wyłączony; w razie wątpliwości rusza agent |
+| Powtórka zatrzymywała się na każdym klawiszu, na pytaniu przeglądarki („Delete this task?"), na prawym przycisku myszy, przeciąganiu i zmianie rozmiaru okna | powtarza je tak jak przebieg |
+| Poprawiony błąd API był „nierozstrzygnięty", gdy inne sprawdzenie tej samej operacji też dało teraz inny wynik | to nie jest przygotowanie danych: decyduje wywołanie, którego dotyczy defekt |
+| Ponowne sprawdzenie nadawało różnym rekordom tę samą nową nazwę (przy 12 nazwach prawie zawsze), więc aplikacja mogła odrzucić drugi jako powtórzony | każdy rekord ma własną nazwę, w tej samej kolejności co w przebiegu |
+| Cytat krótszy niż 3 znaki („OK") przesuwał pary cudzysłowów: dowód ginął, a dobry raport wracał do płatnej poprawki | krótki cytat jest czytany jako cytat, tylko niczego nie dowodzi |
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

@@ -142,6 +142,9 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
   return out;
 }
 
+/** The site access without the sign-in made by hand: that one is the first user's. */
+const accessOfOthers = (access) => (access ? { ...access, storageState: access.storageState ? require('./bot-wall').checkOnly(access.storageState) : null, signedIn: false } : null);
+
 /**
  * The other users of a scenario with several (lib/ui-users.js): each is signed in, in a browser of its own, before the
  * run. The map is the first user's. Returns [{ label, storageFile, signedIn, why, notes }], in order.
@@ -149,8 +152,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
  */
 async function preflightOthers({ url, credentials, goal = '', workDir, access = null, explore = null, signIn = true, time = null }) {
   const others = require('./ui-users').list(credentials).slice(1);
-  const check = access && access.storageState ? require('./bot-wall').checkOnly(access.storageState) : null;
-  const own = access ? { ...access, storageState: check, signedIn: false } : null;
+  const own = accessOfOthers(access), check = own && own.storageState;
   return Promise.all(others.map(async (u) => {
     const file = `ui-session-${u.n}.json`;
     if (signIn && u.username && !aboutLogin(goal, url)) {
@@ -164,4 +166,41 @@ async function preflightOthers({ url, credentials, goal = '', workDir, access = 
   }));
 }
 
-module.exports = { aboutLogin, compact, formsText, mapKey, mapText, preflight, preflightOthers, MAP_TTL_MS };
+/**
+ * The session of a sign-in made earlier, for the next browser. It may be over by now: it timed out, or the browser before
+ * used it up (an application that gives a new refresh token for each old one takes the old one only once). So it is opened
+ * once, and is kept as it is after that; when the page looks as it does to a stranger, or refuses a call with 401, the
+ * user signs in again. The file stays in its place. Returns 'kept', 'renewed', or 'ended' when no new sign-in was possible.
+ */
+async function renew({ url, username, password, storageFile, access = null, time = null, explore = null }) {
+  const pw = require('./pentest-browser').loadPlaywright();
+  if (!pw) return 'kept';
+  const { sameSite } = require('./ui-site'), context = require('./ui-context');
+  const { browser, page } = await context.open({ url, access, pw, storageFile, time });
+  const look = async (p) => { await p.goto(url, { timeout: 20000 }); await require('./page-settle').settled(p, 4000); return (await p.locator('body').innerText()).replace(/\s+/g, ' ').trim(); };
+  try {
+    let refused = false;
+    page.on('response', (r) => { if (r.status() === 401 && sameSite(r.url(), url)) refused = true; });
+    const [mine, stranger] = await Promise.all([look(page), context.session({ browser, url, access: accessOfOthers(access), pw, time }).then((s) => look(s.page)).catch(() => null)]);
+    if (!refused && mine !== stranger) { await require('./ui-session').save(storageFile, page, url); return 'kept'; }
+  } finally { await browser.close().catch(() => {}); }
+  const p = await preflight({ url, credentials: { username, password }, workDir: path.dirname(storageFile), file: path.basename(storageFile), cacheDir: '', map: false, access, time, explore });
+  return p.signedIn ? 'renewed' : 'ended';
+}
+
+/**
+ * renew() for each user the app signed in before the run: storageFile is the one user's, users those of a run with several.
+ * Returns the labels of those who had to sign in again. A session that cannot be looked at stays as it is.
+ */
+async function renewAll({ url, credentials, storageFile = '', users = [], signedIn = false, byHand = false, access = null, time = null, explore = null }) {
+  const usersLib = require('./ui-users'), again = [];
+  const list = users.length ? usersLib.list(credentials).map((c) => ({ ...users.find((u) => usersLib.same(u.label, c.label)), ...c })) : credentials ? [{ ...credentials, label: credentials.username, storageFile, signedIn }] : [];
+  await Promise.all(list.map(async (u, i) => {
+    if (!u.signedIn || !u.storageFile || !u.username || !u.password || (!i && byHand)) return;
+    const how = await renew({ url, username: u.username, password: u.password, storageFile: u.storageFile, access: i ? accessOfOthers(access) : access, time, explore }).catch(() => 'kept');
+    if (how === 'renewed') again.push(u.label);
+  }));
+  return again;
+}
+
+module.exports = { aboutLogin, compact, formsText, mapKey, mapText, preflight, preflightOthers, renewAll, MAP_TTL_MS };

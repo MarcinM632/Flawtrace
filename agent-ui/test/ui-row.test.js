@@ -56,6 +56,29 @@ const CARDS = `- list [ref=e1]:
     - link [ref=e21]:
       - /url: /home
 - button "Save" [ref=e40]`;
+/** A part of a page with a form and the list of the links made so far, beside a part with a button of the same name. */
+const PARTS = `- dialog "Share this project" [ref=e1]:
+  - generic [ref=e2]:
+    - heading "Shared with users" [level=3] [ref=e3]
+    - button "Share" [disabled] [ref=e4]
+  - generic [ref=e5]:
+    - heading "Share links What is a share link?" [level=3] [ref=e6]
+    - generic [ref=e7]:
+      - text: Name
+      - textbox "Name" [ref=e8]:
+        - /placeholder: e.g. Lorem Ipsum
+        - text: ft17616c share
+      - button "Share" [ref=e9] [cursor=pointer]
+    - table [ref=e10]:
+      - rowgroup [ref=e11]:
+        - row "ft17616c first Shared by anna http://t.test/share/x1/auth Remove a share" [ref=e12]:
+          - cell "ft17616c first Shared by anna" [ref=e13]
+          - cell "http://t.test/share/x1/auth" [ref=e14]:
+            - textbox [ref=e15]: http://t.test/share/x1/auth
+          - cell "Remove a share" [ref=e16]:
+            - button "Remove a share" [ref=e17]
+${['Ann', 'Tom', 'Eve', 'Max'].map((n, i) => `        - row "${n}'s link Remove a share" [ref=e${20 + 2 * i}]:
+          - cell "${n}'s link" [ref=e${21 + 2 * i}]`).join('\n')}`;
 
 test('the row of an element in a page snapshot: what only it says comes first; a card is a box beside others with the same control', () => {
   assert.deepEqual(row.rowOf(TABLE, 'e21'), { in: 'row', says: ['ft17616c share', 'View', 'Shared by', 'anna'], fields: ['http://t.test/share/x1/auth'] });
@@ -65,6 +88,18 @@ test('the row of an element in a page snapshot: what only it says comes first; a
   // What goes to the log: a row per element, and nothing when the snapshot does not show one of them.
   assert.deepEqual(row.rowsOf(CARDS, { fields: [{ target: 'e40' }, { target: 'e14' }] }), [{ in: '', says: [] }, { in: 'box', says: ['ft17616c card'] }]);
   assert.equal(row.rowsOf(CARDS, { ref: 'e99' }), undefined); assert.equal(row.rowsOf(CARDS, { target: '#save' }), undefined); assert.equal(row.rowsOf('', { ref: 'e7' }), undefined);
+});
+
+test('a part of a page with a list in it: what the records in the list say does not tell which part it is', () => {
+  const part = row.rowOf(PARTS, 'e9');
+  assert.deepEqual([part.in, part.says, part.fields], ['box', ['Share links What is a share link?', 'Name', 'e.g. Lorem Ipsum', 'Share'], ['ft17616c share']]);
+  assert.deepEqual(part.holds.slice(0, 3), ['ft17616c first Shared by anna', 'Remove a share', "Ann's link"]);
+  assert.equal(row.rowOf(PARTS, 'e17').says[0], 'ft17616c first Shared by anna', 'a row of that list is a record of its own');
+  // A card whose texts are all in a list of its own keeps them.
+  const card = (n) => `  - generic [ref=c${n}]:\n    - list:\n      - listitem: ${n}\n      - listitem: Owner anna\n    - button "Delete" [ref=d${n}]`;
+  assert.deepEqual(row.rowOf(`- generic [ref=e1]:\n${card(1)}\n${card('Bob')}`, 'dBob'), { in: 'box', says: ['Bob', 'Owner anna', 'Delete'] });
+  // The picture of an icon font before a name is no part of it.
+  assert.deepEqual(row.rowOf('- table:\n  - row [ref=e1]:\n    - cell "\uf007 Bob one" [ref=e2]\n    - button [ref=e3]', 'e3'), { in: 'row', says: ['Bob one'] });
 });
 
 test('a locator that names its element by its place, and the same one without the place', () => {
@@ -112,6 +147,12 @@ test('what a request deletes, and what a write made', () => {
 async function app(o = {}) {
   const db = new Map(['Bob one', 'Bob two', 'Kate'].map((name, i) => [i + 1, { id: i + 1, name }])), log = [];
   let seq = 3;
+  const parts = `<!doctype html><title>Links</title><div role="dialog" aria-label="Share this project"><div><h3>Shared with users</h3><button disabled>Share</button></div>
+<div><h3>Share links <span>What is a share link?</span></h3><div><label>Name <input id="n" placeholder="e.g. Lorem Ipsum"></label><button id="c">Share</button></div><table><tbody id="l"></tbody></table></div></div><p id="m" role="status"></p><script>
+const $ = (i) => document.getElementById(i);
+async function draw() { const all = await (await fetch('/api/links')).json(); $('l').innerHTML = all.map((x) => '<tr><td>' + x.name + '</td><td><button aria-label="Remove a share">x</button></td></tr>').join(''); }
+$('c').onclick = async () => { const r = await fetch('/api/links', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: $('n').value }) }); $('m').textContent = r.ok ? 'The link was created' : 'The password is too short'; draw(); };
+draw();</script>`;
   const page = (cards) => `<!doctype html><title>Links</title><h1>Links</h1><label>Name <input id="n"></label><button id="c">Create</button><p id="m" role="status"></p><ul><li id="l"></li></ul><div id="d"></div>
 <style>.card { margin: 4px }</style><script>
 const $ = (i) => document.getElementById(i), icon = '<svg width="16" height="16"></svg>';
@@ -123,7 +164,7 @@ draw();</script>`;
   const server = http.createServer(async (q, r) => {
     let raw = ''; for await (const c of q) raw += c;
     const send = (code, b) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(b)); };
-    if (!q.url.startsWith('/api/')) { r.setHeader('content-type', 'text/html'); return r.end(page(q.url.startsWith('/cards'))); }
+    if (!q.url.startsWith('/api/')) { r.setHeader('content-type', 'text/html'); return r.end(q.url.startsWith('/parts') ? parts : page(q.url.startsWith('/cards'))); }
     const id = Number(q.url.split('/')[3]);
     if (q.method === 'GET') return send(200, [...db.values()]);
     log.push(`${q.method} ${q.url}`);
@@ -175,6 +216,16 @@ test('cards in one column: the right card and the right button of it', { skip, t
     // Its own card is not there, somebody else's is the only one: the name in the field of the form does not make it its own.
     a.o.refuse = 412; a.db.delete(2); a.db.delete(3); r = await go(CARD);
     assert.equal(r.ran, 3, r.stop); assert.deepEqual(a.names(), ['Bob one']);
+  } finally { a.stop(); }
+});
+
+test('a button that has its name in another part of the page too, beside a list that changed since the run', { skip, timeout: 120000 }, async () => {
+  const a = await app();
+  try {
+    // The links listed in the run are gone, the replay's own first one was refused; three other ones are there now.
+    const url = a.url + '/parts', click = (code) => act(code, [row.rowOf(PARTS, 'e9')]);
+    const r = await replay({ url, tag: TAG, timeout: 2000, navLines: [act(`await page.goto('${url}');`), act(`await page.getByRole('textbox', { name: 'Name' }).fill('${TAG} share');`, [{ in: '', says: [] }]), click("await page.getByRole('button', { name: 'Share' }).nth(1).click();")] });
+    assert.deepEqual([r.stop, r.ran], ['', 3]); assert.equal(a.names().length, 4); assert.match(a.names()[3], /^fr[0-9a-f]{6} share$/); assert.ok(r.texts.some((t) => t.includes('The link was created')));
   } finally { a.stop(); }
 });
 

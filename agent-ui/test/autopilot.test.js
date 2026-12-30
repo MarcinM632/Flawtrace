@@ -118,4 +118,7 @@ test('names of created records are new when calls are repeated: same length and 
   const s = [{ body: { email: 'autotest-x-api01@shop.test', q: 'autotest-x-a' } }, { body: { email: 'Autotest-X-API01@shop.test', n: 5, other: 'anna@shop.test' } }], f = fresh(s, 'salt');
   assert.notEqual(f[0].body.email, s[0].body.email); assert.equal(f[0].body.email.length, s[0].body.email.length); assert.match(f[0].body.email, /^autotest-[a-z]-[a-z]{3}\d\d@shop\.test$/);
   assert.equal(f[1].body.email.toLowerCase(), f[0].body.email.toLowerCase()); assert.match(f[1].body.email, /^Autotest-[A-Z]-[A-Z]{3}/); assert.ok(f[0].body.email.startsWith(f[0].body.q)); assert.equal(f[1].body.other, 'anna@shop.test'); assert.equal(f[1].body.n, 5);
+  // Two records of the run never get one name: the second would be refused as "already exists", and nobody would know why.
+  const names = Array.from({ length: 12 }, (_, i) => `AUTOTEST-share-api${String(i + 1).padStart(2, '0')}`);
+  for (let k = 0; k < 50; k++) { const now = fresh(names, 'salt' + k); assert.equal(new Set(now).size, 12, now.join()); assert.ok(!now.some((n) => names.includes(n))); }
 });

@@ -39,9 +39,14 @@ async function seed(page, state) {
   if (listOf(state).length) await page.goto('about:blank').catch(() => {});
 }
 
+/** Writes the session of a page into its file, as it is now, for the next browser. */
+async function save(file, page, url) {
+  fs.writeFileSync(file, JSON.stringify(withSession(await page.context().storageState({ indexedDB: true }), await read([page], url))), { mode: 0o600 });
+}
+
 /** The state in a session file, or null. */
 function load(file) { try { return file ? JSON.parse(fs.readFileSync(file, 'utf8')) : null; } catch (_) { return null; } }
 /** The session file a Playwright MCP server was started with. */
 const fileOf = (argv) => { const i = argv.indexOf('--storage-state'); return i < 0 ? '' : argv[i + 1] || ''; };
 
-module.exports = { fileOf, listOf, load, read, seed, withSession };
+module.exports = { fileOf, listOf, load, read, save, seed, withSession };

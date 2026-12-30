@@ -2,7 +2,9 @@
 // browser call to <workDir>/ui-nav.jsonl, and this file turns that log into a few numbers. They answer "was the agent
 // fast and did it move sensibly", next to the eval's "did it find the defects".
 // A line: { t, ms, tool, kind: 'action'|'read'|'other', url?, error?, refused?: 'budget'|'offsite'|'repeat', target?,
-// rows? }. rows: the row of the list an action worked in, one per element (lib/ui-row.js).
+// rows?, page?, answer? }. rows: the row of the list an action worked in, one per element (lib/ui-row.js). page: the file with the
+// whole page as this call showed it, in the output folder of the browser server; it is gone when the run ends (lib/ui-shown.js).
+// answer: { accept, text? } to a question of the browser itself (confirm, alert, prompt), which runs no code.
 // user: who acted, in a scenario with several users (lib/ui-users.js).
 // Typed values are never written: only the tool, the element description and the address.
 const fs = require('fs');
@@ -28,6 +30,17 @@ function describe(tool, input) {
 function pageUrl(text) {
   const m = String(text || '').match(/^- Page URL: (\S+)/m);
   return m ? m[1] : '';
+}
+
+/** The file a whole page was written to ("- [Snapshot](/tmp/x/page-2026….yml)"), without its folder, or ''. */
+function snapshotFile(text) {
+  const m = String(text || '').match(/^### Snapshot\s*\n- \[[^\]\n]*\]\(([^)\n]+\.ya?ml)\)/m);
+  return m ? path.basename(m[1].replace(/\\/g, '/')) : '';
+}
+/** The whole page an answer holds itself ("### Snapshot" and a yaml block), or ''. */
+function snapshotIn(text) {
+  const m = String(text || '').match(/^(?:### Snapshot|- Page Snapshot:?)[^\n]*\n+```yaml\n([\s\S]*?)\n?```/m);
+  return m && m[1].includes('[ref=') ? m[1] : '';
 }
 
 const MOST_CODE = 250000; // characters: a text for a limit of a field can be long (lib/exact-text.js)
@@ -110,4 +123,4 @@ function text(m) {
   return 'Navigation: ' + parts.join(', ');
 }
 
-module.exports = { FILE, describe, kindOf, metrics, navFile, pageKey, pageUrl, ranCode, read, text };
+module.exports = { FILE, describe, kindOf, metrics, navFile, pageKey, pageUrl, ranCode, read, snapshotFile, snapshotIn, text };

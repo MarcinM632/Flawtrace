@@ -15,7 +15,7 @@ const skip = !pw ? 'Playwright is not installed' : process.platform === 'win32' 
 const ROOT = path.resolve(__dirname, '..');
 const USERS = { username: 'anna', password: approvals.USERS.anna.password, userLabel: 'employee', users: [{ label: 'manager', username: 'marek', password: approvals.USERS.marek.password }, { label: 'guest' }] };
 const GOAL = 'The employee sends a request "Trip", the manager approves it. The employee then sees it as approved, a guest sees no request.';
-let proc, base, dataDir, good, bad;
+let proc, base, dataDir, good, bad, once;
 
 // The scripted agent: what it did goes to the server as the CLI's stream, with the answers of the browser.
 const AGENT = `
@@ -80,6 +80,7 @@ before(async () => {
   fs.writeFileSync(path.join(dataDir, 'bugs.json'), '[]');
   good = await approvals.start();
   bad = await approvals.start({ bugs: ['silent'] });
+  once = await approvals.start({ bugs: ['silent'], oneUse: true });
   // A generated test that failed, for the self-heal: its scenario is walked again.
   const old = (id, m) => fs.writeFileSync(path.join(dataDir, 'runs', id + '.json'), JSON.stringify({ meta: { id, status: 'done', startedAt: 1, finishedAt: 2, notes: '', ...m }, events: [] }));
   fs.mkdirSync(path.join(dataDir, 'runs'), { recursive: true });
@@ -97,7 +98,7 @@ before(async () => {
 });
 after(async () => {
   if (proc) proc.kill();
-  for (const s of [good, bad]) if (s) await s.stop();
+  for (const s of [good, bad, once]) if (s) await s.stop();
   if (dataDir) try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch (_) { /* temp */ }
 });
 
@@ -116,6 +117,18 @@ test('one sends, another approves, a visitor looks; the FAIL is reproduced and n
   assert.deepEqual(m.a11y.pages.map((p) => p.path), ['/ (employee)', '/ (manager)', '/ (guest)']);
   const kept = JSON.stringify(r);
   for (const u of Object.values(approvals.USERS)) { assert.ok(!kept.includes(u.password)); assert.deepEqual(filesWith(dataDir, u.password), []); }
+  assert.deepEqual(filesWith(dataDir, '"sid"'), [], 'the session files are removed');
+  assert.equal(bad.log.filter((l) => l === '- POST /login').length, 2, 'a session that still works is not made again');
+});
+
+// Vikunja, 2026-12-30: the agent's browser had used up the refresh token of the sign-in before the run, so the replay and
+// the accessibility check met a page that no longer knew the user.
+test('an application that takes each session only once: the replay and the accessibility check sign in again', { skip, timeout: 120000 }, async () => {
+  const r = await run(once.url), m = r.meta;
+  assert.deepEqual([m.confirm.ran, m.confirm.of, m.confirm.stop, m.confirm.fails[0].result], [7, 7, '', 'reproduced'], JSON.stringify(m.confirm));
+  assert.ok(r.events.some((e) => /The session from before the run had ended: signed in again as (employee, manager|manager, employee)\./.test(e.text || '')));
+  assert.equal(once.log.filter((l) => l === '- POST /login').length, 4, 'both users: before the run and for the replay, whose sessions the accessibility check goes on with');
+  assert.deepEqual(m.a11y.pages.map((p) => p.path), ['/ (employee)', '/ (manager)', '/ (guest)']); assert.deepEqual(once.log.slice(-3).sort(), ['- GET /', 'anna GET /', 'marek GET /']);
   assert.deepEqual(filesWith(dataDir, '"sid"'), [], 'the session files are removed');
 });
 

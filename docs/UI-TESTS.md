@@ -68,12 +68,25 @@ Dla właściciela strony: do 4 nagłówków, np. token usługi Cloudflare Access
 
 ## Zaakceptowany przebieg jako baseline
 
-- Akcje przebiegu VERIFIED trafiają do `data/ui-baselines/steps/<run>.json`. To sam kod akcji Playwright, bez treści stron.
+- Akcje przebiegu VERIFIED trafiają do `data/ui-baselines/steps/<run>.json`. To sam kod akcji Playwright, bez treści stron. Obok, w `<run>.shown.json`, jest zapisane, które teksty cytowane w raporcie były widoczne i po której akcji.
 - Akceptacja przebiegu („Accept and write the Playwright test”, także z Full tests) zapisuje go jako baseline scenariusza.
 - Nowsza akceptacja zastępuje poprzedni baseline.
-- Linii PASS bez cytatu (np. „przycisk jest wyłączony”) nie da się potwierdzić maszynowo. Wtedy agent zawsze rusza, ale dostaje podpowiedź.
+- Linii PASS bez cytatu (np. „formularz działa”) nie da się potwierdzić maszynowo. Wtedy agent zawsze rusza, ale dostaje podpowiedź. Stan przycisku albo pola wyboru da się sprawdzić, gdy linia podaje jego nazwę w cudzysłowie.
+- Baseline sprzed 30.12.2026 nie ma zapisu, kiedy co było widać. Przy liniach o stanie agent rusza jeszcze raz, a kolejna akceptacja zapisuje już wszystko.
 - Przebieg zakończony samym odtworzeniem nie może być ponownie zaakceptowany, bo jego test już istnieje.
 - Przebiegi dzielone na części (`lib/ui-split.js`) nie mają jednego zapisu akcji, więc nie tworzą baseline.
+
+## Odtworzenie bez modelu: co jest dowodem
+
+Dotyczy potwierdzenia FAIL, zaakceptowanego przebiegu i ponownego sprawdzenia defektu (`lib/ui-confirm.js`, `lib/ui-shown.js`).
+
+- **Porównanie idzie akcja po akcji.** Aplikacja zachowuje strony, które widział agent, i sprawdza, co było widać po której akcji. Strony leżą w folderze roboczym przebiegu, tylko dla 5 ostatnich.
+- **Tekst w polu, do którego sam został wpisany, niczego nie dowodzi.** Liczy się to, co pokazuje aplikacja: tekst na stronie albo wartość wstawiona do pola po ponownym otwarciu strony.
+- **„Zniknęło” i „nadal jest” są sprawdzane po akcji, której dotyczą.** To, że rekord był na liście przed usunięciem, nie mówi nic o usuwaniu.
+- **Stan kontrolki** (wyłączony, zaznaczony, rozwinięty) jest porównywany po tych samych akcjach.
+- **W razie wątpliwości nie zgaduje.** Defekt zostaje „inconclusive” z powodem, a zaakceptowany scenariusz przechodzi do agenta.
+- **Powtarza** kliknięcia (także prawym przyciskiem i z klawiszem), wpisywanie, klawisze, przeciąganie, zmianę rozmiaru okna i odpowiedzi na pytania przeglądarki („Delete this task?”). Pytanie, którego w przebiegu nie było, dostaje odmowę. Wgranie pliku, kod uruchomiony na stronie i nowa karta zatrzymują odtworzenie.
+- **Sesja jest odświeżana przed odtworzeniem**, bo niektóre aplikacje pozwalają jej użyć tylko raz.
 
 ## Pomiar
 

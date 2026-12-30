@@ -599,4 +599,4 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   return map;
 }
 
-module.exports = { explore, routeQuery, template, shape, DESTRUCTIVE, PAGE_SCAN };
+module.exports = { alive, explore, routeQuery, template, shape, DESTRUCTIVE, PAGE_SCAN };

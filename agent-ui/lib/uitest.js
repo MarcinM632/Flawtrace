@@ -299,8 +299,13 @@ function parseReport(report) {
 }
 
 const normText = (s) => String(s || '').toLowerCase().replace(/\\"/g, '"').replace(/\s+/g, ' ').trim();
-/** Texts quoted in a report line: "..." (also typographic quotes), 3 to 120 characters, a trailing ellipsis dropped. */
-const quoted = (line) => [...String(line).matchAll(/["“„]([^"“”„\n]{3,120}?)["”“]/g)].map((m) => m[1].replace(/(…|\.\.\.)$/, '').trim()).filter((q) => q.length >= 3 && !/^<.*>$/.test(q));
+/**
+ * Texts quoted in a report line: "..." (also typographic quotes), a trailing ellipsis dropped; quotes: with their place
+ * in it. Shorter than 3 or longer than 120 characters they prove nothing, but they are read as quotes all the same: else
+ * the text between button "OK" and the next quoted text would be taken for a quoted one.
+ */
+const quotes = (line) => [...String(line).matchAll(/["“„]([^"“”„\n]*)["”“]/g)].map((m) => ({ q: m[1].replace(/(…|\.\.\.)$/, '').trim(), at: m.index })).filter(({ q }) => q.length >= 3 && q.length <= 120 && !/^<.*>$/.test(q));
+const quoted = (line) => quotes(line).map((x) => x.q);
 
 /**
  * The app's check of a UI Tests report against the run itself. Returns issues ({ code, text }) for the one correction turn.
@@ -401,4 +406,4 @@ function buildFlow(meta, events) {
   ].join('\n');
 }
 
-module.exports = { SKILL_NAMES, MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, dataTag, normText, quoted, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, siteRefused, playwrightServer, scrub, skillsText, uiPrompt };
+module.exports = { SKILL_NAMES, MAX_STEPS, OVERRIDE_UITEST, acceptBlocker, auditReport, dataTag, normText, quoted, quotes, buildFlow, formHints, GRACE, MAX_READS, guard, limitReason, notChecked, partialReason, partialStatus, parseReport, siteRefused, playwrightServer, scrub, skillsText, uiPrompt };

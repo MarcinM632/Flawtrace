@@ -113,12 +113,36 @@ test('API verdicts: the same faulty answer reproduces, a different one does not,
   assert.equal(D.judgeApi(steps, { results: [{ ref: 'c1', status: 200 }], stop: 'x' }, ['c2']).result, 'inconclusive');
 });
 
+test('API verdicts: another check of the same endpoint that went differently is no setup; what the evidence hangs on is', () => {
+  const EPS = { put: 'PUT /links', auth: 'POST /links/{code}/auth', cart: 'POST /cart' };
+  const call = (endpoint, args, status, body = {}) => ({ endpoint, args, response: { status, body } });
+  // A run that tries short and long passwords: the short one is accepted (a defect of its own), the long one is an error 500.
+  const calls = (first = call(EPS.put, { body: { password: '1234567' } }, 201, { id: 41, code: 'aB3xYz9Qk' })) => ({
+    c1: { ref: 'c1', ...first }, c2: { ref: 'c2', ...call(EPS.auth, { path_params: { code: 'aB3xYz9Qk' }, body: { password: '1234567' } }, 200, { ok: true }) },
+    c3: { ref: 'c3', ...call(EPS.put, { body: { password: 'x'.repeat(73) } }, 500, { message: 'Internal Server Error' }) },
+  });
+  const about = 'A password of 73 characters gives HTTP 500; expected: 412';
+  const judge = (c, now, refs = ['c3'], say = about) => D.judgeApi(D.apiSteps(c, refs), { results: now.map((status, i) => ({ ref: 'c' + (i + 1), status, body: { message: 'm' } })), stop: '' }, refs, null, null, say);
+  assert.equal(judge(calls(), [412, 404, 412]).result, 'not reproduced', 'the short one is refused now, so nobody can sign in with it');
+  const still = judge(calls(), [412, 404, 500]); assert.equal(still.result, 'reproduces'); assert.match(still.why, /c3 .* HTTP 500/);
+  const other = judge(calls(), [412, 404, 400]); assert.equal(other.result, 'inconclusive', 'not the answer the defect asks for'); assert.match(other.why, /setup went differently.*c1/);
+  assert.equal(judge(calls(), [500, 500, 500]).result, 'inconclusive', 'the whole server is down');
+  assert.equal(judge(calls(), [401, 401, 412]).result, 'inconclusive', 'an ended key');
+  assert.equal(judge(calls(call(EPS.cart, { body: { item: 5 } }, 201, { id: 41, code: 'aB3xYz9Qk' })), [412, 404, 412]).result, 'inconclusive', 'an empty cart may be refused for being empty');
+  const uses = { ...calls(), c3: { ref: 'c3', ...call(EPS.put, { body: { copy: 41, password: 'x'.repeat(73) } }, 500) } };
+  assert.equal(judge(uses, [412, 404, 412]).result, 'inconclusive', 'the failing call copies the link that was not made');
+});
+
 test('UI verdicts: the evidence text again reproduces; gone after a full replay does not; a replay that stopped early says nothing', () => {
   assert.equal(D.judgeUi(['Saved! Welcome anna'], { ran: 4, of: 4, stop: '', texts: ['Sign up\nSaved!  welcome ANNA'] }).result, 'reproduces');
   assert.equal(D.judgeUi(['Saved! Welcome anna'], { ran: 4, of: 4, stop: '', texts: ['Email is required'] }).result, 'not reproduced');
   const i = D.judgeUi(['Saved! Welcome anna'], { ran: 2, of: 4, stop: '"click" failed in the replay', texts: ['x'] });
   assert.equal(i.result, 'inconclusive');
   assert.match(i.why, /2 of 4/);
+  // A defect from before the app kept when the page showed what: a name that only stands where the repeat typed it.
+  const page = { act: 2, who: '', when: 0, nth: 2, sure: true, text: 'new link add', more: '', url: '', back: [], typed: ['x link'], states: new Map() };
+  const typed = D.judgeUi(['x link'], { ran: 2, of: 2, stop: '', pages: [page] }); assert.equal(typed.result, 'inconclusive'); assert.match(typed.why, /only in the field it was typed into/);
+  assert.equal(D.judgeUi(['x link'], { ran: 2, of: 2, stop: '', pages: [{ ...page, typed: [], back: ['x link'] }] }).result, 'reproduces', 'the application put it there');
 });
 
 test('confirmed API defect: filed in Jira with steps and evidence, retested over HTTP, then retested after the fixing push is deployed', async () => {

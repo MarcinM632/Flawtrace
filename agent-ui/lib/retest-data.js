@@ -57,7 +57,7 @@ function translator(pairs = []) {
   /** The rows of a list the run acted in (lib/ui-row.js) as they read now, where it is clear which record an id is of. */
   const rows = (list) => {
     const now = (t) => { const all = texts(code(t)); return all.length === 2 ? all[1] : all[0]; };
-    return list.map((r) => (r && Array.isArray(r.says) ? { ...r, says: r.says.map(now), ...(r.fields ? { fields: r.fields.map(now) } : {}) } : r));
+    return list.map((r) => (r && Array.isArray(r.says) ? { ...r, says: r.says.map(now), ...(r.fields ? { fields: r.fields.map(now) } : {}), ...(r.holds ? { holds: r.holds.map(now) } : {}) } : r));
   };
   /** A SELECT with the ids of now: values compared with an id column ("id = 42", "o.order_id IN (42, 43)"), and long ids anywhere. */
   function sql(text) {
@@ -168,6 +168,7 @@ function same(a, b, days, ids) {
  * The records a run made carry names like autotest-x-api01: repeated as they are, the application answers "already exists"
  * and the failure cannot be seen again. This gives each such name another one of the same length and kind (letters stay
  * letters, digits digits, capitals capitals), the same everywhere, and a name that begins like another still does.
+ * Different names stay different: each character moves on by a number that depends only on what stands before it.
  */
 function fresh(value, salt) {
   const crypto = require('crypto');
@@ -176,8 +177,8 @@ function fresh(value, salt) {
     for (let i = 0; i < tail.length; i++) {
       const ch = tail[i];
       if (/[-_]/.test(ch)) { out += ch; continue; }
-      const n = crypto.createHash('sha1').update(`${salt}|${tail.slice(0, i + 1).toLowerCase()}`).digest()[0];
-      const now = /\d/.test(ch) ? String(n % 10) : 'abcdefghijklmnopqrstuvwxyz'[n % 26];
+      const n = crypto.createHash('sha1').update(`${salt}|${tail.slice(0, i).toLowerCase()}`).digest().readUInt16BE(0), all = /\d/.test(ch) ? '0123456789' : 'abcdefghijklmnopqrstuvwxyz';
+      const now = all[(all.indexOf(ch.toLowerCase()) + (i ? n % all.length : 1 + (n % (all.length - 1)))) % all.length]; // the first one always changes
       out += /[A-Z]/.test(ch) ? now.toUpperCase() : now;
     }
     return head + out;
