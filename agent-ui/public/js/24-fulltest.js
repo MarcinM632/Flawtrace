@@ -565,6 +565,8 @@ $('#ftTask').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.me
 $('#ftUrl').addEventListener('input',()=>{ftRenderForm();arLookup()});
 $('#ftPicks').onclick=e=>{const b=e.target.closest('[data-pick]');if(!b||b.disabled)return;const k=b.dataset.pick,s=new Set(FT.pick||[]);s.has(k)?s.delete(k):s.add(k);ftSetSel(FT_STAGES.map(x=>x[0]).filter(x=>s.has(x)))};
 $('#ftPresets').onclick=e=>{const b=e.target.closest('[data-preset]');if(!b)return;const pr=FT_PRESETS.find(x=>x[0]===b.dataset.preset);if(pr)ftSetSel(pr[2].filter(k=>!ftBlocked(k)))};
+/* From a run back to the Full test it belongs to. */
+document.addEventListener('click',e=>{const b=e.target.closest('[data-open-ft]');if(!b)return;FT.sel=b.dataset.openFt;FT.decisions={};FT.docs=null;FT.sig='';showTab('fulltest');ftRefresh(true)});
 $('#ftList').onclick=e=>{const it=e.target.closest('[data-ft]');if(it){FT.sel=it.dataset.ft;FT.shareMsg=null;FT.prDraft='';FT.decisions={};FT.docs=null;FT.sig='';ftRefresh(true)}};
 $('#ftDetail').onclick=async e=>{
   if(e.target.closest('[data-ft-sample-del]')){try{await api('/api/demo/sample',{method:'DELETE'});FT.sel=null;FT.view=null;FT.sig='';await ftRefresh(true);if(typeof DEMO!=='undefined'&&DEMO){DEMO={...DEMO,sample:false};demoRender()}toast('Sample removed.')}catch(err){toast(err.message,'bad')}return}

@@ -44,6 +44,19 @@ test('secret scan: real secrets found, placeholders and env refs ignored', () =>
   assert.ok(!res.findings.some((f) => f.file === '.env.example'), 'placeholders ignored: ' + JSON.stringify(res.findings.filter((f) => f.file === '.env.example')));
 });
 
+test('secret scan: a password hash and a binding of a page are no secrets, a password in a test is low, a real key is not', () => {
+  const res = run({
+    'web/Totp.vue': '<Input v-model:password="totpPassword" />\n<Input :password="form.password1" />\n<Input v-bind:password="other.value" />\n<script>const x = { password: "Real-Pass-77" }</script>',
+    'pkg/user.go': 'Password: "$2a$14$dcadBoMBL9jQoOcZK8Fju.cy0Ptx2oZECkKLnaa8ekRoTFe1w7To.",\nOther: secret = "$argon2id$v=19$m=65536$abcdefgh"',
+    'pkg/user_test.go': 'password := "Trial-Pass-9"\ndsn := "postgres://u:trialpass@db/x"\nkey := "AKIAIOSFODNN7EXAMPLE"',
+    'pkg/webtests/login.go': 'password := "Trial-Pass-9"', 'e2e/login.spec.ts': "const password = 'Trial-Pass-9';", 'src/latest/a.js': "const password = 'Real-Pass-77';",
+  });
+  const got = res.findings.map((f) => `${f.file} ${f.rule} ${f.severity}`).sort();
+  assert.deepEqual(got, ['e2e/login.spec.ts generic-secret low', 'pkg/user_test.go aws-access-key critical', 'pkg/user_test.go db-url-password low', 'pkg/user_test.go generic-secret low',
+    'pkg/webtests/login.go generic-secret low', 'src/latest/a.js generic-secret high', 'web/Totp.vue generic-secret high']);
+  assert.match(res.findings.find((f) => f.file === 'e2e/login.spec.ts').title, /\(in a test\)$/);
+});
+
 test('SAST: dangerous patterns per language, clean code ignored', () => {
   const res = run({
     'a.js': [
@@ -68,6 +81,14 @@ test('SAST: dangerous patterns per language, clean code ignored', () => {
       "el.textContent = userInput;",                        // safe sink
     ].join('\n'),
   });
+  // Found in a real repository and wrong: sentences, constants put into the page, a committed bundle; tests are low.
+  const real = run({
+    'api.go': 'Summary: "Migrate from " + name,\nq := "select id from users where name = " + n\nr := "SELECT * FROM " + table',
+    'page.js': "document.body.innerHTML = '';\nel.innerHTML = '<b>Done</b>'\nel.innerHTML = '<b>' + name;\nel.innerHTML = `<b>${name}</b>`;\nconst t = `<p>Live update <i>${user}</i></p>`;\nconst u = `update users set name = ${name}`;",
+    'public/redoc.standalone.js': 'eval(a);var password="abcdef123";' + 'x'.repeat(6000) + ";const k='AKIAIOSFODNN7EXAMPLE'", 'src/run.test.js': 'exec(`ls ${dir}`);',
+    'docs.yaml': 'example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.SflKxwRJSMeKKF2QT4\nurl: https://x-access-token:${TOKEN}@github.com/a/b',
+  });
+  assert.deepEqual(real.findings.map((f) => `${f.file}:${f.line} ${f.rule} ${f.severity}`).sort(), ['api.go:2 sql-concat high', 'api.go:3 sql-concat high', 'page.js:3 xss-sink medium', 'page.js:4 xss-sink medium', 'page.js:6 js-sql-template high', 'public/redoc.standalone.js:1 aws-access-key critical', 'src/run.test.js:1 js-cmd-injection low']);
   for (const rule of ['js-cmd-injection', 'js-eval', 'sql-concat', 'tls-node', 'xss-sink', 'py-shell-true', 'py-yaml-load', 'py-pickle', 'tls-python'])
     assert.ok(has(res, rule), 'expected ' + rule);
   assert.ok(!res.findings.some((f) => f.file === 'clean.js'), 'clean.js should be clean: ' + JSON.stringify(res.findings.filter((f) => f.file === 'clean.js')));

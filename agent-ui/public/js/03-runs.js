@@ -15,11 +15,13 @@ const FLOW_NEXT={planning:'analysis',analysis:'design',design:'implementation',i
 const FLOW_LABEL={planning:'Planning',analysis:'Analysis',design:'Design',implementation:'Implementation',execution:'Execution',completion:'Completion'};
 /* One prompt runs the whole chain: each finished phase is handed to the next one automatically; the
    Push button on a report stays available for re-running a single step. */
-let flowMode='auto',flowAutoSince=0;
+let flowMode='auto',flowAutoSince=Date.now();
 try{
-  flowAutoSince=Number(localStorage.getItem('flow.autoSince'))||0;
+  flowAutoSince=Number(localStorage.getItem('flow.autoSince'))||flowAutoSince;
 }catch(_){}
-/* Arms the automatic hand-over from this moment only, so runs finished long before are never pushed on. */
+/* Arms the automatic hand-over from this moment only, so runs finished long before are never pushed on. A browser that
+   has started no chain is armed from the moment it opened: it used to be "since ever", and opening the app in a new
+   browser then moved every finished run on to its next phase, a paid run each. */
 function armFlow(){
   flowAutoSince=Date.now();
   try{localStorage.setItem('flow.autoSince',String(flowAutoSince))}catch(_){}
@@ -41,8 +43,8 @@ async function autoPushCheck(list){
       continue;
     }
     if(r.status!=='done'||r.pushedTo||!FLOW_NEXT[r.agent]||flowPushing.has(r.id)||flowFailed.has(r.id))continue;
-    /* Only the runs of a Test Flow chain move on by themselves: a Full test or CI run decides its own next step. */
-    if(r.source&&r.source!=='flow-auto'&&r.source!=='flow-manual')continue;
+    /* Only the runs of a Test Flow chain move on by themselves: a single run is only that, and a Full test or CI run decides its own next step. */
+    if(!/^flow-(start|auto|manual)$/.test(r.source||''))continue;
     if(!r.finishedAt||r.finishedAt<flowAutoSince)continue;
     flowPushing.add(r.id);
     /* Only jump the view to the new phase if the tester is actually looking at the run that just
@@ -332,7 +334,7 @@ $('#ptProcess').addEventListener('keydown',e=>{
 $('#flGo').onclick=async()=>{
   $('#flErr').textContent='';$('#flGo').disabled=true;
   try{
-    const m=await post('/api/runs',{agent:'planning',ticket:$('#flTask').value,notes:'',dataFiles:FILES.flow});
+    const m=await post('/api/runs',{agent:'planning',chain:true,ticket:$('#flTask').value,notes:'',dataFiles:FILES.flow});
     if(flowMode==='auto')armFlow();
     await open(m.id);
     FILE_UI.flow.clear();
@@ -459,7 +461,9 @@ async function open(id){
   if(m.folder)req.push(['Area',`<span class="mono">tests/${esc(m.folder)}</span>`]);
   if(m.dataFiles&&m.dataFiles.length)req.push([m.dataFiles.length===1?'Data file':'Data files',m.dataFiles.map(f=>`<span class="mono">${esc(f)}</span>`).join(', ')]);
   if(m.brief)req.push(['Brief',esc(m.brief)]);
-  if(m.source)req.push(['Source','<button class="linkbtn" data-open-run="'+esc(m.source)+'">Open the QA MCP run this was made from</button>']);
+  const ftOf=(/^fulltest:(.+)$/.exec(m.source||'')||[])[1];
+  if(ftOf)req.push(['Part of','<button class="linkbtn" data-open-ft="'+esc(ftOf)+'">Open the Full test</button>']);
+  else if(/^\d{14}-/.test(m.source||''))req.push(['Source','<button class="linkbtn" data-open-run="'+esc(m.source)+'">Open the run this was made from</button>']);
   /* UI Tests split into parts (lib/ui-split.js): the whole run lists its parts, a part links back to the whole. */
   if(m.parts&&m.parts.length)req.push(['Parts',m.parts.map((p,i)=>`<button class="linkbtn" data-tab="uitest" data-open-run="${esc(p.id||'')}">${i+1}. ${esc(p.title)}</button> <span class="mono">${esc(p.status||'')}</span>`).join('<br>')]);
   if(m.parent)req.push(['Part of','<button class="linkbtn" data-tab="uitest" data-open-run="'+esc(m.parent)+'">Open the whole UI run</button>']);

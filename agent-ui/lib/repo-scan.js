@@ -115,20 +115,35 @@ const SECRET_RULES = [
     re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g },
   // Przypisanie wrażliwej nazwy do literału w cudzysłowie, z filtrem zaślepek.
   { id: 'generic-secret', title: 'Hardcoded secret in an assignment', severity: 'high', cwe: 'CWE-798',
-    re: /(?:password|passwd|pwd|secret|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|auth[_-]?token|private[_-]?key|encryption[_-]?key)\s*[:=]\s*(?:=>)?\s*["'`]([^"'`\n]{6,120})["'`]/gi,
+    re: /(?:password|passwd|pwd|secret|api[_-]?key|apikey|access[_-]?key|client[_-]?secret|auth[_-]?token|private[_-]?key|encryption[_-]?key)\s*(?::=|=>|[:=])\s*(?:=>)?\s*["'`]([^"'`\n]{6,120})["'`]/gi,
     val: 1, placeholder: true },
 ];
 
-function scanSecrets(text, add) {
+// A stored password hash is not the password, and :password="form.password" binds a field of a page (Vue).
+const HASH = /^(?:\$(?:2[abxy]?|1|5|6|y|argon2\w*|scrypt|pbkdf2[\w-]*)\$|\{(?:bcrypt|argon2\w*|ssha\d*|pbkdf2[\w-]*)\})/i;
+const BINDING = /(?:^|[\s<]|v-[\w-]+):$/;
+// A password in a test is nearly always made up, so it is told as low; a real token or key keeps its severity there.
+const IN_TESTS = /(?:^|\/)(?:[\w-]*tests|(?:[\w-]*[-_])?test|__tests__|specs?|e2e|cypress|fixtures?|testdata|mocks?|__mocks__)\/|[._-](?:test|spec)\.\w+$|(?:^|\/)(?:test_[^/]+|conftest)\.py$/i;
+const MADE_UP = new Set(['generic-secret', 'db-url-password', 'basic-auth-url', 'jwt']);
+const SAMPLE_JWT = /\.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6Ikpv/; // the public example of jwt.io ("John Doe")
+/** A bundle that was built and committed: one line holds thousands of characters. Its code is not of this repository. */
+const isBundle = (text, fileExt) => JS.includes(fileExt) && text.length > 5000 && text.split('\n').some((l) => l.length > 5000);
+
+function scanSecrets(text, add, rel = '', bundle = false) {
+  const inTests = IN_TESTS.test(rel);
   for (const rule of SECRET_RULES) {
+    if (bundle && MADE_UP.has(rule.id)) continue;
     rule.re.lastIndex = 0;
     let m, count = 0;
     while ((m = rule.re.exec(text)) !== null) {
       if (m.index === rule.re.lastIndex) rule.re.lastIndex++; // zabezpieczenie przed pustym dopasowaniem
       const value = rule.val ? m[rule.val] : m[0];
-      if (rule.placeholder && (PLACEHOLDER.test(value.trim()) || /\$\{|\{\{|%\(|<%|os\.environ|process\.env|getenv/i.test(value))) continue;
+      if (rule.val && (PLACEHOLDER.test(value.trim()) || /\$\{|\{\{|%\(|<%|os\.environ|process\.env|getenv/i.test(value))) continue;
+      if (rule.id === 'jwt' && SAMPLE_JWT.test(value)) continue;
+      if (rule.placeholder && (HASH.test(value) || BINDING.test(text.slice(Math.max(0, m.index - 40), m.index)))) continue;
       if (++count > PER_RULE_CAP) { add.more(rule.id); continue; }
-      add.finding({ scanner: 'secret', rule: rule.id, severity: rule.severity, cwe: rule.cwe, title: rule.title,
+      const low = inTests && MADE_UP.has(rule.id);
+      add.finding({ scanner: 'secret', rule: rule.id, severity: low ? 'low' : rule.severity, cwe: rule.cwe, title: rule.title + (low ? ' (in a test)' : ''),
         index: m.index, text });
     }
   }
@@ -213,15 +228,24 @@ const SAST_RULES = [
     langs: JS, re: /httpOnly\s*:\s*false|secure\s*:\s*false/gi },
 ];
 
-function scanSast(text, fileExt, add) {
+// What a rule found and what it is not: a sentence with the word "from", a constant put into the page.
+const SQL = /\b(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|WHERE|FROM)\b/, SQL_ANY = /\bselect\b[^"'`]*\bfrom\b|\binsert\s+into\b|\bupdate\s+\S+\s+set\b|\bdelete\s+from\b|\bwhere\s+[\w.]+\s*(?:=|<|>|in\b|like\b)/i;
+const CONSTANT = /^\s*(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\$]|\\.)*`)\s*(?:[;,)}\n]|$)/;
+const HARMLESS = {
+  'sql-concat': (m) => !SQL.test(m[0]) && !SQL_ANY.test(m[0]), 'js-sql-template': (m) => !SQL.test(m[0]) && !SQL_ANY.test(m[0]),
+  'xss-sink': (m, text) => m[0].startsWith('.innerHTML') && CONSTANT.test(text.slice(m.index + m[0].length, m.index + m[0].length + 2000)),
+};
+function scanSast(text, fileExt, add, rel = '') {
+  const inTests = IN_TESTS.test(rel);
   for (const rule of SAST_RULES) {
     if (rule.langs !== '*' && !rule.langs.includes(fileExt)) continue;
     rule.re.lastIndex = 0;
     let m, count = 0;
     while ((m = rule.re.exec(text)) !== null) {
       if (m.index === rule.re.lastIndex) rule.re.lastIndex++;
+      if (HARMLESS[rule.id] && HARMLESS[rule.id](m, text)) continue;
       if (++count > PER_RULE_CAP) { add.more(rule.id); continue; }
-      add.finding({ scanner: 'sast', rule: rule.id, severity: rule.severity, cwe: rule.cwe, title: rule.title,
+      add.finding({ scanner: 'sast', rule: rule.id, severity: inTests ? 'low' : rule.severity, cwe: rule.cwe, title: rule.title + (inTests ? ' (in a test)' : ''),
         index: m.index, text });
     }
   }
@@ -343,8 +367,9 @@ function scanRepo(root, name) {
     // Sekrety — w każdym pliku tekstowym (łącznie z .env, konfigami, yaml).
     add.rel = rel;
     const addF = { finding: (o) => add.finding({ ...o, rel }), more: add.more };
-    scanSecrets(text, addF);
-    scanSast(text, fx, addF);
+    const bundle = isBundle(text, fx);
+    scanSecrets(text, addF, rel, bundle);
+    if (!bundle) scanSast(text, fx, addF, rel);
   }
   if (hasNpmManifest && !hasLockfile)
     findings.push({ repo: name, scanner: 'sca', rule: 'no-lockfile', severity: 'low', cwe: 'CWE-1104',

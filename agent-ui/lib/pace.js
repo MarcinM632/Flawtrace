@@ -32,4 +32,28 @@ function create({ wait = pause, mostOnce = MOST_ONCE, mostRun = MOST_RUN } = {})
   return { send };
 }
 
-module.exports = { asked, create };
+/**
+ * The sign-in on a page. Applications limit it more than anything else (ten a minute), and the page then says little or
+ * nothing, so a refusal for the pace looked like a wrong password. Such an attempt is made again when the application
+ * allows it, twice at most. go(): one attempt -> is the user signed in; ours(url): is it an address of the application;
+ * -> { ok, waited (s), refused: the last attempt was refused for its pace }
+ */
+async function signIn(page, go, { user = '', ours = (url) => !!url, wait = pause, onWait = (_s) => {} } = {}) {
+  let last = null, waited = 0;
+  const see = (r) => {
+    try { const q = r.request(); if (r.status() === 429 && !/^(GET|HEAD|OPTIONS)$/.test(q.method()) && (ours(r.url()) || (user && (q.postData() || '').includes(user)))) last = r.headers(); } catch (_) { /* the page is gone */ }
+  };
+  page.on('response', see);
+  try {
+    for (let i = 0; ; i++) {
+      last = null;
+      const ok = await go();
+      if (ok || !last || i === 2) return { ok, waited, refused: !ok && !!last };
+      const want = asked({ get: (n) => last[n] }), s = Math.max(1, want == null ? 15 : want + 1);
+      if (s > MOST_ONCE) return { ok, waited, refused: true };
+      onWait(s); await wait(s * 1000); waited += s;
+    }
+  } finally { page.off('response', see); }
+}
+
+module.exports = { asked, create, signIn };

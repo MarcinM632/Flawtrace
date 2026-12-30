@@ -65,3 +65,8 @@ Open items below.
 - The trust figure of the real agents: `npm run eval:trust` (paid) has never been run. Until then nothing proves the 2 %.
 - Unattended pentest runs: the engine waits its turn and says what it missed, but nothing starts it by itself.
 - Quick test in the daily run of a push rule (today it starts Full tests only).
+
+## From plan-full-test-vikunja.md (2026-12-30)
+- Records made through the page (a UI run, its replay) are not listed under Test data; only their tag (`ft…`, `fr…`) tells them.
+- Agents on ACP are not asked again for a missing report, nor after the time limit.
+- The same defect found through the API and on the page stays two results when the words differ.

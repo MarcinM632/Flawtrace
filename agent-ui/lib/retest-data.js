@@ -54,6 +54,11 @@ function translator(pairs = []) {
     for (const r of moved()) { if (!kinds.has(r.label)) kinds.set(r.label, new Map()); kinds.get(r.label).set(String(r.old), String(r.now)); }
     return [...new Set([String(q), ...[...kinds.values()].map((map) => swap(String(q), map, (any) => `(?<![\\w.,-])(?:${any})(?!\\w|[.,]\\d)`))])];
   }
+  /** The rows of a list the run acted in (lib/ui-row.js) as they read now, where it is clear which record an id is of. */
+  const rows = (list) => {
+    const now = (t) => { const all = texts(code(t)); return all.length === 2 ? all[1] : all[0]; };
+    return list.map((r) => (r && Array.isArray(r.says) ? { ...r, says: r.says.map(now), ...(r.fields ? { fields: r.fields.map(now) } : {}) } : r));
+  };
   /** A SELECT with the ids of now: values compared with an id column ("id = 42", "o.order_id IN (42, 43)"), and long ids anywhere. */
   function sql(text) {
     const s = String(text), tables = new Map(); let first = '';
@@ -66,15 +71,76 @@ function translator(pairs = []) {
   }
   /** Is this address on a record that was made again? */
   const known = (at) => { let p = ''; return model.segs(at).some((x) => { p += '/' + x; return byPath.has(p); }); };
-  return { add, any: () => byPath.size > 0, code, known, params, sql, texts, value };
+  return { add, any: () => byPath.size > 0, code, has: (v) => hits(v).length > 0, moved: (v) => hits(v).map((r) => r.now), now: () => [...byPath.values()].map((r) => String(r.now)), known, params, rows, sql, texts, value };
 }
 
-/** Learns the id of a record the replay has just made, from the answer of the run and the answer now. */
-function learn(tr, endpoint, at, was, now) {
-  if (endpoint.method !== 'POST' && endpoint.method !== 'PUT') return; // some APIs create with PUT; an id that is in the path already is no new record
-  const s = model.segs(endpoint.path), name = s.filter((x) => !model.isParam(x)).pop() || '';
-  const a = plan.idOf(was, { name }), b = plan.idOf(now, { name });
-  if (a !== undefined && b !== undefined && !model.segs(at).includes(enc(a))) tr.add(`${String(at).split('?')[0]}/${enc(a)}`, a, b);
+/** A code made for one record: a random one ("RqAhdPFH...", a token) or a number with a prefix ("INV-42"). A date, a word or a price is none. */
+const CODE = /^[\w.~+/=-]{8,4000}$/, NUMBERED = /^([A-Za-z]\w{0,11}[-_/.#]|#)\d{1,12}$/;
+const AMOUNT = /^(\d{4}-\d{2}-\d{2}.*|[A-Za-z]{0,4}[-+]?\d+[.,]\d+[A-Za-z]{0,4}|\d+[A-Za-z]{1,3}|P[T\d][\dA-Z]*)$/; // a date, "130.99PLN", "500000ms", a length of time
+function isCode(a, b) {
+  if (a === b || AMOUNT.test(a)) return false;
+  const p = (a.match(NUMBERED) || [])[1];
+  if (p && p === (b.match(NUMBERED) || [])[1]) return true;
+  const random = (s) => CODE.test(s) && /[A-Za-z]/.test(s), digit = (s) => /\d/.test(s);
+  return random(a) && random(b) && ((digit(a) && digit(b)) || (a.length === b.length && (digit(a) || digit(b))));
+}
+/** The codes of a record in two answers that differ in them: [[old, now]]. */
+function codes(a, b, out = [], depth = 0) {
+  if (depth > 5 || !a || !b || typeof a !== 'object' || typeof b !== 'object') return out;
+  for (const k of Object.keys(a).slice(0, 200)) {
+    if (typeof a[k] === 'string' && typeof b[k] === 'string') { if (isCode(a[k], b[k])) out.push([a[k], b[k]]); } else codes(a[k], b[k], out, depth + 1);
+  }
+  return out;
+}
+/**
+ * Learns how a record the replay has just made is called now, from the answer of the run and the answer now: its id, and
+ * the codes the application gave it, because a later call may name it by one (/shares/{hash}/auth). about: the text of
+ * the defect; a short code it quotes is what the defect is about, so it is compared as it is. Was a record made?
+ */
+function learn(tr, endpoint, at, was, now, about = '') {
+  if (endpoint.method !== 'POST' && endpoint.method !== 'PUT') return false; // some APIs create with PUT; an id that is in the path already is no new record
+  const s = model.segs(endpoint.path), name = s.filter((x) => !model.isParam(x)).pop() || '', base = String(at).split('?')[0];
+  const a = plan.idOf(was, { name }), b = plan.idOf(now, { name }), made = a !== undefined && b !== undefined && !model.segs(at).includes(enc(a));
+  if (made) tr.add(`${base}/${enc(a)}`, a, b);
+  for (const [x, y] of codes(was, now)) if (!tr.has(x) && (x.length >= 16 || !about.includes(x))) tr.add(`${base}/${enc(x)}`, x, y);
+  return made;
+}
+
+/** Numbers the application counts up for each new record (index 5, then 6) say nothing about a defect that does not quote them. */
+const COUNTER = /(^|_)(index|position|number|nr|seq|sequence|sort|rank|counter)$|(Index|Position|Number|Nr|Seq|Sequence|Rank|Counter)$/;
+function counted(a, b, about = '', depth = 0) {
+  if (depth > 5 || !a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return [a, b];
+  if (Array.isArray(a)) { const both = a.map((x, i) => (i < b.length ? counted(x, b[i], about, depth + 1) : [x])); return [both.map((x) => x[0]), b.map((y, i) => (i < a.length ? both[i][1] : y))]; }
+  const x = { ...a }, y = { ...b }, word = (w) => new RegExp(`(^|[^A-Za-z\\d])${rx(String(w))}([^A-Za-z\\d]|$)`, 'i').test(about);
+  for (const k of Object.keys(a)) {
+    if (!(k in b)) continue;
+    if (typeof a[k] === 'number' && typeof b[k] === 'number' && COUNTER.test(k) && !(word(k) && word(a[k]))) { delete x[k]; delete y[k]; } else [x[k], y[k]] = counted(a[k], b[k], about, depth + 1);
+  }
+  return [x, y];
+}
+
+const TOTAL = /(^|_)(total|count|pages?|size)$|(Total|Count|Pages?|Size)$/;
+/**
+ * Two answers with a list, reduced to the records the run made itself (and made again now): the environment has other
+ * records too, and other people add and delete them. A list without such records stays as it is. Where a record made
+ * again stands (its index, its position) depends on these others, in a list and on its own.
+ */
+function ownRows(a, b, ids, about = '') {
+  const id = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? plan.idOf(x, {}) : undefined);
+  const cut = (x, y) => {
+    const mine = x.filter((r) => id(r) !== undefined && ids.moved(id(r)).length); if (!mine.length) return null;
+    const now = new Set(mine.flatMap((r) => ids.moved(id(r)).map(String))), left = y.filter((r) => now.has(String(id(r))));
+    const order = new Map(mine.flatMap((r, i) => ids.moved(id(r)).map((n) => [String(n), i])));
+    return counted(mine, left.sort((p, q) => order.get(String(id(p))) - order.get(String(id(q)))), about);
+  };
+  if (Array.isArray(a) && Array.isArray(b)) return cut(a, b) || [a, b];
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return [a, b];
+  if (id(a) !== undefined && ids.moved(id(a)).length) return counted(a, b, about);
+  const k = Object.keys(a).find((x) => Array.isArray(a[x]) && Array.isArray(b[x])), rows = k && cut(a[k], b[k]);
+  if (!rows) return [a, b];
+  const x = { ...a, [k]: rows[0] }, y = { ...b, [k]: rows[1] };
+  for (const t of Object.keys(a)) if (typeof a[t] === 'number' && typeof b[t] === 'number' && TOTAL.test(t) && !new RegExp(`\\b${rx(t)}\\b`, 'i').test(about)) { delete x[t]; delete y[t]; }
+  return [x, y];
 }
 
 const DATE = /\d{4}-\d{2}-\d{2}/g;
@@ -120,4 +186,4 @@ function fresh(value, salt) {
   return walk(value);
 }
 
-module.exports = { fresh, learn, same, translator };
+module.exports = { counted, fresh, learn, ownRows, same, translator };

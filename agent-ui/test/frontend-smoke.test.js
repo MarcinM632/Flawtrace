@@ -113,6 +113,22 @@ test('a finished run shows its report, its skills and no error', { skip: !pw && 
   assert.deepEqual(errors, []);
 });
 
+test('opening the app starts no run: a single finished run stays single, a chain started here goes on by itself', { skip: !pw && 'no Playwright' }, async () => {
+  const runs = async () => (await call('GET', '/api/runs')).data;
+  const before = (await runs()).length;
+  assert.ok((await runs()).some((r) => r.agent === 'planning' && r.status === 'done' && !r.pushedTo), 'a finished run of a chain agent is there');
+  const { page, errors } = await openApp(); // a browser that has never seen the app
+  await page.waitForTimeout(6000);
+  assert.deepEqual((await runs()).filter((r) => r.source === 'flow-auto'), []); assert.equal((await runs()).length, before);
+  await page.evaluate(() => showTab('flow'));
+  await page.fill('#flTask', 'DEMO-9: the account locks after 5 failed sign-ins');
+  await page.click('#flGo');
+  let next; for (let i = 0; i < 80 && !next; i++) { next = (await runs()).find((r) => r.agent === 'analysis' && r.source === 'flow-auto'); await new Promise((r) => setTimeout(r, 250)); }
+  assert.ok(next, 'the chain went on to its second phase'); assert.match(next.ticket, /DEMO-9/);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
 test('a Full test case renders through confirmation without an error', { skip: !pw && 'no Playwright' }, async () => {
   const created = await call('POST', '/api/fulltest', { task: 'DEMO-1: registration with a password of at least 8 characters', stages: { static: true, whitebox: false, design: true, api: true, ui: false } });
   assert.equal(created.status, 201, JSON.stringify(created.data));
@@ -123,6 +139,11 @@ test('a Full test case renders through confirmation without an error', { skip: !
   await page.waitForTimeout(800);
   const text = await page.locator('#view-fulltest').innerText();
   assert.match(text, /DEMO-1/, 'the case is listed');
+  // From the page of one of its runs back to the test.
+  const run = (await call('GET', '/api/fulltest/' + id)).data.stages.design.runId;
+  await page.evaluate(async (rid) => { FT.sel = null; showTab(TAB_OF('design')); await open(rid); }, run);
+  await page.click('[data-open-ft]'); await page.waitForTimeout(600);
+  assert.deepEqual(await page.evaluate(() => [FT.sel, document.getElementById('view-fulltest').hidden]), [id, false]);
   await page.close();
   assert.deepEqual(errors, []);
 });

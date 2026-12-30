@@ -82,6 +82,28 @@ test('API confidence comes from the call log, not from the words of the report',
   assert.equal(conf(said, null), 'likely', 'older run without a log');
 });
 
+test('severity: in front of the title or at its end, as real reports write it; a word of the product is no severity', () => {
+  for (const [t, severity, title] of [
+    ['High: an order above the limit is accepted', 'high', 'An order above the limit is accepted'], ['[Major] No free shipping', 'high', 'No free shipping'],
+    ['A second code does not replace the first; the same code stacks (high priority)', 'high', 'A second code does not replace the first; the same code stacks'],
+    ['The order ignores the discount code (money, high priority)', 'high', 'The order ignores the discount code (money)'],
+    ['Registration response exposes the password hash (HIGH)', 'high', 'Registration response exposes the password hash'], ['The label is cut (minor severity).', 'low', 'The label is cut'],
+    ['The stock level is shown as (low)', '', 'The stock level is shown as (low)'], ['Sorting by price (high to low)', '', 'Sorting by price (high to low)'], ['The high contrast mode is off', '', 'The high contrast mode is off'],
+  ]) assert.deepEqual([F.severityOf(t), F.titleOf(t)], [severity, title], t);
+});
+
+test('a page finding is as sure as the replay of its failed lines and the second agent make it', () => {
+  const item = { id: 'ui:a2', members: [{ ref: 'a2' }, { ref: 'a3' }], text: 'x' }, meta = (...r) => ({ confirm: { fails: r.map(([ref, result]) => ({ ref, result })) } });
+  const conf = (i, m) => F.uiConfidence(i, m).confidence;
+  assert.equal(conf(item, meta(['a2', 'reproduced'], ['a3', 'no evidence'])), 'confirmed');
+  assert.equal(conf(item, meta(['a2', 'reproduced'], ['a3', 'not reproduced'])), 'check', 'one line of it did not happen again');
+  assert.equal(conf({ ...item, text: 'x\n  Verifier: not in the scenario' }, meta(['a2', 'reproduced'])), 'check');
+  for (const [m, why] of [[meta(['a2', 'no evidence']), /quotes no text/], [meta(['a2', 'not reached']), /did not get this far/], [meta(['a9', 'reproduced']), /were not repeated/], [{}, /were not repeated/], [null, /were not repeated/]]) {
+    assert.equal(conf(item, m), 'likely'); assert.match(F.uiConfidence(item, m).why, why);
+  }
+  assert.equal(conf({ id: 'ui:s4-2', text: '' }, meta(['s4', 'reproduced'])), 'confirmed', 'a line that no finding names stands for itself');
+});
+
 test('order: confirmed first, then by severity, unproven last; statics and UI are linked, not merged', () => {
   const report = ['WYNIK: x', 'KROKI:', '1. [BŁĄD] x [c1].', 'BŁĘDY:',
     '### Critical: the cart total is wrong', 'OTRZYMANO: 1 [c9]', 'RODZAJ: PRODUKT',

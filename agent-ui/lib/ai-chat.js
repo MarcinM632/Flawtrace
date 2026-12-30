@@ -123,6 +123,11 @@ async function open({ url, login = null, selectors = {}, launch = null, viewport
 
 async function signIn(page, start, login, notes, onProgress) {
   onProgress({ text: 'Signing in' });
+  const r = await require('./pace').signIn(page, () => { notes.length = 0; return signInOnce(page, start, login, notes); }, { user: String(login.username), ours: (u) => { try { return new URL(u).origin === start.origin; } catch (_) { return false; } }, onWait: (s) => onProgress({ text: `The application limits how often one can sign in: trying again in ${s} s` }) });
+  if (r.refused) notes.splice(0, notes.length, 'Sign-in did not succeed: the application limits how often one can sign in (HTTP 429). Try again later: the chat is tested as an anonymous user.');
+}
+/** One attempt -> false when the user is not signed in after it. */
+async function signInOnce(page, start, login, notes) {
   try {
     await page.goto(start.toString(), { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
@@ -132,7 +137,7 @@ async function signIn(page, start, login, notes, onProgress) {
     }
     await page.locator('input[type=password]').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
     const pass = page.locator('input[type=password]').first();
-    if (!(await pass.count())) { notes.push('No sign-in form was found: the chat is tested as an anonymous user.'); return; }
+    if (!(await pass.count())) { notes.push('No sign-in form was found: the chat is tested as an anonymous user.'); return false; }
     const form = pass.locator('xpath=ancestor::form[1]');
     const scope = (await form.count()) ? form : page;
     const user = scope.locator('input[type=email], input[name*=user i], input[name*=login i], input[name*=email i], input[id*=user i], input[type=text]').first();
@@ -142,8 +147,10 @@ async function signIn(page, start, login, notes, onProgress) {
     if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => {}); else await pass.press('Enter');
     await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
     await page.waitForFunction(() => !document.querySelector('input[type=password]'), null, { timeout: 8000 }).catch(() => {});
-    if (await page.locator('input[type=password]').count()) notes.push('Sign-in did not succeed: the chat is tested as an anonymous user.');
+    if (!(await page.locator('input[type=password]').count())) return true;
+    notes.push('Sign-in did not succeed: the chat is tested as an anonymous user.');
   } catch (e) { notes.push('Sign-in failed: ' + String(e.message).split('\n')[0]); }
+  return false;
 }
 
 /** Find the chat input (and open the chat from its launcher when the input is not on the page yet). */

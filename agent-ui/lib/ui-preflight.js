@@ -81,13 +81,14 @@ function readCache(dir, key, now) {
 }
 
 /**
- * @returns {Promise<{ storageFile: string, signedIn: boolean, byHand: boolean, map: string, forms: string, notes: string[], wall: any, hosts: string[] }>}
+ * @returns {Promise<{ storageFile: string, signedIn: boolean, byHand: boolean, map: string, forms: string, notes: string[], wall: any, hosts: string[], why: string }>}
+ *   why: what the page said when the sign-in did not work
  *   hosts: the other origins the site's pages asked for (the cloud allows those, checked to be public)
  *   storageFile: the session for the agent's browser ('' when none); it holds cookies, so the caller deletes it after the run.
  */
 async function preflight({ url, credentials = null, goal = '', workDir, cacheDir, explore = null, now = Date.now(), map: wantMap = true, access = null, file = 'ui-session.json', time = null }) {
   /** @type {any} */
-  const out = { storageFile: '', signedIn: false, byHand: false, map: '', forms: '', notes: [], wall: null, hosts: [] };
+  const out = { storageFile: '', signedIn: false, byHand: false, map: '', forms: '', notes: [], wall: null, hosts: [], why: '' };
   const keep = (state) => { out.storageFile = path.join(workDir, file); fs.writeFileSync(out.storageFile, JSON.stringify(state), { mode: 0o600 }); };
   const session = (access && access.storageState) || null;
   if (session) keep(session); // also when the pre-flight browser fails below
@@ -114,7 +115,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
   }
   if (result.wall) { out.wall = result.wall; return out; }
   out.hosts = [...new Set([...((cached && cached.hosts) || []), ...(result.external || [])])];
-  for (const n of (result.notes || []).filter((x) => / answers from |did not open/.test(x))) out.notes.push(n);
+  for (const n of (result.notes || []).filter((x) => / answers from |did not open|sign-in worked after a wait/.test(x))) out.notes.push(n);
   if (!signIn && !out.signedIn && result.signInPage) out.notes.push(`The page asks for a sign-in${result.signInPage === origin ? '' : ' at ' + result.signInPage}.`);
   if (signIn) {
     if (result.login && result.login.ok && result.storageState) {
@@ -123,6 +124,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
       out.notes.push(`Signed in as ${login.username} before the run; the agent's browser starts with that session.`);
     } else {
       const why = (result.notes || []).filter((n) => /sign-in|redirected outside/i.test(n)).pop() || '';
+      out.why = why.replace(/:? *the map shows what an anonymous user sees\.?$/, '').replace(/\.$/, '');
       out.notes.push(`Sign-in before the run did not work${why ? ' (' + why + ')' : ''}; ${result.login && result.login.code ? 'sign in by hand under Site access to test behind it.' : 'the agent signs in itself.'}`);
     }
   }
@@ -142,7 +144,7 @@ async function preflight({ url, credentials = null, goal = '', workDir, cacheDir
 
 /**
  * The other users of a scenario with several (lib/ui-users.js): each is signed in, in a browser of its own, before the
- * run. The map is the first user's. Returns [{ label, storageFile, signedIn, notes }], in order.
+ * run. The map is the first user's. Returns [{ label, storageFile, signedIn, why, notes }], in order.
  * The cookies of a passed bot check are the browser's, so they are kept; the session made by hand is the first user's.
  */
 async function preflightOthers({ url, credentials, goal = '', workDir, access = null, explore = null, signIn = true, time = null }) {
@@ -153,12 +155,12 @@ async function preflightOthers({ url, credentials, goal = '', workDir, access = 
     const file = `ui-session-${u.n}.json`;
     if (signIn && u.username && !aboutLogin(goal, url)) {
       const p = await preflight({ url, credentials: { username: u.username, password: u.password }, goal, workDir, cacheDir: '', explore, map: false, access: own, file, time })
-        .catch((e) => ({ storageFile: '', signedIn: false, notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }));
-      return { label: u.label, storageFile: p.storageFile, signedIn: p.signedIn, notes: p.notes.map((n) => `${u.label}: ${n}`) };
+        .catch((e) => ({ storageFile: '', signedIn: false, why: '', notes: ['Pre-flight failed: ' + String(e && e.message || e).slice(0, 160)] }));
+      return { label: u.label, storageFile: p.storageFile, signedIn: p.signedIn, why: p.why, notes: p.notes.map((n) => `${u.label}: ${n}`) };
     }
     let storageFile = '';
     if (check) { storageFile = path.join(workDir, file); fs.writeFileSync(storageFile, JSON.stringify(check), { mode: 0o600 }); }
-    return { label: u.label, storageFile, signedIn: false, notes: [] };
+    return { label: u.label, storageFile, signedIn: false, why: '', notes: [] };
   }));
 }
 

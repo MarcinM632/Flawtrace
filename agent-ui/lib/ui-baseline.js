@@ -18,7 +18,7 @@ const stepsFile = (dir, runId) => path.join(dir, 'steps', String(runId).replace(
 /** Keeps the replayable actions of a finished run (small: the code lines only), so it can become a baseline on accept. */
 function saveSteps(dir, runId, navLines) {
   const lines = (navLines || []).filter((l) => (l.kind === 'action' && !l.error && !l.refused && l.code) || (l.kind === 'mail' && !l.error && l.to && (l.tool === 'mail_wait' || l.tool === 'mail_read')) || (l.kind === 'time' && !l.error && l.to))
-    .map((l) => (l.kind === 'time' ? { kind: 'time', tool: l.tool, to: l.to } : l.kind === 'mail' ? { kind: 'mail', tool: l.tool, to: l.to, subject: l.subject, links: l.links, codes: l.codes } : { kind: 'action', tool: l.tool, code: String(l.code), from: l.from, url: l.url, target: l.target, ...(l.user ? { user: l.user } : {}) }));
+    .map((l) => (l.kind === 'time' ? { kind: 'time', tool: l.tool, to: l.to } : l.kind === 'mail' ? { kind: 'mail', tool: l.tool, to: l.to, subject: l.subject, links: l.links, codes: l.codes } : { kind: 'action', tool: l.tool, code: String(l.code), from: l.from, url: l.url, target: l.target, ...(l.rows ? { rows: l.rows } : {}), ...(l.user ? { user: l.user } : {}) }));
   if (!lines.length) return false;
   fs.mkdirSync(path.dirname(stepsFile(dir, runId)), { recursive: true });
   fs.writeFileSync(stepsFile(dir, runId), JSON.stringify(lines.slice(0, 300)));
@@ -84,7 +84,7 @@ async function check({ baseline, url, secrets = {}, storageFile = '', device = '
   const rec = vis ? vis.recorder({ twice: making }) : null;
   let r;
   try {
-    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId), mail, visual: rec, access, users, time, at: baseline.time || '' });
+    r = await replay({ url, navLines: baseline.steps, secrets, storageFile, device, launch, tag: dataTag(baseline.runId, JSON.stringify(baseline.steps || [])), mail, visual: rec, access, users, time, at: baseline.time || '' });
   } catch (e) { r = { ran: 0, of: (baseline.steps || []).length, stop: String(e && e.message || e).slice(0, 200), texts: [] }; }
   const checks = judgePasses(baseline.report, r.texts, r.who);
   const held = checks.filter((c) => c.result === 'held').length;

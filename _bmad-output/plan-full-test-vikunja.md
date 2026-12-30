@@ -39,5 +39,17 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Projekt testów z odwołaniem „VIK-4772 criterion 2" dostawał uwagę „nieznane źródło" (15 na 15 sprawdzeń) i wracał do poprawki | klucz zadania z miejscem w nim jest rozpoznawany, tak samo ustalenia wcześniejszych faz („static #3") |
 | Wiersze, które format raportu sam dzieli (`BC1 … \| BC2 …`, `1) … 2) …`), były zgłaszane jako za długie zdania | liczy się każda część osobno (na 15 prawdziwych raportach: 10 uwag zamiast 19) |
 | Zapis akcji na stronie ucinany po 600 znakach: formularza z ok. 8 polami nie dało się powtórzyć bez modelu | zapis jest cały |
+| Otwarcie aplikacji w nowej przeglądarce samo uruchamiało płatne przebiegi: każdy skończony przebieg szedł dalej, do następnej fazy | dalej idą tylko przebiegi z łańcucha, który ktoś uruchomił w Test Flow |
+| Przebieg, który doszedł do limitu czasu albo kroków, tracił wszystko, co znalazł | przed limitem agent ma skończyć i napisać raport; zatrzymany Claude Code jest o niego raz proszony; wynik mówi, który limit go skrócił |
+| Skan kodu: 94 „sekrety" i ponad 100 ważnych znalezisk, prawie wszystkie fałszywe (hasła w testach, przykładowy token, zdania ze słowem „from") | 60 znalezisk, w tym 20 ważnych |
+| Defekt ze strony miał pewność według słów raportu, a waga na końcu tytułu („(HIGH)") była pomijana | pewność wynika z powtórki kroków i oceny drugiego agenta; waga jest czytana z obu miejsc |
+| Lista przebiegów bez wyniku raportu; z przebiegu nie było przejścia do jego Full testu | jest wynik i jest link |
+| Logowanie przy limicie prób (429) wyglądało jak złe hasło: mapa strony, powtórka i test czatu szły dalej bez zalogowania | apka czeka tyle, ile aplikacja prosi, i loguje się jeszcze raz; gdy to za długo, mówi dlaczego |
+| Ponowne sprawdzenie defektu mogło uznać niepoprawiony błąd za poprawiony: rekord utworzony od nowa ma inny losowy kod i numer, a brak odpowiedzi, stary token, błąd 500 i strona logowania też liczyły się jako „inna odpowiedź" | kody i numery są przenoszone na nowy rekord; odpowiedź, która nic nie mówi o poprawce, daje „nierozstrzygnięte" z powodem; liczy się to, czego defekt oczekiwał |
+| Rekordy utworzone przez ponowne sprawdzenie zostawały w aplikacji | są usuwane zaraz po nim |
+| Powtórka kroków na stronie klikała „jedenasty wiersz", a na liście było już co innego: usunęła trzy cudze linki | przebieg zapisuje, w czyim wierszu działał; powtórka szuka tego rekordu, a żądanie usunięcia czegoś, czego sama nie utworzyła, wstrzymuje |
+| Po poprawce powtórka zatrzymywała się na kroku, który potrzebuje błędnie utworzonego rekordu, i nic nie orzekała | jeśli doszła dalej niż miejsce, w którym błąd było widać, orzeka „poprawione" |
+| Znacznik danych był ten sam dla wszystkich przebiegów z jednego miesiąca („ft202612"), więc drugi trafiał na dane pierwszego | każdy przebieg ma własny |
+| Dokumentacja Full testu: defekt ze strony bez opisu | jest to, co pokazały jego sprawdzenia |
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

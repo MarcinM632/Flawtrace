@@ -107,6 +107,9 @@ test('full flow: static -> whitebox -> design -> API and UI in parallel -> confi
 
   const d = t.P.docsDraft(id);
   assert.match(d.markdown, /# Full test: DEMO-101/); assert.match(d.markdown, /Defect: \[API\]/); assert.match(d.markdown, /Not a defect: \[UI\]/); assert.match(d.html, /<h2>Task review/);
+  // A defect of the page has no detail of its own: the document says what its checks showed.
+  const seen = t.P.get(id).confirm.items[1]; Object.assign(seen, { decision: 'defect', title: 'A short password is accepted', members: [{ ref: 'a1', text: 'the list shows the new link (after s3)' }] });
+  assert.ok(t.P.docsDraft(id).markdown.includes('Defect: [UI] A short password is accepted (the list shows the new link (after s3))')); seen.decision = 'not-defect';
   const pub = await t.P.publish(id); assert.equal(pub.url, 'https://c/wiki/9'); assert.equal(t.P.get(id).docs.id, '9');
 });
 

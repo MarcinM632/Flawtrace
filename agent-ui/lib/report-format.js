@@ -685,6 +685,14 @@ function missingReportPrompt(mode) {
     + 'Report only what you really did and saw in this run. What you did not check is listed as not checked, never as passed; with nothing checked the status says so.';
 }
 
+/** Asks an agent whose time ran out for the report on what it did until then. */
+function timeUpPrompt(mode) {
+  return 'THE TIME OF THIS RUN IS UP. Do not go on with the work and do not call any tool. Write your final answer now, exactly in the form your instructions give:\n'
+    + 'the line "STATUS: …" with one of the statuses named there, then a line "--- TREŚĆ ---", the report, and a line "--- KONIEC TREŚCI ---".\n'
+    + 'Report only what you really did and saw in this run. List what you did not get to as not checked, never as passed'
+    + (mode === 'uitest' || mode === 'qamcp' || mode === 'execution' || mode === 'pentest' ? ', and name the data you created that is still in the environment.' : '.');
+}
+
 function correctionPrompt(mode, issues) {
   const list = issues.map((i) => '- ' + i.text).join('\n');
   if (mode === 'uitest') {
@@ -799,6 +807,7 @@ module.exports = {
   auditQamcp,
   correctionPrompt,
   missingReportPrompt,
+  timeUpPrompt,
   hasTesterFlow,
   parseAnalysis,
   parseDesign,

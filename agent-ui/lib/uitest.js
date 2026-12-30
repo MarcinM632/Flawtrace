@@ -238,7 +238,12 @@ async function formHints(url, { fetchImpl = fetch, maxLines = 40 } = {}) {
  * The data tag of a run: put into every value the run creates that must be unique (a user name, an e-mail, a title),
  * so two runs, and the app's replay of a run (lib/ui-confirm.js), never collide on data an earlier one left behind.
  */
-const dataTag = (runId) => 'ft' + String(runId || '').replace(/[^a-z0-9]/gi, '').slice(0, 6).toLowerCase();
+// From the end of its id: the beginning is the date, the same for every run of a month, and then the second run met the
+// data of the first one ("already exists"). said: what an older run recorded; its tag was made of the beginning.
+const dataTag = (runId, said = '') => {
+  const id = String(runId || '').replace(/[^a-z0-9]/gi, '').toLowerCase(), tag = 'ft' + id.slice(-6), old = 'ft' + id.slice(0, 6);
+  return said && !said.includes(tag) && said.includes(old) ? old : tag;
+};
 
 function uiPrompt({ goal, url, username, password, forms = '', signedIn = false, byHand = false, siteMap = '', controls = '', tag = '', baseline = '', mail = false, credentials = null, sessions = [], prepared = '', time = '' }) {
   const login = usersLib.list(credentials).length
@@ -384,8 +389,8 @@ function buildFlow(meta, events) {
     '- Every PASS step becomes an action, every check [aN] becomes a web-first assertion (expect(locator)) with the exact visible text from the report. No agent in the test, no sleeps.',
     '- Locators come from the roles and visible names in the report (getByRole, getByLabel). Selectors live only in page objects.',
     '- Only what the report verified; add nothing the run did not see.',
-    ...(dataTag(meta.id) && String(meta.report || '').includes(dataTag(meta.id)) ? [
-      `- The run made its data unique with the tag ${dataTag(meta.id)} (e.g. anna_${dataTag(meta.id)}). The test must pass every time it runs: build a fresh tag at run time (const tag = 'ft' + Date.now().toString(36);) and use it wherever the run had ${dataTag(meta.id)}, in typed values and in the assertions that quote them.`,
+    ...(String(meta.report || '').includes(dataTag(meta.id, meta.report)) ? [
+      `- The run made its data unique with the tag ${dataTag(meta.id, meta.report)} (e.g. anna_${dataTag(meta.id, meta.report)}). The test must pass every time it runs: build a fresh tag at run time (const tag = 'ft' + Date.now().toString(36);) and use it wherever the run had ${dataTag(meta.id)}, in typed values and in the assertions that quote them.`,
     ] : []),
     ...(acts.includes('{repeat:') ? ['- A value like {repeat:a:73} below means 73 letters "a": write it in the test as \'a\'.repeat(73).'] : []),
     '',

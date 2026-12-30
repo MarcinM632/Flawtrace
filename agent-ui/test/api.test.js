@@ -108,7 +108,7 @@ test('/api/runs: slim list, ETag, full on request; detail and 404', async () => 
   assert.equal(list.status, 200);
   const r = list.body.find((x) => x.id === '20260101000000-aaaa');
   assert.ok(r);
-  assert.deepEqual(Object.keys(r).sort(), ['agent', 'costUsd', 'finishedAt', 'id', 'label', 'pushedTo', 'startedAt', 'status', 'ticket']);
+  assert.deepEqual(Object.keys(r).sort(), ['agent', 'costUsd', 'finishedAt', 'id', 'label', 'pushedTo', 'reportStatus', 'startedAt', 'status', 'ticket']);
   const etag = list.headers.get('etag');
   assert.equal((await get('/api/runs', { headers: { 'if-none-match': etag } })).status, 304);
   const full = await j('/api/runs?full=1');

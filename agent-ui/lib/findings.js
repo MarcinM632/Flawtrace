@@ -87,16 +87,34 @@ function uiItems(report, clip = CUT) {
 /* ---------------------------------------------- confidence and severity ---------------------------------------------- */
 
 const SEV = ['critical', 'high', 'medium', 'low'];
+// Agents write it in front ("High: …", "[Major] …") or at the end: "… (HIGH)", "… (money, high priority)". A plain
+// "(low)" at the end may be a word of the product, so there it takes capitals or the word priority, severity or risk.
+const SEV_FIRST = /^\W*(critical|high|major|medium|minor|low)\b(?:\s*[:\]]|\s+[—–-]\s)/i;
+const SEV_LAST = /(\(|,\s*)(?:(CRITICAL|HIGH|MAJOR|MEDIUM|MINOR|LOW)|([Cc]ritical|[Hh]igh|[Mm]ajor|[Mm]edium|[Mm]inor|[Ll]ow)[ -](?:priority|severity|risk))\)\s*\.?\s*$/;
 function severityOf(title) {
-  const m = String(title || '').match(/^\W*(critical|high|major|medium|minor|low)\b(?:\s*[:\]]|\s+[—–-]\s)/i);
-  const s = m ? m[1].toLowerCase() : '';
+  const t = String(title || ''), first = t.match(SEV_FIRST), last = first ? null : t.match(SEV_LAST);
+  const s = first ? first[1].toLowerCase() : last ? (last[2] || last[3]).toLowerCase() : '';
   return s === 'major' ? 'high' : s === 'minor' ? 'low' : s;
+}
+
+/**
+ * The same for a page finding: from the replay of its failed lines (meta.confirm, lib/ui-confirm.js) and from the second
+ * agent, not from what the report claims.
+ */
+function uiConfidence(item, meta) {
+  const refs = new Set([...(item.members || []).map((m) => m.ref), String(item.id).replace(/^ui:/, '').replace(/-\d+$/, '')]);
+  const results = new Set(((meta && meta.confirm && meta.confirm.fails) || []).filter((f) => refs.has(f.ref)).map((f) => f.result));
+  if (/^\s*Verifier:/m.test(item.text || '')) return { confidence: 'check', why: 'The second agent doubts it.' };
+  if (results.has('not reproduced')) return { confidence: 'check', why: 'It did not happen again when the app repeated the steps.' };
+  if (results.has('reproduced')) return { confidence: 'confirmed', why: 'The app repeated the steps and the page showed the same.' };
+  return { confidence: 'likely', why: results.has('no evidence') ? 'The failure quotes no text that the page showed, so a repeat could not check it.' : results.has('not reached') ? 'The repeat of the steps did not get this far.' : 'The steps were not repeated.' };
 }
 
 /** The title without its severity (shown beside it) and the detail without the agent's internal Polish phrase. */
 function titleOf(title) {
   const t = String(title || '');
   if (!severityOf(t)) return t;
+  if (!SEV_FIRST.test(t)) return t.replace(SEV_LAST, (_, before) => (before === '(' ? '' : ')')).trim();
   const rest = t.replace(/^\W*\w+\b(?:\s*[:\]]|\s+[—–-]\s)\W*?(?=[\p{L}\p{N}\x22\x27`]|$)/u, '').trim();
   return rest ? rest[0].toUpperCase() + rest.slice(1) : t;
 }
@@ -167,4 +185,4 @@ function staticTexts(report) {
   return sec.split(/^(?=\d+\. \[)/m).map((t) => t.match(/^(\d+)\. (?:\[[^\]]*\]\s*)*([^\n]*)/)).filter(Boolean).map((m) => ({ ref: 'Static #' + m[1], title: m[2].trim(), text: m.input }));
 }
 
-module.exports = { refs, uiFindings, uiItems, apiConfidence, severityOf, titleOf, english, pairs, review, staticTexts };
+module.exports = { refs, uiFindings, uiItems, apiConfidence, uiConfidence, severityOf, titleOf, english, pairs, review, staticTexts };

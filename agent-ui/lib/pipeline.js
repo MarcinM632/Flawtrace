@@ -157,7 +157,9 @@ function docModel(c, info) {
   if (info.design) add('Test design', ['Points of the blackbox design that was executed:'], info.design);
   if (c.confirm.status === 'done') {
     const own = c.confirm.items.filter((i) => i.layer !== 'step');
-    const defects = own.filter((i) => i.decision === 'defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}${i.detail ? ' (' + i.detail + ')' : ''}${i.auto === 'confirmed' && !i.judged ? ' (confirmed by the app itself)' : ''}`);
+    // A defect seen on the page has no detail of its own: what its checks showed.
+    const detail = (i) => i.detail || (i.members || []).map((m) => m.text).filter(Boolean).join(' | ').slice(0, 600);
+    const defects = own.filter((i) => i.decision === 'defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}${detail(i) ? ' (' + detail(i) + ')' : ''}${i.auto === 'confirmed' && !i.judged ? ' (confirmed by the app itself)' : ''}`);
     const noise = own.filter((i) => i.decision === 'not-defect').map((i) => `[${i.layer.toUpperCase()}] ${i.title}`);
     add(c.confirm.alone ? 'Results confirmed without a person' : 'Results confirmed by the tester', [c.confirm.auto ? 'Nothing failed, so nothing needed confirmation.' : '', c.confirm.note ? 'Tester note: ' + c.confirm.note : ''],
       [...defects.map((x) => 'Defect: ' + x), ...noise.map((x) => 'Not a defect: ' + x)]);
@@ -712,7 +714,7 @@ function create(deps) {
       // A step of the tester that failed or broke before this point is confirmed like a track's result.
       const stepItems = ((c.options && c.options.steps) || []).filter((x) => x.slot !== 'confirm' && c.steps[x.id] && ['fail', 'broken'].includes(c.steps[x.id].result))
         .map((x) => ({ id: 'step:' + x.id, layer: 'step', title: `${x.name}: ${c.steps[x.id].result === 'fail' ? 'failed' : 'did not finish'}`, detail: c.steps[x.id].note || '', runId: c.steps[x.id].runId || '' }));
-      const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id, ...withShots(i, um) })) : []), ...stepItems];
+      const items = [...(am && am.report ? apiItems(am.report, am.reportStatus, parseReport, calls) : []), ...(um && um.report ? uiItems(um.report).map((i) => ({ ...i, runId: um.id, ...withShots(i, um), ...F.uiConfidence(i, um) })) : []), ...stepItems];
       if (!repeated(c, items)) { save(c); return; }
       const broken = ['api', 'ui'].filter((k) => st[k].status === 'failed' || st[k].status === 'cancelled');
       st.api.note = st.api.note || (am ? `${am.reportStatus || am.status}, ${items.filter((i) => i.layer === 'api').length} error(s)` : '');

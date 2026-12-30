@@ -1,7 +1,8 @@
 // How well a UI Tests run moved through the page: the browser proxy (mcp/ui-budget-proxy.js) writes one line per
 // browser call to <workDir>/ui-nav.jsonl, and this file turns that log into a few numbers. They answer "was the agent
 // fast and did it move sensibly", next to the eval's "did it find the defects".
-// A line: { t, ms, tool, kind: 'action'|'read'|'other', url?, error?, refused?: 'budget'|'offsite'|'repeat', target? }.
+// A line: { t, ms, tool, kind: 'action'|'read'|'other', url?, error?, refused?: 'budget'|'offsite'|'repeat', target?,
+// rows? }. rows: the row of the list an action worked in, one per element (lib/ui-row.js).
 // user: who acted, in a scenario with several users (lib/ui-users.js).
 // Typed values are never written: only the tool, the element description and the address.
 const fs = require('fs');

@@ -7,13 +7,15 @@
 //            another domain), and so may the pages it leads to, until the tab is back on the site
 //   hosted   every address is checked to be public, also the hops of a redirect
 //   time     the clock of the run (lib/clock.js): the browser shows its time, and its header goes along to the site itself
-// policy: { url, headers: { name: value }, hosted, time }
+//   own      a replay deletes nothing but its own records (lib/ui-own.js)
+// policy: { url, headers: { name: value }, hosted, time, own }
 const { sameSite } = require('./ui-site');
 
 /** Applies the rules to a page, before its first navigation. */
 async function attach(page, policy) {
-  const { url, headers = {}, hosted = false, time = null } = policy;
+  const { url, headers = {}, hosted = false, time = null, own: mine = null } = policy;
   const https = new URL(url).protocol === 'https:';
+  if (mine) mine.watch(page);
   const cdp = await page.context().newCDPSession(page);
   const tree = await cdp.send('Page.getFrameTree').catch(() => null);
   const main = tree && tree.frameTree.frame.id;
@@ -27,6 +29,7 @@ async function attach(page, policy) {
       if (sameSite(from, url)) return send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'Aborted' }); // the tab stays where it is
     }
     if (web && hosted) { try { await require('./net-guard').assertPublicUrl(to); } catch (_) { return send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' }); } }
+    if (mine && inSite && await mine.check({ method: e.request.method, url: to, body: e.request.postData || '', type: e.resourceType })) return send('Fetch.failRequest', { requestId: e.requestId, errorReason: 'BlockedByClient' });
     const own = Object.entries({ ...headers, ...(time ? time.headers() : {}) });
     if (!own.length || !inSite || (https && !/^https:/i.test(to))) return send('Fetch.continueRequest', { requestId: e.requestId });
     const names = new Set(own.map(([k]) => k.toLowerCase()));

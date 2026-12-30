@@ -21,10 +21,10 @@ before(async () => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
       const j = JSON.parse(body || '{}'); seen.push({ url: req.url, headers: req.headers, body: j });
-      const reply = script.shift();
+      const reply = typeof script === 'function' ? script(j) : script.shift();
       if (!reply) { res.writeHead(500); return res.end('{"error":{"message":"script exhausted"}}'); }
       if (reply.status) { res.writeHead(reply.status, { 'content-type': 'application/json', ...(reply.headers || {}) }); return res.end(JSON.stringify(reply.json || { error: { message: 'fail' } })); }
-      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(reply));
+      setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(reply)); }, reply.delay || 0);
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -92,6 +92,34 @@ test('step limit stops a loop that never ends', async () => {
   assert.equal(r.stopReason, 'max_steps');
   assert.match(r.error, /3 steps/);
   assert.equal(r.steps, 3);
+});
+
+test('near a limit of time or steps the agent is told to finish, so what it found is reported and not lost', async () => {
+  // A model that goes on checking until it is told to stop; every answer takes 150 ms.
+  const until = (told, end) => { let n = 0; return (j) => { const last = JSON.stringify(j.messages.at(-1)); n++; return { delay: 150, ...(told.test(last) ? end : anth([{ type: 'tool_use', id: 't' + n, name: 'mcp__fake__echo', input: { text: 'again' } }], 'tool_use')) }; }; };
+  const report = anth([{ type: 'text', text: 'STATUS: FAILED\nseven characters are accepted' }], 'end_turn');
+  const said = [], onStatus = (t) => said.push(t);
+  script = until(/Time notice from Flawtrace/, report);
+  const obeys = await run({ timeoutMs: 4000, onStatus });
+  assert.equal(obeys.error, null); assert.equal(obeys.timedOut, false); assert.equal(obeys.stopReason, 'end_turn');
+  assert.match(obeys.lastText, /seven characters are accepted/); assert.equal(obeys.early, 'time');
+  assert.match(said.join('\n'), /Time of this run at \d+% \(.* of 0\.1 min\): asking the agent to wrap up/);
+  // One that does not listen gets one last turn, in which its tools are not run.
+  script = until(/The time of this run is almost up/, anth([{ type: 'text', text: 'STATUS: FAILED\nlate report' }, { type: 'tool_use', id: 'z', name: 'mcp__fake__echo', input: { text: 'more' } }], 'tool_use'));
+  const uses = [];
+  const deaf = await run({ timeoutMs: 4000, onToolUse: (t) => uses.push(t.id) });
+  assert.equal(deaf.error, null); assert.match(deaf.lastText, /late report/); assert.equal(deaf.early, 'time'); assert.equal(deaf.budgetStop, false); assert.ok(!uses.includes('z'));
+  // The same at the last step.
+  script = until(/This is the last step of this run/, report);
+  const steps = await run({ maxSteps: 4 });
+  assert.equal(steps.error, null); assert.equal(steps.steps, 4); assert.equal(steps.early, 'steps'); assert.match(steps.lastText, /seven characters/);
+  // A slow model needs more of its time for the report: told after 60% of the time instead of 85%.
+  const at = Date.now(); let told = 0;
+  script = ((f) => (j) => { if (!told && /Time notice/.test(JSON.stringify(j.messages.at(-1)))) told = Date.now() - at; return { ...f(j), delay: 700 }; })(until(/Time notice from Flawtrace/, report));
+  assert.equal((await run({ timeoutMs: 5000 })).early, 'time');
+  assert.ok(told >= 2800 && told < 4250, 'told after ' + told + ' ms');
+  script = [anth([{ type: 'text', text: 'ok' }], 'end_turn')];
+  assert.equal((await run({})).early, '');
 });
 
 test('token limit stops the run', async () => {

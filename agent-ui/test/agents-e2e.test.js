@@ -139,6 +139,16 @@ test('Test Flow: each phase hands its report to the next, from planning to compl
   }
 });
 
+test('Test Flow: only a chain that somebody started moves on by itself; a single run does not', async () => {
+  const single = await start('planning', 'DEMO-3: the account locks after 5 failed sign-ins'), chain = await start('planning', 'DEMO-4: the account locks after 5 failed sign-ins', { chain: true });
+  await finished(single); await finished(chain);
+  const no = await call('POST', `/api/runs/${single}/push`, { auto: true });
+  assert.equal(no.status, 409); assert.match(no.data.error, /not to a Test Flow chain/);
+  const yes = await call('POST', `/api/runs/${chain}/push`, { auto: true });
+  assert.equal(yes.status, 201, JSON.stringify(yes.data)); assert.equal((await finished(yes.data.id)).meta.source, 'flow-auto');
+  assert.equal((await call('POST', `/api/runs/${single}/push`, {})).status, 201, 'a person can still push a single run on');
+});
+
 async function waitCase(id, until, ms = 60000) {
   const end = Date.now() + ms;
   let v;

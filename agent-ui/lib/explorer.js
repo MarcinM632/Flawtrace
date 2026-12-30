@@ -324,7 +324,8 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   const browser = await require('./ui-context').browserFor({ launch, access: site, pw });
   let phase = 'explore';
   let signedInSession = [];
-  const deadline = () => Date.now() - t0 > timeoutMs;
+  let slept = 0; // ms spent waiting for the application to allow another sign-in: that is no time of the walk
+  const deadline = () => Date.now() - t0 - slept > timeoutMs;
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', ignoreHTTPSErrors: false, ...(site && site.storageState ? { storageState: site.storageState } : {}) });
     let current = '';
@@ -420,13 +421,20 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
     }
 
     /* ---- logowanie (opcjonalne) ---- */
+    /** One sign-in; an attempt the application refused for its pace (HTTP 429) is repeated when it allows it. */
+    const signInPaced = async () => {
+      const said = map.notes.length;
+      const r = await require('./pace').signIn(page, async () => {
+        map.notes.length = said; phase = 'login';
+        try { await signIn(page, { start: site ? map.start : start.toString(), login, map, site: !!site }); } finally { phase = 'explore'; }
+        return map.login.ok;
+      }, { user: String(login.username), ours: (u) => { try { return own(u, new URL(u).origin); } catch (_) { return false; } }, onWait: (s) => { slept += s * 1000; onProgress({ step: 'login', text: `The application limits how often one can sign in: trying again in ${s} s` }); } });
+      if (r.refused) { map.notes.length = said; map.notes.push(`Sign-in did not succeed: the application limits how often one can sign in (HTTP 429)${r.waited ? `, also after a wait of ${r.waited} s` : ''}. Try again later: the map shows what an anonymous user sees.`); }
+      else if (r.waited && r.ok) map.notes.push(`The application limits how often one can sign in (HTTP 429): the sign-in worked after a wait of ${r.waited} s.`);
+    };
     if (login && login.username && login.password) {
-      phase = 'login';
       onProgress({ step: 'login', text: 'Signing in' });
-      try {
-        await signIn(page, { start: site ? map.start : start.toString(), login, map, site: !!site });
-      } catch (e) { map.notes.push('Sign-in failed: ' + String(e.message).split('\n')[0]); }
-      phase = 'explore';
+      try { await signInPaced(); } catch (e) { map.notes.push('Sign-in failed: ' + String(e.message).split('\n')[0]); }
       if (map.login && map.login.ok) signedInSession = await uiSession.read([page], start.href);
     }
 
@@ -482,12 +490,11 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
       }
       // Signed out on the way (a button that did it, a short session): sign in again, or the rest would be a stranger's view.
       if (map.login && map.login.ok && relogins < 3 && signInShown(scan)) {
-        relogins++; phase = 'login';
+        relogins++;
         try {
-          await signIn(page, { start: site ? map.start : start.toString(), login, map, site: !!site });
+          await signInPaced();
           await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 }); await settled(page, 5000); await drawn(page); scan = await page.evaluate(PAGE_SCAN);
         } catch (_) { /* judged below */ }
-        phase = 'explore';
         if (signInShown(scan)) { map.login.ok = false; map.notes.push(`The session ended on ${tpl} and signing in again did not help: from there the map shows what an anonymous user sees.`); }
         else if (relogins === 1) map.notes.push('The session ended during the test; the test signed in again and went on.');
       }

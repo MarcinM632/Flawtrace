@@ -58,7 +58,7 @@ test('a real replay in a fresh browser: the refused sign-up still says "Saved!" 
     const c = await uc.confirm({ report, seen, navLines, url: base + '/signup', secrets: { UI_USER: 'anna_k' } });
     assert.equal(c.ran, 4, c.stop);
     assert.equal(c.stop, '');
-    assert.deepEqual(c.fails.map((f) => [f.ref, f.result]), [['s4', 'reproduced'], ['a1', 'not reproduced']]);
+    assert.deepEqual(c.fails.map((f) => [f.ref, f.result, f.after]), [['s4', 'reproduced', 4], ['a1', 'not reproduced', undefined]], 'after how many actions the failure was on the page'); assert.equal(c.trouble, undefined);
     assert.match(uc.text(c), /1 FAIL line\(s\) reproduced, 1 not reproduced/);
     // Another site is never opened by the replay.
     const off = await uc.confirm({ report, seen, navLines: [{ kind: 'action', tool: 'browser_navigate', code: "await page.goto('https://example.org/');" }], url: base + '/signup' });

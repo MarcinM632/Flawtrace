@@ -1025,7 +1025,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/runs') {
       // Lista na liście wystarczy kilka pól; raport, tekst końcowy i poczekalnia testów są w /api/runs/:id. Pełne meta: ?full=1.
       const full = url.searchParams.get('full') === '1';
-      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.source ? { source: String(m.source).slice(0, 80) } : {}), ...(m.queued ? { queued: m.queued } : {}) });
+      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, reportStatus: m.reportStatus ? String(m.reportStatus).split('\n')[0].slice(0, 200) : null, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.source ? { source: String(m.source).slice(0, 80) } : {}), ...(m.queued ? { queued: m.queued } : {}) });
       return jsonEtag(req, res, [...runs.values()].map((r) => (full ? r.meta : slim(r.meta))).sort((a, b) => b.startedAt - a.startedAt));
     }
     if (req.method === 'POST' && p === '/api/runs') {
@@ -1061,6 +1061,8 @@ const server = http.createServer(async (req, res) => {
       }
       if ([...runs.values()].some((r) => r.meta.status === 'running' && r.meta.agent === b.agent && r.meta.ticket === ticket)) return json(res, 409, { error: 'This analysis is already running' });
       const extra = {};
+      // Test Flow: only a chain that somebody started moves on by itself; a single run of the same agent stays a single run.
+      if (b.chain === true && b.agent === 'planning') extra.source = 'flow-start';
       if (a.mode === 'autotest' && isProjectStack(b.stack)) {
         extra.stack = b.stack;
         extra.layer = stackOf(b.stack).layer;

@@ -76,6 +76,7 @@ test('compare: the person decides on everything, and the app keeps what it would
   t.P.act(v.id, 'confirm', { decisions: { 'ui:a1': 'not-defect' } }); const r = AP.trust(t.P.cases.values()); assert.deepEqual([r.judged, r.wrong], [2, 1]);
   const off = rig({ mode: 'off' }); const o = off.P.createCase('SHOP-1', '', { stages: TRACKS, url: 'https://a.example/x' }); off.finish('execution', API); off.finish('uitest', UI, seen); await off.settle();
   assert.ok(off.P.get(o.id).confirm.items.every((i) => !('auto' in i)), 'switched off: as before');
+  assert.deepEqual(off.P.get(o.id).confirm.items.filter((i) => i.layer === 'ui').map((i) => [i.confidence, i.why]), [['confirmed', 'The app repeated the steps and the page showed the same.']], 'the person sees that the page finding was repeated');
 });
 
 test('what was not tested is said, and such a test is never "passed"', async () => {
@@ -84,6 +85,7 @@ test('what was not tested is said, and such a test is never "passed"', async () 
   let v = await run(API_OK.replace('[ZROBIONO] the limit', '[ZROBIONO] the limit\n- [POMINIĘTO] the limit per day'), UI_OK); assert.equal(v.outcome, 'incomplete'); assert.match(v.gaps[0].why, /left out: the limit per day/);
   v = await run(API_OK, UI_OK + '\n## Not checked\n- [skipped] the e-mail after the order', { partial: 'The report lists 1 planned check that was not performed.' }); assert.deepEqual(v.gaps.map((g) => g.what), ['UI']); assert.equal(v.status, 'done');
   v = await run(API_OK, UI_OK, {}, { callsOf: () => ({}) }); assert.match(v.gaps[0].why, /made no call/); assert.equal(v.outcome, 'incomplete');
+  v = await run(API_OK, UI_OK, { endedEarly: 'the time limit of 20 min (QA_RUN_LIMIT_MIN)' }); assert.match(v.gaps[0].why, /ended early, near a limit: the time limit of 20 min/); assert.equal(v.outcome, 'incomplete');
   // what one track cannot do is the other one's work, unless neither can
   const api = API_OK.replace('- [ZROBIONO] the limit', '- [ZROBIONO] the limit\n- [NIE DA SIĘ PRZEZ MCP] the invoice e-mail arrives after midnight');
   assert.deepEqual((await run(api, UI_OK)).gaps, []);

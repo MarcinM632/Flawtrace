@@ -95,6 +95,7 @@ function gaps(c, { meta = /** @type {any} */ ({}), calls = null, parseReport = n
   if (api && c.stages.api.status === 'done') {
     if (calls && !Object.keys(calls).length) add('API', 'the run made no call to the application');
     if (/PRZERWANO|BLOCKED|NIEPE/i.test(api.reportStatus || '')) add('API', 'the run was cut short: ' + api.reportStatus);
+    if (api.endedEarly) add('API', 'the run ended early, near a limit: ' + api.endedEarly);
     const v = parseReport ? parseReport('execution', api.report, api.reportStatus) : null;
     if (parseReport && !v) add('API', 'the report could not be read');
     for (const s of (v && v.scope) || []) if (/NIE DA SI/i.test(s.tag)) cannot.api.push(s.text); else if (!/^ZROBIONO/i.test(s.tag)) add('API', 'left out: ' + s.text);
@@ -103,6 +104,7 @@ function gaps(c, { meta = /** @type {any} */ ({}), calls = null, parseReport = n
   if (ui && c.stages.ui.status === 'done') {
     const rows = String(ui.report || '').match(/^\s*\[a\d+\]\s*(PASS|FAIL)\b/gim) || [];
     if (!rows.length && !ui.baseline) add('UI', 'the run made no check');
+    if (ui.endedEarly) add('UI', 'the run ended early, near a limit: ' + ui.endedEarly);
     const listed = notChecked ? notChecked(ui.report) : [];
     const textOf = (n) => n.text.replace(/^[-*•]\s*|^\d+[.)]\s*/, '').replace(/^\[[^\]]+\]\s*/, '');
     const left = listed.filter((n) => n.kind === 'skipped');

@@ -38,9 +38,14 @@ const boundaryOn = () => process.env.QA_UNTRUSTED_BOUNDARY !== '0';
 // usage.reread: tokens a server on the own network has read in an earlier turn already but reports as new (Ollama says
 // nothing about its cache). Counted in full, the conversation alone used up the budget of a page run in some 50 turns.
 const spentOf = (u) => { const old = u.cached + (u.reread || 0); return (u.input - old) + u.output + Math.round(old / 10); };
-// Kiedy zostaje mało budżetu tokenów runu: model dostaje polecenie, żeby skończył i napisał raport z tym, co ma.
+// The limits of a run: tokens, time and steps. Near each of them the model is told to finish, and at the end it gets one
+// last turn for its report: a run that is simply cut off has none, and everything it found is lost.
 const WRAP_UP_AT = 0.85;
-const WRAP_UP_NOTE = 'Budget notice from Flawtrace: this run has used most of its token budget. Stop exploring now. Use a tool only if one last check is essential, then write your final answer in the required format with what you have found so far, and list what you could not check.';
+const NEAR = { tokens: 'Budget notice from Flawtrace: this run has used most of its token budget.', time: 'Time notice from Flawtrace: this run has used most of its time.', steps: 'Step notice from Flawtrace: this run has used most of its steps.' };
+const WRAP_UP_NOTE = 'Stop exploring now. Use a tool only if one last check is essential, then write your final answer in the required format with what you have found so far, and list what you could not check.';
+const LAST = { tokens: 'The token budget of this run is used up.', time: 'The time of this run is almost up.', steps: 'This is the last step of this run.' };
+const LAST_NOTE = 'Do not call any tool. Write your final answer now with what you have.';
+const minutes = (ms) => { const m = ms / 60000; return m >= 10 ? String(Math.round(m)) : String(Math.round(m * 10) / 10); };
 
 // ---------- names ----------
 const VALID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -202,15 +207,17 @@ function makeShorter(messages) {
  *   isCancelled(), onToolUse({id,name,input}), onToolResult({id,text,error}), onText(text), onStatus(text), onProc() }
  * history: the messages of an earlier pass that ended well; the prompt then goes on with that conversation, from the
  * provider number `from` of the chain. Resolves { text, lastText, stopReason, usage, stderr, timedOut, cancelled, error,
- * steps, messages, providerIndex, shortContext: { read, sent } | null }.
+ * steps, messages, providerIndex, shortContext: { read, sent } | null, early }. early: the limit (tokens, time or steps)
+ * near which the model was told to finish, '' when it ended by itself.
  */
 async function runLoop(opts) {
-  const state = { text: '', lastText: '', stopReason: null, usage: { input: 0, output: 0, cached: 0 }, stderr: '', timedOut: false, cancelled: false, error: null, steps: 0, injections: [], provider: null, failovers: [], messages: /** @type {any[]} */ ([]), providerIndex: 0, shortContext: null };
+  const state = { text: '', lastText: '', stopReason: null, usage: { input: 0, output: 0, cached: 0 }, stderr: '', timedOut: false, cancelled: false, error: null, steps: 0, injections: [], provider: null, failovers: [], messages: /** @type {any[]} */ ([]), providerIndex: 0, shortContext: null, early: '' };
   const nonce = require('crypto').randomBytes(8).toString('hex');
   const ctl = new AbortController();
   const started = Date.now();
   let servers = null, pi = 0; // pi: the provider of the chain that answers now
-  const timer = setTimeout(() => { state.timedOut = true; ctl.abort(); }, opts.timeoutMs || 30 * 60000);
+  const limitMs = opts.timeoutMs || 30 * 60000;
+  const timer = setTimeout(() => { state.timedOut = true; ctl.abort(); }, limitMs);
   const poll = setInterval(() => { if (opts.isCancelled && opts.isCancelled() && !state.cancelled) { state.cancelled = true; ctl.abort(); } }, 500);
   const say = (t) => { if (opts.onStatus) opts.onStatus(t); };
   try {
@@ -243,7 +250,8 @@ async function runLoop(opts) {
       add('Agent', 'Runs a sub-agent with its own context on one self-contained task and returns its final answer. Give it all it needs in the prompt.',
         { type: 'object', properties: { description: { type: 'string', description: 'three to five words' }, prompt: { type: 'string' } }, required: ['prompt'] },
         async (input) => {
-          const r = await runLoop({ ...opts, history: null, from: pi, depth: 1, maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title, sub: true }), onToolResult: opts.onToolResult, onText: null });
+          // It ends before this run does, so that its answer can still go into the report.
+          const r = await runLoop({ ...opts, history: null, from: pi, depth: 1, timeoutMs: Math.max(1000, (limitMs - (Date.now() - started)) * 0.8), maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title, sub: true }), onToolResult: opts.onToolResult, onText: null });
           state.usage.input += r.usage.input; state.usage.output += r.usage.output; state.usage.cached += r.usage.cached; state.usage.reread = (state.usage.reread || 0) + (r.usage.reread || 0); state.usage.usd = (state.usage.usd || 0) + (r.usage.usd || 0); if (r.usage.usdUnknown) state.usage.usdUnknown = true; state.steps += r.steps; state.injections.push(...(r.injections || [])); state.failovers.push(...(r.failovers || []));
           return { text: r.lastText || r.error || '(the sub-agent returned nothing)', isError: !!r.error && !r.lastText };
         });
@@ -263,7 +271,20 @@ async function runLoop(opts) {
     const fixed = String(opts.system || '').length + SAFETY_NOTE.length + JSON.stringify(tools).length;
     let limit = CONTEXT_CHARS, shorter = 0;
     let known = 0; // tokens of this conversation the server has read so far
-    let continued = 0, wrap = 0; // wrap: 1 = poproszony o zakończenie, 2 = budżet wyczerpany, ostatnia tura
+    let continued = 0, wrap = 0; // wrap: 1 = poproszony o zakończenie, 2 = limit wyczerpany, ostatnia tura
+    let why = '', slowest = 0; // why: which limit; slowest: the longest turn of the model, a slow one needs more time for its report
+    /** The limit that is used up (last) or nearly so, with the words for the log; null while there is room. */
+    const pressure = () => {
+      const spent = spentOf(state.usage), gone = Date.now() - started;
+      const reserve = Math.min(limitMs * 0.4, Math.max(limitMs * (1 - WRAP_UP_AT), slowest * 3));
+      const all = [
+        { why: 'tokens', last: spent >= maxTokens, near: spent >= maxTokens * WRAP_UP_AT,
+          text: `Token budget of this run ${spent >= maxTokens ? 'used up' : `at ${Math.round((spent / maxTokens) * 100)}%`} (${spent.toLocaleString('en')} of ${maxTokens.toLocaleString('en')})` },
+        { why: 'time', last: gone >= limitMs - reserve / 2, near: gone >= limitMs - reserve, text: `Time of this run at ${Math.round((gone / limitMs) * 100)}% (${minutes(gone)} of ${minutes(limitMs)} min)` },
+        { why: 'steps', last: state.steps > 0 && state.steps >= maxSteps - 1, near: state.steps >= maxSteps * 0.9, text: `Steps of this run at ${Math.round((state.steps / maxSteps) * 100)}% (${state.steps} of ${maxSteps})` },
+      ];
+      return all.find((x) => x.last) || all.find((x) => x.near) || null;
+    };
     const note = (t) => { // dopisuje uwagę do najnowszej wiadomości (nie zmienia starszych, więc cache zostaje)
       const last = messages[messages.length - 1];
       if (last.role === 'tool' && last.results.length) { const r = last.results[last.results.length - 1]; r.text = `${r.text}\n\n[Flawtrace] ${t}`; }
@@ -272,20 +293,15 @@ async function runLoop(opts) {
     for (;;) {
       if (opts.isCancelled && opts.isCancelled()) state.cancelled = true;
       if (state.cancelled || state.timedOut) break;
-      if (state.steps >= maxSteps) { state.stopReason = 'max_steps'; state.error = `Stopped after ${maxSteps} steps (limit QA_AGENT_MAX_STEPS).`; break; }
-      const spent = spentOf(state.usage);
-      if (spent >= maxTokens) {
-        if (wrap === 2) { state.stopReason = 'max_tokens'; state.error = `Stopped: the token budget of this run was used up (${maxTokens.toLocaleString('en')} tokens).`; break; }
-        wrap = 2; note('The token budget of this run is used up. Do not call any tool. Write your final answer now with what you have.');
-        say(`Token budget of this run used up (${spent.toLocaleString('en')} of ${maxTokens.toLocaleString('en')}): asking the agent for its final answer`);
-      } else if (!wrap && spent >= maxTokens * WRAP_UP_AT) {
-        wrap = 1; note(WRAP_UP_NOTE);
-        say(`Token budget of this run at ${Math.round((spent / maxTokens) * 100)}% (${spent.toLocaleString('en')} of ${maxTokens.toLocaleString('en')}): asking the agent to wrap up`);
-      }
+      const now = pressure();
+      if (now && now.last) { wrap = 2; why = now.why; note(`${LAST[why]} ${LAST_NOTE}`); say(`${now.text}: asking the agent for its final answer`); }
+      else if (now && !wrap) { wrap = 1; why = now.why; note(`${NEAR[why]} ${WRAP_UP_NOTE}`); say(`${now.text}: asking the agent to wrap up`); }
+      if (why && !state.early) state.early = why;
       const dropped = trimContext(messages, limit);
       if (dropped) { known = 0; say(`Context getting long: ${dropped} older tool answer(s) removed`); }
       state.steps++;
       let turn;
+      const asked = Date.now();
       for (;;) {
         const pv = chain[pi];
         try {
@@ -309,6 +325,7 @@ async function runLoop(opts) {
         }
       }
       if (!turn) break;
+      slowest = Math.max(slowest, Date.now() - asked);
       state.usage.input += turn.usage.input || 0; state.usage.output += turn.usage.output || 0; state.usage.cached += turn.usage.cached || 0;
       if (chain[pi].id === 'openai-compatible' && !state.usage.cached && onOwnNetwork(chain[pi].baseUrl)) state.usage.reread = (state.usage.reread || 0) + Math.min(known, turn.usage.input || 0);
       known = (turn.usage.input || 0) + (turn.usage.output || 0);
@@ -322,9 +339,11 @@ async function runLoop(opts) {
       if (usd == null) state.usage.usdUnknown = true; else state.usage.usd = (state.usage.usd || 0) + usd;
       if (turn.text && turn.text.trim()) { state.text += (state.text ? '\n' : '') + turn.text; state.lastText = turn.text; if (opts.onText) opts.onText(turn.text); }
       messages.push({ role: 'assistant', text: turn.text, calls: turn.calls, raw: turn.raw });
-      if (wrap === 2) { // ostatnia tura po wyczerpaniu budżetu: koniec, nawet gdy model chciał jeszcze narzędzi
-        if (turn.text && turn.text.trim()) { state.stopReason = 'end_turn'; state.budgetStop = true; }
-        else { state.stopReason = 'max_tokens'; state.error = `Stopped: the token budget of this run was used up (${maxTokens.toLocaleString('en')} tokens).`; }
+      if (wrap === 2) { // ostatnia tura po wyczerpaniu limitu: koniec, nawet gdy model chciał jeszcze narzędzi
+        if (turn.text && turn.text.trim()) { state.stopReason = 'end_turn'; state.budgetStop = why === 'tokens'; }
+        else if (why === 'tokens') { state.stopReason = 'max_tokens'; state.error = `Stopped: the token budget of this run was used up (${maxTokens.toLocaleString('en')} tokens).`; }
+        else if (why === 'steps') { state.stopReason = 'max_steps'; state.error = `Stopped after ${maxSteps} steps (limit QA_AGENT_MAX_STEPS).`; }
+        else { state.stopReason = 'max_time'; state.error = `Stopped: the time of this run was used up (${minutes(limitMs)} min).`; }
         break;
       }
       if (!turn.calls.length) {

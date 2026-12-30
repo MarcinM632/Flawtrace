@@ -8,7 +8,8 @@
 // straight over HTTP. The verdict is about the faulty behaviour itself, read the same way every time:
 //   reproduces      the page shows the same evidence again / the failing call gives the same answer again
 //   not reproduced  the replay went through and the evidence is gone / the failing call now answers differently
-//   inconclusive    the replay did not get as far as the failure, or its setup went differently than in the run
+//   inconclusive    the replay did not get as far as the failure, its setup went differently than in the run, or the
+//                   answer is no answer to the call (no access any more, an error of the server, a limit on the pace)
 // A retest starts by hand, when the Jira issue moves to a done status, or when a push names the issue and its commit is
 // deployed (lib/env-check.js). Each result is written to the Jira issue as a comment.
 const fs = require('fs');
@@ -19,7 +20,8 @@ const { encode, howOf, withBody } = require('./schema');
 const appLogs = require('./app-logs');
 const inside = require('./inside');
 const clocks = require('./clock');
-const { fresh, learn, same: sameAnswer, translator } = require('./retest-data');
+const pace = require('./pace');
+const { counted, fresh, learn, ownRows, same: sameAnswer, translator } = require('./retest-data');
 
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
 const KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
@@ -55,7 +57,7 @@ function apiSteps(calls, refs) {
 /**
  * Replays API steps over HTTP. endpoints: name -> { method, path, read }. Returns { results: [{ ref, status, body, error }], stop }.
  */
-async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator(), database = null, logs = null, clock = null, onSent = null }) {
+async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = false, fetchImpl = fetch, timeoutMs = 30000, ids = translator(), database = null, logs = null, clock = null, onSent = null, about = '', limited = pace.create() }) {
   const out = { results: [], stop: '' };
   if (!baseUrl) return { ...out, stop: 'no API address of the test environment under Sources' };
   if (require('./hosted').HOSTED) await require('./net-guard').assertPublicUrl(baseUrl); // in the cloud: never an internal host
@@ -89,42 +91,87 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
     catch (x) { out.stop = `call ${s.ref}: ${x.message}`; break; }
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(ids.value(a.query || {}))) { if (Array.isArray(v)) v.forEach((x) => qs.append(k, String(x))); else if (v != null) qs.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v)); }
-    const h = { Accept: 'application/json', ...headers, ...(clock ? clock.headers() : {}), ...(a.headers || {}) };
+    const given = Object.fromEntries(Object.entries(a.headers || {}).map(([k, v]) => [k, ids.code(String(v))])); // a token the replay itself was given
+    const h = { Accept: 'application/json', ...headers, ...(clock ? clock.headers() : {}), ...given };
     const enc = encode(['GET', 'HEAD'].includes(e.method) || a.body === undefined ? undefined : typeof a.body === 'string' ? a.body : ids.value(a.body), howOf(e), a.headers);
     try {
-      const res = await fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: withBody(h, enc), body: enc.body, signal: AbortSignal.timeout(timeoutMs) });
+      const { res } = await limited.send(() => fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: withBody(h, enc), body: enc.body, signal: AbortSignal.timeout(timeoutMs) }), { atOnce: s.status === 429 });
       const text = await res.text();
       let data = text; try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
-      if (res.ok && s.status >= 200 && s.status < 300) learn(ids, e, was, s.body, data);
+      const made = res.ok && s.status >= 200 && s.status < 300 && learn(ids, e, was, s.body, data, about);
       if (e.method === 'DELETE' && res.ok) deleted.push(p);
       // The record this call asks for was there in the run, is not there now, and neither made again nor deleted by the replay.
       const gone = [404, 410].includes(res.status) && s.status >= 200 && s.status < 300 && /\{/.test(e.path) && !ids.known(was) && !deleted.some((x) => p === x || p.startsWith(x + '/'));
       let log; if (logs && s.log) { try { log = await newLog(); if (!log.length) { await new Promise((r) => setTimeout(r, 300)); log = await newLog(); } } catch (_) { /* judged without it */ } }
       if (onSent) onSent({ ref: s.ref, endpoint: s.endpoint, tool: 'general_call_endpoint', args: { ...a, path_params: ids.params(e.path, pp) }, response: { status: res.status, url: p, body: data } });
-      out.results.push({ ref: s.ref, status: res.status, body: data, ...(gone ? { gone: was } : {}), ...(log ? { log } : {}) });
+      out.results.push({ ref: s.ref, status: res.status, body: data, ...(['GET', 'HEAD'].includes(e.method) ? { read: true } : {}), ...(made ? { made } : {}), ...(gone ? { gone: was } : {}), ...(res.status === 405 || (res.status === 404 && !/\{/.test(e.path)) ? { nowhere: true } : {}), ...(log ? { log } : {}) });
     } catch (x) { out.results.push({ ref: s.ref, status: null, error: clip((x && x.message) || x, 160) }); out.stop = `call ${s.ref} got no answer`; break; }
   }
   return out;
 }
 
-/** The verdict of an API retest: setup calls must go as in the run, the evidence calls are compared with the faulty answers. */
-function judgeApi(steps, replay, evidenceRefs, days = null, ids = null) {
+const STATUS = /(?<![\d.,#])(20[0-8]|30[0-8]|4(?:0\d|1[0-8]|2[1-9]|31|51)|50[0-8])(?!\d|[.,]\d)/g;
+const ACCESS = new Set([401, 403, 404, 410]);
+/**
+ * The statuses the text of a defect says were expected: "expected: Status 412", "201 instead of the expected 409",
+ * "expects 4xx". named: is this one of them; near: or of their kind (another 4xx for a refused value, 404 for 403).
+ */
+function expected(text) {
+  const say = [...String(text || '').matchAll(/\b(?:expect\w*|instead of|should)\b([^|;\n]{0,80})/gi)].map((m) => m[1].split(/\b(?:got|gave|gives|but|actual\w*|returned|answered|was|were)\b/i)[0]).join(' | ');
+  const one = [...say.matchAll(STATUS)].map((m) => Number(m[1])), kinds = [...say.matchAll(/\b([2-5])xx\b/gi)].map((m) => Number(m[1]));
+  const kind = (s) => (ACCESS.has(s) ? 'access' : Math.floor(s / 100)), named = (s) => one.includes(s) || kinds.includes(Math.floor(s / 100));
+  return { any: one.length + kinds.length > 0, named, near: (s) => named(s) || one.some((x) => kind(x) === kind(s)), text: [...new Set([...one.map((x) => `HTTP ${x}`), ...kinds.map((k) => `${k}xx`)])].join(' or ') };
+}
+const NO_KEY = /^(authorization|x-api-key|api-key|cookie)$/i;
+/** Why another answer than in the run is no sign of a fix, or ''. */
+function noSign(s, r, want) {
+  const now = `${s.ref} ${s.endpoint} now ${r.status == null ? 'gets no answer' : `answers HTTP ${r.status}`}`;
+  if (s.body && typeof s.body === 'object' && typeof r.body === 'string' && /^\s*</.test(r.body)) return `${now} with a web page instead of data (a sign-in page, or another address)`;
+  if (r.status === s.status || want.named(r.status)) return '';
+  const anonymous = Object.entries((s.args || {}).headers || {}).some(([k, v]) => NO_KEY.test(k) && !String(v == null ? '' : v).trim());
+  if (r.status == null) return `${now}${r.error ? ` (${r.error})` : ''}`;
+  if (r.status === 429) return `${now}: the application limits the pace of the requests`;
+  if (r.status >= 500) return `${now}, an error of the server and no sign of a fix (the run got HTTP ${s.status})`;
+  if (r.status === 407 || (r.status === 401 && !anonymous)) return `${now}: the key or token of this call is not accepted any more. Check the API key under Sources`;
+  if (r.nowhere) return `${now}: this address of the API is not there. Check the address under Sources`;
+  if (want.any && !want.near(r.status)) return `${now}, which is neither the answer of the run (HTTP ${s.status}) nor the expected one (${want.text})`;
+  return '';
+}
+
+/**
+ * The verdict of an API retest: setup calls must go as in the run, the evidence calls are compared with the faulty
+ * answers. about: the text of the defect. Several examples of a failure ("7 bytes gave 201 [c10], 1 byte gave 201 [c14]"):
+ * one that still fails is enough. A look at the result beside them ("no link was created [c19]") does not decide.
+ */
+function judgeApi(steps, replay, evidenceRefs, days = null, ids = null, about = '') {
   const gone = (r) => ({ result: 'inconclusive', why: `${r.gone} answers HTTP ${r.status}: the record of the run is no longer there, so there is nothing to show the defect on` });
   const ev = new Set(evidenceRefs);
-  const got = new Map(replay.results.map((r) => [r.ref, r]));
+  const got = new Map(replay.results.map((r) => [r.ref, r])), want = expected(about);
+  // A failing call that now ends in another kind of answer (a value that was accepted is refused): the record it made in
+  // the run does not exist, so what the run did with that record afterwards cannot go as it did then.
+  const turned = (s, r) => !s.tool && r && r.status != null && statusClass(r.status) !== statusClass(s.status);
+  let after = false;
   for (const s of steps) {
-    if (ev.has(s.ref)) continue;
     const r = got.get(s.ref);
-    if (!r) break;
+    if (ev.has(s.ref)) { after = after || turned(s, r); continue; }
+    if (!r || after) break;
     if (r.gone) return gone(r);
     if (statusClass(r.status) !== statusClass(s.status)) return { result: 'inconclusive', why: `the setup went differently than in the run: call ${s.ref} (${s.endpoint}) answered ${r.status == null ? 'nothing' : 'HTTP ' + r.status}, the run got HTTP ${s.status}` };
   }
-  const same = [], changed = [], quiet = [], looked = steps.some((s) => s.tool && s.tool !== 'time_set' && ev.has(s.ref));
-  for (const s of steps.filter((x) => ev.has(x.ref) && x.tool !== 'time_set')) {
+  const evidence = steps.filter((x) => ev.has(x.ref) && x.tool !== 'time_set'), looked = evidence.some((s) => s.tool), reads = (s) => !!(got.get(s.ref) || {}).read;
+  // The calls whose status is the failure decide alone, when there are such; first those that did something.
+  const bad = looked ? [] : evidence.filter((s) => (want.any ? s.status != null && !want.named(s.status) : s.status >= 500)), acts = bad.filter((s) => !reads(s));
+  const decide = acts.length ? acts : bad.length ? bad : evidence;
+  const same = [], changed = [], quiet = [], unclear = [], sameCalls = new Set();
+  let settled = false; // a call before this one is refused now, plainly: whatever came of its record in the run cannot come now
+  after = false;
+  for (const s of decide) {
     const r = got.get(s.ref);
     if (!r) return { result: 'inconclusive', why: replay.stop ? `the replay stopped before ${s.ref}: ${replay.stop}` : `call ${s.ref} was not replayed` };
-    // A missing record says nothing about the defect that was seen on it.
+    // A missing record says nothing about the defect that was seen on it, unless its making is what is refused now.
+    if (r.gone && after) continue;
     if (r.gone) return gone(r);
+    after = after || turned(s, r);
     if (s.tool === 'logs_read') {
       const was = logSigs(s.body); if (!was.length) return { result: 'inconclusive', why: `call ${s.ref} found no error in the log, so there is nothing to look for again` };
       const again = was.some((x) => r.sigs.includes(x));
@@ -138,21 +185,38 @@ function judgeApi(steps, replay, evidenceRefs, days = null, ids = null) {
       if (was.length && !now.length && !(ids && ids.any())) return { result: 'inconclusive', why: `call ${s.ref} finds no row now: the record of the run is no longer there, so there is nothing to show the defect on` };
       changed.push(`${s.ref} the database now holds ${clip(JSON.stringify(now), 200)} (the run found ${clip(JSON.stringify(was), 200)})`); continue;
     }
-    const sameStatus = r.status === s.status;
-    const sameBody = sameAnswer(stable(s.body), stable(r.body), days, ids);
+    const off = noSign(s, r, want);
+    if (off) { if (!settled) unclear.push(off); continue; }
+    settled = settled || turned(s, r);
+    const sameStatus = r.status === s.status, byStatus = bad.includes(s);
+    let was = s.body, now = r.body;
+    if (r.read && ids) [was, now] = ownRows(was, now, ids, about); // of a list, the records of the run itself
+    [was, now] = [stable(was), stable(now)];
+    if (r.made) [was, now] = counted(was, now, about);
+    const equal = sameAnswer(was, now, days, ids), sameBody = equal || (sameStatus && byStatus);
     if (sameStatus && sameBody && s.status < 400 && s.log && r.log && !s.log.some((x) => r.log.includes(x))) quiet.push(s.ref);
-    if (sameStatus && sameBody) same.push(`${s.ref} ${s.endpoint} answered HTTP ${r.status} with the same content as in the run`);
-    else changed.push(`${s.ref} ${s.endpoint} now answers HTTP ${r.status == null ? '—' : r.status}${sameStatus ? ' with different content' : ''} (the run got HTTP ${s.status})`);
+    if (sameStatus && sameBody) { sameCalls.add(s); same.push(`${s.ref} ${s.endpoint} answered HTTP ${r.status} ${equal ? 'with the same content as in the run' : `again${want.any ? ` (expected: ${want.text})` : ', with another text'}`}`); } else changed.push(`${s.ref} ${s.endpoint} now answers HTTP ${r.status}${sameStatus ? ' with different content' : ''} (the run got HTTP ${s.status})`);
   }
+  if (unclear.length && (looked || !same.length)) return { result: 'inconclusive', why: unclear.join('; ') };
   if (!same.length && !changed.length) return { result: 'inconclusive', why: 'the defect names no call of the run to compare' };
   // Seen from the inside: the defect is the difference between the answer and what was stored or logged, so it is gone when either changed.
   if (looked && changed.length) return { result: 'not reproduced', why: changed.join('; ') };
   if (!looked && quiet.length) return { result: 'inconclusive', why: `${quiet.join(', ')} answered as in the run, but the application did not log the error of the run this time: check whether the defect was the answer or the error` };
+  // "The change is accepted [c3], but it is not there [c4]": the first call answers the same before and after a fix.
+  if (!looked && same.length && changed.length && decide === evidence) {
+    const did = evidence.filter((s) => !reads(s)), saw = evidence.filter(reads);
+    if (did.some((s) => turned(s, got.get(s.ref))) && !did.some((s) => sameCalls.has(s))) return { result: 'not reproduced', why: changed.join('; ') };
+    if (did.length && did.every((s) => sameCalls.has(s)) && !saw.some((s) => sameCalls.has(s))) return { result: 'inconclusive', why: `${same.join('; ')}, but ${changed.join('; ')}: look at it yourself` };
+  }
   return same.length ? { result: 'reproduces', why: same.join('; ') } : { result: 'not reproduced', why: changed.join('; ') };
 }
 
-/** The verdict of a UI retest: the evidence texts the page showed when it failed, looked for in the replay. */
-function judgeUi(evidence, replay, seenBy = {}, ids = translator(), since = {}) {
+/**
+ * The verdict of a UI retest: the evidence texts the page showed when it failed, looked for in the replay.
+ * after: how many actions of the run it took until the failure was on the page; trouble: how the application failed on
+ * the way in the run already.
+ */
+function judgeUi(evidence, replay, seenBy = {}, ids = translator(), since = {}, { after = 0, trouble = [] } = {}) {
   const { normText } = require('./uitest');
   const { same } = require('./ui-users');
   // Several users: a text one of them saw is looked for on that user's pages only (an e-mail belongs to nobody).
@@ -162,6 +226,10 @@ function judgeUi(evidence, replay, seenBy = {}, ids = translator(), since = {}) 
   const page = (user, from = 0) => { const k = `${from}|${user}`; if (!pages.has(k)) pages.set(k, normText((replay.texts || []).filter((_, i) => (!user || !who[i] || same(who[i], user)) && (when[i] || 0) >= from).join('\n'))); return pages.get(k); };
   const still = evidence.filter((q) => ids.texts(q).some((t) => page(seenBy[q] || '', since[q]).includes(normText(t))));
   if (still.length) return { result: 'reproduces', why: `the page shows again: ${still.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
+  const failed = (replay.trouble || []).filter((t) => !trouble.includes(t));
+  if (failed.length) return { result: 'inconclusive', why: `the page did not show ${evidence.slice(0, 2).map((q) => `"${q}"`).join(', ')} again, but the application itself failed on the way (${failed.slice(0, 3).join('; ')}), so that is no sign of a fix` };
+  // Past the action after which the failure was on the page: what comes later may need the record that is refused now.
+  if (after && replay.ran >= after && replay.ran < replay.of) return { result: 'not reproduced', why: `the replay did ${replay.ran} of ${replay.of} action(s), past the one after which the run showed ${evidence.slice(0, 3).map((q) => `"${q}"`).join(', ')}, and the page did not show it${replay.stop ? `. Then it stopped: ${replay.stop}` : ''}` };
   if (replay.stop || replay.ran < replay.of) return { result: 'inconclusive', why: `the replay did ${replay.ran} of ${replay.of} action(s)${replay.stop ? ': ' + replay.stop : ''}` };
   return { result: 'not reproduced', why: `the replay did all ${replay.of} action(s) and the page no longer shows ${evidence.slice(0, 3).map((q) => `"${q}"`).join(', ')}` };
 }
@@ -197,7 +265,8 @@ const RESULT_TEXT = { reproduces: 'STILL REPRODUCES', 'not reproduced': 'NO LONG
 
 /**
  * deps: { dataDir, sources, runMeta(id), callsOf(runId), uiSteps(runId) -> navLines, replayUi(opts), envCheck, appUrl(),
- *         now?, fetchImpl?, endpoints?() -> Map, testData? (lib/test-data.js: the prepared data of a Full test is made again for a retest) }
+ *         now?, fetchImpl?, endpoints?() -> Map, testData? (lib/test-data.js: the prepared data of a Full test is made again for a retest),
+ *         tidyMs? (how long a retest waits until what it made is deleted; 5 s) }
  */
 function create(deps) {
   const now = deps.now || Date.now;
@@ -257,6 +326,9 @@ function create(deps) {
       d.evidence = [...new Set(own.flatMap((f) => f.evidence || []))].slice(0, 6);
       const since = Object.fromEntries(own.filter((f) => f.since).flatMap((f) => (f.evidence || []).map((q) => [q, f.since])));
       if (Object.keys(since).length) d.since = since;
+      const shown = own.filter((f) => (f.evidence || []).length);
+      if (shown.length && shown.every((f) => f.after)) d.after = Math.max(...shown.map((f) => f.after));
+      if (m && m.confirm && m.confirm.trouble) d.trouble = m.confirm.trouble;
       if (m && m.users) {
         d.users = m.users;
         const seenBy = Object.fromEntries(own.filter((f) => f.user).flatMap((f) => (f.evidence || []).map((q) => [q, f.user])));
@@ -383,25 +455,32 @@ function create(deps) {
 
   /** The steps of a defect again, once, without a model: { result, why }. */
   function replayOf(d, cr, ids0, days0, held0 = false, onSent = null) {
-    const sent = []; // the calls as they went, so what they created can be deleted
+    const sent = [], about = [d.title, d.detail, d.text].filter(Boolean).join(' | '); // sent: the calls as they went, so what they created can be deleted
+    let mark = '';
     // A run that worked at another time is repeated at that time (lib/clock.js). With prepared data the environment is held already.
     const again = (ids, days, held = false) => clocks.during({ source: clockSource(d), mark: clocks.markFile(deps.dataDir), at: d.at || '', moves: d.steps.some((s) => s.tool === 'time_set' || s.kind === 'time'), lock: held || process.env.QA_ENV_LOCK === '0' ? null : require('./env-lock'), label: 'Retest of ' + clip(d.title, 60), fetchImpl: deps.fetchImpl || fetch }, (clock) => once(ids, days, clock));
     const once = async (ids, days, clock) => {
       if (d.layer === 'ui') {
-        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId), ...(clock ? { time: clock, at: d.at || '' } : {}) });
-        return judgeUi(d.evidence, r, d.seenBy, ids, d.since);
+        const r = await deps.replayUi({ url: d.url, navLines: d.dataSet ? d.steps.map((l) => (l.code ? { ...l, code: ids.code(l.code), ...(l.rows ? { rows: ids.rows(l.rows) } : {}) } : l)) : d.steps, secrets: usersLib.secrets(cr), credentials: cr || null, runId: d.runId, device: d.device, tag: require('./uitest').dataTag(d.runId, JSON.stringify(d.steps)), allow: ids.now(), ...(clock ? { time: clock, at: d.at || '' } : {}) });
+        return judgeUi(d.evidence, r, d.seenBy, ids, d.since, { after: d.after, trouble: d.trouble });
       } else {
         const cfg = deps.sources.read().api || {};
         const src = deps.sources.read(), on = inside.usable(src), look = (tool) => d.steps.some((s) => s.tool === tool || (tool === 'logs_read' && s.log));
         const database = on.database && look('data_query') ? inside.open(src.database) : null;
         const steps = fresh(d.steps, crypto.randomBytes(4).toString('hex')); // names the environment has not seen yet
         let r;
-        try { r = await replayApi(steps, { onSent: onSent || ((x) => sent.push(x)), clock, database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
-        if (deps.testData && deps.testData.addRun && sent.length) { try { deps.testData.addRun({ id: `repeat-${d.caseId}-${crypto.randomBytes(3).toString('hex')}`, label: 'Repeated calls: ' + clip(d.title, 60), base: cfg.baseUrl, entries: sent }); } catch (_) { /* a record, never a condition */ } }
-        return judgeApi(steps, r, d.evidenceRefs, days, ids);
+        try { r = await replayApi(steps, { about, onSent: onSent || ((x) => sent.push(x)), clock, database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
+        if (deps.testData && deps.testData.addRun && sent.length) { try { mark = `repeat-${d.caseId}-${crypto.randomBytes(3).toString('hex')}`; deps.testData.addRun({ id: mark, label: 'Repeated calls: ' + clip(d.title, 60), base: cfg.baseUrl, entries: sent }); } catch (_) { /* a record, never a condition */ } }
+        return judgeApi(steps, r, d.evidenceRefs, days, ids, about);
       }
     };
-    return again(ids0, days0, held0);
+    // What the repeated calls created is deleted again; what cannot be deleted stays listed under Test data.
+    return again(ids0, days0, held0).finally(async () => {
+      if (!mark || !deps.testData.tidy) return;
+      // An environment held by another run is waited for in the background: the result is there already.
+      const job = deps.testData.tidy((run) => run === mark).catch(() => { /* it stays listed */ });
+      await Promise.race([job, new Promise((ok) => { setTimeout(ok, deps.tidyMs === undefined ? 5000 : deps.tidyMs).unref(); })]);
+    });
   }
 
   /** The retest itself. Never throws for a failing replay: the result says what happened. */
@@ -522,4 +601,4 @@ function create(deps) {
   return { fromCase, check, repeatLog, overrule, shotPath, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
 }
 
-module.exports = { create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };
+module.exports = { expected, create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };

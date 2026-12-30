@@ -19,6 +19,8 @@ before(async () => {
   fs.mkdirSync(path.join(dataDir, 'runs'));
   fs.writeFileSync(path.join(dataDir, 'bugs.json'), '[]');
   fs.writeFileSync(path.join(dataDir, 'jira-sync.json'), JSON.stringify({ lastTry: Date.now(), lastOk: Date.now(), lastComments: Date.now(), added: 0, found: 0, error: '' }));
+  // A finished run of an earlier day, as the app keeps it.
+  fs.writeFileSync(path.join(dataDir, 'runs', '20261201100000-ab12.json'), JSON.stringify({ meta: { id: '20261201100000-ab12', agent: 'execution', label: 'Execution', ticket: 'SHOP-1', status: 'done', reportStatus: 'BŁĄD\nsecond line', report: 'WYNIK: 1 failed', startedAt: 1, finishedAt: 2, costUsd: 0.1 }, events: [] }));
   const port = await freePort();
   base = 'http://127.0.0.1:' + port;
   proc = spawn('node', ['server.js'], { cwd: APP, env: { ...process.env, PORT: String(port), QA_DATA_DIR: dataDir, QA_API_KEY: KEY, JIRA_SYNC_MINUTES: '999999' }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -46,6 +48,12 @@ test('everything else needs the API key', async () => {
   assert.equal((await call('/api/v1/runs', { headers: { authorization: 'Bearer nope' } })).status, 401);
   assert.equal((await call('/api/v1/runs', { headers: { 'x-api-key': KEY } })).status, 200);
   assert.equal((await call('/api/v1/health', { headers: auth })).status, 200);
+});
+
+test('the list of runs says how each one ended, as the run itself does', async () => {
+  const list = await call('/api/v1/runs', { headers: auth }), one = await call('/api/v1/runs/20261201100000-ab12', { headers: auth });
+  assert.equal(one.body.reportStatus, 'BŁĄD\nsecond line');
+  assert.deepEqual(list.body.runs.map((r) => [r.id, r.status, r.reportStatus]), [['20261201100000-ab12', 'done', 'BŁĄD']]);
 });
 
 test('starting tests validates input through the app and unknown run is 404', async () => {

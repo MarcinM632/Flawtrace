@@ -27,13 +27,15 @@ async function draw() {
 draw();
 </script></body></html>`;
 
-async function start() {
-  const asked = [];
+/** o.busy: how many sign-ins are refused for their pace first; o.after: the wait it asks for (s). */
+async function start(o = {}) {
+  const asked = []; let busy = o.busy || 0;
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     asked.push(req.url);
     const json = (code, b) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
     const ok = req.headers.authorization === 'Bearer tok-9f3a';
+    if (req.url === '/api/login' && busy) { busy--; res.setHeader('retry-after', String(o.after)); return json(429, {}); }
     if (req.url === '/api/login') return raw === 'Secret-1' ? json(200, { token: 'tok-9f3a' }) : json(401, {});
     if (req.url === '/api/me') return json(ok ? 200 : 401, ok ? { name: 'Anna' } : {});
     if (req.url === '/api/nick') return json(ok && raw.trim() && raw.trim().length <= 10 ? 200 : 400, {});
@@ -75,6 +77,27 @@ test('the sign-in before the run carries sessionStorage to the replay and to the
     assert.equal(await heading(page), 'Hello Anna');
     assert.ok(!app.asked.some((u) => /flawtrace/.test(u)), 'the site is not asked for the empty page');
   } finally { process.argv = argv; if (browser) await browser.close(); app.stop(); fs.rmSync(workDir, { recursive: true, force: true }); }
+});
+
+test('an application that limits how often one can sign in: the app waits as asked, and says so when the wait is too long', { skip, timeout: 120000 }, async () => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-session-')), { preflight } = require('../lib/ui-preflight'), user = { username: 'anna', password: 'Secret-1' };
+  const signIn = (app, credentials = user) => preflight({ url: app.url, credentials, goal: 'save a nick', workDir, cacheDir: '', map: false }), tries = (app) => app.asked.filter((u) => u === '/api/login').length;
+  const soon = await start({ busy: 1, after: 0 }), late = await start({ busy: 99, after: 600 }), chat = await start({ busy: 1, after: 0 }), never = await start({ busy: 99, after: 600 });
+  try {
+    const [p, no] = await Promise.all([signIn(soon), signIn(late)]);
+    assert.equal(p.signedIn, true, p.notes.join(' | ')); assert.equal(tries(soon), 2); assert.ok(p.notes.some((n) => /HTTP 429\): the sign-in worked after a wait of 1 s/.test(n)), p.notes.join(' | '));
+    assert.equal(no.signedIn, false); assert.equal(tries(late), 1, 'nobody waits ten minutes');
+    assert.match(no.why, /^Sign-in did not succeed: the application limits how often one can sign in \(HTTP 429\)\. Try again later$/);
+    // A wrong password is no matter of pace: one try, or the account may be locked.
+    const wrong = await signIn(soon, { username: 'anna', password: 'other' }); assert.equal(wrong.signedIn, false); assert.equal(tries(soon), 3); assert.doesNotMatch(wrong.why, /429/);
+    // A retest says why it could not begin, instead of only that it could not.
+    const r = await require('../lib/ui-access').replay({ url: late.url, runId: 'r1', credentials: user, navLines: [{ kind: 'action', tool: 'browser_navigate', code: `await page.goto('${late.url}');` }] }, { dataDir: workDir, signedIn: true });
+    assert.equal(r.ran, 0); assert.match(r.stop, /the sign-in before the replay did not work \(Sign-in did not succeed: the application limits how often/);
+    // The test of an AI chat signs in on its own.
+    const ai = require('../lib/ai-chat'), open = (app) => ai.open({ url: app.url, login: user, selectors: { input: 'input' } });
+    const [a, b] = await Promise.all([open(chat), open(never)]);
+    try { assert.equal(await a.page.locator('h1').textContent(), 'Hello Anna'); assert.deepEqual(a.notes, []); assert.match(b.notes.join(), /limits how often one can sign in \(HTTP 429\)/); } finally { await Promise.all([a, b].map((s) => s.browser.close())); }
+  } finally { for (const x of [soon, late, chat, never]) x.stop(); fs.rmSync(workDir, { recursive: true, force: true }); }
 });
 
 test('the form tests of a Quick test start signed in', { skip, timeout: 90000 }, async () => {

@@ -339,10 +339,13 @@ test('screenshots: allowed on request, a few per run, then refused alone without
 
 test('data tag: one per run, in the prompt, and the test writer is told to make it fresh at run time', () => {
   const u = require('../lib/uitest');
-  assert.equal(u.dataTag('3a9c1e7f0b2d'), 'ft3a9c1e');
+  // The id of a run begins with its date: two runs of one month must not share their data.
+  assert.equal(u.dataTag('20261230163917-616c'), 'ft17616c'); assert.notEqual(u.dataTag('20261230163917-616c'), u.dataTag('20261201080000-1f2e'));
+  assert.equal(u.dataTag('20261230163917-616c', "fill('anna_ft202612')"), 'ft202612', 'an older run is read with the tag it typed');
+  assert.equal(u.dataTag('20261230163917-616c', "fill('anna_ft17616c')"), 'ft17616c');
   assert.match(u.uiPrompt({ goal: 'x', url: 'https://t.example.com', tag: 'ft3a9c1e' }), /TEST DATA:[\s\S]*anna_ft3a9c1e/);
   assert.doesNotMatch(u.uiPrompt({ goal: 'x', url: 'https://t.example.com' }), /TEST DATA:/);
-  const flow = u.buildFlow({ id: '3a9c1e7f0b2d', url: 'https://t.example.com', ticket: 't', report: '[s1] PASS — typed anna_ft3a9c1e' }, []);
+  const flow = u.buildFlow({ id: '20261230163917-3a9c1e', url: 'https://t.example.com', ticket: 't', report: '[s1] PASS — typed anna_ft3a9c1e' }, []);
   assert.match(flow, /Date\.now\(\)\.toString\(36\)[\s\S]*ft3a9c1e/);
   assert.doesNotMatch(u.buildFlow({ id: '3a9c1e7f0b2d', url: 'https://t.example.com', ticket: 't', report: '[s1] PASS — no data' }, []), /fresh tag/);
 });

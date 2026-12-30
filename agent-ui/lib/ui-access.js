@@ -215,10 +215,10 @@ async function replay(o, { dataDir, hosted = false, signedIn = false, signedInUs
     const out = rest2.find((u) => !u.signedIn && acts(u));
     if (p) {
       if (p.wall) return { ran: 0, of: 0, texts: [], stop: wallText(p.wall, { site, hosted }) };
-      if (signedIn && !p.signedIn) return { ran: 0, of: 0, texts: [], stop: credentials && credentials.password ? 'the sign-in before the replay did not work' : 'the run started signed in, so the retest needs the user name and password' };
+      if (signedIn && !p.signedIn) return { ran: 0, of: 0, texts: [], stop: credentials && credentials.password ? `the sign-in before the replay did not work${p.why ? ` (${p.why})` : ''}` : 'the run started signed in, so the retest needs the user name and password' };
       storageFile = p.storageFile;
     }
-    if (out) return { ran: 0, of: 0, texts: [], stop: `the sign-in of ${out.label} before the replay did not work` };
+    if (out) return { ran: 0, of: 0, texts: [], stop: `the sign-in of ${out.label} before the replay did not work${out.why ? ` (${out.why})` : ''}` };
     return await require('./ui-confirm').replay({ ...rest, storageFile, access, users: all.length ? [{ label: all[0].label, storageFile }, ...rest2] : [] });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); require('./site-browser').release(site, id); }
 }

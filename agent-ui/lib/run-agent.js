@@ -30,7 +30,7 @@ const { glossaryFor, glossaryPrompt } = require('./glossary');
 const { writeTestScope } = require('./test-scope');
 const { AUTOTEST_LAYER_API, AUTOTEST_LAYER_UI, DOMAIN_BRIEF, qamcpSkills, autotestSkills, pentestSkills, QA_URL_PROMPT, OVERRIDE, OVERRIDE_ANALYSIS, OVERRIDE_AUTOTEST, OVERRIDE_COMPLETION, OVERRIDE_DESIGN, OVERRIDE_EXECUTION, OVERRIDE_IMPLEMENTATION, OVERRIDE_PLANNING, OVERRIDE_STATIC, OVERRIDE_QAMCP, OVERRIDE_PENTEST } = require('./prompts');
 const { extractReport, isBrowser, isEndpoint, summarizeTool } = require('./run-format');
-const { auditDesignBugs, auditDesignBusiness, auditDesignConcrete, auditDesignFlow, auditEvidence, auditQamcp, auditSourceQuotes, auditStatic, auditWhitebox, correctionPrompt, missingReportPrompt, SOURCE_LOG } = require('./report-format');
+const { auditDesignBugs, auditDesignBusiness, auditDesignConcrete, auditDesignFlow, auditEvidence, auditQamcp, auditSourceQuotes, auditStatic, auditWhitebox, correctionPrompt, missingReportPrompt, timeUpPrompt, SOURCE_LOG } = require('./report-format');
 const uiTest = require('./uitest');
 const bugsLib = require('./bugs');
 const verifierLib = require('./verifier');
@@ -637,7 +637,14 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
 
   // Jedno przejście agenta (claude -p). Pierwsze pisze testy; kolejne, tylko w Autotests, poprawiają je
   // po nieudanym uruchomieniu. Zdarzenia trafiają do tego samego logu runu.
-  const launchCli = (promptText, extraArgs = []) => {
+  const limitMin = Math.round(runLimitMs(agent.mode) / 60000);
+  // A run told to finish near one of its limits: the report covers only what was checked until then, and whoever reads
+  // the result is told so (the run, the gaps of a Full test).
+  const endedEarly = (why) => {
+    meta.endedEarly = why === 'time' ? `the time limit of ${limitMin} min (QA_RUN_LIMIT_MIN)` : why === 'steps' ? 'the step limit of a run (QA_AGENT_MAX_STEPS)' : 'the token budget of a run';
+    emit(r, { type: 'status', text: `Finished early, near a limit: ${meta.endedEarly}. The report covers what was checked until then.` });
+  };
+  const launchCli = (promptText, extraArgs = [], limitMs = runLimitMs(agent.mode)) => {
     const out = { spawnError: null, done: null };
     let proc;
     try {
@@ -669,7 +676,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       // tool_use id -> zdarzenie endpointu. Odpowiedź przychodzi osobno (tool_result) i dopisujemy ją do tego zdarzenia:
       // bez niej Autotests widział tylko parametry wywołań i zgadywał, gdzie leżą pola, które QA MCP odczytał.
       const pendingEp = new Map();
-      const timer = setTimeout(() => { timedOut = true; require('./kill-tree').killTree(proc); }, runLimitMs(agent.mode));
+      const timer = setTimeout(() => { timedOut = true; require('./kill-tree').killTree(proc); }, limitMs);
       const partUsage = () => { if (!seenUsage.size) return null; const u = {}; for (const x of seenUsage.values()) for (const k of ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) u[k] = (u[k] || 0) + (x[k] || 0); return u; };
       const end = (extra) => { if (!usage) usage = partUsage(); if (!settled) { settled = true; clearTimeout(timer); resolve({ lastText, finalText, cost, usage, turns, timedOut, isError, stderr, sessionId, ...extra }); } };
       proc.stdout.on('data', (chunk) => {
@@ -817,7 +824,8 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       if (res.shortContext) meta.shortContext = res.shortContext;
       const spent = (more ? more.spent : 0) + spentOf(res.usage);
       talk = res.stopReason === 'end_turn' && !res.error && !res.budgetStop && spent < budget ? { messages: res.messages, from: res.providerIndex, spent } : null;
-      if (res.budgetStop) { meta.budgetStop = true; emit(r, { type: 'status', text: 'Finished early: the token budget of this run was used up; the report covers what was checked until then.' }); }
+      if (res.budgetStop) meta.budgetStop = true;
+      if (res.early && !more && !res.timedOut && !res.cancelled) endedEarly(res.early);
       return res;
     }).then((res) => ({
       // The price from the provider's token counts (lib/llm/prices.js); null when a model in the run has no known price.
@@ -830,7 +838,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   // No way to run this agent on the chosen provider (no key, or an agent that needs a shell on a hosted deployment).
   const launchUnsupported = () => ({ spawnError: null, done: Promise.resolve({ lastText: '', finalText: runner.note, cost: null, usage: null, turns: null, timedOut: false, isError: true, stderr: runner.note, sessionId: null, code: 1 }) });
   // Język raportów: dyrektywa także na końcu zlecenia, bo zlecenie (późniejsze) mówi „Cały wynik po angielsku”.
-  const launch = (promptText, extraArgs = []) => (promptText = promptText + require('./llm').languageDirective(), runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText, extraArgs[0] === '--resume' ? talk : null) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs));
+  const launch = (promptText, extraArgs = [], /** @type {number|undefined} */ limitMs = undefined) => (promptText = promptText + require('./llm').languageDirective(), runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText, extraArgs[0] === '--resume' ? talk : null) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs, limitMs));
 
   // Audyt raportu przez apkę (lib/report-format.js): QA MCP kontra log wywołań, Analyses / Test design kontra pobrany kod.
   // Gdy coś się nie zgadza, ta sama sesja dostaje jedną turę korekty; to, czego agent nie poprawi, zostaje w meta.audit.
@@ -966,7 +974,22 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       if (res.costUnknownReason) meta.costUnknown = true; // an API key on a model with no known price
       if (meta.status === 'cancelled') { addUsage(meta, res); return finish(r); }
       if (r.uiAbort) { meta.status = 'failed'; meta.error = r.uiAbort; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
-      if (res.timedOut) { meta.status = 'failed'; meta.error = `Stopped after ${Math.round(runLimitMs(agent.mode) / 60000)} min (time limit, QA_RUN_LIMIT_MIN)`; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
+      if (res.timedOut) {
+        addUsage(meta, res);
+        // The process is stopped, its session is not lost: it is asked once for the report, so that what it found is kept.
+        let late = null;
+        if (res.sessionId && agent.mode !== 'autotest') {
+          emit(r, { type: 'status', text: `Time limit of ${limitMin} min reached. Asking the agent for its report on what it has done…` });
+          late = await launch(timeUpPrompt(agent.mode), ['--resume', res.sessionId], Math.max(3 * 60000, Math.min(10 * 60000, runLimitMs(agent.mode) * 0.2))).done;
+          if (meta.status === 'cancelled') { addUsage(meta, late); return finish(r); }
+        }
+        if (!late || late.spawnError || late.isError || late.timedOut || !extractReport(late.finalText || late.lastText || '').report) {
+          if (late) addUsage(meta, late);
+          meta.status = 'failed'; meta.error = `Stopped after ${limitMin} min (time limit, QA_RUN_LIMIT_MIN)`; meta.costUsd = res.cost; return finish(r);
+        }
+        res = { ...late, cost: null, sessionId: late.sessionId || res.sessionId }; // the price of the first part is unknown, so that of the run is too
+        endedEarly('time');
+      }
       meta.finalText = res.finalText;
       meta.costUsd = res.cost;
       addUsage(meta, res);
@@ -1453,8 +1476,11 @@ const FLOW_NEXT = { planning: 'analysis', analysis: 'design', design: 'implement
  * endpoint, same idempotency guard (meta.pushedTo), so a push can only ever happen once per run
  * regardless of which path triggered it.
  */
-/** A run of a Test Flow chain: started by hand (no source) or pushed on from an earlier phase of the chain. */
-const isFlowRun = (m) => !m.source || m.source === 'flow-auto' || m.source === 'flow-manual';
+/**
+ * A run of a Test Flow chain: its first phase, or one pushed on from an earlier phase. A run with no source is a single
+ * run (another tool, the API, a benchmark): moved on by itself, it would start and pay for phases that nobody asked for.
+ */
+const isFlowRun = (m) => /^flow-(start|auto|manual)$/.test(m.source || '');
 
 /** @param {any} id @param {any} [o1] */
 function pushToNext(id, { auto } = {}) {

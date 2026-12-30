@@ -24,6 +24,7 @@ const readline = require('readline');
 const path = require('path');
 const { budget, failShot } = require('../lib/ui-budget');
 const nav = require('../lib/ui-nav');
+const { rowsOf } = require('../lib/ui-row');
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');
@@ -189,7 +190,8 @@ input.on('line', (line) => {
     }
     const t = b.take(tool, m.params.arguments, s.lastUrl);
     // sel: a locator the agent passed as the target (not a run-local ref), so the memory of controls can forget one that fails.
-    const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, a), from: s.lastUrl || undefined, user: s.label, sel: typeof a.target === 'string' && !REF.test(a.target) ? a.target.slice(0, 300) : undefined };
+    const entry = { t: Date.now(), tool, kind: nav.kindOf(tool), target: nav.describe(tool, a), from: s.lastUrl || undefined, user: s.label, sel: typeof a.target === 'string' && !REF.test(a.target) ? a.target.slice(0, 300) : undefined,
+      rows: nav.kindOf(tool) === 'action' ? rowsOf(s.page, a) : undefined }; // whose row it acts in, for a repeat without the model
     if (!t.ok) {
       logCall({ ...entry, ms: 0, refused: t.kind || 'budget', error: true });
       if (t.reason) try { fs.writeFileSync(limitFile, JSON.stringify({ reason: t.reason })); } catch (_) { /* the refusal still reaches the agent */ }
@@ -270,6 +272,7 @@ function fromBrowser(s, line) {
     if (url) s.lastUrl = url;
     const failed = !!(m.error || (m.result && m.result.isError));
     if (!failed && (call.tool === 'browser_snapshot' || text.includes('[ref='))) s.unread = false;
+    if (!failed && text.includes('[ref=')) s.page = text; // what the refs of the next call name
     const shot = call.kind === 'action' && !failed && replayN < REPLAY ? `replay-${++replayN}.jpeg` : undefined;
     const done = { ...call, ms: Date.now() - call.t, url: url || undefined, error: failed || undefined, code: call.kind === 'action' ? nav.ranCode(text) || undefined : undefined, shot };
     // Zrzut do odtworzenia przebiegu: żądanie proxy (id "fxr-…"), odpowiedź połykana niżej.
