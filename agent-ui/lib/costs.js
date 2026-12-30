@@ -18,6 +18,6 @@ function summarize(metas) {
     }).sort((x, y) => y.costUsd - x.costUsd);
   };
   const total = metas.reduce((s, x) => s + (Number(x.costUsd) || 0), 0);
-  return { totalUsd: +total.toFixed(4), runs: metas.length, byAgent: agg((x) => x.agent), byTicket: agg((x) => String(x.ticket || '').slice(0, 60)).slice(0, 30) };
+  return { totalUsd: +total.toFixed(4), runs: metas.length, byAgent: agg((x) => x.agent), byTicket: agg((x) => String(x.title || x.ticket || '').slice(0, 60)).slice(0, 30) };
 }
 module.exports = { summarize };

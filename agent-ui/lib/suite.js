@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { AUTOTEST_REPO, DATA_DIR } = require('./config');
 const { snapTests } = require('./autotest-repo');
 const envLock = require('./env-lock');
+const pace = require('./pace');
 
 // Treść żądania jako UTF-8 (bez rozcinania znaków wielobajtowych na granicy chunków). Zbyt duże ciało
 // kończy się pustym obiektem zamiast wiszącego żądania.
@@ -92,7 +93,7 @@ const targetOk = (t) => typeof t === 'string' && t.length < 400 && /^tests\//.te
 const SUITE_RERUN_MAX = 20; // more failures than this are not flakiness: the environment or a shared helper is broken
 const suiteSummary = (r) => r && ({ id: r.id, status: r.status, startedAt: r.startedAt, finishedAt: r.finishedAt, total: r.total, environment: r.environment,
   passed: Object.values(r.results).filter((o) => o === 'passed').length, failed: Object.values(r.results).filter((o) => o === 'failed' || o === 'error').length,
-  flaky: Object.values(r.results).filter((o) => o === 'flaky').length,
+  flaky: Object.values(r.results).filter((o) => o === 'flaky').length, ...(r.paced ? { paced: r.paced } : {}),
   done: Object.keys(r.results).length, targets: r.targets.length });
 
 async function startSuiteRun(targets) {
@@ -114,17 +115,20 @@ async function startSuiteRun(targets) {
   const proc = spawn('python', pytestArgs(targets), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   run.proc = proc;
   let buf = '';
-  let rerunning = false; // the second pass over the failed tests: its outcomes tell a flaky test from a failing one
+  let again = null; // the second pass over the failed tests (their ids): its outcomes tell a flaky test from a failing one
+  let passText = ''; // what pytest printed in the current pass
+  const refused = new Set(); // tests the application refused for the pace of the run (429): running again is no sign of a flaky test
   const onLine = (line) => {
     const m = line.match(/^(tests\/\S+?::.+?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b/);
     if (!m) return;
     const o = m[2].toLowerCase();
-    if (!rerunning) run.results[m[1]] = o;
-    else if (o === 'passed' && (run.results[m[1]] === 'failed' || run.results[m[1]] === 'error')) run.results[m[1]] = 'flaky';
+    if (!again || o === 'failed' || o === 'error') run.results[m[1]] = o; // an ERROR of the clean-up comes after the PASSED of the test
+    else if (o === 'passed' && again.has(m[1])) run.results[m[1]] = refused.has(m[1]) ? 'passed' : 'flaky';
   };
   const onData = (chunk) => {
     const text = chunk.toString('utf8');
     run.output = repoLib.scrubAuth(run.output + text, childEnv).slice(-60000);
+    passText = capAppend(passText, chunk);
     buf += text;
     let i;
     while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); }
@@ -138,17 +142,13 @@ async function startSuiteRun(targets) {
     release();
     clearTimeout(timer);
     if (buf.trim()) onLine(buf.replace(/\r$/, ''));
-    // Komunikaty błędów: bloki "____ nazwa testu ____" z sekcji FAILURES / ERRORS.
-    const parts = (run.messagesFirst || run.output).split(/^_{3,} (.+?) _{3,}\s*$/m);
-    for (let k = 1; k < parts.length; k += 2) {
-      const name = parts[k].trim();
-      const id2 = Object.keys(run.results).find((x) => x.endsWith('::' + name));
-      if (id2) {
-        const block = parts[k + 1].split(/\n={3,} /)[0].trim();
-        const why = block.split('\n').filter((l) => /^E\s/.test(l)).slice(-1)[0];
-        run.messages[id2] = ((why ? why.replace(/^E\s+/, '').slice(0, 300) + '\n\n' : '') + block).slice(0, 2500);
-      }
+    // Komunikaty błędów: bloki "____ nazwa testu ____" z sekcji FAILURES / ERRORS, z pierwszego przebiegu.
+    for (const f of firstFailures || repoLib.failures(repoLib.scrubAuth(passText, childEnv), bad())) {
+      const block = f.block.trim(), why = block.split('\n').filter((l) => /^E\s/.test(l)).slice(-1)[0];
+      const limit = refused.has(f.id) && run.results[f.id] !== 'passed' ? repoLib.refusedText(1) + ', also after a wait. That is a limit of the environment, not the result of the test.\n\n' : '';
+      if (block) run.messages[f.id] = (limit + (why ? why.replace(/^E\s+/, '').slice(0, 300) + '\n\n' : '') + block).slice(0, 2500);
     }
+    run.paced = refused.size; run.note = '';
     run.status = run.timedOut ? 'failed' : status;
     run.error = run.timedOut ? 'The run took longer than 20 minutes and was stopped' : error || null;
     run.finishedAt = Date.now();
@@ -158,26 +158,45 @@ async function startSuiteRun(targets) {
     suite.runs = suite.runs.slice(0, 30);
     saveSuite();
   };
-  // Failed tests run once more, alone: one that passes then is FLAKY (shown apart, never counted as passed), so an
-  // unstable test is named instead of turning a push red now and then. A real failure fails twice.
-  const rerunFailed = () => {
-    if (buf.trim()) { onLine(buf.replace(/\r$/, '')); buf = ''; }
-    const failed = Object.entries(run.results).filter(([, o]) => o === 'failed' || o === 'error').map(([k]) => k);
-    if (process.env.QA_SUITE_RERUN === '0' || run.status !== 'running' || run.timedOut || !failed.length || failed.length > SUITE_RERUN_MAX) return false;
-    run.messagesFirst = run.output;
-    rerunning = true;
-    run.rerun = { tests: failed.length };
-    run.output += `\n\n[app] Running the ${failed.length} failed test${failed.length > 1 ? 's' : ''} once more, to tell a flaky test from a real failure…\n`;
-    const p2 = spawn('python', pytestArgs(failed), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    run.proc = p2;
+  /** The failed tests in the order pytest ran them: [[id, outcome]]. */
+  const bad = () => Object.entries(run.results).filter(([, o]) => o === 'failed' || o === 'error');
+  let firstFailures = null;
+  const flush = () => { if (buf.trim()) onLine(buf.replace(/\r$/, '')); buf = ''; };
+  const stopped = () => run.status !== 'running' || !!run.timedOut;
+  /** One more pass over the given tests; their outcomes go through onLine(). -> those the application refused for the pace */
+  const pass = (ids) => new Promise((resolve) => {
+    const p2 = spawn('python', pytestArgs(ids), { cwd: AUTOTEST_REPO, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    run.proc = p2; passText = '';
     p2.stdout.on('data', onData);
     p2.stderr.on('data', onData);
-    p2.on('error', () => end('done', null));
-    p2.on('close', () => { if (buf.trim()) onLine(buf.replace(/\r$/, '')); buf = ''; run.rerun.flaky = Object.values(run.results).filter((o) => o === 'flaky').length; end(run.status === 'cancelling' ? 'cancelled' : 'done', null); });
-    return true;
+    p2.on('error', () => resolve([]));
+    p2.on('close', () => { flush(); resolve(repoLib.failures(passText, bad()).filter((f) => pace.inOutput(f.block)).map((f) => f.id)); });
+  });
+  // Failed tests run once more, alone: one that passes then is FLAKY (shown apart, never counted as passed), so an
+  // unstable test is named instead of turning a push red now and then. A real failure fails twice.
+  // A test the application refused for the pace of the run (429) runs again after a minute, twice at most, and counts as
+  // what it gives then: the tests of our own repository wait by themselves (autotests/utils/pace.py), others do not.
+  const rerunFailed = async () => {
+    flush();
+    if (process.env.QA_SUITE_RERUN === '0' || stopped() || !bad().length) return;
+    firstFailures = repoLib.failures(repoLib.scrubAuth(passText, childEnv), bad());
+    let limited = firstFailures.filter((f) => pace.inOutput(f.block)).map((f) => f.id), next = bad().map(([id]) => id);
+    if (next.length - limited.length > SUITE_RERUN_MAX) return;
+    limited.forEach((id) => refused.add(id));
+    again = new Set(next);
+    run.rerun = { tests: next.length, ...(limited.length ? { refused: limited.length } : {}) };
+    for (let k = 0; k < 2 && next.length; k++) {
+      const n = next.length;
+      run.note = limited.length ? `${repoLib.refusedText(limited.length)}. Waiting ${repoLib.paceSeconds()} s, then running ${n > 1 ? `${n} tests` : 'it'} again…` : `Running the ${n} failed test${n > 1 ? 's' : ''} once more, to tell a flaky test from a real failure…`;
+      run.output += `\n\n[app] ${run.note}\n`;
+      if (limited.length) { run.proc = null; await repoLib.waitSeconds(repoLib.paceSeconds(), stopped); if (stopped()) break; }
+      next = limited = await pass(next);
+      if (stopped()) break;
+    }
+    run.rerun.flaky = Object.values(run.results).filter((o) => o === 'flaky').length;
   };
   proc.on('error', () => end('failed', 'Python is not available'));
-  proc.on('close', () => { if (!rerunFailed()) end(run.status === 'cancelling' ? 'cancelled' : 'done', null); });
+  proc.on('close', async () => { try { await rerunFailed(); } finally { end(run.status === 'cancelling' ? 'cancelled' : 'done', null); } });
   return run;
 }
 

@@ -70,6 +70,10 @@ test('cost summary groups by agent and shows the cache share', () => {
   assert.equal(s.byAgent[0].avgCostUsd, 2);
   assert.equal(s.byAgent[0].minutes, 3);
   assert.equal(s.byTicket.find((t) => t.key === 'A-1').costUsd, 1.5);
+  // The tracks of two Full tests get the same instruction: the cost belongs to the task, not to the first words of it.
+  const ask = 'Execute this test design on the test environment. Execute ONLY the checks that can be verified with endpoints';
+  const two = summarize([{ agent: 'execution', ticket: ask + ' A', title: 'A-1', costUsd: 1 }, { agent: 'execution', ticket: ask + ' B', title: 'A-2', costUsd: 2 }, { agent: 'static', ticket: 'A-1', costUsd: 0.5 }]);
+  assert.deepEqual(two.byTicket.map((t) => [t.key, t.runs, t.costUsd]), [['A-2', 1, 2], ['A-1', 2, 1.5]]);
 });
 
 test('the verifier model defaults to the run model and can be set separately', () => {

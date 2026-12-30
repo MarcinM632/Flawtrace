@@ -46,7 +46,7 @@ function topFindings(meta, max) {
 
 /** Jedna linia nagłówka — do listy przebiegów albo powiadomienia. */
 function summaryLine(meta) {
-  return `Flawtrace · ${meta.label || meta.agent || 'run'}: ${statusMark(meta)}${meta.ticket ? ` · ${trim(meta.ticket, 60)}` : ''}`;
+  return `Flawtrace · ${meta.label || meta.agent || 'run'}: ${statusMark(meta)}${meta.ticket ? ` · ${trim(meta.title || meta.ticket, 60)}` : ''}`;
 }
 
 /** Pełny raport w Markdown. opts.maxFindings (domyślnie 10), opts.link (URL do przebiegu w aplikacji). */
@@ -54,7 +54,7 @@ function toMarkdown(meta, opts = {}) {
   if (!meta) return '';
   const max = opts.maxFindings || 10;
   const lines = [`### Flawtrace — ${meta.label || meta.agent || 'run'}: ${statusMark(meta)}`];
-  if (meta.ticket) lines.push(`**Task:** ${trim(meta.ticket, 200)}`);
+  if (meta.ticket) lines.push(`**Task:** ${trim(meta.title || meta.ticket, 200)}`);
   const rl = resultLine(meta.report);
   if (rl) lines.push('', rl);
   const facts = factLines(meta);

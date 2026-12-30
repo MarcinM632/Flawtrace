@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { AUTOTEST_REPO } = require('./config');
 const { emit, persist } = require('./store');
 const envLock = require('./env-lock');
+const pace = require('./pace');
 
 /** Migawka plików .py repo autotestów (ścieżka -> rozmiar:mtime), żeby po runie wiedzieć, co zapisano. */
 function snapTests(repo = AUTOTEST_REPO) {
@@ -232,6 +233,7 @@ async function runPytest(r, targets, repo) {
       resolve({
         ok: !timedOut && code === 0, code, passed, failed, timedOut, total, limitMs,
         environment: !timedOut && code !== 0 && ENV_PROBLEM.test(text),
+        refused: timedOut || code === 0 ? [] : failures(text).filter((f) => pace.inOutput(f.block)).map((f) => f.id),
         slow: slowTests(text),
         output: text.length > 6000 ? '…' + text.slice(-6000) : text,
       });
@@ -245,6 +247,49 @@ async function lockedPytest(r, targets, repo) {
   const release = await envLock.acquire(`Autotests run ${r.meta.id}`, (h) => emit(r, { type: 'status', text: `Waiting for the environment: ${h.label} is running tests on it…` }));
   try { return await runPytest(r, targets, repo); } finally { release(); }
 }
+
+// The heading of a failure: "____ test_name[8] ____", one underscore on each side when the name is long.
+const HEADING = /^_+ ((?:ERROR at \w+ of )?[A-Za-z][^\n]*?) _+[ \t]*$/m;
+// Its line in the summary: "FAILED tests/x.py::test_name[a - b] - the message".
+const FAILED_LINE = /^(FAILED|ERROR) (\S+?\.py::[^\s[]+(?:\[.*?\](?= - |\s*$))?)/;
+/**
+ * The failing tests of a pytest output: [{ id: its node id, block: what pytest printed about it, parts: where }]. Two files
+ * can have a test of the same name; pytest lists the failures and their headings in the same order.
+ * @param {string} output @param {[string, string][] | null} [known] the failed tests [id, outcome], when they are known without the summary
+ */
+function failures(output, known = null) {
+  const text = String(output || ''), parts = text.split(HEADING), heads = [], out = new Map();
+  for (let k = 1; k < parts.length; k += 2) heads.push({ k, error: /^ERROR at /.test(parts[k]), name: parts[k].replace(/^ERROR at \w+ of /, '').trim() });
+  const list = known || [...text.matchAll(new RegExp(FAILED_LINE.source, 'gm'))].map((m) => [m[2].replace(/\\/g, '/'), m[1].toLowerCase()]);
+  for (const [id, outcome] of list) {
+    const name = id.split('::').slice(1).join('.');
+    const i = heads.findIndex((h) => h.name === name && h.error === (outcome === 'error')), f = out.get(id) || { id, block: '', parts: [] };
+    if (i >= 0) { const [h] = heads.splice(i, 1); f.block += parts[h.k + 1].split(/\n={3,} /)[0]; f.parts.push(h.k); }
+    out.set(id, f);
+  }
+  return [...out.values()];
+}
+
+/** The output without what it says about the given tests: they ran again, so their first failure is no news to anybody. */
+function without(output, ids) {
+  const text = String(output || ''), parts = text.split(HEADING), heads = text.match(new RegExp(HEADING.source, 'gm')) || [];
+  const gone = new Set(failures(text).filter((f) => ids.includes(f.id)).flatMap((f) => f.parts));
+  let out = parts[0];
+  for (let k = 1; k < parts.length; k += 2) {
+    const end = parts[k + 1].search(/\n={3,} /);
+    out += gone.has(k) ? (end < 0 ? '' : parts[k + 1].slice(end)) : heads[(k - 1) / 2] + parts[k + 1];
+  }
+  return out.split('\n').filter((l) => { const m = l.match(FAILED_LINE); return !m || !ids.includes(m[2].replace(/\\/g, '/')); }).join('\n');
+}
+
+// Applications limit the pace of some calls, sign-ins above all, and a suite reaches that sooner than a person. The tests
+// of our own repository wait by themselves (autotests/utils/pace.py); for any other the app waits here: a test refused
+// with 429 runs again after a minute, and it is neither a failure to correct nor a defect.
+const PACE_WAITS = 2;
+const paceSeconds = () => Number(process.env.QA_AUTOTEST_PACE_S || 61);
+const refusedText = (n) => `The application limits the pace of the requests (HTTP 429): ${n} test${n > 1 ? 's were' : ' was'} refused`;
+/** A wait that ends early when the run is cancelled. */
+async function waitSeconds(s, cancelled = () => false) { for (const end = Date.now() + s * 1000; Date.now() < end && !cancelled();) await new Promise((r) => setTimeout(r, Math.min(500, Math.max(1, end - Date.now())))); }
 
 const sameSnap = (a, b) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
 
@@ -372,14 +417,18 @@ function parseFixNote(text) {
   }).filter((c) => c.test && (c.steps.length || c.actual));
 }
 
-/** Padające testy z wyniku pytest jako { files, names } do ponownego uruchomienia samych nich; null, gdy nie da się ich wskazać. */
+/** What the agent wrote after a correction: the text between the marks of the report format. */
+const noteOf = (text) => String(text || '').replace(/^[\s\S]*?---\s*TREŚĆ\s*---\s*/i, '').replace(/\s*---\s*KONIEC TREŚCI\s*---[\s\S]*$/i, '').trim();
+
+/** Padające testy z wyniku pytest jako { files, names, count } do ponownego uruchomienia samych nich; null, gdy nie da się ich wskazać. count: z parametrami. */
 function failedTests(output) {
   const files = new Set(), names = new Set();
+  let count = 0;
   for (const m of String(output || '').matchAll(/^(?:FAILED|ERROR) (\S+?\.py)(?:::([A-Za-z_]\w*))?/gm)) {
     if (!m[2]) return null; // błąd zbierania całego pliku: trzeba uruchomić wszystko
-    files.add(m[1].replace(/\\/g, '/')); names.add(m[2]);
+    files.add(m[1].replace(/\\/g, '/')); names.add(m[2]); count++;
   }
-  return names.size ? { files: [...files], names: [...names] } : null;
+  return names.size ? { files: [...files], names: [...names], count } : null;
 }
 
 /**
@@ -425,18 +474,30 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
   const run = async (targets, label, extra = {}) => {
     emit(r, { type: 'status', text: label });
     const startedAt = Date.now();
-    const res = await lockedPytest(r, targets, r.repoDir);
+    let res = await lockedPytest(r, targets, r.repoDir), paced = 0;
+    for (let k = 0; k < PACE_WAITS && !cancelled() && (res.refused || []).length; k++) {
+      const n = res.refused.length;
+      paced = Math.max(paced, n);
+      emit(r, { type: 'status', text: `${refusedText(n)}. Waiting ${paceSeconds()} s, then running ${n > 1 ? 'them' : 'it'} again…` });
+      await waitSeconds(paceSeconds(), cancelled);
+      if (cancelled()) break;
+      const again = await lockedPytest(r, res.refused, r.repoDir);
+      if (again.unavailable || again.timedOut || again.passed + again.failed !== n) break;
+      const failed = res.failed - n + again.failed;
+      res = { ...again, ok: failed === 0, environment: failed > 0 && (res.environment || again.environment), failed, passed: res.passed + again.passed, total: res.total, slow: res.slow, output: failed ? without(res.output, res.refused) + '\n\n' + again.output : again.output };
+    }
     res.startedAt = startedAt;
     if (res.slow) ctx.slow = res.slow;
     if (!cancelled() && !res.unavailable) {
-      attempts.push({ round: extra.round, passed: res.passed, failed: res.failed, ...(extra.only ? { only: extra.only } : {}), ...(extra.repeat ? { repeat: true } : {}) });
+      attempts.push({ round: extra.round, passed: res.passed, failed: res.failed, ...(extra.only ? { only: extra.only } : {}), ...(extra.repeat ? { repeat: true } : {}), ...(paced ? { paced } : {}) });
       res.attempt = attempts.length - 1;
-      emit(r, { type: 'status', text: `Run ${attempts.length}: ${res.passed} passed, ${res.failed} failed` });
+      emit(r, { type: 'status', text: `Run ${attempts.filter((a) => !a.blocked).length}: ${res.passed} passed, ${res.failed} failed` });
     }
     return res;
   };
   const stop = (res) => (cancelled() ? null
     : res.unavailable ? { state: 'unverified', summary: 'Python is not available, tests were not run', attempts }
+    : (res.refused || []).length && res.refused.length === res.failed ? { state: 'unverified', summary: `${refusedText(res.failed)}, also after a wait. That is a limit of the environment, not a problem in the tests and not a defect. A login shared by the tests (a fixture for the whole session) needs fewer calls.`, output: res.output, attempts }
     : (res.environment || res.timedOut) ? { state: 'unverified', summary: res.timedOut
       ? `The test run hit its ${Math.round(res.limitMs / 60000)}-minute limit after ${res.passed} passed and ${res.failed} failed`
         + (res.total ? ` of ${res.total} tests` : '') + '; the rest did not run'
@@ -456,7 +517,7 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
     const fix = await fixWith(l.text);
     if (cancelled()) return null;
     if (!fix || fix.spawnError) return { state: 'failing', summary: 'The fix step could not be started', attempts };
-    attempts[attempts.length - 1].note = String(fix.finalText || '').replace(/^[\s\S]*?---\s*TREŚĆ\s*---\s*/i, '').trim().slice(0, 4000);
+    attempts[attempts.length - 1].note = noteOf(fix.finalText).slice(0, 4000);
     const weaker = weakened(sourcesBefore, r.repoDir);
     if (weaker.length) {
       for (const [p, src] of sourcesBefore) if (weaker.some((w) => w.startsWith(p + ':'))) fs.writeFileSync(path.join(r.repoDir, p), src);
@@ -475,7 +536,7 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
     if (carry) res = carry.res;
     else if (only) {
       res = await run([...only.files.filter((f) => files.includes(f)), '-k', only.names.join(' or ')],
-        `Re-running the ${only.names.length} failed test${only.names.length > 1 ? 's' : ''} after fix ${round}…`, { round, only: only.names });
+        `Re-running the ${only.count} failed test${only.count > 1 ? 's' : ''} after fix ${round}…`, { round, only: only.names });
       // Agent przemianował albo usunął test: nic nie zostało wybrane, więc sprawdzamy całość.
       if (stop(res) === undefined && res.passed + res.failed === 0) res = await run(files, `Re-running all tests after fix ${round}…`, { round });
     } else {
@@ -486,9 +547,9 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
     // razem to test niestabilny, a nie błąd do naprawy — poprawka zamaskowałaby go albo osłabiła asercję.
     const failedNow = !carry && !res.ok && !res.blocked && round === 0 ? failedTests(res.output) : null;
     if (failedNow) {
-      const again = await run([...failedNow.files, '-k', failedNow.names.join(' or ')], `Re-running the ${failedNow.names.length} failed test${failedNow.names.length > 1 ? 's' : ''} once, to tell a flaky test from a real failure…`, { round, only: failedNow.names, repeat: true });
+      const again = await run([...failedNow.files, '-k', failedNow.names.join(' or ')], `Re-running the ${failedNow.count} failed test${failedNow.count > 1 ? 's' : ''} once, to tell a flaky test from a real failure…`, { round, only: failedNow.names, repeat: true });
       const h = stop(again); if (h !== undefined) return h;
-      if (again.ok && again.passed > 0) return { state: 'flaky', summary: `${failedNow.names.length} test${failedNow.names.length > 1 ? 's' : ''} failed, then passed unchanged on the re-run. The test or the environment is unstable; nothing was changed.`, output: res.output, attempts };
+      if (again.ok && again.passed > 0) return { state: 'flaky', summary: `${failedNow.count} test${failedNow.count > 1 ? 's' : ''} failed, then passed unchanged on the re-run. The test or the environment is unstable; nothing was changed.`, output: res.output, attempts };
     }
     if (res.ok && !carry) {
       const again = await run(files, only ? 'The fixed tests pass. Running all tests once more…' : 'Green. Running once more to rule out a flaky test…', { round, repeat: true });
@@ -506,7 +567,7 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
     if (cancelled()) return null;
     if (!fix || fix.spawnError) return { state: 'failing', summary: 'The fix step could not be started', output: res.output, attempts };
     const verdict = (String(fix.finalText || '').match(/ROZSTRZYGNIĘCIE:\s*([^\n]+)/i) || [])[1] || '';
-    const note = String(fix.finalText || '').replace(/^[\s\S]*?---\s*TREŚĆ\s*---\s*/i, '').trim().slice(0, 8000);
+    const note = noteOf(fix.finalText).slice(0, 8000);
     // Notatka poprawki należy do przebiegu, który ją wywołał, nie do ewentualnego powtórzenia.
     const at = attempts[res.attempt != null ? res.attempt : attempts.length - 1];
     at.note = note;
@@ -551,11 +612,13 @@ module.exports = {
   diffSnap,
   discardStaged,
   failedTests,
+  failures,
   hashTree,
   parseFixNote,
   pytestEnv, scrubAuth,
   saveStaged,
   snapTests,
   stageRepo,
+  paceSeconds, refusedText, waitSeconds, without,
   verifyAutotests,
 };

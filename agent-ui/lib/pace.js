@@ -56,4 +56,10 @@ async function signIn(page, go, { user = '', ours = (url) => !!url, wait = pause
   } finally { page.off('response', see); }
 }
 
-module.exports = { asked, create, signIn };
+/**
+ * Does the output of a failing test show an answer 429? Then the pace of the run was refused and the test says nothing
+ * about the application. "assert 200 == 429" is the other way round: a test of the limit itself that found no limit.
+ */
+const inOutput = (text) => /<Response \[429\]>|\b429 (?:Client Error|Too Many Requests)\b|\bHTTP Error 429\b|\bassert 429 (?:==|!=|<|>|in )|\bReceived: +429\b/i.test(String(text || ''));
+
+module.exports = { asked, create, inOutput, signIn };

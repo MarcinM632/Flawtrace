@@ -15,6 +15,7 @@ fs.mkdirSync(path.join(repoCopy, 'tests'), { recursive: true });
 process.env.QA_AUTOTEST_REPO = repoCopy;
 process.env.QA_DATA_DIR = path.join(tmp, 'data');
 process.env.QA_AUTOTEST_SLOW_S = '1';
+process.env.QA_AUTOTEST_PACE_S = '0.2'; // the wait after "too many requests", a minute outside the tests
 const lint = require('../lib/autotest-lint');
 const repo = require('../lib/autotest-repo');
 
@@ -156,12 +157,13 @@ test('lint: the run gate counts new tests and writes one correction for the agen
 /* ---------------------------------------------------------------- the verification loop, with real pytest */
 let server, base, state;
 test.before(async () => {
-  state = { readyAt: 0, hits: {} };
+  state = { readyAt: 0, hits: {}, refuse: 0 };
   server = http.createServer((req, res) => {
     state.hits[req.url] = (state.hits[req.url] || 0) + 1;
     const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.url === '/v1/ping') return send(200, { ok: true });
     if (req.url === '/v1/ready') return send(200, { ready: Date.now() >= state.readyAt });
+    if (req.url === '/v1/limited') { if (state.refuse > 0) { state.refuse--; return send(429, { message: 'too many requests' }); } return send(200, { ok: true }); }
     if (req.url === '/v1/flaky') return send(state.hits[req.url] % 2 ? 500 : 200, { n: state.hits[req.url] }); // fails the first time, then passes
     send(404, { error: 'not found' });
   });
@@ -277,6 +279,207 @@ test('verify: waiting for a condition instead of a sleep, and the slow test is n
   // The slowest durations section of pytest is read into seconds per test.
   const out = '== slowest 5 durations ==\n1.50s call     tests/q/test_a.py::test_x\n0.20s setup    tests/q/test_a.py::test_x\n0.01s call tests/q/test_b.py::test_y\n== 2 passed in 1.8s ==';
   assert.deepEqual(repo.slowTests(out), [{ test: 'tests/q/test_a.py::test_x', seconds: 1.7 }]);
+});
+
+/* ---------------------------------------------------------------- the pace limit of the application (HTTP 429) */
+const PYTEST_OUT = `....FE                                                                    [100%]
+==================================== ERRORS ====================================
+_____________________ ERROR at teardown of test_ping[a - b] _____________________
+tests/a/test_x.py:3: in fix
+E   assert 429 == 200
+E    +  where 429 = <Response [429]>.status_code
+=================================== FAILURES ===================================
+__________________________________ test_ping ___________________________________
+tests/a/test_x.py:9: in test_ping
+E   AssertionError: answered 429
+E   assert 429 == 200
+__________________________________ test_ping ___________________________________
+tests/b/test_x.py:9: in test_ping
+E   assert 200 == 429
+_ test_a_name_that_is_too_long_for_the_width_of_the_terminal_and_leaves_one_mark_on_each_side[1] _
+tests/b/test_x.py:19: in test_a
+E   requests.exceptions.HTTPError: 429 Client Error: Too Many Requests for url: http://x
+=========================== short test summary info ============================
+ERROR tests/a/test_x.py::test_ping[a - b] - assert 429 == 200
+FAILED tests/a/test_x.py::test_ping - assert 429 == 200
+FAILED tests/b/test_x.py::test_ping - assert 200 == 429
+FAILED tests/b/test_x.py::test_a_name_that_is_too_long_for_the_width_of_the_terminal_and_leaves_one_mark_on_each_side[1]
+3 failed, 3 passed, 1 error in 0.02s`;
+
+test('pace: which failing tests were refused is read per test, also with equal, long and strange names', () => {
+  const pace = require('../lib/pace');
+  const long = 'tests/b/test_x.py::test_a_name_that_is_too_long_for_the_width_of_the_terminal_and_leaves_one_mark_on_each_side[1]';
+  const found = repo.failures(PYTEST_OUT);
+  assert.deepEqual(found.map((f) => f.id), ['tests/a/test_x.py::test_ping[a - b]', 'tests/a/test_x.py::test_ping', 'tests/b/test_x.py::test_ping', long]);
+  assert.deepEqual(found.map((f) => pace.inOutput(f.block)), [true, true, false, true], '"assert 200 == 429" is a test of the limit itself that found none');
+  const rest = repo.without(PYTEST_OUT, ['tests/a/test_x.py::test_ping', long]);
+  assert.deepEqual(repo.failures(rest).map((f) => f.id), ['tests/a/test_x.py::test_ping[a - b]', 'tests/b/test_x.py::test_ping']);
+  assert.match(rest, /assert 200 == 429/); assert.doesNotMatch(rest, /answered 429|HTTPError/);
+  assert.match(rest, /_+ ERROR at teardown of test_ping\[a - b\] _+/, 'the headings of the others stay');
+  assert.equal(repo.without(PYTEST_OUT, []), PYTEST_OUT);
+  // Known results (the suite runner has them from pytest -v) need no summary at the end of the output.
+  const cut = PYTEST_OUT.split('=========================== short test')[0];
+  assert.deepEqual(repo.failures(cut, [['tests/a/test_x.py::test_ping[a - b]', 'error'], ['tests/b/test_x.py::test_none', 'failed']]).map((f) => !!f.block), [true, false]);
+  for (const t of ['urllib.error.HTTPError: HTTP Error 429: Too Many Requests', "httpx.HTTPStatusError: Client error '429 Too Many Requests' for url 'http://x'", '    Expected: 201\n    Received: 429']) assert.ok(pace.inOutput(t), t);
+  for (const t of ['assert 4290 == 200', 'assert 429 not in [200, 429]', 'item 429 is missing', '']) assert.ok(!pace.inOutput(t), t);
+});
+
+const LIMITED = testFile('', 'test_limited_endpoint_answers', '    status, body = get_json_or_status("/v1/limited")\n    assert status == 200, f"answered {status}"', `
+
+def get_json_or_status(path):
+    try:
+        return get_json(path)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+`).replace('import urllib.request', 'import urllib.error\nimport urllib.request');
+
+test('verify: a test refused for the pace runs again after a wait, and nobody is asked to correct it', { skip: NO_PY }, async () => {
+  const { r, before, file } = newRun();
+  fs.writeFileSync(file, LIMITED);
+  state.refuse = 1;
+  const v = await repo.verifyAutotests(r, before, async () => { throw new Error('nothing to correct'); });
+  assert.equal(v.state, 'passed', JSON.stringify(v));
+  assert.deepEqual(v.attempts.map((a) => [a.passed, a.failed, a.paced || 0]), [[1, 0, 1], [1, 0, 0]]);
+  const said = r.events.map((e) => e.text).join('\n');
+  assert.match(said, /limits the pace of the requests \(HTTP 429\): 1 test was refused\. Waiting 0\.2 s, then running it again/);
+  assert.doesNotMatch(said, /failed test|flaky test from a real/, 'it is no failure to look into');
+});
+
+test('verify: a limit that stays is "unverified", never a defect and never a paid correction', { skip: NO_PY }, async () => {
+  const { r, before, file } = newRun();
+  fs.writeFileSync(file, LIMITED);
+  state.refuse = 1000;
+  let calls = 0;
+  const v = await repo.verifyAutotests(r, before, async () => { calls++; return { finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA' }; });
+  state.refuse = 0;
+  assert.equal(v.state, 'unverified', JSON.stringify(v)); assert.equal(calls, 0);
+  assert.match(v.summary, /1 test was refused, also after a wait\. That is a limit of the environment/);
+});
+
+test('verify: of a refused test and a real failure, only the failure goes back to the agent', { skip: NO_PY }, async () => {
+  const { r, before, file } = newRun();
+  const both = LIMITED + `
+
+@pytest.mark.SMOKE
+def test_ping_says_ok(request):
+    add_scenario_to_report(request, "GIVEN a\\nWHEN b\\nTHEN c")
+    status, body = get_json("/v1/ping")
+    assert body["ok"] is WANTED, f"ping says {body}"
+`;
+  fs.writeFileSync(file, both.replace('WANTED', 'False'));
+  state.refuse = 1;
+  const prompts = [];
+  const v = await repo.verifyAutotests(r, before, async (p) => { prompts.push(p); fs.writeFileSync(file, both.replace('WANTED', 'True')); return { finalText: 'ROZSTRZYGNIĘCIE: NAPRAWIONO\n--- TREŚĆ ---\nzła wartość oczekiwana\n--- KONIEC TREŚCI ---' }; });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /ping says/); assert.doesNotMatch(prompts[0], /answered 429/);
+  assert.equal(v.state, 'passed', JSON.stringify(v));
+  assert.deepEqual([v.attempts[0].passed, v.attempts[0].failed, v.attempts[0].paced], [1, 1, 1]);
+  assert.equal(v.attempts[0].note, 'zła wartość oczekiwana', 'without the marks of the report format');
+});
+
+const suiteRun = async (target) => { const run = await require('../lib/suite').startSuiteRun([target]); while (!run.finishedAt) await new Promise((r) => setTimeout(r, 50)); return run; };
+
+test('suite: a test refused for the pace counts as what it gives after the wait; a limit that stays is named', { skip: NO_PY }, async () => {
+  const suite = require('../lib/suite');
+  const dir = path.join(repoCopy, 'tests', 'pace');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'test_pace_suite.py'), LIMITED);
+  const id = 'tests/pace/test_pace_suite.py::test_limited_endpoint_answers';
+  state.refuse = 1;
+  let run = await suiteRun('tests/pace/test_pace_suite.py');
+  assert.deepEqual(run.results, { [id]: 'passed' }, 'not flaky: the test is as stable as before');
+  assert.equal(suite.suiteSummary(run).paced, 1);
+  assert.deepEqual(run.rerun, { tests: 1, refused: 1, flaky: 0 });
+  assert.match(run.output, /\[app\] The application limits the pace of the requests \(HTTP 429\): 1 test was refused/);
+  state.refuse = 1000;
+  run = await suiteRun('tests/pace/test_pace_suite.py');
+  state.refuse = 0;
+  assert.deepEqual(run.results, { [id]: 'failed' });
+  assert.match(run.messages[id], /^The application limits the pace of the requests \(HTTP 429\): 1 test was refused, also after a wait/);
+  assert.equal(require('../lib/test-quarantine').classify(run.messages[id].split('\n')[0]), 'environment', 'a push is not red because of it');
+});
+
+test('suite: a clean-up that fails every time is an error, not an unstable test', { skip: NO_PY }, async () => {
+  const dir = path.join(repoCopy, 'tests', 'cleanup');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'test_cleanup.py'), `import pytest
+
+
+@pytest.fixture
+def record():
+    yield 7
+    raise RuntimeError("the record could not be deleted")
+
+
+def test_record_is_there(record):
+    assert record == 7
+`);
+  const run = await suiteRun('tests/cleanup/test_cleanup.py');
+  const id = 'tests/cleanup/test_cleanup.py::test_record_is_there';
+  assert.deepEqual(run.results, { [id]: 'error' }, run.output);
+  assert.match(run.messages[id], /could not be deleted/);
+});
+
+const NO_REQUESTS = NO_PY || (spawnSync('python', ['-c', 'import requests']).status === 0 ? false : 'requests is not installed');
+test('the shared tests wait out the limit by themselves; a test of the limit gets the refusal at once', { skip: NO_REQUESTS }, () => {
+  const dir = path.join(repoCopy, 'tests', 'own_pace');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'test_own_pace.py'), `import time
+
+import requests
+
+from utils import pace
+
+
+def test_how_long_the_answer_asks_to_wait():
+    now = 1_800_000_000
+    assert pace.seconds_asked({"Retry-After": "7"}, now) == 7
+    assert pace.seconds_asked({"X-RateLimit-Reset": str(now + 12)}, now) == 12
+    assert pace.seconds_asked({"RateLimit-Reset": str((now + 5) * 1000)}, now) == 5
+    assert pace.seconds_asked({"Retry-After": "Fri, 15 Jan 2027 08:00:30 GMT"}, now) == 30
+    assert pace.seconds_asked({"Retry-After": "soon"}, now) is None
+    assert pace.seconds_asked({}, now) is None
+
+
+def calls(monkeypatch, *answers):
+    """The calls go through the wait of conftest.py to these answers: (the function that calls, the waits)."""
+    left, waits = list(answers), []
+    assert requests.Session.send.waits, "conftest.py turned the wait on"
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", lambda self, request, **kw: response(request, *left.pop(0)))
+    monkeypatch.setattr(time, "sleep", waits.append)
+    return (lambda **kw: requests.post("http://pace.invalid/x", **kw).status_code), waits
+
+
+def response(request, status, headers):
+    r = requests.Response()
+    r.status_code, r.request, r.url, r._content = status, request, request.url, b""
+    r.headers.update(headers)
+    return r
+
+
+def test_a_refused_call_is_sent_again_after_the_wait(monkeypatch):
+    call, waits = calls(monkeypatch, (429, {"Retry-After": "3"}), (429, {}), (201, {}))
+    assert call(json={"a": 1}) == 201
+    assert waits == [4, 20]
+
+
+def test_it_waits_twice_at_most_and_not_for_an_hour(monkeypatch):
+    call, waits = calls(monkeypatch, *[(429, {"Retry-After": "0"})] * 3)
+    assert call() == 429 and waits == [1, 1]
+    call, waits = calls(monkeypatch, (429, {"Retry-After": "3600"}))
+    assert call() == 429 and waits == []
+
+
+def test_the_limit_itself_can_be_tested(monkeypatch):
+    call, waits = calls(monkeypatch, (429, {"Retry-After": "3"}), (429, {"Retry-After": "3"}), (200, {}))
+    with pace.refusal_at_once():
+        assert call() == 429
+    assert waits == []
+    assert call() == 200 and waits == [4]
+`);
+  const r = spawnSync('python', ['-m', 'pytest', '-q', '--color=no', '-p', 'no:cacheprovider', 'tests/own_pace'], { cwd: repoCopy, encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.match(r.stdout, /4 passed/, r.stdout + r.stderr);
 });
 
 /* ---------------------------------------------------------------- the suite runner: a failed test runs once more */

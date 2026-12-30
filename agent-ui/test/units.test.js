@@ -258,8 +258,8 @@ test('QA MCP -> Autotests: the flow carries what each endpoint returned', () => 
 });
 
 test('verify: failed tests are read from the pytest summary', () => {
-  assert.deepEqual(repo.failedTests('x\nFAILED tests/a/test_x.py::test_one[1001-P-100] - AssertionError: no\nFAILED tests/a/test_x.py::test_two - E\n1 failed'),
-    { files: ['tests/a/test_x.py'], names: ['test_one', 'test_two'] });
+  assert.deepEqual(repo.failedTests('x\nFAILED tests/a/test_x.py::test_one[1001-P-100] - AssertionError: no\nFAILED tests/a/test_x.py::test_one[1001-P-101] - AssertionError: no\nFAILED tests/a/test_x.py::test_two - E\n3 failed'),
+    { files: ['tests/a/test_x.py'], names: ['test_one', 'test_two'], count: 3 }, 'two functions, three tests: the values of a test are tests of their own');
   assert.equal(repo.failedTests('ERROR tests/a/test_x.py - ImportError'), null, 'a collection error means: run everything');
   assert.equal(repo.failedTests('5 passed'), null);
 });

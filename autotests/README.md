@@ -40,6 +40,7 @@ pytest.ini           registered markers
 utils/
   imports.py         the wildcard import every test starts with
   retry.py           wait_until and retry_on_failure, for state that lands asynchronously
+  pace.py            waits when the application answers 429 (too many requests), see "The pace of the suite"
   scenario.py        add_scenario_to_report
   pages/             page objects for UI tests (selectors live here, never in a test)
 tests/               the tests, in a folder per area (created by the Autotests tab)
@@ -106,6 +107,14 @@ Checked by the app before a new test runs (a failure goes back to the agent, not
 Notes, shown to the tester but not blocking: an endpoint the QA MCP run behind the test never called, a selector in a UI
 test, a name with *flow/case/step* or a number, a test longer than about 30 lines, more than six new tests, and the tests
 slower than 20 s in the last run.
+
+## The pace of the suite
+
+Applications limit some calls, sign-ins above all (ten a minute is common), and answer 429 to the rest. That says nothing
+about the behaviour a test looks at, so a call made with `requests` waits as long as the application asks, 65 s at most,
+and is sent again (`utils/pace.py`, turned on in `conftest.py`). It costs time: a login that many tests share belongs in a
+fixture with `scope="session"`. A test of the limit itself makes its calls inside `with refusal_at_once():` from
+`utils.pace` and gets the 429.
 
 ## UI tests
 

@@ -46,7 +46,7 @@ function pipeItems(){
   });
   RUNS.forEach(r=>{
     if(r.status==='running'||(r.finishedAt&&now-r.finishedAt<PIPE_RECENT))
-      out.push({key:'r:'+r.id+':'+r.status,st:r.status,kind:r.label,text:String(r.ticket).replace(/\s+/g,' ').slice(0,90),t0:r.startedAt,t1:r.finishedAt||0,run:r.id});
+      out.push({key:'r:'+r.id+':'+r.status,st:r.status,kind:r.label,text:runName(r).replace(/\s+/g,' ').slice(0,90),t0:r.startedAt,t1:r.finishedAt||0,run:r.id});
   });
   return out.sort((a,b)=>Number(b.st==='running')-Number(a.st==='running')||b.t0-a.t0).slice(0,5);
 }

@@ -39,7 +39,7 @@ async function autoPushCheck(list){
       if(r.status!=='done'||flowSummarized.has(r.id))continue;
       if(!r.finishedAt||r.finishedAt<flowAutoSince)continue;
       flowSummarized.add(r.id);
-      toast('The whole flow for '+String(r.ticket).slice(0,60)+' has finished. Open Summary above the report.');
+      toast('The whole flow for '+runName(r).slice(0,60)+' has finished. Open Summary above the report.');
       continue;
     }
     if(r.status!=='done'||r.pushedTo||!FLOW_NEXT[r.agent]||flowPushing.has(r.id)||flowFailed.has(r.id))continue;
@@ -55,7 +55,7 @@ async function autoPushCheck(list){
       const next=await post('/api/runs/'+r.id+'/push',{auto:true});
       r.pushedTo=next.id;
       if(watching){showTab('flow');await open(next.id)}
-      else toast(FLOW_LABEL[r.agent]+' for '+String(r.ticket).slice(0,60)+' finished and moved on to '+FLOW_LABEL[next.agent]+'.');
+      else toast(FLOW_LABEL[r.agent]+' for '+runName(r).slice(0,60)+' finished and moved on to '+FLOW_LABEL[next.agent]+'.');
     }catch(e){flowFailed.add(r.id)}
     finally{flowPushing.delete(r.id)}
   }
@@ -137,9 +137,11 @@ function setAStack(k){
 }
 $('#aStack').onclick=e=>{const b=e.target.closest('button[data-k]');if(b&&b.dataset.k!==aStack)setAStack(b.dataset.k)};
 
+/* A track of a Full test is called like its task; its own request is an instruction for the agent. */
+const runName=r=>String(r.title||r.ticket);
 const runItem=r=>`
-    <div class="item ${current&&current.id===r.id?'on':''}" data-id="${r.id}" title="${esc(String(r.ticket).slice(0,300))}">
-      <div class="it-main"><b>${esc(String(r.ticket).slice(0,80))}</b><small><span class="ag">${esc(r.label)}</span><span>·</span><span>${fmt(r.startedAt)}</span><span>·</span><span>${r.queued?'queued':dur(r)}</span></small></div>
+    <div class="item ${current&&current.id===r.id?'on':''}" data-id="${r.id}" title="${esc(runName(r).slice(0,300))}">
+      <div class="it-main"><b>${esc(runName(r).slice(0,80))}</b><small><span class="ag">${esc(r.label)}</span><span>·</span><span>${fmt(r.startedAt)}</span><span>·</span><span>${r.queued?'queued':dur(r)}</span></small></div>
       ${r.queued?`<span title="${esc(queuedText(r.queued))}">${pill('queued','Queued')}</span>`:pill(r.status,STAT[r.status])}
     </div>`;
 
@@ -200,7 +202,7 @@ function renderOverview(t,rs){
     <div class="ov-sec"><h4>Recent</h4><div style="overflow-x:auto"><table class="dtbl">
       <thead><tr><th>Subject</th><th>Agent</th><th>Started</th><th class="r">Time</th><th class="r">Cost</th><th>Status</th></tr></thead>
       <tbody>${recent.map(r=>`<tr data-id="${r.id}">
-        <td class="t" title="${esc(String(r.ticket).slice(0,300))}">${esc(String(r.ticket).slice(0,90))}</td>
+        <td class="t" title="${esc(runName(r).slice(0,300))}">${esc(runName(r).slice(0,90))}</td>
         <td>${esc(r.label)}</td><td>${fmt(r.startedAt)}</td>
         <td class="r mono">${dur(r)}</td><td class="r mono">${r.costUsd?'$'+r.costUsd.toFixed(2):'—'}</td>
         <td>${pill(r.status,STAT[r.status])}</td></tr>`).join('')}</tbody></table></div></div>
@@ -456,7 +458,7 @@ async function open(id){
   const t=String(m.ticket);
   const req=[];
   if(tab==='autotest')req.push(['Type',m.stack&&STACK_UI[m.stack]?STACK_UI[m.stack].label:runLayer(m)==='ui'?'Playwright · UI test':'pytest · API test']);
-  if(t.length>70)req.push(['Input',esc(t)]);
+  if(t.length>70||m.title)req.push(['Input',esc(t)]);
   if(m.notes)req.push(['Context',esc(m.notes)]);
   if(m.folder)req.push(['Area',`<span class="mono">tests/${esc(m.folder)}</span>`]);
   if(m.dataFiles&&m.dataFiles.length)req.push([m.dataFiles.length===1?'Data file':'Data files',m.dataFiles.map(f=>`<span class="mono">${esc(f)}</span>`).join(', ')]);

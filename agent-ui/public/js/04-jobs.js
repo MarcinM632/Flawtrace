@@ -112,7 +112,7 @@ const qPendingSync=()=>{pendingSync('replicate');pendingSync('autotests')};
 
 function paint(m){
   if(!$('#title'))return;
-  const t=String(m.ticket);
+  const t=runName(m);
   $('#title').textContent=t.length>140?t.slice(0,140)+'…':t; $('#title').title=t;
   const mi=(l,v,id,tip)=>`<span class="mi"${tip?` title="${esc(tip)}"`:''}><span class="ml">${l}</span><span class="mono"${id?` id="${id}"`:''}>${v}</span></span>`;
   const kt=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':String(n);
@@ -152,7 +152,7 @@ function paint(m){
   if($('#cancel'))$('#cancel').onclick=()=>api('/api/runs/'+m.id+'/cancel',{method:'POST'}).then(()=>reload(m.id));
   if($('#toBug'))$('#toBug').onclick=()=>{
     if(bugApps().some(a=>a.key===m.agent))bSel=m.agent;
-    showBugs();$('#bTicket').value=m.ticket;renderBugAgents();$('#bTitle').focus();
+    showBugs();$('#bTicket').value=runName(m);renderBugAgents();$('#bTitle').focus();
   };
   const r=$('#result');
   if(m.status==='running'){r.innerHTML='';return}

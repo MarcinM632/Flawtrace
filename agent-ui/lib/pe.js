@@ -6,6 +6,7 @@ const { TEST_DATA_EN } = require('./prompts');
 const { AGENTS, servicesFor } = require('./agents');
 const { endpointContracts, flowFromRun } = require('./run-format');
 const { startRun } = require('./run-agent');
+const { nameOf } = require('./store');
 const { claudeOnce } = require('./claude-once');
 
 // ---------- Prompt engineer ----------
@@ -248,7 +249,7 @@ const REPLICATION_RULES_BROWSER = `PRZEBIEG W PRZEGLĄDARCE -> TEST PLAYWRIGHT (
 
 /** Przebieg QA MCP -> uruchomiony run Autotests w wybranym trybie ("api": pytest, "ui": Playwright). Rzuca Error z komunikatem dla testera. */
 async function autotestsFromRun(src, comment = '', layer = 'api') {
-  const title = (layer === 'ui' ? '[UI] ' : '') + 'From QA MCP run: ' + String(src.meta.ticket).replace(/\s+/g, ' ').slice(0, 70);
+  const title = (layer === 'ui' ? '[UI] ' : '') + 'From QA MCP run: ' + nameOf(src.meta).replace(/\s+/g, ' ').slice(0, 70);
   const contracts = await endpointContracts(src.events.filter((e) => e.type === 'endpoint').map((e) => String(e.text).split(' · ')[1] || '').filter(Boolean));
   const raw = flowFromRun(src, contracts);
   const note = String(comment || '').trim().slice(0, 2000);

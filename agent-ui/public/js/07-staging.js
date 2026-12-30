@@ -19,7 +19,7 @@ function savedBlock(m){
     const lab={passed:'VERIFIED',flaky:'FLAKY',defect:'POSSIBLE DEFECT',failing:'FAILING',unverified:'NOT RUN'}[v.state]||v.state;
     const cls=v.state==='passed'?'ok':(v.state==='unverified'?'warn':'bad');
     const att=(v.attempts||[]).map(a=>a.blocked==='lint'?'<div class="at"><b>Code check before running:</b> '+a.failed+' problem'+(a.failed>1?'s':'')+', sent back to the agent'+(a.lint&&a.lint.length?'<ul class="lint">'+a.lint.map(x=>'<li class="mono">'+esc(x)+'</li>').join('')+'</ul>':'')+(a.note?'<div class="at-note">'+esc(a.note)+'</div>':'')+'</div>'
-      :'<div class="at"><b>'+(a.repeat?'Repeat run, all tests':a.only?'Run '+(a.round+1)+', only the '+a.only.length+' that failed':'Run '+(a.round+1))+':</b> '+a.passed+' passed, '+a.failed+' failed'
+      :'<div class="at"><b>'+(a.repeat?(a.only?'Repeat run, only the failed':'Repeat run, all tests'):a.only?'Run '+(a.round+1)+', only the '+a.only.length+' that failed':'Run '+(a.round+1))+':</b> '+a.passed+' passed, '+a.failed+' failed'+(a.paced?' ('+a.paced+' first refused for the pace, HTTP 429, and run again after a wait)':'')
       +(a.cases&&a.cases.length?'</div>'+a.cases.map(caseCard).join(''):(a.note?'<div class="at-note">'+esc(a.note)+'</div>':'')+'</div>')).join('');
     h+='<div class="sec-head" style="margin-top:20px"><h4>Run on the environment</h4><span class="sec-meta">the app ran these tests itself'+((v.attempts||[]).some(a=>a.note)?' and sent failures back to the agent':'')+'</span></div>'
       +'<div class="chk '+cls+' vf"><b>'+lab+'</b> · '+esc(v.summary||'')+att+(v.output?'<details><summary>pytest output</summary><pre>'+esc(v.output)+'</pre></details>':'')+'</div>'

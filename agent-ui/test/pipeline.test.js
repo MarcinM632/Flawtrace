@@ -86,6 +86,7 @@ test('full flow: static -> whitebox -> design -> API and UI in parallel -> confi
   assert.ok(api && ui, 'both tracks start in the same step');
   assert.match(api.ticket, /ONLY the checks that can be verified with endpoints[\s\S]*TEST DESIGN/);
   assert.match(ui.ticket, /only the checks .* web interface/);
+  assert.deepEqual([api.extra.title, ui.extra.title], ['DEMO-101', 'DEMO-101'], 'the request is an instruction for the agent; on the lists the run has the name of its task');
   assert.deepEqual(ui.extra.credentials, { username: 'qa', password: 'pw' }); assert.equal(ui.extra.url, 'https://app.example.com/login');
 
   t.runs.get(api.id).events.push({ type: 'endpoint', text: 'manager_read_check' });

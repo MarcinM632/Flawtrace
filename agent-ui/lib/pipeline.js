@@ -268,6 +268,8 @@ function create(deps) {
   function load() {
     let names = []; try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (_) { return; }
     for (const n of names) { try { const c = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')); if (c && c.id) { withAllStages(c); for (const a of Object.values(c.autotests || {})) if (a.state === 'writing') { a.state = 'failed'; a.error = 'interrupted by a restart'; } if (c.env && c.env.status === 'running') c.env = { ...c.env, status: 'recheck', nextAt: 0 }; cases.set(c.id, c); statusSeen.set(c.id, c.status); } } catch (_) { /* skip a damaged file */ } }
+    // Runs from before they had the name of their task: their lists showed the instruction for the agent.
+    for (const c of cases.values()) for (const id of c.runIds || []) { const m = runMeta(id); if (m && !m.title && m.ticket !== c.ticket) m.title = c.ticket; }
   }
 
   const runMeta = (id) => { const r = id && runs.get(id); return r ? r.meta : null; };
@@ -413,7 +415,7 @@ function create(deps) {
     const { notes = '', ...rest } = extra;
     const s = c.stages[key];
     try {
-      const m = startRun(agentKey, ticketText, notes, { source: 'fulltest:' + c.id, ...rest });
+      const m = startRun(agentKey, ticketText, notes, { source: 'fulltest:' + c.id, title: c.ticket, ...rest });
       s.runId = m.id; if (!(c.runIds || (c.runIds = [])).includes(m.id)) c.runIds.push(m.id); s.status = 'running'; s.startedAt = now(); s.note = '';
     } catch (e) { s.status = 'failed'; s.note = 'Could not start: ' + clip((e && e.message) || e, 200); s.finishedAt = now(); }
   }
@@ -894,7 +896,7 @@ function create(deps) {
     }
     const blocker = deps.uiTest.acceptBlocker(src.meta);
     if (blocker) throw Object.assign(new Error('UI autotests are written only from a fully passed run. ' + blocker), { status: 409 });
-    const m = startRun('autotest', String(src.meta.ticket).slice(0, 300), note, { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, flow: deps.uiTest.buildFlow(src.meta, src.events) });
+    const m = startRun('autotest', String(src.meta.ticket).slice(0, 300), note, { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, title: c.ticket, flow: deps.uiTest.buildFlow(src.meta, src.events) });
     if (src.meta.users) m.users = src.meta.users; // running the test asks for a login of each of them
     src.meta.accepted = { at: now(), testRun: m.id }; if (deps.onUiAccepted) src.meta.accepted.baseline = !!deps.onUiAccepted(src.meta); if (deps.persistRun) deps.persistRun(src);
     c.autotests.ui = { state: 'started', runId: m.id, error: '', at: now() }; save(c);

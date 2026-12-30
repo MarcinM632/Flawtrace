@@ -201,6 +201,8 @@ function suRunBlock(r,title,past){
     +`<div class="chk ${cls}${!failed&&flaky&&!running?' warn':''}"><b>${passed} passed, ${failed} failed${flaky?`, ${flaky} flaky`:''}</b>${total?` · ${ids.length} of ${total} done`:` · ${ids.length} done`}`
     +(r.finishedAt?` · ${Math.max(1,Math.round((r.finishedAt-r.startedAt)/1000))} s`:running?' · running…':'')
     +(flaky&&!running?`<div style="margin-top:6px">Flaky: failed, then passed when run again alone. Not counted as passed: it depends on timing, order or data left by another test.</div>`:'')
+    +(running&&r.note?`<div style="margin-top:6px">${esc(r.note)}</div>`:'')
+    +(r.paced&&!running?`<div style="margin-top:6px">${r.paced} test${r.paced>1?'s were':' was'} refused first for the pace of the run (HTTP 429, too many requests) and ran again after a wait.</div>`:'')
     +(r.error?`<div style="margin-top:6px">${esc(r.error)}</div>`:'')
     +(pct!==null&&running?`<div class="su-bar"><i style="width:${pct}%"></i></div>`:'')+'</div>';
   if(ids.length){

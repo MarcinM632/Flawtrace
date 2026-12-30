@@ -124,7 +124,7 @@ function openapi(serverUrl) {
 const slimRun = (r) => {
   const m = r.meta || r;
   return {
-    id: m.id, agent: m.agent, label: m.label, input: m.ticket, status: m.status, reportStatus: m.reportStatus || null,
+    id: m.id, agent: m.agent, label: m.label, ...(m.title ? { title: m.title } : {}), input: m.ticket, status: m.status, reportStatus: m.reportStatus || null,
     startedAt: m.startedAt, finishedAt: m.finishedAt || null, error: m.error || null, costUsd: m.costUsd == null ? null : m.costUsd,
     report: m.report || null,
   };

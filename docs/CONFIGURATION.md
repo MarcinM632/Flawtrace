@@ -57,6 +57,7 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 | `QA_API_MUTANTS` | 20 | Mutants per API mutation check. |
 | `QA_AUTOTEST_SLOW_S` | 20 | A test slower than this is reported as slow. |
 | `QA_SUITE_RERUN` | on | `0` turns off the rerun of failed tests that tells flaky from failing. |
+| `QA_AUTOTEST_PACE_S` | 61 | Seconds before a test that the application refused for the pace of the run (HTTP 429) runs again, twice at most. |
 
 ## Background refresh
 

@@ -59,5 +59,8 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Poprawiony błąd API był „nierozstrzygnięty", gdy inne sprawdzenie tej samej operacji też dało teraz inny wynik | to nie jest przygotowanie danych: decyduje wywołanie, którego dotyczy defekt |
 | Ponowne sprawdzenie nadawało różnym rekordom tę samą nową nazwę (przy 12 nazwach prawie zawsze), więc aplikacja mogła odrzucić drugi jako powtórzony | każdy rekord ma własną nazwę, w tej samej kolejności co w przebiegu |
 | Cytat krótszy niż 3 znaki („OK") przesuwał pary cudzysłowów: dowód ginął, a dobry raport wracał do płatnej poprawki | krótki cytat jest czytany jako cytat, tylko niczego nie dowodzi |
+| Autotesty uruchomione kilka razy pod rząd wpadały w limit logowań aplikacji (429): „5 failed", a przy pisaniu testów płatna poprawka albo fałszywy „POSSIBLE DEFECT" | testy same czekają tyle, ile aplikacja prosi; w cudzym repozytorium czeka apka i mówi, że to limit, a nie wynik testu |
+| Test, którego sprzątanie pada za każdym razem, był „niestabilny" | jest błędem |
+| Przebiegi API i strony z Full testu miały na listach nazwę z instrukcji dla agenta („Execute this test design on…"), a koszty wszystkich zadań wpadały do jednego worka | mają nazwę zadania, także starsze |
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

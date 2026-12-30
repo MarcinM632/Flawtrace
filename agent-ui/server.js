@@ -1025,7 +1025,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/runs') {
       // Lista na liście wystarczy kilka pól; raport, tekst końcowy i poczekalnia testów są w /api/runs/:id. Pełne meta: ?full=1.
       const full = url.searchParams.get('full') === '1';
-      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, reportStatus: m.reportStatus ? String(m.reportStatus).split('\n')[0].slice(0, 200) : null, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.source ? { source: String(m.source).slice(0, 80) } : {}), ...(m.queued ? { queued: m.queued } : {}) });
+      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), title: m.title, startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, reportStatus: m.reportStatus ? String(m.reportStatus).split('\n')[0].slice(0, 200) : null, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.source ? { source: String(m.source).slice(0, 80) } : {}), ...(m.queued ? { queued: m.queued } : {}) });
       return jsonEtag(req, res, [...runs.values()].map((r) => (full ? r.meta : slim(r.meta))).sort((a, b) => b.startedAt - a.startedAt));
     }
     if (req.method === 'POST' && p === '/api/runs') {
@@ -1301,7 +1301,7 @@ const server = http.createServer(async (req, res) => {
       if (blocker) return json(res, 409, { error: blocker });
       if (!agentAvailable(AGENTS.autotest)) return json(res, 409, { error: 'autotests/ was not found next to the app (no README.md in ' + AGENTS.autotest.absDir + ')' });
       const flow = uiTestLib.buildFlow(src.meta, src.events);
-      const run = startRun('autotest', src.meta.ticket.slice(0, 300), '', { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, flow, device: src.meta.device || '' });
+      const run = startRun('autotest', src.meta.ticket.slice(0, 300), '', { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, title: src.meta.title, flow, device: src.meta.device || '' });
       // Keep the natural-language intent with the generated test, so a later failure can be self-healed by re-driving
       // from it (the UI changed) instead of only patching the frozen code. See lib/self-heal.js.
       run.intent = flow;

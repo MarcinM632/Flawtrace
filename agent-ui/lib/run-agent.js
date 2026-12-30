@@ -24,7 +24,7 @@ function jiraFence(text, keys, say) {
 }
 const { isProject, projectFiles, stackOf, stackPrompt } = require('./stacks');
 const { collectCheck, diffSnap, hashTree, snapTests, stageRepo, verifyAutotests } = require('./autotest-repo');
-const { emit, persist, release, runs } = require('./store');
+const { emit, nameOf, persist, release, runs } = require('./store');
 const { BUILTIN_TOOLS, addUsage, billableTokens, runLimitMs } = require('./scope');
 const { glossaryFor, glossaryPrompt } = require('./glossary');
 const { writeTestScope } = require('./test-scope');
@@ -237,6 +237,7 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   if (isQamcpLike(agent.mode) || agent.mode === 'autotest') writeTestScope(workDir, inputText);
 
   const meta = { id, agent: agentKey, label: agent.label, ticket, notes: notes || '', folder: extra.folder || '', layer, stack, url: extra.url || '', source: extra.source || '', brief: extra.brief || '', dataFiles: (extra.dataFiles || []).map((f) => f.name), status: 'running', startedAt: Date.now(), finishedAt: null, report: null, reportStatus: null, finalText: null, costUsd: null, error: null };
+  if (extra.title && extra.title !== ticket) meta.title = String(extra.title).slice(0, 300); // the task this run is a part of (store.js nameOf)
   if (extra.dataBatch) meta.dataBatch = extra.dataBatch; // the test data prepared for this run alone
   // UI Tests: the login goes only into the prompt and the browser secrets file of this run, never into meta or the log.
   const isUi = agent.mode === 'uitest';
@@ -1380,7 +1381,7 @@ function keepLeftovers(r) {
   const entries = [];
   try { for (const l of fs.readFileSync(path.join(RUNS_DIR, 'work', r.meta.id, 'calls.jsonl'), 'utf8').split('\n')) { try { if (l) entries.push(JSON.parse(l)); } catch (_) { /* a cut line */ } } } catch (_) { return; }
   try {
-    const n = testData().addRun({ id: r.meta.id, label: `${r.meta.label}: ${r.meta.ticket}`, base: (sources.read().api || {}).baseUrl, entries });
+    const n = testData().addRun({ id: r.meta.id, label: `${r.meta.label}: ${nameOf(r.meta)}`, base: (sources.read().api || {}).baseUrl, entries });
     if (n) emit(r, { type: 'status', text: `${n} record${n > 1 ? 's' : ''} created in this run ${n > 1 ? 'are' : 'is'} still on the environment. Delete ${n > 1 ? 'them' : 'it'} in Test data.` });
   } catch (_) { /* a record, never a condition */ }
 }

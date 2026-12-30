@@ -144,6 +144,13 @@ test('a Full test case renders through confirmation without an error', { skip: !
   await page.evaluate(async (rid) => { FT.sel = null; showTab(TAB_OF('design')); await open(rid); }, run);
   await page.click('[data-open-ft]'); await page.waitForTimeout(600);
   assert.deepEqual(await page.evaluate(() => [FT.sel, document.getElementById('view-fulltest').hidden]), [id, false]);
+  // The run of the API track is called like the task on the list and in its heading; what the agent was told is its input.
+  const api = (await call('GET', '/api/fulltest/' + id)).data.stages.api.runId;
+  await page.evaluate(async (rid) => { showTab(TAB_OF('execution')); await open(rid); }, api);
+  await page.waitForFunction((rid) => document.querySelector(`.item[data-id="${rid}"]`), api);
+  assert.match(await page.locator(`.item[data-id="${api}"] b`).first().textContent(), /^DEMO-1: registration/);
+  assert.match(await page.locator('#title').innerText(), /DEMO-1: registration/);
+  assert.match(await page.evaluate(() => document.querySelector(PANEL[TAB_OF('execution')]).textContent), /Execute this test design on the test environment/);
   await page.close();
   assert.deepEqual(errors, []);
 });

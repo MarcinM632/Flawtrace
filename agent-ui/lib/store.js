@@ -6,6 +6,8 @@ const { safeWrite } = require('./safe-write');
 
 const scrubSecrets = (text, secrets) => { let s = text; for (const v of secrets) if (v && v.length >= 3) s = s.split(v).join('***'); return s; };
 const runs = new Map(); // id -> { meta, events[], listeners:Set, proc }
+/** What a run is called on a list. The request of a track of a Full test is an instruction for the agent, so such a run has the name of its task (meta.title). */
+const nameOf = (meta) => String((meta && (meta.title || meta.ticket)) || '');
 
 function runFile(id) { return path.join(RUNS_DIR, id + '.json'); }
 function persist(r) { safeWrite(runFile(r.meta.id), JSON.stringify({ meta: r.meta, events: r.events })); r._dirty = false; }
@@ -61,6 +63,7 @@ function emit(r, ev) {
 }
 
 module.exports = {
+  nameOf,
   emit,
   loadAll,
   persist,

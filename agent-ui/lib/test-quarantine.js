@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 
 const KINDS = {
-  environment: 'The environment did not answer (connection, timeout, 502/503/504): not a defect of the change',
+  environment: 'The environment did not answer (connection, timeout, 502/503/504) or limited the pace of the requests (429): not a defect of the change',
   auth: 'Login or token refused (401/403): check the test account and its secrets',
   contract: 'The response no longer has the shape the test reads (missing field, other type, not JSON): the API changed, or the test is out of date',
   'test-code': 'The test itself is broken (import, name, fixture or syntax error)',
@@ -19,6 +19,7 @@ const KINDS = {
 function classify(message) {
   const t = String(message || '');
   if (!t.trim()) return 'unknown';
+  if (require('./pace').inOutput(t) || /limits the pace of the requests \(HTTP 429\)/.test(t)) return 'environment';
   if (/ConnectionError|ConnectTimeout|ReadTimeout|Max retries exceeded|Name or service not known|nodename nor servname|Temporary failure in name resolution|Connection (?:refused|reset|aborted)|RemoteDisconnected|timed out|TimeoutError|\b(?:502|503|504)\b|Bad Gateway|Service Unavailable|Gateway Time-?out/i.test(t)) return 'environment';
   if (/\b(?:ImportError|ModuleNotFoundError|NameError|SyntaxError|IndentationError)\b|fixture '[^']+' not found|TypeError: \w+\(\) (?:missing|got an unexpected)/.test(t)) return 'test-code';
   if (/assert (?:401|403) ==|== (?:401|403)\b|\b(?:401|403)\b (?:Unauthorized|Forbidden)|Unauthorized|Forbidden|invalid[_ ]token|token (?:expired|invalid)/i.test(t)) return 'auth';

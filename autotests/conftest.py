@@ -1,10 +1,13 @@
-"""Session-wide setup: make the repo importable, keep evidence of UI failures, and print the scenario when a test fails."""
+"""Session-wide setup: make the repo importable, wait out the pace limit of the application, keep evidence of UI failures,
+and print the scenario when a test fails."""
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+
+from utils.pace import wait_out_the_limit  # noqa: E402  (the line above makes it importable)
 
 
 def pytest_configure(config):
@@ -13,6 +16,7 @@ def pytest_configure(config):
     Set here instead of in pytest.ini: an option of a plugin that is not installed stops pytest before it collects
     anything, and the API tests need no browser. Options given on the command line win.
     """
+    wait_out_the_limit()
     option = config.option
     if not hasattr(option, "tracing"):
         return

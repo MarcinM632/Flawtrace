@@ -59,7 +59,7 @@ function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s, quar
     if (run.error && !res.length) return { state: 'error', passed, failed: bad.length, total: res.length, text: run.error, failures };
     if (!res.length) return { state: 'error', passed: 0, failed: 0, total: 0, text: 'no API test ran (see Test suite > History)', failures };
     const qNote = j.quarantined.length ? `, ${j.quarantined.length} quarantined failed (not counted)` : '';
-    if (j.allEnvironment) return { state: 'error', passed, failed: j.counted.length, total: res.length, text: `API autotests: the environment did not answer in ${j.counted.length} test(s) (connection, timeout or 5xx): not a result of the change` + qNote, failures, flaky: flaky.length, suiteRunId: run.id, kinds: j.kinds };
+    if (j.allEnvironment) return { state: 'error', passed, failed: j.counted.length, total: res.length, text: `API autotests: the environment did not answer in ${j.counted.length} test(s) (connection, timeout, 5xx or a limit of the pace): not a result of the change` + qNote, failures, flaky: flaky.length, suiteRunId: run.id, kinds: j.kinds };
     return { state: j.counted.length ? 'failed' : 'passed', passed, failed: j.counted.length, total: res.length, kinds: j.kinds, text: `API autotests: ${passed} passed, ${j.counted.length} failed` + qNote + (flaky.length ? `, ${flaky.length} flaky (failed, then passed alone: ${flaky.slice(0, 3).join(', ')}${flaky.length > 3 ? ', …' : ''})` : '') + (run.error ? ` (${run.error})` : ''), failures, flaky: flaky.length, suiteRunId: run.id };
   }
 
