@@ -15,7 +15,8 @@ const src = () => require('./sources');
 // product -> its Jira project. With Jira connected in Sources: the first project of the Projects field is the first product.
 const PROJECTS = src().liveMap(() => {
   const out = {};
-  for (const [jiraKey, agent] of Object.entries(src().jiraProjectMap())) if (agent && AGENTS[agent] && !out[agent]) out[agent] = { jiraKey, label: AGENTS[agent].label };
+  if (!src().jiraRest() && !require('./bugs').jiraViaClaude()) return out; // releases are read from Jira only
+  for (const [jiraKey, agent] of Object.entries(src().jiraProjectMap())) if (agent && AGENTS[agent] && !out[agent]) out[agent] = { jiraKey, label: jiraKey };
   return out;
 });
 
@@ -65,7 +66,7 @@ Zadanie bez żadnej wersji w fixVersions pomiń. Brak wyników = []. Niczego nie
 
 const versionNums = (v) => (v.name.match(/\d+(\.\d+)*/) || [''])[0].split('.').filter(Boolean).map(Number);
 
-/** Wersje nazwane jak produkt tego projektu (etykieta z PROJECTS, np. "App A 7.3.0"). Projekt Jiry bywa, że trzyma
+/** Wersje nazwane jak produkt tego projektu (etykieta z PROJECTS: klucz projektu, np. "SHOP 7.3.0"). Projekt Jiry bywa, że trzyma
  * fixVersions kilku różnych komponentów na raz (np. "reporting-lib 2.1") — to NIE są wydania produktu
  * i nie mają co robić w zakładce. Gdy żadna wersja nie pasuje do etykiety, zostają wszystkie. */
 function versionsForLabel(versions, label) {
@@ -118,7 +119,7 @@ async function refreshRelease(key) {
     const issues = Array.isArray(list) ? list.filter((it) => it && /^[A-Z][A-Z0-9_]*-\d+$/.test(String(it.key || '').toUpperCase()) && it.version) : [];
     const byVer = new Map();
     for (const it of issues) {
-      // "Backlog" to też realna wersja na stronie wydań Jiry (np. "App A Backlog") — zostaje jako jedna z zakładek,
+      // "Backlog" to też realna wersja na stronie wydań Jiry (np. "SHOP Backlog") — zostaje jako jedna z zakładek,
       // tylko nigdy nie zostanie wybrana jako "bieżąca" (pickCurrentVersion odrzuca ją: brak numeru w nazwie).
       if (!byVer.has(it.version)) byVer.set(it.version, { name: it.version, id: it.versionId || '', releaseDate: it.releaseDate || '', issues: [] });
       byVer.get(it.version).issues.push(it);

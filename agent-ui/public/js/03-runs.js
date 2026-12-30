@@ -245,7 +245,7 @@ async function init(){
 const emptyBox=(icon,t,s)=>`<div class="empty">${ico(icon,28)}<b>${esc(t)}</b><span>${esc(s)}</span></div>`;
 
 /* QA MCP and Autotests have their own tabs and forms, so neither appears in the Analyses picker. */
-const analysisAgents=()=>agents.filter(a=>!OWN_TABS.includes(a.key));
+const analysisAgents=()=>agents.filter(a=>!OWN_TABS.includes(a.key)&&(!a.spare||a.key===sel||RUNS.some(r=>r.agent===a.key)));
 function renderAgents(){
   const list=analysisAgents();
   if(list.length&&!list.some(a=>a.key===sel))sel=list[0].key;

@@ -19,20 +19,40 @@ function shape(path) {
   return { collection, item };
 }
 
-/** Kind of operation, by method and by whether the path ends in an {id}. */
-function kind(e, item) {
+/** The path without the names of its parameters: one resource may write /projects/{id} here and /projects/{projectID} there. */
+const key = (path) => '/' + segs(path).map((s) => (isParam(s) ? '{}' : s)).join('/');
+class Resources extends Map {
+  get(path) { return super.get(key(path)); }
+  has(path) { return super.has(key(path)); }
+  set(path, r) { return super.set(key(path), r); }
+}
+
+/**
+ * Kind of operation. Most APIs create with POST /orders and change with PUT /orders/{id}; some do it the other way round
+ * (PUT /projects creates, POST /projects/{id} changes), and many a POST makes nothing (POST /user/deletion/request).
+ * has(where, method): the methods the same resource has, on the collection ('list') and on one record ('one').
+ */
+function kind(e, item, has) {
   const m = e.method;
-  if (!item && m === 'GET') return 'list';
-  if (!item && m === 'POST') return 'create';
-  if (item && m === 'GET') return 'read';
-  if (item && (m === 'PUT' || m === 'PATCH')) return 'update';
-  if (item && m === 'DELETE') return 'delete';
+  if (!item) {
+    if (m === 'GET') return 'list';
+    const kept = has('one', 'GET') || has('one', 'DELETE');
+    if (m === 'POST') return (e.answers === 'message' && !kept) || /^(bulk|batch)$/i.test(label(e.path)) ? 'action' : 'create';
+    if (m === 'PUT' && !has('list', 'POST') && (e.answers === 'created' || (e.answers !== 'message' && kept && !has('one', 'PUT')))) return 'create';
+    return 'action';
+  }
+  if (m === 'GET') return 'read';
+  if (m === 'PUT' || m === 'PATCH') return 'update';
+  if (m === 'DELETE') return 'delete';
+  if (m === 'POST' && e.answers !== 'created' && !has('one', 'PUT') && !has('one', 'PATCH')) return 'update';
   return 'action';
 }
 
 /** The resources with their operations, and the search for a resource by a word ("customer" of customerId). */
 function group(endpoints) {
-  const res = new Map();
+  const res = new Resources();
+  const at = new Set(endpoints.map((e) => `${e.method} ${key(e.path)}`)), above = new Set();
+  for (const e of endpoints) { const s = segs(key(e.path)); for (let i = 1; i < s.length; i++) above.add('/' + s.slice(0, i).join('/')); }
   const get = (collection) => {
     if (!res.has(collection)) res.set(collection, { path: collection, name: label(collection), groups: new Set(), ops: { list: [], create: [], read: [], update: [], delete: [], action: [] }, needs: new Set(), why: [] });
     return res.get(collection);
@@ -41,13 +61,13 @@ function group(endpoints) {
   for (const e of endpoints) {
     let { collection, item } = shape(e.path);
     const s = segs(e.path);
-    if (!item && s.length > 2 && isParam(s[s.length - 2]) && e.method !== 'GET' && !endpoints.some((x) => x.path === e.path && x.method === 'GET') && !endpoints.some((x) => x.path.startsWith(e.path + '/'))) {
+    if (!item && s.length > 2 && isParam(s[s.length - 2]) && e.method !== 'GET' && !at.has('GET ' + key(e.path)) && !above.has(key(e.path))) {
       collection = '/' + s.slice(0, -2).join('/'); item = true;
       const r = get(collection); r.groups.add(e.groupLabel); r.ops.action.push(e); continue;
     }
     const r = get(collection);
     r.groups.add(e.groupLabel);
-    r.ops[kind(e, item)].push(e);
+    r.ops[kind(e, item, (where, m) => at.has(`${m} ${key(collection)}${where === 'one' ? '/{}' : ''}`))].push(e);
   }
   const all = [...res.values()];
   const byWord = (w) => {

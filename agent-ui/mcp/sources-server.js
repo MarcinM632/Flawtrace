@@ -7,10 +7,11 @@ const fs = require('fs');
 const path = require('path');
 const { serve, clip } = require('./stdio');
 const src = require('../lib/sources');
-const { loadFolder } = require('../lib/openapi');
+const openapi = require('../lib/openapi');
 
 const KNOWLEDGE = process.env.QA_KNOWLEDGE_DIR || src.knowledgeDir();
 const SPECS_DIR = process.env.QA_SPECS_DIR || src.SPECS_DIR;
+const loadFolder = (dir) => openapi.loadFolder(dir, src.read().api.baseUrl);
 let REPOS = [];
 try { REPOS = JSON.parse(process.env.QA_REPOS || '[]'); } catch (_) { REPOS = src.repoList(); }
 
@@ -152,7 +153,7 @@ serve(logged({
       handler: async (a) => {
         const tech = require('../lib/test-techniques');
         const eps = Array.isArray(a.endpoints) && a.endpoints.length === 1 && /^all$/i.test(a.endpoints[0]) ? 'all' : (a.endpoints || []);
-        const res = tech.build({ docs: tech.loadDocs(SPECS_DIR), endpoints: eps, models: Array.isArray(a.models) ? a.models : [], bva: Number(a.bva) === 3 ? 3 : 2, forms: Array.isArray(a.forms) ? a.forms : [] });
+        const res = tech.build({ docs: tech.loadDocs(SPECS_DIR, src.read().api.baseUrl), endpoints: eps, models: Array.isArray(a.models) ? a.models : [], bva: Number(a.bva) === 3 ? 3 : 2, forms: Array.isArray(a.forms) ? a.forms : [] });
         return clip(tech.render(res));
       },
     },

@@ -41,7 +41,7 @@ function tfmRender(){
   const p=TFM_PROJECTS.find(x=>x.key===tfmSel);
   $('#tfmProjects').innerHTML=TFM_PROJECTS.map(x=>`<button data-k="${x.key}" class="${x.key===tfmSel?'on':''}">${esc(x.label)}${x.total?`<span class="tfm-n">${x.total}</span>`:''}</button>`).join('');
   const body=$('#tfmBody');
-  if(!p){body.innerHTML='';return}
+  if(!p){body.innerHTML=`<div class="empty">${ico('gauge',28)}<b>No Jira project</b><span>Releases are read from Jira. Add its address, projects, e-mail and API token under Sources.</span></div>`;return}
   const versions=p.releases||[];
   if(versions.length&&(!tfmRelSel||!versions.some(v=>v.name===tfmRelSel))){
     tfmRelSel=(p.currentReleaseName&&versions.some(v=>v.name===p.currentReleaseName))?p.currentReleaseName:versions[0].name;

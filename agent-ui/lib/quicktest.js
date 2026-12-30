@@ -111,6 +111,8 @@ function gapsOf(j) {
   for (const n of m.notes || []) if (/^Stopped at/.test(n)) out.push({ what: 'More pages', why: n });
   const closed = (m.pages || []).filter((p) => p.error && !p.status);
   if (closed.length) out.push({ what: closed.slice(0, 5).map((p) => p.route).join(', ') + (closed.length > 5 ? ` and ${closed.length - 5} more` : ''), why: 'the page did not open' });
+  const busy = require('./explore-findings').limited(m);
+  if (busy.length) out.push({ what: busy.slice(0, 5).join(', ') + (busy.length > 5 ? ` and ${busy.length - 5} more` : ''), why: 'the application answered 429 (too many requests) to the pace of this test, so a part of these pages may be missing; raise its limit on the test environment to test all of them' });
   if (j.mode !== 'test' && (m.forms || []).length) out.push({ what: `${m.forms.length} form(s)`, why: 'the safe mode sends nothing; test them on a test environment' });
   const done = (j.forms && j.forms.forms) || [];
   for (const f of done) {

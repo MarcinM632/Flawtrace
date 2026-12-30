@@ -3,12 +3,14 @@ const path = require('path');
 const fs = require('fs');
 const { AGENTS_ROOT, AUTOTEST_REPO, ROOT } = require('./config');
 
+const product = (key) => require('./sources').productName(key);
 const AGENTS = {
   // Agenci analiz biorą klucz ticketu ALBO zwykły opis zadania. Bez klucza weryfikują opis z Jirą,
   // Confluence i kodem (patrz OVERRIDE) — brak ticketu nie jest powodem do przerwania.
-  core: { label: 'App A', dir: 'claudeAgent', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
-  svc: { label: 'App B', dir: 'claudeAgentB', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
-  mcp: { label: 'App C', dir: 'claudeAgentMcp', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
+  // One analysis agent per product (Jira project), called by its key: see productName in lib/sources.js.
+  core: { get label() { return product('core'); }, dir: 'claudeAgent', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
+  svc: { get label() { return product('svc'); }, dir: 'claudeAgentB', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
+  mcp: { get label() { return product('mcp'); }, dir: 'claudeAgentMcp', freeform: true, hint: 'Ticket key or task description', pattern: /^[\s\S]{3,300}$/ },
   // Static: recenzja samego taska (testowanie statyczne wg ISTQB) wobec istniejącego kodu i specyfikacji; nic nie uruchamia.
   static: {
     label: 'Static', dir: 'claudeAgentStatic', mode: 'static', freeform: true,

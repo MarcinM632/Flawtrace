@@ -293,6 +293,14 @@ function jiraProjectMap() {
   return out;
 }
 
+/**
+ * The three product agents have the same instructions; each works for one Jira project and is called by its key. Without
+ * Jira there is one product; the other two are offered only when they have a project (productUsed).
+ */
+const projectOf = (agent) => (jiraRest() ? jiraProjectKeys()[PRODUCT_AGENTS.indexOf(agent)] || '' : '');
+const productName = (agent) => projectOf(agent) || ['Product', 'Product 2', 'Product 3'][PRODUCT_AGENTS.indexOf(agent)] || agent;
+const productUsed = (agent) => PRODUCT_AGENTS.indexOf(agent) < 1 || !!projectOf(agent);
+
 /** An object whose keys and values are computed on every access, so a saved Sources change applies without a restart. */
 function liveMap(fn) {
   return new Proxy({}, {
@@ -762,14 +770,14 @@ function uploadSpec(name, text) {
 
 /** Specifications that have no address to download again: uploaded as a file, or observed by a Quick test. */
 const OWN_SPEC = /^(upload|observed)-[A-Za-z0-9._-]+\.json$/;
-const specFiles = () => catalogue().specs.filter((s) => OWN_SPEC.test(s.source + '.json')).map((s) => ({ name: s.source, title: s.title || '', operations: s.endpoints.length, webhooks: s.webhooks || 0, observed: s.source.startsWith('observed-') }));
+const specFiles = () => catalogue().specs.filter((s) => OWN_SPEC.test(s.source + '.json')).map((s) => ({ name: s.source, title: s.title || '', operations: s.endpoints.length, webhooks: s.webhooks || 0, observed: s.source.startsWith('observed-'), left: s.left || 0 }));
 function removeSpec(name) {
   if (!OWN_SPEC.test(name + '.json') || !fs.existsSync(path.join(SPECS_DIR, name + '.json'))) throw Object.assign(new Error('There is no such specification.'), { status: 404 });
   fs.rmSync(path.join(SPECS_DIR, name + '.json'));
 }
 
-const catalogue = () => openapi.loadFolder(SPECS_DIR);
-const specDocs = () => require('./test-techniques').loadDocs(SPECS_DIR);
+const catalogue = () => openapi.loadFolder(SPECS_DIR, read().api.baseUrl);
+const specDocs = () => require('./test-techniques').loadDocs(SPECS_DIR, read().api.baseUrl);
 /** The application model of the imported specifications (see lib/app-model.js). */
 function appModel() { const c = catalogue(); const m = require('./app-model'); const model = m.build(c.endpoints); return { ...model, titles: c.specs.map((s) => s.title).filter(Boolean), markdown: m.markdown(model, c.specs.map((s) => s.title).filter(Boolean).join(', ') || 'the application') }; }
 const apiReady = () => { const c = read(); return !!c.api.baseUrl && catalogue().endpoints.length > 0; };
@@ -815,7 +823,32 @@ function status() {
   };
 }
 
-/** Checks every configured connection and says what works. */
+/**
+ * Does the test environment answer, and does it take the authorization set here? An address that answers says nothing of
+ * either: a wrong path or an old token would be found in the middle of a run. So a list of the specification is read.
+ */
+async function checkApi(c) {
+  const base = c.api.baseUrl.replace(/\/+$/, ''), sign = c.api.authValue ? { [c.api.authHeader || 'Authorization']: c.api.authValue } : {};
+  const ask = (url, headers = {}) => fetch(url, { method: 'GET', signal: AbortSignal.timeout(15000), headers: { Accept: 'application/json', ...headers } });
+  const root = await ask(c.api.baseUrl, sign), cat = catalogue(), seen = /** @type {any[]} */ ([]);
+  for (const e of require('./load').plainReads(cat.endpoints, cat.specs.map((x) => ({ source: x.source, servers: x.servers })), c.api.baseUrl).slice(0, 3)) {
+    const r = await ask(base + e.path, sign).catch(() => null);
+    if (r) { seen.push({ path: e.path, status: r.status, page: r.ok && /text\/html/i.test(r.headers.get('content-type') || '') }); if (r.ok && !seen[seen.length - 1].page) break; }
+  }
+  if (!seen.length) return `Reachable, HTTP ${root.status}.${cat.endpoints.length ? '' : ' Add the specification of the API to check the authorization as well.'}`;
+  const good = seen.find((x) => x.status < 400 && !x.page), one = good || seen.find((x) => [401, 403].includes(x.status)) || seen.find((x) => x.status >= 500) || seen[0];
+  const said = `GET ${one.path} answers ${one.page ? 'a web page, not data' : one.status}`, no = (m) => { throw Object.assign(new Error(m), { friendly: m }); };
+  if (good) {
+    if (!c.api.authValue) return `Connected: ${said}.`;
+    const open = await ask(base + one.path).catch(() => null);
+    return open && [401, 403].includes(open.status) ? `Connected: ${said}, and the authorization is accepted.` : `Connected: ${said}, with or without the authorization.`;
+  }
+  if ([401, 403].includes(one.status)) return c.api.authValue ? no(`The address answers, but ${said}: the authorization set here is wrong, expired or has no access.`) : `Reachable, but ${said}. Set an authorization here, or the agents have to sign in themselves.`;
+  if (one.status >= 500) return no(`The address answers, but ${said}.`);
+  const at = cat.specs.flatMap((x) => x.servers || []).map((u) => { try { return new URL(u, base).pathname.replace(/\/+$/, ''); } catch (_) { return ''; } }).find((x) => x && !base.endsWith(x));
+  return no(`The address answers, but ${said}. Is the path in the address right?${at ? ` The specification says ${at}.` : ''}`);
+}
+
 /** What went wrong with Jira or Confluence, said so that a person knows what to fix. */
 function atlassianError(e, what, base) {
   const st = e && e.status;
@@ -827,6 +860,7 @@ function atlassianError(e, what, base) {
   return String(e && e.message || e);
 }
 
+/** Checks every configured connection and says what works. */
 async function test() {
   const c = read();
   const out = {};
@@ -849,7 +883,7 @@ async function test() {
     if (missing.length) throw Object.assign(new Error(''), { friendly: `Space ${missing.join(', ')} not found.` });
     return keys.length ? `Connected, space ${keys.join(', ')}.` : 'Connected.';
   });
-  if (c.api.baseUrl) await run('api', async () => { const r = await fetch(c.api.baseUrl, { method: 'GET', signal: AbortSignal.timeout(15000), headers: c.api.authValue ? { [c.api.authHeader || 'Authorization']: c.api.authValue } : {} }); return 'Reachable, HTTP ' + r.status; });
+  if (c.api.baseUrl) await run('api', () => checkApi(c));
   return { ...out, ...(await require('./inside').check(c)) };
 }
 
@@ -919,7 +953,7 @@ function brief(mode, { inside = false, time = '' } = {}) {
 
 module.exports = { atlassianUrl,
   apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch, specDocs,
-  adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, projectClause, jql,
+  adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, productName, productUsed, projectClause, jql,
   knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, gitTokenFor, repoToken, test, removeSpec, uploadSpec, view,
   SPECS_DIR, FILE,
 };

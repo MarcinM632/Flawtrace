@@ -111,7 +111,7 @@ const defects = require('./lib/defects').create({ testData, fileTo: () => { cons
   },
   endpoints: () => {
     const map = new Map();
-    try { for (const e of require('./lib/openapi').loadFolder(sources.SPECS_DIR).endpoints) map.set(e.name, e); } catch (_) { /* no specs */ }
+    try { for (const e of sources.catalogue().endpoints) map.set(e.name, e); } catch (_) { /* no specs */ }
     return map;
   },
   envCheck: (x) => require('./lib/env-check').check(x),
@@ -356,7 +356,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/admin/restart') { restartServer(res); return; }
     if (req.method === 'GET' && p === '/api/agents') {
       return json(res, 200, Object.entries(AGENTS).map(([key, a]) => ({
-        key, label: a.label, hint: a.hint, mode: a.mode || 'qa', freeform: !!a.freeform,
+        key, label: a.label, hint: a.hint, mode: a.mode || 'qa', freeform: !!a.freeform, ...(sources.productUsed(key) ? {} : { spare: true }),
         services: ['design', 'static', 'planning', 'analysis', 'implementation', 'completion'].includes(a.mode) ? [] : servicesFor(key),
         // Gdzie agent jest oczekiwany i gdzie szukamy wszystkich — bez tego UI może tylko
         // powiedzieć "niedostępny", a tester nie wie, którego katalogu brakuje.
@@ -482,7 +482,7 @@ const server = http.createServer(async (req, res) => {
       try {
         if (req.method === 'GET' && p === '/api/agent-routes') {
           const phases = Object.fromEntries(Object.entries(agentRoutes.PHASES).map(([k, ph]) => [k, { label: ph.label, def: ph.def,
-            agents: ph.allowed.filter((a) => AGENTS[a]).map((a) => ({ key: a, label: AGENTS[a].label, available: agentAvailable(AGENTS[a]) })) }]));
+            agents: ph.allowed.filter((a) => AGENTS[a]).map((a) => ({ key: a, label: AGENTS[a].label, available: agentAvailable(AGENTS[a]), ...(sources.productUsed(a) ? {} : { spare: true }) })) }]));
           const q = new URL(req.url, 'http://x').searchParams.get('url');
           return json(res, 200, { rules: agentRoutes.list(), phases, match: q ? agentRoutes.resolve(q) : null });
         }

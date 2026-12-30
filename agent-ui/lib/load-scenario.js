@@ -157,11 +157,11 @@ function draft(docs, endpoints, want, have = []) {
   const at = '/' + segs.map((x, i) => {
     if (!model.isParam(x)) return x;
     const list = '/' + segs.slice(0, i).join('/'), shape = list.replace(/\{[^}]*\}/g, '{}');
-    const from = [...have, ...steps].reverse().find((s) => { const h = plan.match(endpoints, s.method, String(s.path).replace(plan.PLACE, 'x')); return h && h.path.replace(/\{[^}]*\}/g, '{}') === shape && (s.method === 'POST' ? ix.creates.has(h) : s.method === 'GET' && method === 'GET'); });
+    const from = [...have, ...steps].reverse().find((s) => { const h = plan.match(endpoints, s.method, String(s.path).replace(plan.PLACE, 'x')); return h && h.path.replace(/\{[^}]*\}/g, '{}') === shape && (s.method === 'GET' ? method === 'GET' : ix.creates.has(h)); });
     if (from) return `{{${from.name}}}`;
     const r = ix.res.get(list), all = endpoints.find((y) => y.method === 'GET' && y.path === list);
     if (method === 'GET' && all && !/[{}]/.test(list) && !all.params.some((p) => p.required && p.in === 'query')) { const name = named(lastWord(list) + '-list'); steps.push({ name, method: 'GET', path: list, body: null, once: false }); return `{{${name}}}`; }
-    if (method === 'DELETE' && r && ix.creatable(r) && !/[{}]/.test(list)) { const d = draft(docs, endpoints, `POST ${r.ops.create[0].path}`, [...have, ...steps]); d.steps.forEach((s) => taken.add(s.name)); steps.push(...d.steps); notes.push(...d.notes); return `{{${d.steps[d.steps.length - 1].name}}}`; }
+    if (method === 'DELETE' && r && ix.creatable(r) && !/[{}]/.test(list)) { const d = draft(docs, endpoints, `${r.ops.create[0].method} ${r.ops.create[0].path}`, [...have, ...steps]); d.steps.forEach((s) => taken.add(s.name)); steps.push(...d.steps); notes.push(...d.notes); return `{{${d.steps[d.steps.length - 1].name}}}`; }
     notes.push(`${method} ${e.path}: put a real value in place of ${x}.`);
     return x;
   }).join('/');

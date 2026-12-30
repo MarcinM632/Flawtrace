@@ -12,7 +12,7 @@
 // <endpoint> to np. "post-orders" (metoda + ścieżka), cel (target) to identyfikator bez ostatniej części.
 const fs = require('fs');
 const path = require('path');
-const { deref, flat, requestBody } = require('./schema');
+const { byServer, deref, flat, isRecord, requestBody } = require('./schema');
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 const TECH = {
@@ -68,7 +68,8 @@ function endpointFields(o) {
     fields.push({
       name, in: where, required: !!required,
       type: s.type || (s.enum ? typeof s.enum[0] : s.properties ? 'object' : 'string'),
-      ...['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength', 'pattern', 'format', 'nullable', 'example', 'default']
+      ...(s.type || s.enum || s.properties ? {} : { untyped: true }), // any value may be right
+      ...['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'minLength', 'maxLength', 'pattern', 'format', 'nullable', 'example', 'default', 'writeOnly']
         .reduce((a, k) => (s[k] !== undefined ? { ...a, [k]: s[k] } : a), {}),
       ...(Array.isArray(s.enum) ? { enum: s.enum.slice(0, 50) } : {}),
       ...(s.type === 'object' || s.properties ? { schema: s } : {}),
@@ -79,8 +80,10 @@ function endpointFields(o) {
     const req = new Set(s.required || []);
     for (const [k, v] of Object.entries(s.properties || {})) {
       const name = prefix ? `${prefix}.${k}` : k;
-      const vs = flat(doc, v);
-      if ((vs.type === 'object' || vs.properties) && depth < 1) walk(vs, name, depth + 1, parentReq && req.has(k));
+      const vs = flat(doc, v), obj = vs.type === 'object' || vs.properties;
+      // What the application fills itself is no input, and another record is not a part of this one.
+      if (vs.readOnly || (!req.has(k) && (byServer(k, vs) || (k === 'id' && !prefix) || (obj && !req.size && isRecord(doc, vs))))) continue;
+      if (obj && depth < 1) walk(vs, name, depth + 1, parentReq && req.has(k));
       else add(name, v, parentReq && req.has(k), 'body');
     }
   };
@@ -110,6 +113,8 @@ function range(f) {
   return { lo: lo == null ? null : roundTo(lo, d), hi: hi == null ? null : roundTo(hi, d), st, d };
 }
 const FORMAT_OK = { email: 'qa@example.com', date: '2026-01-15', 'date-time': '2026-01-15T10:00:00Z', uuid: '3fa85f64-5717-4562-b3fc-2c963f66afa6', uri: 'https://example.com/a', url: 'https://example.com/a' };
+/** A text field that is a date by its name: specifications written from code often leave the format out. */
+const DATE_NAME = /(?:^|[_.-])(?:date|datetime|timestamp)$|[_-]at$|[a-z](?:Date|DateTime|Timestamp|At)$/;
 const FORMAT_BAD = { email: 'not-an-email', date: '2026-13-45', 'date-time': 'yesterday', uuid: 'not-a-uuid', uri: 'not a uri', url: 'not a url' };
 
 /** Typowa poprawna wartość pola (środek zakresu, przykład ze specyfikacji, pierwsza wartość enum). */
@@ -138,6 +143,7 @@ function validValue(f) {
   if (f.type === 'array') return [];
   if (f.type === 'object') return {};
   if (f.format && FORMAT_OK[f.format]) return FORMAT_OK[f.format];
+  if (!f.format && !f.pattern && f.maxLength == null && DATE_NAME.test(String(f.name || ''))) return FORMAT_OK['date-time'];
   const min = f.minLength || 0, max = f.maxLength == null ? 40 : f.maxLength;
   const len = Math.max(min, Math.min(max, 6));
   return 'qa'.repeat(len).slice(0, len) || (min === 0 ? 'qa'.slice(0, Math.max(0, Math.min(max, 2))) : '');
@@ -168,7 +174,7 @@ function fieldItems(epRef, ep, f, { bva = 2 } = {}) {
   } else if (f.type === 'boolean') {
     items.push(base('EP', 'wrong-type', { value: 'maybe', expect: 'reject', oracle: oracle('type=boolean') }));
   } else if (f.type === 'string') {
-    items.push(base('EP', 'wrong-type', { value: { unexpected: true }, expect: 'reject', oracle: oracle('type=string') }));
+    if (!f.untyped) items.push(base('EP', 'wrong-type', { value: { unexpected: true }, expect: 'reject', oracle: oracle('type=string') }));
     if (f.format && FORMAT_BAD[f.format]) items.push(base('EP', 'bad-format', { value: FORMAT_BAD[f.format], expect: 'reject', oracle: oracle(`format=${f.format}`) }));
   }
   if (f.required) {
@@ -502,12 +508,8 @@ function render(res) {
 }
 
 /** Surowe dokumenty OpenAPI z katalogu specyfikacji (te same pliki co openapi.loadFolder). */
-function loadDocs(dir) {
-  const out = [];
-  let files = [];
-  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'sources.json').sort(); } catch (_) { return out; }
-  for (const f of files) { try { out.push(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))); } catch (_) { /* zły plik: pomijamy */ } }
-  return out;
+function loadDocs(dir, base = '') {
+  return require('./openapi').readDocs(dir, base).filter((f) => f.doc && typeof f.doc === 'object').map((f) => f.doc); // zły plik: pomijamy
 }
 /** Modele reguł z WORK_DIR/technique-models.json (tablica albo { models: [...] }). */
 function loadModels(workDir) {
@@ -519,6 +521,6 @@ function loadModels(workDir) {
 
 module.exports = { fieldSelector, fieldName, fieldId,
   TECH, build, coverage, render, ciRefs, targetOf, loadDocs, loadModels,
-  endpointFields, flat, findOperation, operations, validValue, range, epSlug, formFields, formItems,
+  DATE_NAME, FORMAT_OK, endpointFields, flat, findOperation, operations, validValue, range, epSlug, formFields, formItems,
   decisionTable, stateMachine, pairwise, fieldItems,
 };

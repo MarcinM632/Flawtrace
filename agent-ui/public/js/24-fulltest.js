@@ -484,7 +484,7 @@ const arPick=k=>AR.sel[k]||(AR.match&&AR.match.agents[k])||arDefault(k);
 function arChosen(){const o={};for(const k of (FT.pick||[]))if(AR.phases&&AR.phases[k])o[k]=arPick(k);return o}
 function arSelect(k,val,attr){
   const ph=AR.phases[k];
-  return `<select ${attr} aria-label="${esc(ph.label)} agent"${ph.agents.length<2?' disabled':''}>${ph.agents.map(a=>`<option value="${esc(a.key)}"${a.key===val?' selected':''}${a.available?'':' disabled'}>${esc(a.label)}${a.available?'':' (not available)'}</option>`).join('')}</select>`;
+  return `<select ${attr} aria-label="${esc(ph.label)} agent"${ph.agents.filter(a=>!a.spare||a.key===val).length<2?' disabled':''}>${ph.agents.filter(a=>!a.spare||a.key===val).map(a=>`<option value="${esc(a.key)}"${a.key===val?' selected':''}${a.available?'':' disabled'}>${esc(a.label)}${a.available?'':' (not available)'}</option>`).join('')}</select>`;
 }
 /* The agent row of the form, one select per selected phase. */
 function arFormAgents(){
@@ -535,7 +535,7 @@ function arOpenForm(r){
   AR.edit=r||null;
   $('#arForm').hidden=false;$('#arErr').textContent='';
   $('#arAddr').value=r?r.address:($('#ftUrl').value.trim()||'');$('#arName').value=r?r.name||'':'';
-  $('#arPhases').innerHTML=Object.entries(AR.phases).map(([k,ph])=>`<label class="ft-ag"><span>${esc(ph.label)}</span><select data-ar-f="${k}" aria-label="${esc(ph.label)} agent"><option value="">Default (${esc(arLabel(arDefault(k)))})</option>${ph.agents.map(a=>`<option value="${esc(a.key)}"${r&&r.agents[k]===a.key?' selected':''}>${esc(a.label)}${a.available?'':' (not available)'}</option>`).join('')}</select></label>`).join('');
+  $('#arPhases').innerHTML=Object.entries(AR.phases).map(([k,ph])=>`<label class="ft-ag"><span>${esc(ph.label)}</span><select data-ar-f="${k}" aria-label="${esc(ph.label)} agent"><option value="">Default (${esc(arLabel(arDefault(k)))})</option>${ph.agents.filter(a=>!a.spare||(r&&r.agents[k]===a.key)).map(a=>`<option value="${esc(a.key)}"${r&&r.agents[k]===a.key?' selected':''}>${esc(a.label)}${a.available?'':' (not available)'}</option>`).join('')}</select></label>`).join('');
   $('#arAddr').focus();
 }
 $('#arAdd').onclick=()=>{if(AR.phases)arOpenForm(null)};

@@ -270,7 +270,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     const a = api(), eps = endpoints(), ix = plan.index(eps);
     return {
       base: baseOf(a), readOnly: !!a.readOnly, sets: data.sets, batches: data.batches, last, live: !!live,
-      resources: ix.all.filter(ix.creatable).map((r) => ({ path: r.path, name: r.name, removable: !!ix.item(r, 'delete') })).sort((x, y) => x.path.localeCompare(y.path)),
+      resources: ix.records.filter(ix.creatable).map((r) => ({ path: r.path, name: r.name, removable: !!ix.item(r, 'delete') })).sort((x, y) => x.path.localeCompare(y.path)),
       requests: eps.filter((e) => ['POST', 'PUT', 'PATCH'].includes(e.method)).map((e) => ({ endpoint: `${e.method} ${e.path}`, summary: e.summary })),
     };
   }

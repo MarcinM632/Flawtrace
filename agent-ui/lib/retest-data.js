@@ -71,7 +71,7 @@ function translator(pairs = []) {
 
 /** Learns the id of a record the replay has just made, from the answer of the run and the answer now. */
 function learn(tr, endpoint, at, was, now) {
-  if (endpoint.method !== 'POST') return;
+  if (endpoint.method !== 'POST' && endpoint.method !== 'PUT') return; // some APIs create with PUT; an id that is in the path already is no new record
   const s = model.segs(endpoint.path), name = s.filter((x) => !model.isParam(x)).pop() || '';
   const a = plan.idOf(was, { name }), b = plan.idOf(now, { name });
   if (a !== undefined && b !== undefined && !model.segs(at).includes(enc(a))) tr.add(`${String(at).split('?')[0]}/${enc(a)}`, a, b);

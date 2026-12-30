@@ -84,6 +84,19 @@ test('every tab opens without a JavaScript error and shows its view', { skip: !p
   assert.deepEqual(broken, [], broken.join('\n'));
 });
 
+test('one product and no Jira: nothing invented is shown, and each "?" stands at the words of its own field', { skip: !pw && 'no Playwright' }, async () => {
+  assert.deepEqual((await call('GET', '/api/agents')).data.filter((a) => ['core', 'svc', 'mcp'].includes(a.key)).map((a) => [a.label, !!a.spare]), [['Product', false], ['Product 2', true], ['Product 3', true]]);
+  assert.deepEqual((await call('GET', '/api/test-flow/monitor')).data.projects, [], 'no example projects');
+  const { page, errors } = await openApp();
+  const show = async (v) => { await page.evaluate((t) => showTab(t), v); await page.waitForTimeout(500); return page.locator('#view-' + v).innerText(); };
+  assert.match(await show('tfmonitor'), /No Jira project/);
+  assert.doesNotMatch(await show('bugs'), /Product [23]|App [ABC]/);
+  const wrong = await page.evaluate(() => [...document.querySelectorAll('label .tip')].filter((t) => { const l = t.closest('label'), f = l.querySelector('input:not([type=checkbox]):not([type=radio]),select,textarea'); return f && (f.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING); }).map((t) => t.closest('label').textContent.trim().slice(0, 40)));
+  assert.deepEqual(wrong, []);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
 test('a finished run shows its report, its skills and no error', { skip: !pw && 'no Playwright' }, async () => {
   const start = await call('POST', '/api/runs', { agent: 'planning', ticket: 'DEMO-1: registration with a password of at least 8 characters' });
   assert.equal(start.status, 201, JSON.stringify(start.data));

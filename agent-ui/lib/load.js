@@ -92,6 +92,19 @@ function judge(run, before) {
   return out;
 }
 
+/**
+ * GET endpoints of the specifications that can be called as they are: no value to fill in. What the API is about comes
+ * first: the lists with the most operations on their records (/projects before /admin/invites and /migration/status).
+ */
+function plainReads(endpoints, specs = [], base = '') {
+  // Several specifications: those that name another address are left out when one belongs to the address under test.
+  const at = (s) => [...(s.servers || []), s.url].filter((u) => /^https?:/i.test(u || '')), ours = (s) => at(s).some((u) => require('./inside').sameEnvironment(u, base));
+  const other = new Set(base && specs.some(ours) ? specs.filter((s) => at(s).length && !ours(s)).map((s) => s.source) : []);
+  const records = (e) => endpoints.filter((x) => x.path.startsWith(e.path + '/{')).length;
+  return endpoints.filter((e) => !other.has(e.source)).filter((e) => e.method === 'GET' && !/[{}]/.test(e.path) && !e.params.some((p) => p.required && p.in !== 'header'))
+    .map((e) => ({ path: e.path, summary: e.summary || '', n: records(e) })).sort((a, b) => b.n - a.n).slice(0, 200).map(({ path: p, summary }) => ({ path: p, summary }));
+}
+
 /** keep: the list of records that are on the environment (lib/test-data.js keeper), for scenarios that create some. */
 function create({ dataDir, api, endpoints = () => [], keep = null, lock = require('./env-lock'), worker = path.join(__dirname, 'load-worker.js'), stepMs = null }) {
   const file = path.join(dataDir, 'performance.json');
@@ -102,14 +115,6 @@ function create({ dataDir, api, endpoints = () => [], keep = null, lock = requir
   // Pushes test often: they must not crowd out the tests somebody started.
   const save = () => { let n = 0; runs = runs.filter((r) => !r.push || ++n <= KEEP / 2).slice(0, KEEP); try { require('./safe-write').safeWrite(file, JSON.stringify(runs)); } catch (_) { /* in memory still */ } };
   let live = null; // { run, proc, ended }
-
-  /** GET endpoints of the specifications that can be called as they are: no value to fill in. */
-  function suggestions(endpoints, specs = [], base = '') {
-    // Several specifications: those that name another address are left out when one belongs to the address under test.
-    const at = (s) => [...(s.servers || []), s.url].filter((u) => /^https?:/i.test(u || '')), ours = (s) => at(s).some((u) => require('./inside').sameEnvironment(u, base));
-    const other = new Set(base && specs.some(ours) ? specs.filter((s) => at(s).length && !ours(s)).map((s) => s.source) : []);
-    return endpoints.filter((e) => !other.has(e.source)).filter((e) => e.method === 'GET' && !/[{}]/.test(e.path) && !e.params.some((p) => p.required && p.in !== 'header')).slice(0, 200).map((e) => ({ path: e.path, summary: e.summary || '' }));
-  }
 
   /** push: { commit, branch, repo } when a push rule starts it; against: the result to compare with, else the last one. */
   function start(b, { push = null, against = null } = {}) {
@@ -180,7 +185,7 @@ function create({ dataDir, api, endpoints = () => [], keep = null, lock = requir
   function remove(id) { const r = runs.find((x) => x.id === id); if (!r) throw err('No such test', 404); if (live && live.run === r) throw err('Stop the test first.', 409); runs = runs.filter((x) => x !== r); save(); }
   /** The running test when it is over, records deleted. */
   const ended = () => (live ? live.ended : Promise.resolve(null));
-  return { ended, list: () => runs, remove, start, stop, suggestions };
+  return { ended, list: () => runs, remove, start, stop, suggestions: plainReads };
 }
 
-module.exports = { MIN_ANSWERS, cleanPath, create, judge, planOf, stepsFor };
+module.exports = { MIN_ANSWERS, cleanPath, create, judge, plainReads, planOf, stepsFor };

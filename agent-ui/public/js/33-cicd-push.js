@@ -243,7 +243,10 @@ function cxOpen(r, step = 1) {
   $w('cxName').value = r.name && r.name !== r.repo ? r.name : '';
   $w('cxSrc').innerHTML = '<option value="">Found by the address (automatic)</option>' + CI.push.repos.map((x) => `<option value="${esc(x.name)}">${esc(x.name)}${x.ready ? '' : ' (not cloned yet)'}</option>`).join('');
   $w('cxSrc').value = r.sourceRepo || '';
-  $w('cxFam').value = r.family || 'core';
+  // One product: nothing to choose. The agents are named after the Jira projects of Sources (loaded in 03-runs.js).
+  const fam = agents.filter((a) => ['core', 'svc', 'mcp'].includes(a.key) && (!a.spare || a.key === r.family));
+  $w('cxFam').innerHTML = fam.map((a) => `<option value="${esc(a.key)}">${esc(a.label)}</option>`).join('');
+  $w('cxFam').value = r.family || 'core'; $w('cxFamBox').hidden = fam.length < 2;
   $w('cxFailProb').checked = r.failOnProblems !== false;
   $w('cxWait').value = r.waitFor || 'review';
   $w('cxTok').value = ''; $w('cxTok').placeholder = r.statusTokenSet ? `saved (${r.statusTokenHint}), type to replace` : 'paste a token';
@@ -315,7 +318,7 @@ function cxBody() {
   const { password, ...login } = CX_LOGINS.body(); // an empty password keeps the saved one
   return {
     id: W.id || undefined, name: $w('cxName').value.trim() || $w('cxRepo').value, provider: W.prov, repo: $w('cxRepo').value,
-    branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value,
+    branches: some ? $w('cxBranches').value : '', sourceRepo: $w('cxSrc').value, checks, family: $w('cxFam').value || 'core',
     budgetUsd: $w('cxBudget').value, daily: $w('cxDaily').value, failOn: $w('cxFailOn').value, url: $w('cxUrl').value, userLabel: '', users: [], ...login,
     apiUrl: W.prov === 'gitlab' ? $w('cxApi').value : '', failOnProblems: $w('cxFailProb').checked, apiChanges: $w('cxApiChanges').value,
     autotests: { api: $w('cxAtApi').checked, ui: $w('cxAtUi').checked, delayMin: $w('cxDelay').value, impact: $w('cxAtImpact').checked, perf: $w('cxPerf').value ? { id: $w('cxPerf').value === 'set' ? '' : $w('cxPerf').value, onSlow: $w('cxPerfSlow').value, accounts: $w('cxPerfAcc').value } : null, apiFiles: [...document.querySelectorAll('#cxAtFiles input:checked')].map((c) => c.value) },

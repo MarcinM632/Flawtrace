@@ -103,6 +103,15 @@ test('defekty z mapy: 401 i zablokowane zapisy to nie defekty; dostępność raz
   assert.match(f.find((x) => x.kind === 'broken-link').title, /Link "Old" on \/ leads to 404 \(\/old\)/);
 });
 
+test('an application that limits the pace of the requests: no defect, but the report says that a part may be missing', () => {
+  const socket = "WebSocket connection to 'ws://h/ws' failed: Error during WebSocket handshake: Unexpected response code: 429";
+  const map = { pages: ['/', '/a', '/b', '/c'].map((route) => ({ route, a11y: [], loadMs: 100 })), api: [{ method: 'GET', path: '/api/x', statuses: { 200: 1, 429: 2 }, pages: ['/c'] }], failed: [], pageErrors: [], blockedWrites: [], console: [{ page: '/', text: socket }, { page: '/a', text: socket }, { page: '/b', text: 'boom' }] };
+  assert.deepEqual(xf.findings(map).map((x) => [x.kind, x.where]), [['console-error', '/b']]);
+  assert.deepEqual(xf.limited(map).sort(), ['/', '/a', '/c']);
+  const gaps = require('../lib/quicktest').gapsOf({ status: 'done', mode: 'safe', map, findings: [] });
+  assert.ok(gaps.some((g) => /429/.test(g.why) && /^\/, \/a, \/c$/.test(g.what)), JSON.stringify(gaps));
+});
+
 test('model z eksploracji: OpenAPI z ruchu działa w silniku technik i w katalogu specyfikacji; baza wiedzy w kanonicznym kształcie', () => {
   const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
   const em = require('../lib/explore-model');

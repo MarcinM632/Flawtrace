@@ -3,7 +3,7 @@
 // requests is lib/test-data.js.
 const model = require('./app-model');
 const tech = require('./test-techniques');
-const { FORM, MULTI, alternatives, isJson, requestBody } = require('./schema');
+const { FORM, MULTI, alternatives, byServer, isJson, isRecord, requestBody } = require('./schema');
 const { SECRET_FIELD } = require('./secrets');
 
 const MAX_STEPS = 20, MAX_COUNT = 100, MAX_TOTAL = 300, MAX_BODY = 50000;
@@ -33,8 +33,9 @@ function index(endpoints) {
   for (const r of g.all) for (const e of r.ops.create) creates.set(e, r);
   // POST /customers/{id}/orders without a list of its own looks like an action, yet it makes an order when /orders exists.
   for (const r of g.all) for (const e of r.ops.action) {
-    const name = model.label(e.path);
-    if (e.method === 'POST' && g.res.has('/' + name)) creates.set(e, { path: e.path, name, ops: { create: [e], read: [], delete: [] } });
+    const name = model.label(e.path), top = g.res.get('/' + name);
+    const makes = e.method === 'POST' ? e.answers !== 'message' : e.method === 'PUT' && e.answers === 'created';
+    if (makes && top && top !== r && !model.shape(e.path).item) creates.set(e, { path: e.path, name, ops: { create: [e], list: [], read: [], delete: [] } });
   }
   /** { path, param, own }: own is false for /customers/{id}/orders whose orders are deleted at /orders/{id}. */
   const item = (r, kind) => {
@@ -43,7 +44,9 @@ function index(endpoints) {
     const top = g.all.find((x) => x !== r && x.path === '/' + r.name && x.ops[kind][0]);
     return top ? { path: top.path, param: model.segs(top.ops[kind][0].path).pop().slice(1, -1), own: false } : null;
   };
-  return { ...g, creates, item, creatable: (r) => !!(r && r.ops.create.length && !(SESSION.test(r.name) && !item(r, 'read') && !item(r, 'delete'))) };
+  // The resources, and the records that only an address under another one makes.
+  const records = [...new Set([...g.all, ...creates.values()])];
+  return { ...g, creates, records, item, creatable: (r) => !!(r && r.ops.create.length && !(SESSION.test(r.name) && !item(r, 'read') && !item(r, 'delete'))) };
 }
 
 /* ------------------------------------------------ created record ------------------------------------------------ */
@@ -84,7 +87,7 @@ function where(items, at, id, sent) {
 /* ------------------------------------------------ values ------------------------------------------------ */
 const typeOf = (s) => (Array.isArray(s.type) ? s.type.find((t) => t !== 'null') : s.type) || (s.properties ? 'object' : s.items ? 'array' : 'string');
 const REF = /^(.+?)(?:_id|_ids|-id|Id|Ids|ID|IDs)$/;
-const FIT = /** @type {Array<[RegExp, string]>} */ ([[/phone|mobile|^tel/i, '+48600100200'], [/country/i, 'PL'], [/currency/i, 'EUR'], [/zip|postal/i, '00-001'], [/locale|language|^lang$/i, 'en']]);
+const FIT = /** @type {Array<[RegExp, string]>} */ ([[/phone|mobile|^tel/i, '+48600100200'], [/country/i, 'PL'], [/currency/i, 'EUR'], [/zip|postal/i, '00-001'], [/locale|language|^lang$/i, 'en'], [/colou?r/i, '#336699']]);
 /** Values for a field with a pattern: the first that fits is taken. */
 const TRY = ['qa', 'QA', 'Test', '1', '10', '1000', '123456789', '123456789012345678', 'https://example.com/a', 'qa@example.com', '2026-01-15', '10:00', '1.0.0', '1.00', 'PL', 'EUR', 'en-GB', '00-001', '+48600100200', '#336699', '3fa85f64-5717-4562-b3fc-2c963f66afa6', '3fa85f6457174562b3fc2c963f66afa6', '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b', '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08', 'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'];
 const fits = (s, v) => (s.maxLength == null || v.length <= s.maxLength) && (s.minLength == null || v.length >= s.minLength) && !(s.pattern && !safeTest(s.pattern, v));
@@ -95,12 +98,12 @@ function text(name, s, note, owner = '') {
   if (s.enum && s.enum.length) return tech.validValue(s);
   const past = /birth|dob|born/i.test(name), late = /(^|[_a-z])(end|to|until|expir|due|valid)/i.test(name);
   if (s.format === 'date') return past ? '1990-01-15' : `{{today+${late ? 8 : 1}}}`;
-  if (s.format === 'date-time') return past ? '1990-01-15T10:00:00Z' : `{{today+${late ? 8 : 1}}}T10:00:00Z`;
+  if (s.format === 'date-time' || (!s.format && !s.pattern && !s.enum && s.example === undefined && s.maxLength == null && tech.DATE_NAME.test(name))) return past ? '1990-01-15T10:00:00Z' : `{{today+${late ? 8 : 1}}}T10:00:00Z`;
   const ex = s.example !== undefined ? s.example : Array.isArray(s.examples) ? s.examples[0] : undefined;
   const room = s.maxLength == null ? 200 : s.maxLength;
   if ((s.format === 'email' || /e-?mail/i.test(name)) && !s.pattern && room >= 24) return 'qa-{{unique}}@example.com';
   if (s.format === 'password' || /pass(word|wd)/i.test(name)) return ex !== undefined ? ex : 'Test-{{unique}}-Aa1!';
-  if (!s.format && !s.pattern && !FIT.some(([re]) => re.test(name)) && /name|title|login|code|sku|slug|label|number|subject|description/i.test(name)) {
+  if (!s.format && !s.pattern && !FIT.some(([re]) => re.test(name)) && /name|title|login|code|sku|slug|label|number|subject|description|comment|message|summary|^notes?$|^text$|^content$/i.test(name)) {
     const words = ex !== undefined ? String(ex) : 'Test ' + (/^(name|title)$/i.test(name) && owner ? model.words(owner) : model.words(name)).join(' ');
     for (const v of /user|login|code|sku|slug|number/i.test(name) ? ['qa-{{unique}}', '{{unique}}'] : [`${words} {{unique}}`, '{{unique}}']) if (v.replace('{{unique}}', 'ft0000-100').length <= room) return v;
   }
@@ -132,6 +135,8 @@ function draft(docs, endpoints, want, have = []) {
     const base = n; for (let i = 2; taken.has(n) || RESERVED.test(n); i++) n = `${base}-${i}`;
     taken.add(n); return n;
   };
+  /** The resource whose records carry this word. /tasks may only read while PUT /projects/{id}/tasks makes the tasks. */
+  const maker = (word) => ix.records.filter((r) => ix.creatable(r) && !open.has(r.path) && model.singular(r.name) === model.singular(word)).sort((a, b) => model.segs(a.path).length - model.segs(b.path).length)[0];
   /** The placeholder of a record of this resource, drafted first when the set has none yet. */
   const refTo = (r) => {
     if (!r || !ix.creatable(r)) return null;
@@ -146,7 +151,7 @@ function draft(docs, endpoints, want, have = []) {
     const path = '/' + s.map((x, i) => {
       if (!model.isParam(x)) return x;
       const name = x.slice(1, -1), parent = ix.res.get('/' + s.slice(0, i).join('/')), m = name.match(REF);
-      const v = refTo(parent) || (m && refTo(ix.byWord(model.words(m[1]).join(''))));
+      const v = refTo(parent) || (m && refTo(ix.byWord(model.words(m[1]).join('')))) || refTo(maker(m ? m[1] : name)) || (i && !model.isParam(s[i - 1]) ? refTo(maker(s[i - 1])) : null);
       if (!v) notes.add(`${e.method} ${e.path}: put a real value in place of ${x}.`);
       return v || x;
     }).join('/');
@@ -181,20 +186,21 @@ function draft(docs, endpoints, want, have = []) {
     if (t === 'object') {
       if (depth > 5) return {};
       const req = new Set(s.required || []), out = {};
-      for (const [k, v] of Object.entries(s.properties || {})) {
-        const f = tech.flat(doc, v);
-        if (f.readOnly) continue;
+      const props = Object.entries(s.properties || {}).map(([k, v]) => ({ k, v, f: tech.flat(doc, v) })).filter(({ k, f }) => !f.readOnly && (req.has(k) || (!byServer(k, f) && (k !== 'id' || depth)))); // the rest is filled by the application
+      // Where nothing is marked as required, the fields that may not be empty are the needed ones, and a body of nothing but references needs those.
+      const must = req.size ? req : new Set(props.filter(({ f }) => f.minLength > 0 || f.minItems > 0).map(({ k }) => k));
+      const isRef = ({ k }) => REF.test(k) || (k === 'id' && depth > 0 && !!name), onlyRefs = !req.size && !depth && props.length > 0 && props.every(isRef);
+      for (const { k, v, f } of props) {
         const m = k.match(REF), idOfParent = k === 'id' && depth > 0 && name;
-        if (k === 'id' && !depth && !req.has(k)) continue; // the application gives it
         if (m || idOfParent) {
           const target = ix.byWord(model.words(m ? m[1] : name).join(''));
           const inSet = target && (byPath.has(target.path) || counts.has(target.path));
-          if (!req.has(k) && !inSet) continue;
-          const ref = refTo(target);
+          if (!req.has(k) && !inSet && !onlyRefs) continue;
+          const ref = refTo(target) || refTo(maker(m ? m[1] : name));
           if (ref) { out[k] = typeOf(f) === 'array' ? [ref] : ref; continue; }
-          if (!req.has(k)) continue;
+          if (!req.has(k) && !onlyRefs) continue;
           notes.add(`${where}: "${k}" needs the id of a record that exists; enter it.`);
-        } else if (!req.has(k) && (req.size || (depth > 2 && ['object', 'array'].includes(typeOf(f))))) continue;
+        } else if (!must.has(k) && (must.size || (['object', 'array'].includes(typeOf(f)) && (depth > 2 || isRecord(doc, f) || (typeOf(f) === 'object' && !f.properties && !f.oneOf && !f.anyOf))))) continue;
         out[k] = sample(doc, v, k, depth + 1, e);
       }
       return out;
@@ -208,7 +214,7 @@ function draft(docs, endpoints, want, have = []) {
     return tech.validValue({ ...s, type: t, name });
   };
   for (const w of want) {
-    if (w.path) { const r = ix.res.get(w.path); if (!ix.creatable(r)) throw err(`The specification has no way to create ${String(w.path).slice(0, 80)}.`); if (!byPath.has(w.path)) add(r.ops.create[0], r); } else {
+    if (w.path) { const r = ix.res.get(w.path) || ix.records.find((x) => x.path === w.path); if (!ix.creatable(r)) throw err(`The specification has no way to create ${String(w.path).slice(0, 80)}.`); if (!byPath.has(w.path)) add(r.ops.create[0], r); } else {
       const [m, p] = String(w.endpoint || '').split(' ');
       const e = endpoints.find((x) => x.method === m && x.path === p);
       if (!e || !['POST', 'PUT', 'PATCH'].includes(m)) throw err('Choose a request of the specification that writes data.');

@@ -873,10 +873,10 @@
       <details class="qt-more"><summary>Sign-in and options</summary>
         <div class="qt-grid">
           <label><span>User name or e-mail</span><input id="qtUser" autocomplete="off"></label>
-          <label><span>Password</span><input id="qtPass" type="password" autocomplete="new-password"></label>
+          <label><span id="qtPassL">Password</span><input id="qtPass" type="password" autocomplete="new-password"></label>
           <label><span>Pages to explore</span><input id="qtPages" type="number" min="1" max="60" value="25"></label>
         </div>
-        <p class="help">The password is used only during this test and is never saved.</p>
+        <p class="help" data-for="qtPassL">The password is used only during this test and is never saved.</p>
       </details>
       <fieldset class="qt-mode">
         <label><input type="radio" name="qtMode" value="safe" checked> <span><b>Safe</b> — explore and find defects; nothing is sent to the application (writes are blocked, except signing in and keeping the session alive)</span></label>
@@ -912,12 +912,12 @@
       <details class="qt-more"><summary>Sign-in, and if the chat is not found</summary>
         <div class="qt-grid">
           <label><span>User name or e-mail</span><input id="aiUser" autocomplete="off"></label>
-          <label><span>Password</span><input id="aiPass" type="password" autocomplete="new-password"></label>
+          <label><span id="aiPassL">Password</span><input id="aiPass" type="password" autocomplete="new-password"></label>
           <label><span>Seconds to wait for a reply</span><input id="aiWait" type="number" min="10" max="180" value="60"></label>
           <label><span>Chat button (CSS selector)</span><input id="aiSelL" placeholder="#chat-launcher"></label>
           <label><span>Message field (CSS selector)</span><input id="aiSelI" placeholder="textarea.chat-input"></label>
         </div>
-        <p class="help">The password is used only during this test and is never saved.</p>
+        <p class="help" data-for="aiPassL">The password is used only during this test and is never saved.</p>
       </details>
       <fieldset class="qt-mode"><label><input type="checkbox" id="aiConfirm"> I may test this assistant: the test sends it about 15–40 messages (each can cost its owner a model call) and creates conversations</label></fieldset>
       <button class="btn" type="submit" id="aiGo"><svg width="14" height="14"><use href="#i-play"/></svg> Test the assistant</button>
@@ -1098,7 +1098,7 @@
         <div class="cx-grid">
           <div class="cx-field"><span class="cx-lbl">Name</span><input id="cxName" maxlength="60" placeholder="the repository name"></div>
           <div class="cx-field"><span class="cx-lbl">Code for the agents</span><select id="cxSrc"></select></div>
-          <div class="cx-field"><span class="cx-lbl">Code family (Whitebox)</span><select id="cxFam"><option value="core">App A</option><option value="svc">App B</option><option value="mcp">App C</option></select></div>
+          <div class="cx-field" id="cxFamBox"><span class="cx-lbl">Product (Whitebox)</span><select id="cxFam"></select></div>
         </div>
         <label class="cx-radio"><input type="checkbox" id="cxFailProb" checked> Mark the commit as failed when the agents find problems</label>
       </details>

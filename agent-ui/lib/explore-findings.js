@@ -5,6 +5,9 @@
 const SLOW_PAGE_MS = 3000;
 const SLOW_API_MS = 2000;
 
+/** The application limits how many requests it takes in a time, and the pace of the test reached that: no defect (see limited). */
+const TOO_MANY = /\b429\b|too many requests/i;
+
 const NOT_FOUND = /\b404\b|\bnot found\b|no such page|does ?n[o'’]t exist|nie znaleziono|nie istnieje|\boops\b|can.?t (seem to )?find/i;
 /** The server says 404 for this address, and still a real page is drawn there (map.notFound: what a wrong address shows). */
 function worksAnyway(p, nf) {
@@ -54,10 +57,11 @@ function findings(map) {
   // The exploration stops writes. An error on such a page may be the answer to that, so the finding says it.
   const ours = (pages) => { const w = [...new Set((map.blockedWrites || []).filter((b) => pages.includes(b.page)).map((b) => `${b.method} ${b.path}`))]; return w.length ? ` (The test blocked ${w.slice(0, 3).join(', ')} here, which may be the cause.)` : ''; };
   const byText = new Map(), plain = (t) => String(t).replace(/https?:\/\/\S+/g, '').replace(/\d+/g, '#').slice(0, 160);
-  for (const c of map.console || []) { const k = plain(c.text); if (!byText.has(k)) byText.set(k, { text: c.text, pages: [] }); if (!byText.get(k).pages.includes(c.page)) byText.get(k).pages.push(c.page); }
+  const heard = (map.console || []).filter((c) => !TOO_MANY.test(c.text));
+  for (const c of heard) { const k = plain(c.text); if (!byText.has(k)) byText.set(k, { text: c.text, pages: [] }); if (!byText.get(k).pages.includes(c.page)) byText.get(k).pages.push(c.page); }
   const wide = new Set();
   for (const [k, m] of byText) if (m.pages.length > 2) { wide.add(k); add({ kind: 'console-error', severity: 'Minor', title: `The same console error on ${m.pages.length} pages`, where: m.pages.slice(0, 12).join(', ') + (m.pages.length > 12 ? ', …' : ''), detail: m.text + ours(m.pages), evidence: m.text, screenshot: (pageOf(m.pages[0]) || {}).screenshot }); }
-  for (const c of map.console || []) { if (wide.has(plain(c.text))) continue; if (!byPage.has(c.page)) byPage.set(c.page, []); byPage.get(c.page).push(c.text); }
+  for (const c of heard) { if (wide.has(plain(c.text))) continue; if (!byPage.has(c.page)) byPage.set(c.page, []); byPage.get(c.page).push(c.text); }
   for (const [pg, list] of byPage) add({ kind: 'console-error', severity: 'Minor', title: `Console error${list.length > 1 ? 's' : ''} on ${pg}`, where: pg, detail: list.slice(0, 5).join(' | ') + ours([pg]), evidence: list.slice(0, 5).join('\n'), screenshot: pageOf(pg) && pageOf(pg).screenshot });
   if (wrongStatus.length) { const w = [...new Set(wrongStatus)]; add({ kind: 'wrong-status', severity: 'Minor', title: `${w.length} page(s) work, but the server answers 404 for their address`, where: w.join(', '), detail: 'A search engine, a monitor or a preview of the link takes such a page for a missing one.', evidence: w.map((x) => `GET ${x} → 404`).join('\n') }); }
   // 5. Dostępność: jedna pozycja na regułę i element (ten sam element w menu na każdej stronie to jeden problem).
@@ -86,4 +90,11 @@ function findings(map) {
   return out.sort((a, b) => order[a.severity] - order[b.severity]);
 }
 
-module.exports = { findings, worksAnyway, SLOW_PAGE_MS, SLOW_API_MS };
+/** The pages on which the application answered "too many requests" to the test: what they show may be incomplete. */
+function limited(map) {
+  const pages = new Set([...(map.console || []).filter((c) => TOO_MANY.test(c.text)), ...(map.failed || []).filter((f) => f.status === 429)].map((x) => x.page).filter(Boolean));
+  for (const a of map.api || []) if ((a.statuses || {})[429]) for (const p of a.pages || []) pages.add(p);
+  return [...pages];
+}
+
+module.exports = { findings, limited, worksAnyway, SLOW_PAGE_MS, SLOW_API_MS };

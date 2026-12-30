@@ -865,7 +865,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       // przez lib/test-techniques.js ze specyfikacji i z WORK_DIR/technique-models.json, sprzeczności z wyrocznią.
       try {
         const oracle = require('./design-oracle');
-        const ctx = oracle.context({ ticket, notes, workDir, specsDir: sources.SPECS_DIR, bugs: bugsLib.bugs, knowledgeDir: sources.knowledgeDir() });
+        const ctx = oracle.context({ ticket, notes, workDir, docs: sources.specDocs(), bugs: bugsLib.bugs, knowledgeDir: sources.knowledgeDir() });
         const od = oracle.audit(meta.report, ctx);
         meta.traceability = od.traceability;
         meta.techniques = od.techniques;

@@ -48,7 +48,7 @@ if (process.env.QA_CLOCK_MARK) try {
 } catch (_) { /* the run says that the setting is wrong */ }
 const timeHeaders = () => (clock ? clock.headers() : {});
 
-const cat = loadFolder(SPECS_DIR);
+const cat = loadFolder(SPECS_DIR, BASE);
 const byName = new Map(cat.endpoints.map((e) => [e.name, e]));
 let seq = 0;
 const called = new Map(); // endpoint name -> number of calls
@@ -263,7 +263,7 @@ serve({
         if (!BASE) throw new Error('No base address of the test environment. Set it in the Sources tab.');
         const tech = require('../lib/test-techniques');
         const exec = require('../lib/technique-exec');
-        const docs = tech.loadDocs(SPECS_DIR);
+        const docs = tech.loadDocs(SPECS_DIR, BASE);
         const ids = (Array.isArray(a.ids) ? a.ids : []).map(String);
         const epFromIds = tech.operations(docs).filter((o) => ids.some((id) => id.split(':')[1] === tech.epSlug(o.method, o.path))).map((o) => `${o.method} ${o.path}`);
         const eps = [...new Set([...(Array.isArray(a.endpoints) ? a.endpoints : []), ...epFromIds])];

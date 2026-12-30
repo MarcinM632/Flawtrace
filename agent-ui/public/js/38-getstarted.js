@@ -125,7 +125,7 @@ function gsPane(k){
         <button type="button" class="go" id="gsKeyGo" ${GS.busy.ai?'disabled':''}>${GS.busy.ai?'Connecting':'Connect'}</button>
         <details class="gs-how"><summary>Get a key</summary>
           <p class="gs-note">${GS_KEYS.map(x=>`<a href="${x.url}" target="_blank" rel="noopener">${x.name}</a>`).join(', ')}. A subscription is not an API key.</p>
-          <ol class="gs-note gs-steps"><li>Open the link and sign in (or create a developer account).</li><li>Add credit or a payment method there: the provider bills each run by use, not Flawtrace.</li><li>Create a key, copy it and paste it above.</li></ol>
+          <ol class="gs-note gs-list"><li>Open the link and sign in (or create a developer account).</li><li>Add credit or a payment method there: the provider bills each run by use, not Flawtrace.</li><li>Create a key, copy it and paste it above.</li></ol>
           <p class="gs-note">Set a monthly limit under Settings &rarr; AI provider, so a run never costs more than you planned.</p></details>
       </div>
       ${gsMsg('ai')}

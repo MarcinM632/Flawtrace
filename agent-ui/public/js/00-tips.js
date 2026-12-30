@@ -40,8 +40,10 @@
       const html=h.innerHTML.trim();
       const t=targetOf(h);
       if(!t||!html){if(html)(window.__tipOrphans=window.__tipOrphans||[]).push(html.slice(0,80));h.remove();continue}
-      const old=t.querySelector(':scope > .tip');
-      if(old)old.dataset.tip+= '<br><br>'+html; else t.appendChild(makeTip(html));
+      /* A label with its field inside: the button goes next to the words, not under the field. */
+      const at=(t.matches('label')&&t.querySelector('input:not([type=checkbox]):not([type=radio]),select,textarea')&&t.querySelector(':scope > span'))||t;
+      const old=at.querySelector(':scope > .tip');
+      if(old)old.dataset.tip+= '<br><br>'+html; else at.appendChild(makeTip(html));
       h.remove();
     }
   }

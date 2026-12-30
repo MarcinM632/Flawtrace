@@ -42,6 +42,18 @@ function flat(doc, schema, depth = 0) {
   return s;
 }
 
+/**
+ * A field the application fills itself. Often one schema describes both what is sent and what comes back, without
+ * readOnly, and only the name or the words tell: `created`, "You cannot change this value." A field that cannot be
+ * changed later is still sent when the record is made.
+ */
+const STAMP = /^(?:last_?)?(?:created|updated|deleted|modified|changed)_?(?:at|by|on|date|time|timestamp)?$/i;
+const FILLED = /\b(?:cannot|can not|can't) (?:be )?(?:change|set|modif|edit)|\bread[- ]?only\b|\bonly (?:be )?read\b|\bsystem[- ]controlled\b|\b(?:set|calculated|computed|generated) (?:by the (?:server|system|application)|per|automatically)\b|\bonly (?:be )?(?:present|populated|returned) when\b/i;
+const LATER = /\b(?:after|afterwards|later|once|anymore)\b/i;
+const byServer = (name, s) => { const d = String((s && s.description) || ''); return !!s && (s.readOnly === true || STAMP.test(name) || (FILLED.test(d) && !LATER.test(d))); };
+/** True for an object (or a list of objects) with an id of its own: another record, not a part of this one. */
+const isRecord = (doc, s) => { const o = s && s.type === 'array' ? flat(doc, s.items) : s; return !!(o && o.properties && o.properties.id); };
+
 /* ------------------------------------------------ request bodies ------------------------------------------------ */
 const FORM = 'application/x-www-form-urlencoded', MULTI = 'multipart/form-data';
 const isJson = (t) => /[/+]json\b/i.test(t) || /^(\*|application)\/\*/.test(t); // "anything" takes JSON too
@@ -113,4 +125,4 @@ const withBody = (headers, enc) => ({ ...(enc.drop ? Object.fromEntries(Object.e
 const wire = (b) => (b && (!isJson(b.type) || b.type !== 'application/json') ? { contentType: b.type, ...(b.deep.length ? { deep: b.deep } : {}), ...(b.files.length ? { files: b.files } : {}) } : {});
 const howOf = (e) => ({ type: (e && e.contentType) || '', deep: (e && e.deep) || [], files: (e && e.files) || [] });
 
-module.exports = { FORM, MULTI, alternatives, deref, encode, flat, howOf, isJson, requestBody, wire, withBody };
+module.exports = { FORM, MULTI, alternatives, byServer, deref, encode, flat, howOf, isJson, isRecord, requestBody, wire, withBody };
