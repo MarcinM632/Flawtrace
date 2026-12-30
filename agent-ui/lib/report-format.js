@@ -236,6 +236,8 @@ function loadCalls(workDir) {
 }
 
 const REF_RE = /\[(c\d+(?:\s*[,;]\s*c\d+)*)\]/g;
+/** "a password of 73 bytes": the call holds the text of that length, not the number. */
+const LENGTH_RE = /(\d+)(?=[\s-]*(?:×|x\s|(?:two-byte |one-byte |ASCII |identical )?(?:bytes?|characters?|chars?|letters?|digits?|signs?|bajt\w*|znak\w*|liter\w*|cyfr\w*)\b))/gi;
 /** Liczby z wywołania (wejście i odpowiedź). */
 function callNumbers(text) {
   const out = new Set();
@@ -275,7 +277,8 @@ function auditCallRefs(claims, calls) {
     refs.filter((r) => !calls.has(r)).forEach((r) => unknown.add(r));
     if (!known.length || /OCZEKIWANO|wylicz|oczekiw|expected|computed|suma\b/i.test(line)) continue;
     const have = new Set(known.flatMap((r) => [...callNumbers(calls.get(r))]));
-    const absent = lineNumbers(line).filter((n) => !have.has(n) && !have.has(Math.abs(n)));
+    const sizes = new Set(known.flatMap((r) => { try { return [...require('./exact-text').counts(JSON.parse(calls.get(r)))]; } catch (_) { return []; } }));
+    const absent = lineNumbers(line.replace(LENGTH_RE, (n) => (sizes.has(Number(n)) ? ' ' : n))).filter((n) => !have.has(n) && !have.has(Math.abs(n)));
     if (absent.length) missing.push(`${line.trim().slice(0, 90)} → ${absent.slice(0, 4).join(', ')} not in ${known.join(', ')}`);
   }
   if (unknown.size) issues.push({ code: 'unknown-call-ref', items: [...unknown], text: `The report cites call reference(s) this run never made: ${[...unknown].join(', ')}` });

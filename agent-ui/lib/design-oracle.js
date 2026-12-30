@@ -78,6 +78,7 @@ function readTexts(dir, max = 4e6) {
   }
   return acc;
 }
+const fileText = (dir, name) => { try { return dir ? fs.readFileSync(path.join(dir, name), 'utf8') : ''; } catch (_) { return ''; } };
 /**
  * Wszystko, z czym aplikacja porównuje odwołania. Każde pole opcjonalne: brak danego źródła oznacza, że odwołania
  * tego rodzaju są "unchecked" (nie da się ich sprawdzić), a nie błędne.
@@ -97,7 +98,7 @@ function context({ ticket = '', notes = '', workDir = '', specsDir = '', docs = 
     texts, hasTicket: !!(ticket || '').trim() || /[A-Z][A-Z0-9_]+-\d+/.test(texts),
     docs: docsList, endpoints: eps, bugs: bugs || [], kb, hasKb: Object.keys(kb).length > 0,
     models: models || (workDir ? tech.loadModels(workDir) : []),
-    staticText: (() => { try { return workDir ? fs.readFileSync(path.join(workDir, 'static-review.md'), 'utf8') : ''; } catch (_) { return ''; } })(),
+    staticText: fileText(workDir, 'static-review.md'), whiteboxText: fileText(workDir, 'whitebox-findings.md'),
   };
 }
 
@@ -137,16 +138,42 @@ function resolveRef(ref, ctx) {
     const ok = ctx.endpoints.some((e) => String(e.name || '').toLowerCase().replace(/[^a-z0-9]/g, '') === id);
     return { ref: r, kind: 'spec', status: ok ? 'resolved' : 'unchecked' };
   }
-  if (/^[A-Z][A-Z0-9_]+-\d+$/.test(r)) {
+  // A ticket, alone or with the place in it: "SHOP-1 acceptance criterion 2", "SHOP-1 AC3", 'SHOP-1 "the sentence"'.
+  if ((m = r.match(/^([A-Z][A-Z0-9_]+-\d+)(?:$|[\s:(])/))) {
     if (!ctx.hasTicket) return { ref: r, kind: 'ticket', status: 'unchecked' };
-    return { ref: r, kind: 'ticket', status: has(ctx.texts, r) ? 'resolved' : 'unresolved', ...(has(ctx.texts, r) ? {} : { why: `${r} is neither the tested ticket nor in the downloaded material` }) };
+    return { ref: r, kind: 'ticket', status: has(ctx.texts, m[1]) ? 'resolved' : 'unresolved', ...(has(ctx.texts, m[1]) ? {} : { why: `${m[1]} is neither the tested ticket nor in the downloaded material` }) };
+  }
+  // A finding of an earlier phase of the same test: "static #3", "whitebox #1".
+  if ((m = r.match(/^(static|whitebox)\s*(?:finding\s*)?#?\s*(\d+)$/i))) {
+    const kind = m[1].toLowerCase(), text = ctx[kind + 'Text'];
+    if (!text) return { ref: r, kind, status: 'unchecked' };
+    const ok = new RegExp(`^(?:#+\\s*)?${m[2]}[.)]\\s`, 'm').test(text), cut = /…\s*$/m.test(text);
+    return { ref: r, kind, status: ok ? 'resolved' : cut ? 'unchecked' : 'unresolved', ...(ok || cut ? {} : { why: `the ${m[1]} report has no finding ${m[2]}` }) };
   }
   return { ref: r, kind: 'unknown', status: 'unresolved', why: 'not a known kind of source (ticket key, conf:<title>, file:line, METHOD /path, bug:<key>, kb:<service>#<section>)' };
 }
 function resolveSrc(src, ctx) {
   // Elementy pokrycia ("ci: BVA:...") to nie źródła — ich wyrocznię sprawdza część o technikach.
   const rest = String(src || '').replace(/\b(?:EP|BVA|DT|ST|PW):[\w.\-]+(?::[\w.\-+=@]+)+/g, '').replace(/\bci\s*:/gi, '');
-  return rest.split(/[;,]/).map((p) => resolveRef(p, ctx)).filter(Boolean);
+  return parts(rest, ctx);
+}
+/**
+ * The sources of a list. What follows a comma may only go on with the one before it: "SHOP-1 AC3, AC5" is one ticket,
+ * "src/cart.js:12, 29" one file.
+ */
+function parts(list, ctx) {
+  /** @type {any[]} */
+  const out = [];
+  for (const m of String(list).matchAll(/(^|[;,])([^;,]*)/g)) {
+    const x = resolveRef(m[2], ctx), last = out[out.length - 1];
+    if (!x) continue;
+    if (x.kind === 'unknown' && last && m[1] === ',') {
+      if (last.kind === 'ticket') { last.ref += ', ' + x.ref; continue; }
+      if (last.kind === 'code' && /^\d+(-\d+)?$/.test(x.ref)) { out.push({ ref: last.ref.replace(/:[\d-]+$/, ':' + x.ref), kind: 'code', status: 'code' }); continue; }
+    }
+    out.push(x);
+  }
+  return out;
 }
 
 /* ------------------------------------------------ weryfikacja modeli reguł ------------------------------------------------ */
@@ -156,12 +183,11 @@ const numRe = (n) => { const [i, d] = String(n).split('.'); return new RegExp(`(
 const ZERO = /\b(no|none|zero|without|free|brak\w*|bez|żadn\w*|nie ma)\b/i;
 /** Tekst źródła modelu: { text } albo { unchecked: powód }. */
 function modelSourceText(src, ctx) {
-  const refs = String(src || '').split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+  const refs = parts(src || '', ctx);
   if (!refs.length) return { missing: true };
   const texts = [];
-  for (const r of refs) {
-    const res = resolveRef(r, ctx);
-    if (!res) continue;
+  for (const res of refs) {
+    const r = res.ref;
     if (res.status === 'unresolved') return { unresolved: `${r}${res.why ? ' (' + res.why + ')' : ''}` };
     if (res.kind === 'ticket' || res.kind === 'bug' || (res.kind === 'confluence' && res.status === 'resolved')) texts.push(ctx.texts);
     else if (res.kind === 'kb') { const m = r.match(/^kb:\s*([\w.\-]+)/i); texts.push(JSON.stringify(ctx.kb[m[1].toLowerCase()] || {})); }
@@ -291,9 +317,11 @@ function audit(report, ctx) {
   const unresolved = [];
   for (const c of allChecks) {
     const sources = resolveSrc(c.src, ctx);
-    const okSrc = sources.some((x) => x.status !== 'unresolved');
+    // A finding of an earlier phase says what to test; what should happen comes from the requirement or the code.
+    const phase = (x) => (x.kind === 'static' || x.kind === 'whitebox') && x.status !== 'unresolved';
+    const okSrc = sources.some((x) => x.status !== 'unresolved' && !phase(x));
     const status = !c.src ? 'no-source' : okSrc || (c.ci.length && !sources.length) ? 'traced' : 'unresolved';
-    if (status === 'unresolved') unresolved.push(`${c.ref} (${sources.map((x) => x.ref + (x.why ? ': ' + x.why : '')).join('; ')})`);
+    if (status === 'unresolved') unresolved.push(`${c.ref} (${sources.map((x) => x.ref + (x.why ? ': ' + x.why : phase(x) ? ': a finding of an earlier phase, name the requirement or the code it is about too' : '')).join('; ')})`);
     const bcs = d.businessCases.filter((b) => b.sections.includes(c.section.n)).map((b) => b.id);
     rows.push({ bc: bcs, section: c.section.n, title: c.section.title, technique: c.section.technique, check: c.ref, action: c.action.slice(0, 160), expected: c.expected.slice(0, 200), sources, items: c.ci, status });
   }

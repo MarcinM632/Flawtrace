@@ -178,6 +178,7 @@ async function runField(item, ctx) {
   const { res, sent } = await request(value, item.omit);
   const out = { status: res.status, sent: item.omit ? `${item.field} omitted` : { [item.field]: value }, calls };
   const byItself = { ...out, verdict: 'skip', why: `the application fills "${item.field}" itself or ignores it: what it keeps does not depend on what is sent. The specification has one schema for the request and the answer, so it does not say which fields may be sent; ask before calling it a defect` };
+  if (res.status === 429) return { ...out, verdict: 'blocked', why: 'the application limits the pace of the requests (429), which says nothing about the value: run it again later' };
   if (res.status >= 500 || res.status === 0) return { ...out, verdict: 'fail', why: `server error ${res.status} for ${item.omit ? 'a missing' : 'the'} value — invalid input must get a 4xx` };
   if (item.expect === 'reject') {
     if (good(res)) {

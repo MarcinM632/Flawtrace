@@ -45,6 +45,7 @@ function judgeUi(item, meta) {
   if (lines.some((f) => f.result === 'not reproduced')) return doubt('it did not happen again when the app repeated the steps');
   if (!lines.some((f) => f.result === 'reproduced')) return doubt('the app could not repeat the steps up to the failure');
   if (!meta.verify) return doubt('the second agent did not review it');
+  if ((meta.verify.verdicts || []).some((v) => v.open && (v.refs || []).some((r) => refs.has(r)))) return doubt('the second agent gave no verdict on it');
   if (!(item.members || []).length) return doubt('the report gives no finding for this failed line');
   if (/^\s*Verifier:/m.test(item.text || '')) return doubt('the second agent doubts it');
   return { auto: 'confirmed', because: 'the app repeated the steps and saw the same failure, and the second agent agrees' };

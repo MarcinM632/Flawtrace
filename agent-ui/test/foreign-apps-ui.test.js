@@ -34,6 +34,25 @@ async function start() {
   return { url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/`, state, close: () => { srv.closeAllConnections(); srv.close(); } };
 }
 
+test('an address that opens a window over a page: the map names the window first, not the page behind it; a cookie notice is no window', { skip: loadPlaywright() ? false : 'Playwright is not installed', timeout: 60000 }, async () => {
+  const back = '<h1>Current Tasks</h1><h2>Today</h2><a href="/share">Share</a> <a href="/named">Named</a> <a href="/closed">Closed</a>', notice = '<div role="dialog" style="position:fixed;bottom:0"><h2>Cookies</h2>We use cookies.</div>';
+  const pages = {
+    '/': back + notice,
+    '/share': `${back}<div role="dialog"><div style="position:fixed;inset:20px;background:#fff"><h3>Share this project</h3><button>Create a link share</button></div></div>${notice}`,
+    '/named': `${back}<dialog open aria-label="Delete this project"><button>Do it</button></dialog>`,
+    '/closed': `${back}<div role="dialog" style="opacity:0;position:fixed"><h2>Hidden</h2></div><div role="dialog" aria-hidden="true"><h2>Off</h2></div>`,
+  };
+  const srv = http.createServer((q, r) => { const p = pages[String(q.url)]; r.writeHead(p ? 200 : 404, { 'content-type': 'text/html' }); r.end(page(p || 'no')); });
+  await new Promise((r) => { srv.listen(0, '127.0.0.1', () => r(null)); });
+  try {
+    const m = await require('../lib/explorer').explore({ url: `http://127.0.0.1:${/** @type {any} */ (srv.address()).port}/`, maxPages: 6, maxClicksPerPage: 0 });
+    const heads = (route) => (m.pages.find((p) => p.route === route) || { headings: [] }).headings.map((h) => h.text);
+    assert.equal(heads('/')[0], 'Current Tasks'); assert.deepEqual(heads('/share').slice(0, 2), ['Share this project', 'Current Tasks']); assert.equal(heads('/named')[0], 'Delete this project'); assert.equal(heads('/closed')[0], 'Current Tasks');
+    const map = require('../lib/ui-preflight').mapText(require('../lib/ui-preflight').compact(m));
+    assert.match(map, /\/share · title "Files" · headings "Share this project", "Current Tasks", "Today"/);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
 test('does not sign itself out, gets past a panel over the page, signs in again when the session ends, and reads any error', { skip: loadPlaywright() ? false : 'Playwright is not installed', timeout: 120000 }, async () => {
   const app = await start();
   try {

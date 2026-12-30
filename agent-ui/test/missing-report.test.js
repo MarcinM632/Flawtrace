@@ -36,7 +36,8 @@ before(async () => {
   fs.writeFileSync(process.env.QA_SOURCES_FILE, JSON.stringify({ api: { baseUrl: base } }));
 });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-beforeEach(() => { seen = []; llm.update({ provider: 'openai-compatible', model: 'small', baseUrl: base + '/v1' }); });
+const local = (more = {}) => llm.update({ provider: 'openai-compatible', model: 'small', baseUrl: base + '/v1', ...more });
+beforeEach(() => { seen = []; local(); });
 
 const READ = { tool: 'mcp__qa__general_call_endpoint', input: { name: 'get_orders' } };
 const report = (step) => `STATUS: SUKCES\n--- TREŚĆ ---\nWYNIK: the list of orders was read.\nZLECENIE:\n- [ZROBIONO] read the orders\nKROKI:\n1. ${step}\nSTAN KOŃCOWY: nothing was changed\n--- KONIEC TREŚCI ---`;
@@ -82,6 +83,16 @@ test('own key or local model: a report that says more than the calls show is sen
   assert.match(meta.report, /total 12 \[c2\]/);
   assert.equal(meta.audit.corrected, true);
   assert.deepEqual(meta.audit.issues, [], 'c2 is the call of the second turn');
+});
+
+test('own key or local model: a run that ended because its token budget was used up says so', async () => {
+  local({ budget: { runTokens: 90000 } }); // one turn of this server is 100,000 tokens
+  try {
+    script = [READ, READ];
+    const { meta, said } = await finished();
+    assert.equal(meta.status, 'failed'); assert.match(said, /asking the agent for its final answer/);
+    assert.match(meta.error, /the token budget of this run was used up \(90,000 tokens\)/);
+  } finally { local({ budget: { runTokens: 2000000 } }); }
 });
 
 test('an interrupted run says why and needs no report', async () => {

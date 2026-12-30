@@ -6,7 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { runLoop, allowedBy, providerName, fileTools, trimContext } = require('../lib/agent-loop');
+const { runLoop, allowedBy, providerName, fileTools, spentOf, trimContext } = require('../lib/agent-loop');
 const { geminiSchema } = require('../lib/llm/chat');
 
 const FAKE = { command: process.execPath, args: [path.join(__dirname, 'fixtures', 'fake-mcp.js')] };
@@ -98,6 +98,22 @@ test('token limit stops the run', async () => {
   script = Array.from({ length: 10 }, (_, i) => anth([{ type: 'tool_use', id: 't' + i, name: 'mcp__fake__echo', input: { text: 'x' } }], 'tool_use'));
   const r = await run({ maxTokens: 20 });
   assert.equal(r.stopReason, 'max_tokens');
+});
+
+test('token budget: what a server on the own network has read before counts a tenth, as cached tokens do; a server far away counts whole', async () => {
+  const turn = (read, last, cached) => ({ choices: [last ? { finish_reason: 'stop', message: { content: 'report' } } : { finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'c' + read, function: { name: 'mcp__fake__echo', arguments: '{"text":"x"}' } }] } }], usage: { prompt_tokens: read, completion_tokens: 10, ...(cached == null ? {} : { prompt_tokens_details: { cached_tokens: cached } }) } });
+  const local = (answers) => { seen = []; script = answers; const said = []; return runLoop({ provider: { id: 'openai-compatible', key: '', model: 'm', baseUrl: base }, system: 'S', prompt: 'go', mcpServers: { fake: FAKE }, cwd: tmp, allow: ['mcp__fake'], timeoutMs: 20000, maxTokens: 3000, onStatus: (t) => said.push(t) }).then((r) => ({ r, said: said.join('\n') })); };
+  // Five turns of a conversation of 1,000 to 1,400 tokens: 6,000 in all, 1,400 of them new.
+  const { r, said } = await local([turn(1000), turn(1100), turn(1200), turn(1300), turn(1400, true)]);
+  assert.equal(r.error, null); assert.equal(r.lastText, 'report'); assert.doesNotMatch(said, /budget/i);
+  assert.deepEqual([r.usage.input, r.usage.cached, r.usage.reread], [6000, 0, 1010 + 1110 + 1210 + 1310], 'the figures of the run stay as the server reports them');
+  assert.equal(spentOf(r.usage), 6000 - 4640 + 50 + 464);
+  const told = await local([turn(1000, false, 0), turn(1100, false, 900), turn(1200, true, 1000)]);
+  assert.equal(told.r.usage.reread || 0, 0, 'a server that reports its cache is believed');
+  // Too much new text ends the run, and the reason stays.
+  const over = await local([turn(4000), { choices: [{ finish_reason: 'stop', message: { content: '' } }], usage: { prompt_tokens: 4100, completion_tokens: 1 } }]);
+  assert.match(over.r.error, /token budget of this run was used up \(3,000 tokens\)/); assert.match(over.r.stderr + over.r.error, /used up/);
+  assert.equal(spentOf({ input: 100, cached: 40, output: 5 }), 69);
 });
 
 test('429 is retried, and the key never appears in an error', async () => {

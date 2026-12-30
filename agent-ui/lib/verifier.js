@@ -58,12 +58,15 @@ const LABEL = {
   'cannot-verify': 'Could not be checked',
 };
 
-/** Deterministyczna kontrola długości zdań: nie potrzebuje modelu, więc działa zawsze. */
+/**
+ * Deterministyczna kontrola długości zdań: nie potrzebuje modelu, więc działa zawsze. The parts of a line that the report
+ * formats divide themselves ("BC1 …→§1 | BC2 …→§2", "1) … 2) …") are no single sentence: they sent most designs back.
+ */
 function longSentences(report) {
   const out = [];
   for (const line of String(report || '').split('\n')) {
     const text = line.replace(/`[^`]*`/g, 'X').replace(/\(src:[^)]*\)/gi, '').replace(/^[\s>*#|\-–\d.)]+/, '');
-    for (const s of text.split(/(?<=[.!?;])\s+/)) {
+    for (const s of text.split(/(?<=[.!?;])\s+|\s\|\s|\s(?=\d{1,2}\)\s)/)) {
       const words = s.split(/\s+/).filter(Boolean).length;
       if (words > MAX_WORDS) out.push({ code: 'verify-long-sentence', quote: s.trim().slice(0, 200), text: `Sentence too long (${words} words, the limit is ${MAX_WORDS}): "${s.trim().slice(0, 120)}…". Split it into short sentences with one fact each.` });
     }

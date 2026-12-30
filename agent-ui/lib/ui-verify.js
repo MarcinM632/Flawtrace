@@ -55,7 +55,7 @@ function list(report) {
     const m = l.match(/^\s*\[([sa]\d+)\]\s*FAIL\b[\s—:-]*(.*)$/i);
     if (m) fails.set(m[1].toLowerCase(), l.trim());
   }
-  return F.uiFindings(report).map((f, i) => ({ n: i + 1, text: f.text.trim(), lines: f.refs.map((r) => fails.get(r)).filter(Boolean) }));
+  return F.uiFindings(report).map((f, i) => ({ n: i + 1, text: f.text.trim(), refs: f.refs, lines: f.refs.map((r) => fails.get(r)).filter(Boolean) }));
 }
 
 /** The prompt input: the scenario, the setup steps (what the agent found and changed first), the findings. */
@@ -65,7 +65,7 @@ function input(goal, report, items) {
   return `SCENARIO:\n${scenarioText(goal)}\n\n${setup ? 'SETUP STEPS OF THE RUN:\n' + setup + '\n\n' : ''}FINDINGS:\n${body}`.slice(0, MAX_INPUT);
 }
 
-/** The verdicts from the answer; a finding the answer leaves out, or a verdict it misspells, stays a DEFECT. */
+/** The verdicts from the answer; a finding the answer leaves out, or a verdict it misspells, stays a DEFECT, marked `open`: nobody judged it. */
 function parse(text, n) {
   const s = String(text || '');
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
@@ -75,7 +75,7 @@ function parse(text, n) {
   for (let k = 1; k <= n; k++) {
     const it = j && Array.isArray(j.items) ? j.items.find((x) => x && Number(x.n) === k) : null;
     const v = it && String(it.verdict || '').toUpperCase().replace(/[\s-]+/g, '_');
-    out.push({ n: k, verdict: v && v in VERDICTS ? v : 'DEFECT', of: it ? Number(it.of) : NaN, reason: it ? String(it.reason || '').replace(/\s+/g, ' ').trim().slice(0, 240) : '' });
+    out.push({ n: k, verdict: v && v in VERDICTS ? v : 'DEFECT', ...(v && v in VERDICTS ? {} : { open: true }), of: it ? Number(it.of) : NaN, reason: it ? String(it.reason || '').replace(/\s+/g, ' ').trim().slice(0, 240) : '' });
   }
   // A DUPLICATE points at an earlier finding that is kept (a chain is followed to its first finding); else DEFECT.
   for (const o of out) {
@@ -158,7 +158,8 @@ async function verify({ goal, report, complete }) {
   const items = list(report);
   if (!items.length) return null;
   const r = await complete(SYSTEM, input(goal, report, items));
-  const verdicts = parse(r && r.text, items.length);
+  // A finding nobody judged is told by its failed lines: its number changes when repeats are joined.
+  const verdicts = parse(r && r.text, items.length).map((v) => (v.open ? { ...v, refs: items[v.n - 1].refs } : v));
   return {
     report: fold(annotate(report, verdicts), verdicts), verdicts,
     doubted: verdicts.filter((v) => v.verdict !== 'DEFECT' && v.verdict !== 'DUPLICATE').length,
@@ -167,7 +168,16 @@ async function verify({ goal, report, complete }) {
   };
 }
 
+/** What the review came to, for the log of the run. */
+function summary({ verdicts, doubted, duplicates }) {
+  const open = verdicts.filter((v) => v.open).map((v) => v.n), ok = verdicts.length - doubted - duplicates - open.length;
+  if (open.length === verdicts.length) return `Verifier: the answer had no verdict, so the ${verdicts.length} finding(s) stay as the agent wrote them, unreviewed.`;
+  const why = verdicts.filter((x) => x.verdict !== 'DEFECT' && x.verdict !== 'DUPLICATE').map((x) => `${x.n}. ${x.verdict.toLowerCase().replace('_', ' ')}`).join(', ');
+  const dups = verdicts.filter((x) => x.verdict === 'DUPLICATE').map((x) => `${x.n} into ${x.of}`).join(', ');
+  return `Verifier: ${ok} of ${verdicts.length} finding(s) confirmed against the scenario${doubted ? `; doubted: ${why}` : ''}${dups ? `; same cause joined: ${dups}` : ''}${open.length ? `; not judged: ${open.join(', ')}` : ''}.`;
+}
+
 /** Is this finding (its text) doubted by the verifier? */
 const doubted = (text) => /^\s*-\s*Verifier:/m.test(String(text || ''));
 
-module.exports = { SYSTEM, VERDICTS, annotate, doubted, fold, input, list, parse, verify };
+module.exports = { SYSTEM, VERDICTS, annotate, doubted, fold, input, list, parse, summary, verify };

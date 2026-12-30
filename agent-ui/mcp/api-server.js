@@ -8,6 +8,8 @@ const { serve, clip } = require('./stdio');
 const { loadFolder } = require('../lib/openapi');
 const appModel = require('../lib/app-model');
 const { encode, howOf, withBody } = require('../lib/schema');
+const exact = require('../lib/exact-text');
+const pace = require('../lib/pace');
 
 const SPECS_DIR = process.env.QA_SPECS_DIR || path.join(__dirname, '..', 'specs');
 const SOURCES_FILE = process.env.QA_SOURCES_FILE || path.join(__dirname, '..', 'sources.json');
@@ -97,8 +99,9 @@ const describe = (e) => ({
   ...(e.contentType ? { contentType: e.contentType, ...(e.files ? { files: e.files } : {}) } : {}),
 });
 
-async function call(args) {
-  const e = find(args);
+const limited = pace.create(); // an application that limits the pace: the waiting of this run
+async function call(given) {
+  const args = exact.expand(given), e = find(args);
   const ref = 'c' + (++seq);
   const started = Date.now();
   const entry = { ref, tool: 'general_call_endpoint', endpoint: e.name, args, ok: false, at: new Date(started).toISOString() };
@@ -120,12 +123,14 @@ async function call(args) {
     const url = BASE + p + (qs.toString() ? '?' + qs : '');
     const headers = { Accept: 'application/json', ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders(), ...(args.headers || {}) };
     const enc = encode(['GET', 'HEAD'].includes(e.method) ? undefined : args.body, howOf(e), args.headers);
-    const res = await fetch(url, { method: e.method, headers: withBody(headers, enc), body: enc.body, signal: AbortSignal.timeout(Number(args.timeout_ms) || 60000) });
-    const text = await res.text();
+    const send = () => fetch(url, { method: e.method, headers: withBody(headers, enc), body: enc.body, signal: AbortSignal.timeout(Number(args.timeout_ms) || 60000) });
+    const { res, note, waited } = await limited.send(send, { atOnce: args.return_429 === true });
+    const text = await res.text(), sent = exact.lengths(args.body);
     let data = text;
     try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
     const response = {
-      _call: ref, ...(clock && clock.offset ? { _time: clocks.iso(started + clock.offset) } : {}), status: res.status, ok: res.ok, ms: Date.now() - started,
+      _call: ref, ...(clock && clock.offset ? { _time: clocks.iso(started + clock.offset) } : {}), status: res.status, ok: res.ok, ms: Date.now() - started - waited,
+      ...(note ? { _pace: note } : {}), ...(Object.keys(sent).length ? { _sent: sent } : {}),
       url: url.replace(BASE, ''),
       contentType: res.headers.get('content-type') || '',
       body: data,
@@ -249,7 +254,7 @@ serve({
     },
     {
       name: 'general_call_endpoint',
-      description: 'Calls one endpoint on the test environment and returns status, time and body. Use the name from general_read_list_endpoints, or method and path.',
+      description: 'Calls one endpoint on the test environment and returns status, time and body. Use the name from general_read_list_endpoints, or method and path. ' + exact.HOW,
       inputSchema: {
         type: 'object',
         properties: {
@@ -261,6 +266,7 @@ serve({
           body: { description: 'Request body as a JSON object, also for an endpoint that takes a form: the server writes it in the contentType of the endpoint. In a multipart form the value of a file field is the content of the file.' },
           headers: { type: 'object', description: 'Extra headers' },
           timeout_ms: { type: 'number' },
+          return_429: { type: 'boolean', description: 'Only when the limit on the pace is what you test: an answer 429 (too many requests) comes back at once. Otherwise the call waits as the application asks and is sent again.' },
         },
       },
       handler: call,
@@ -295,7 +301,7 @@ serve({
           log({ ref, tool: 'technique_run_items', endpoint: `${c.method} ${c.path}`, args: { method: c.method, path: c.path, body: c.body }, ok: c.status > 0, response, at: new Date().toISOString() });
           return ref;
         };
-        const r = await exec.runItems({ baseUrl: BASE, docs, items, headers: { ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders() }, onCall, readOnly: READ_ONLY, baseBody: a.base_body || {}, pathParams: a.path_params || {}, timeoutMs: 30000 });
+        const r = await exec.runItems({ baseUrl: BASE, docs, items, headers: { ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders() }, onCall, readOnly: READ_ONLY, fetchImpl: async (u, o) => (await limited.send(() => fetch(u, { ...o, signal: AbortSignal.timeout(10000) }))).res, baseBody: exact.expand(a.base_body || {}), pathParams: a.path_params || {}, timeoutMs: 30000 });
         const errors = await newErrors();
         return clip(JSON.stringify({
           summary: r.summary,

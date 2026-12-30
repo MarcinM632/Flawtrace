@@ -94,6 +94,11 @@ test('form constraints of a single-page app: read from the rendered forms of the
   assert.match(t, /\bq\b/);
   assert.equal(require('../lib/ui-preflight').formsText({ forms: [] }), '');
   assert.equal(require('../lib/ui-preflight').formsText(null), '');
+  // A list of tasks with a box each says nothing about a limit; a box that must be ticked does.
+  const box = (n, req = '') => `<input type="checkbox" aria-label="Mark '${n}' as done" ${req}>`;
+  const l = require('../lib/ui-preflight').formsText({ forms: [{ name: 'tasks', page: '/tasks', html: box('a') + box('b') }, { name: 'join', page: '/join', html: box('terms', 'required') + '<select name="kind"><option value="x">X</option></select>' }] });
+  assert.doesNotMatch(l, /\/tasks|Mark 'a'|not-in-enum|no field with a constraint/); assert.match(l, /^\(form join on \/join\)/); assert.match(l, /Mark 'terms' as done omitted/); assert.match(l, /kind="x"/);
+  assert.equal(require('../lib/ui-preflight').formsText({ forms: [{ name: 'tasks', page: '/tasks', html: box('a') }] }), '');
 });
 
 test('a real SPA: the sign-up form behind a client-side link reaches the boundaries through the pre-flight map, then from the cache', { skip: !loadPlaywright() ? 'no Playwright' : false, timeout: 180000 }, async () => {

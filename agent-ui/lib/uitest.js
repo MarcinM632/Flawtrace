@@ -229,9 +229,7 @@ async function formHints(url, { fetchImpl = fetch, maxLines = 40 } = {}) {
     const html = (await r.text()).slice(0, 2e6);
     if (!/<\s*(form|input|select|textarea)\b/i.test(html)) return '';
     const tech = require('./test-techniques');
-    const res = tech.build({ forms: [{ name: new URL(url).pathname.replace(/^\/|\/$/g, '') || 'page', html }] });
-    if (!res.items.length) return '';
-    const lines = tech.render(res).split('\n').filter((l) => l.startsWith('- ') || l.startsWith('### '));
+    const { lines } = tech.formLines([{ name: new URL(url).pathname.replace(/^\/|\/$/g, '') || 'page', html }]);
     return lines.slice(0, maxLines).join('\n') + (lines.length > maxLines ? `\n… (${lines.length - maxLines} more)` : '');
   } catch (_) { return ''; }
 }
@@ -389,6 +387,7 @@ function buildFlow(meta, events) {
     ...(dataTag(meta.id) && String(meta.report || '').includes(dataTag(meta.id)) ? [
       `- The run made its data unique with the tag ${dataTag(meta.id)} (e.g. anna_${dataTag(meta.id)}). The test must pass every time it runs: build a fresh tag at run time (const tag = 'ft' + Date.now().toString(36);) and use it wherever the run had ${dataTag(meta.id)}, in typed values and in the assertions that quote them.`,
     ] : []),
+    ...(acts.includes('{repeat:') ? ['- A value like {repeat:a:73} below means 73 letters "a": write it in the test as \'a\'.repeat(73).'] : []),
     '',
     '=== VERIFIED REPORT ===',
     meta.report,

@@ -7,7 +7,7 @@ const sources = require('./sources');
 const { syncBugs } = require('./bugs');
 const { AGENTS, agentAvailable, agentDir } = require('./agents');
 const { allowPolicy, runAcp, toAcpServers } = require('./acp');
-const { runLoop } = require('./agent-loop');
+const { runLoop, spentOf } = require('./agent-loop');
 const llmLib = require('./llm');
 const { AGENTS_ROOT, AUTOTEST_REPO, DATA_DIR, MAX_TURNS, MCP_SERVER, MODEL, QA_GIT, ROOT, RUNS_DIR, TICKET_KEY } = require('./config');
 const envLock = require('./env-lock');
@@ -815,7 +815,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       if (res.failovers && res.failovers.length) meta.failovers = res.failovers.slice(0, 5);
       if (res.provider) meta.provider = res.provider;
       if (res.shortContext) meta.shortContext = res.shortContext;
-      const spent = (more ? more.spent : 0) + (res.usage.input - res.usage.cached) + res.usage.output;
+      const spent = (more ? more.spent : 0) + spentOf(res.usage);
       talk = res.stopReason === 'end_turn' && !res.error && !res.budgetStop && spent < budget ? { messages: res.messages, from: res.providerIndex, spent } : null;
       if (res.budgetStop) { meta.budgetStop = true; emit(r, { type: 'status', text: 'Finished early: the token budget of this run was used up; the report covers what was checked until then.' }); }
       return res;
@@ -896,7 +896,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     const v = await verifierLib.verifyReport({ report: meta.report, kind: verifyKind, task: `${ticket}
 ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => meta.status === 'cancelled' });
     meta.costUsd = (meta.costUsd || 0) + (v.costUsd || 0);
-    emit(r, { type: 'status', text: v.ran ? `Verifier: checked ${v.checked || '?'} claims, ${v.issues.length} problem(s)${v.dropped ? `, ${v.dropped} dropped (quote not in the report)` : ''}` : `Verifier did not run: ${v.error || 'unknown reason'}` });
+    emit(r, { type: 'status', text: v.ran ? `Verifier: checked ${v.checked == null ? '?' : v.checked} claims, ${v.issues.length} problem(s)${v.dropped ? `, ${v.dropped} dropped (quote not in the report)` : ''}` : `Verifier did not run: ${v.error || 'unknown reason'}` });
     return v;
   };
   const verifierMeta = (v) => ({ ran: v.ran, checked: v.checked, problems: v.issues.length, dropped: v.dropped, error: v.error || null });
@@ -970,7 +970,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       meta.finalText = res.finalText;
       meta.costUsd = res.cost;
       addUsage(meta, res);
-      if (res.isError) meta.error = res.finalText || 'Agent error';
+      if (res.isError) meta.error = res.finalText || String(res.stderr || '').trim().slice(-800) || 'Agent error';
       const text = meta.finalText || res.lastText || '';
       let { report, status } = extractReport(text);
       // An answer without the agreed report gives no result that the app could check. The agent is asked for it once; a run
@@ -1324,9 +1324,7 @@ async function verifyUi(r) {
     meta.report = v.report;
     meta.verify = { doubted: v.doubted, duplicates: v.duplicates, verdicts: v.verdicts };
     if (v.costUsd && meta.costUsd != null) meta.costUsd = Math.round((meta.costUsd + v.costUsd) * 10000) / 10000;
-    const why = v.verdicts.filter((x) => x.verdict !== 'DEFECT' && x.verdict !== 'DUPLICATE').map((x) => `${x.n}. ${x.verdict.toLowerCase().replace('_', ' ')}`).join(', ');
-    const dups = v.verdicts.filter((x) => x.verdict === 'DUPLICATE').map((x) => `${x.n} into ${x.of}`).join(', ');
-    emit(r, { type: 'status', text: `Verifier: ${v.verdicts.length - v.doubted - v.duplicates} of ${v.verdicts.length} finding(s) confirmed against the scenario${v.doubted ? `; doubted: ${why}` : ''}${dups ? `; same cause joined: ${dups}` : ''}.` });
+    emit(r, { type: 'status', text: require('./ui-verify').summary(v) });
   } catch (e) {
     emit(r, { type: 'status', text: 'Verifier skipped: ' + String(e && e.message || e).slice(0, 160) });
   }

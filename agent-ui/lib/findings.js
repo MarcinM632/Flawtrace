@@ -113,6 +113,7 @@ function apiConfidence(e, calls) {
   const text = [e.actual, e.expected, e.step].join(' ');
   const cited = [...new Set(text.match(/\bc\d+\b/g) || [])].filter((r) => calls[r]);
   if (!cited.length) return { confidence: 'check', why: 'It cites no call of this run.' };
+  if (cited.every((r) => (calls[r].response || {}).status === 429 && !(calls[r].args || {}).return_429)) return { confidence: 'check', why: 'The application only limited the pace of the test (429, too many requests).' };
   const again = new Set([...text.matchAll(/retest\w*\s*((?:\[?c\d+\]?[\s,]*)+)/gi)].flatMap((m) => m[1].match(/c\d+/g)));
   const status = (r) => (calls[r].response || {}).status;
   const same = cited.some((r) => again.has(r) && status(r) != null && cited.some((o) => !again.has(o) && calls[o].endpoint === calls[r].endpoint && status(o) === status(r)));

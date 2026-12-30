@@ -10,6 +10,10 @@ test('verifier: very long sentences are flagged without any model', () => {
   assert.equal(out.length, 1);
   assert.equal(out[0].code, 'verify-long-sentence');
   assert.deepEqual(longSentences('Jedno. Drugie zdanie jest krótkie.'), []);
+  // The lines of the report formats that hold several parts: a design with six business cases is no long sentence.
+  assert.deepEqual(longSentences('Business cases: ' + [1, 2, 3, 4, 5, 6].map((n) => `BC${n} Customer applies a valid code and sees the amounts→§${n}`).join(' | ')), []);
+  assert.deepEqual(longSentences('Steps to reproduce: ' + [1, 2, 3, 4, 5].map((n) => `${n}) send the order with two lines and read the total`).join(' ')), []);
+  assert.equal(longSentences('S1 a | covers: R1 | task expects: ' + long).length, 1, 'one part that is too long is still told');
 });
 
 test('verifier: the verdict is read from a fenced block or from surrounding text', () => {

@@ -31,10 +31,13 @@ const DEFAULT_TOKENS = Number(process.env.QA_AGENT_TOKEN_LIMIT) || 6000000;
 // Wyłączenie: QA_UNTRUSTED_BOUNDARY=0. Nie ogradzamy wyników własnych narzędzi aplikacji (zapis pliku, skill, podagent).
 const { fence } = require('./pentest-hardening');
 const { costOf } = require('./llm/prices');
+const { onOwnNetwork } = require('./llm/own-server');
 const TRUSTED_TOOLS = new Set(['Write', 'Edit', 'Skill', 'Agent']);
 const boundaryOn = () => process.env.QA_UNTRUSTED_BOUNDARY !== '0';
 // Budżet liczony jak cena: wejście bez cache + wyjście + 1/10 odczytów z cache (usage.input zawiera odczyty z cache).
-const spentOf = (u) => (u.input - u.cached) + u.output + Math.round(u.cached / 10);
+// usage.reread: tokens a server on the own network has read in an earlier turn already but reports as new (Ollama says
+// nothing about its cache). Counted in full, the conversation alone used up the budget of a page run in some 50 turns.
+const spentOf = (u) => { const old = u.cached + (u.reread || 0); return (u.input - old) + u.output + Math.round(old / 10); };
 // Kiedy zostaje mało budżetu tokenów runu: model dostaje polecenie, żeby skończył i napisał raport z tym, co ma.
 const WRAP_UP_AT = 0.85;
 const WRAP_UP_NOTE = 'Budget notice from Flawtrace: this run has used most of its token budget. Stop exploring now. Use a tool only if one last check is essential, then write your final answer in the required format with what you have found so far, and list what you could not check.';
@@ -241,7 +244,7 @@ async function runLoop(opts) {
         { type: 'object', properties: { description: { type: 'string', description: 'three to five words' }, prompt: { type: 'string' } }, required: ['prompt'] },
         async (input) => {
           const r = await runLoop({ ...opts, history: null, from: pi, depth: 1, maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title, sub: true }), onToolResult: opts.onToolResult, onText: null });
-          state.usage.input += r.usage.input; state.usage.output += r.usage.output; state.usage.cached += r.usage.cached; state.usage.usd = (state.usage.usd || 0) + (r.usage.usd || 0); if (r.usage.usdUnknown) state.usage.usdUnknown = true; state.steps += r.steps; state.injections.push(...(r.injections || [])); state.failovers.push(...(r.failovers || []));
+          state.usage.input += r.usage.input; state.usage.output += r.usage.output; state.usage.cached += r.usage.cached; state.usage.reread = (state.usage.reread || 0) + (r.usage.reread || 0); state.usage.usd = (state.usage.usd || 0) + (r.usage.usd || 0); if (r.usage.usdUnknown) state.usage.usdUnknown = true; state.steps += r.steps; state.injections.push(...(r.injections || [])); state.failovers.push(...(r.failovers || []));
           return { text: r.lastText || r.error || '(the sub-agent returned nothing)', isError: !!r.error && !r.lastText };
         });
     }
@@ -259,6 +262,7 @@ async function runLoop(opts) {
     const maxSteps = opts.maxSteps || DEFAULT_STEPS, maxTokens = opts.maxTokens || DEFAULT_TOKENS;
     const fixed = String(opts.system || '').length + SAFETY_NOTE.length + JSON.stringify(tools).length;
     let limit = CONTEXT_CHARS, shorter = 0;
+    let known = 0; // tokens of this conversation the server has read so far
     let continued = 0, wrap = 0; // wrap: 1 = poproszony o zakończenie, 2 = budżet wyczerpany, ostatnia tura
     const note = (t) => { // dopisuje uwagę do najnowszej wiadomości (nie zmienia starszych, więc cache zostaje)
       const last = messages[messages.length - 1];
@@ -279,7 +283,7 @@ async function runLoop(opts) {
         say(`Token budget of this run at ${Math.round((spent / maxTokens) * 100)}% (${spent.toLocaleString('en')} of ${maxTokens.toLocaleString('en')}): asking the agent to wrap up`);
       }
       const dropped = trimContext(messages, limit);
-      if (dropped) say(`Context getting long: ${dropped} older tool answer(s) removed`);
+      if (dropped) { known = 0; say(`Context getting long: ${dropped} older tool answer(s) removed`); }
       state.steps++;
       let turn;
       for (;;) {
@@ -292,7 +296,7 @@ async function runLoop(opts) {
           if (tooLong(e)) { // a model with a smaller context (often a local one): shorten the conversation and ask again
             limit = Math.min(limit, Math.floor(lengthOf(messages) * 0.9));
             const n = shorter++ < 12 ? makeShorter(messages) : 0;
-            if (n) { say(`The conversation is longer than the context of ${pv.model}: ${n} tool answer(s) removed or cut`); continue; }
+            if (n) { known = 0; say(`The conversation is longer than the context of ${pv.model}: ${n} tool answer(s) removed or cut`); continue; }
             throw new Error(`The task does not fit the context of ${pv.model} (${String(e.message).slice(0, 200)}). Give the model a larger context or choose another one.`);
           }
           if (pi + 1 >= chain.length || !shouldFailover(e)) throw e;
@@ -300,12 +304,14 @@ async function runLoop(opts) {
           const to = `${chain[pi].id}/${chain[pi].model}`;
           state.failovers.push({ from, to, at: state.steps, error: String(e && e.message || e).slice(0, 300) });
           state.provider = to;
-          normalizeIds(messages);
+          normalizeIds(messages); known = 0;
           say(`${from} failed (${String(e && e.message || e).slice(0, 160)}); continuing the same conversation on the backup ${to}`);
         }
       }
       if (!turn) break;
       state.usage.input += turn.usage.input || 0; state.usage.output += turn.usage.output || 0; state.usage.cached += turn.usage.cached || 0;
+      if (chain[pi].id === 'openai-compatible' && !state.usage.cached && onOwnNetwork(chain[pi].baseUrl)) state.usage.reread = (state.usage.reread || 0) + Math.min(known, turn.usage.input || 0);
+      known = (turn.usage.input || 0) + (turn.usage.output || 0);
       // Some local servers cut a long prompt without a word (Ollama to its num_ctx): the model then never sees its task.
       if (state.steps === 1 && chain[pi].id === 'openai-compatible' && turn.usage.input > 0) {
         const read = turn.usage.input + (turn.usage.cached || 0), sent = Math.round((fixed + lengthOf(messages)) / 6); // never fewer than one token in 6 characters
@@ -361,4 +367,4 @@ async function runLoop(opts) {
   return state;
 }
 
-module.exports = { allowedBy, fileTools, normalizeIds, providerName, runLoop, shouldFailover, tooLong, trimContext };
+module.exports = { allowedBy, fileTools, normalizeIds, providerName, runLoop, shouldFailover, spentOf, tooLong, trimContext };

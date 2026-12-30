@@ -411,6 +411,18 @@ function formItems(name, html, { bva = 2 } = {}) {
   return items;
 }
 
+/**
+ * The constraints of the forms of a page as lines for the prompt of the agent that uses it. A box that may stay empty
+ * limits nothing (a list of tasks with a box each filled half of the prompt), and nobody can pick a value a list does
+ * not offer. where: the forms that are left. -> { items, lines, where }
+ */
+function formLines(forms) {
+  const all = build({ forms: forms.map((f) => ({ name: f.name, html: f.html })) }).items;
+  const items = all.filter((it) => it.label !== 'not-in-enum' && !(typeof it.value === 'boolean' && !all.some((x) => x.target === it.target && x.expect === 'reject')));
+  return { items, where: forms.filter((f) => items.some((it) => it.endpoint === `form ${f.name}`)),
+    lines: items.length ? render({ items, problems: [], notes: [] }).split('\n').filter((l) => l.startsWith('- ') || l.startsWith('### ')) : [] };
+}
+
 /* ------------------------------------------------ złożenie ------------------------------------------------ */
 /**
  * Liczy elementy pokrycia.
@@ -521,6 +533,6 @@ function loadModels(workDir) {
 
 module.exports = { fieldSelector, fieldName, fieldId,
   TECH, build, coverage, render, ciRefs, targetOf, loadDocs, loadModels,
-  DATE_NAME, FORMAT_OK, endpointFields, flat, findOperation, operations, validValue, range, epSlug, formFields, formItems,
+  DATE_NAME, FORMAT_OK, endpointFields, flat, findOperation, operations, validValue, range, epSlug, formFields, formItems, formLines,
   decisionTable, stateMachine, pairwise, fieldItems,
 };

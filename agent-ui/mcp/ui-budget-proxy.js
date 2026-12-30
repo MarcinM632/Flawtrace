@@ -31,6 +31,7 @@ const [limitFile, actions, reads, origin, shots, replay, signals, mailFile, user
 const REPLAY = Math.max(0, Number(replay) || 0);
 const SIGNALS = signals === '1';
 const { tracker } = require('../lib/ui-signals');
+const exact = require('../lib/exact-text');
 const sigNote = require('../lib/ui-signals').note;
 const held = new Map(); // "fxs-<n>" -> { s, m, entry, url, console, network }: an action answer waiting for the browser's signals
 let sigN = 0;
@@ -93,8 +94,9 @@ async function moveTime(to) {
     return `[app] The application and the browser are now at ${m.time} (UTC)${clock.offset ? '' : ', the real time'}. The open page still shows what it loaded before: load it again.`;
   } catch (e) { logCall({ ...line, ms: Date.now() - line.t, error: true }); throw e; }
 }
-const listIds = new Set(); // ids of the agent's tools/list requests: the answer gets the mail tools
+const listIds = new Set(); // ids of the agent's tools/list requests: the answer gets the app's own tools and the way to write a long text
 
+const TYPES = /(type|fill_form)$/; // the tools that type a text
 const toAgent = (line) => process.stdout.write(line + '\n');
 const say = (id, text, isError = false) => toAgent(JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) } }));
 
@@ -159,7 +161,7 @@ const input = readline.createInterface({ input: process.stdin });
 input.on('line', (line) => {
   let m = null; try { m = JSON.parse(line); } catch (_) { /* passed on as it is */ }
   if (m && m.method === 'initialize' && m.params && m.params.protocolVersion) protocol = m.params.protocolVersion;
-  if ((mail || clock || SEVERAL) && m && m.method === 'tools/list') listIds.add(m.id);
+  if (m && m.method === 'tools/list') listIds.add(m.id);
   if (SEVERAL && m && m.method === 'tools/call' && m.params && m.params.name === usersLib.SWITCH) return switchUser(m.id, m.params.arguments);
   const own = m && m.method === 'tools/call' && m.params && (mail && mailLib.isMailTool(m.params.name) ? mail[m.params.name] : clock && m.params.name === clocks.TOOL.name ? (a) => moveTime(String(a.to || '')) : null);
   if (own) {
@@ -171,6 +173,12 @@ input.on('line', (line) => {
   }
   if (m && m.method === 'tools/call' && m.params) {
     const tool = String(m.params.name || '');
+    let typed = {};
+    try {
+      const full = exact.expand(m.params.arguments || {});
+      if (full !== m.params.arguments && m.params.arguments) { m.params.arguments = full; line = JSON.stringify(m); }
+      if (TYPES.test(tool)) typed = exact.lengths(Array.isArray(full.fields) ? Object.fromEntries(full.fields.map((f, i) => [String((f && (f.name || f.element)) || i + 1), f && f.value])) : { text: full.text });
+    } catch (e) { return say(m.id, `[app] Refused, NOT performed: ${e.message} No action was used.`, true); }
     const a = m.params.arguments || {};
     if (!sessions[cur.k]) { cur = open(cur.k); cur.unread = true; } // it closed since the last call
     const s = cur;
@@ -189,7 +197,8 @@ input.on('line', (line) => {
     }
     const again = restarted ? `[app] These are new browsers: you act as ${s.label} again, and every user starts where this run started.` : '';
     restarted = false;
-    if (t.note || again) notes.set(m.id, [t.note, again].filter(Boolean).join('\n'));
+    const long = Object.entries(typed).map(([k, v]) => (k === 'text' ? v : `${k}: ${v}`)).join('; ');
+    if (t.note || again || long) notes.set(m.id, [t.note, again, long && `[app] Typed ${long}.`].filter(Boolean).join('\n'));
     const fail = /take_screenshot$/.test(tool) ? failShot(a) : '';
     if (fail) {
       failIds.set(m.id, fail); entry.failShot = fail;
@@ -242,7 +251,7 @@ function fromBrowser(s, line) {
   if (listIds.size && line.includes('"tools"')) {
     try {
       const x = JSON.parse(line);
-      if (listIds.has(x.id) && x.result && Array.isArray(x.result.tools)) { listIds.delete(x.id); x.result.tools.push(...(mail ? mailLib.TOOLS : []), ...(clock ? [clocks.TOOL] : []), ...(SEVERAL ? [usersLib.tool(names)] : [])); return toAgent(JSON.stringify(x)); }
+      if (listIds.has(x.id) && x.result && Array.isArray(x.result.tools)) { listIds.delete(x.id); for (const t of x.result.tools) if (TYPES.test(t.name)) t.description = `${t.description || ''}. ${exact.HOW}`; x.result.tools.push(...(mail ? mailLib.TOOLS : []), ...(clock ? [clocks.TOOL] : []), ...(SEVERAL ? [usersLib.tool(names)] : [])); return toAgent(JSON.stringify(x)); }
     } catch (_) { /* nie JSON */ }
   }
   if (!notes.size && !pending.size && !failIds.size) return toAgent(line);

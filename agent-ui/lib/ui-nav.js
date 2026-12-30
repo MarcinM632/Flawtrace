@@ -29,10 +29,14 @@ function pageUrl(text) {
   return m ? m[1] : '';
 }
 
-/** The Playwright code an action ran ("### Ran Playwright code" section of the answer), or ''. Secrets are already names there. */
+const MOST_CODE = 250000; // characters: a text for a limit of a field can be long (lib/exact-text.js)
+/**
+ * The Playwright code an action ran ("### Ran Playwright code" section of the answer), or ''. Secrets are already names
+ * there. It is what a replay without the model runs, so it is whole or missing, never cut (one line per field of a form).
+ */
 function ranCode(text) {
   const m = String(text || '').match(/### Ran Playwright code\s*\n```\w*\n([\s\S]*?)```/);
-  return m ? m[1].trim().slice(0, 600) : '';
+  return m && m[1].length <= MOST_CODE ? m[1].trim() : '';
 }
 
 /** A page as the agent moves between them: address without the query string (a search for "a" and "b" is one page). */

@@ -69,6 +69,28 @@ test('źródło, którego nie ma: obcy klucz, endpoint spoza specyfikacji, bug s
   assert.match(row.sources[0].why, /section "risks" of "shop" is empty/);
 });
 
+test('a ticket with the place in it is the ticket, and a comma may go on with the source before it', () => {
+  const c = ctx(), at = (r) => { const x = o.resolveRef(r, c); return [x.kind, x.status]; };
+  for (const r of ['SHOP-1 acceptance criterion 2', 'SHOP-1 AC3', 'SHOP-1 "a premium customer"', 'SHOP-1: description', 'SHOP-1 (comment of 3 May)', 'SHOP-1']) assert.deepEqual(at(r), ['ticket', 'resolved'], r);
+  assert.deepEqual(at('SHOP-9 AC3'), ['ticket', 'unresolved']); assert.match(o.resolveRef('SHOP-9 AC3', c).why, /^SHOP-9 is neither/);
+  assert.equal(at('SHOP-1x')[0], 'unknown');
+  assert.deepEqual(o.resolveSrc('SHOP-1 AC3, AC5; src/cart.js:12, 29; whatever', c).map((x) => [x.ref, x.status]), [['SHOP-1 AC3, AC5', 'resolved'], ['src/cart.js:12', 'code'], ['src/cart.js:29', 'code'], ['whatever', 'unresolved']]);
+  // The whole design, written the way models write it: nothing goes back to the agent.
+  const said = GOOD.replace(/src: SHOP-1;/g, 'src: SHOP-1 acceptance criteria 1, 2 and 3;'), m = [{ ...models[0], src: 'SHOP-1 acceptance criteria 1, 2 and 3' }];
+  assert.deepEqual(o.audit(said, ctx({ models: m })).issues, []);
+});
+
+test('a finding of an earlier phase is looked up, but it is not the source of an expected result', () => {
+  const wd = fs.mkdtempSync(path.join(os.tmpdir(), 'oracle-ph-'));
+  fs.writeFileSync(path.join(wd, 'static-review.md'), '## Findings\n1. [gap] [Minor] No rule for a holiday\n2. [conflict] [Minor] Two limits\n');
+  const c = ctx({ workDir: wd });
+  assert.deepEqual(['static #2', 'static finding 2', 'static #7', 'whitebox #1'].map((r) => o.resolveRef(r, c).status), ['resolved', 'resolved', 'unresolved', 'unchecked']);
+  fs.writeFileSync(path.join(wd, 'whitebox-findings.md'), '1. The limit is not checked\n   happens: x…');
+  assert.deepEqual(['whitebox #1', 'whitebox #4'].map((r) => o.resolveRef(r, ctx({ workDir: wd })).status), ['resolved', 'unchecked'], 'a report that was cut may have held it');
+  const u = o.audit(GOOD.replace('(src: SHOP-1; ci: DT:discount:2)', '(src: static #2; ci: DT:discount:2)').replace('(src: SHOP-1; ci: DT:discount:3)', '(src: SHOP-1; static #2; ci: DT:discount:3)'), c).issues.find((i) => i.code === 'oracle-unresolved');
+  assert.equal(u.items.length, 1); assert.match(u.items[0], /§2\.2 \(static #2: a finding of an earlier phase, name the requirement/);
+});
+
 test('bez danego źródła odwołanie jest "unchecked", a nie błędne', () => {
   const r = o.audit(GOOD, o.context({ ticket: '', docs: [], models: [] }));
   assert.ok(!r.issues.some((i) => i.code === 'oracle-unresolved'), JSON.stringify(r.issues));

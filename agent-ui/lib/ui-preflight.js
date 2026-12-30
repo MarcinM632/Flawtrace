@@ -33,7 +33,7 @@ function compact(map) {
     at: Date.now(), hosts: (map.external || []).slice(0, 60), origin: map.origin, signedIn: !!(map.login && map.login.ok),
     pages: (map.pages || []).filter((p) => !p.error && (!p.status || p.status < 400)).map((p) => ({
       url: p.url, route: p.route, title: p.title || '',
-      headings: (p.headings || []).filter((h) => h.level <= 2).map((h) => h.text).filter(Boolean).slice(0, 3),
+      headings: (p.headings || []).filter((h) => h.level <= 2 || h.window).map((h) => h.text).filter(Boolean).slice(0, 3),
       forms: p.forms || [],
       from: (p.reachedBy || [])[0] || null,
     })),
@@ -53,11 +53,9 @@ function formsText(m, maxLines = 40) {
   try {
     const tech = require('./test-techniques');
     const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'form';
-    const res = tech.build({ forms: forms.map((f) => ({ name: slug(f.name), html: f.html })) });
-    if (!res.items.length) return '';
-    const lines = tech.render(res).split('\n').filter((l) => l.startsWith('- ') || l.startsWith('### '));
-    const where = forms.map((f) => `form ${slug(f.name)} on ${f.page || '?'}`).join(', ');
-    return `(${where})\n` + lines.slice(0, maxLines).join('\n') + (lines.length > maxLines ? `\n… (${lines.length - maxLines} more)` : '');
+    const { lines, where } = tech.formLines(forms.map((f) => ({ name: slug(f.name), page: f.page, html: f.html })));
+    if (!lines.length) return '';
+    return `(${where.map((f) => `form ${f.name} on ${f.page || '?'}`).join(', ')})\n` + lines.slice(0, maxLines).join('\n') + (lines.length > maxLines ? `\n… (${lines.length - maxLines} more)` : '');
   } catch (_) { return ''; }
 }
 

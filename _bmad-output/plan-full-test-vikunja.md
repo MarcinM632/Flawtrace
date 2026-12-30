@@ -29,5 +29,15 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Zmiana z zadania była źle rozpoznawana: gałąź już scalona dawała pusty diff, `ABC-1` dostawało zmianę z `ABC-12`, klucz małymi literami w nazwie gałęzi był pomijany, przy dwóch gałęziach jedna była wybierana po cichu | szukanie w kolejności: najnowsza gałąź z kluczem, scalenie, zwykły commit; reszta jest wymieniona w `ALSO=`, a wyjątki w `NOTE=` |
 | Główna gałąź o innej nazwie niż develop, main, master: przygotowanie kodu kończyło się błędem; pole „Branch" ze Sources było pomijane | najpierw gałąź z pola „Branch", potem domyślna serwera |
 | „Run now" w CI/CD na folderze bez serwera szukało gałęzi „HEAD" | bierze gałąź, na której stoi folder |
+| Limit logowań aplikacji (10 na minutę) wyglądał jak błąd: fałszywy defekt w raporcie, a w testach granicznych fałszywe „odrzucone, tak jak powinno" | apka czeka tyle, ile aplikacja prosi, i ponawia; bez odpowiedzi sprawdzenie zostaje otwarte; limit można też sprawdzać celowo (`return_429`) |
+| Model nie umie policzyć długiego tekstu: zamiast 73 znaków wysłał ok. 170 i napisał, że 73 | agent pisze `{repeat:a:73}`, tekst robi apka i mówi, ile znaków i bajtów naprawdę wysłała; tak samo na stronie |
+| Raport „hasło 73 znaki [c7]" wracał do poprawki, bo liczby 73 nie było w wywołaniu | długość wysłanego tekstu się liczy |
+| Drugi agent nie dał oceny znaleziska, a raport mówił „checked ? claims" i znalezisko przechodziło jako potwierdzone | mówi, że zostało bez oceny, i takie znalezisko nie jest uznawane za pewne |
+| Serwer modelu bez licznika pamięci podręcznej: przebieg strony kończył się po budżecie z niczym | na własnym serwerze powtórnie czytana część rozmowy liczy się w jednej dziesiątej; przebieg mówi, dlaczego się skończył |
+| Agent strony dostawał do każdego pola kilkanaście linijek ograniczeń, także tych bez znaczenia | tylko pola z ograniczeniem, krótko |
+| Mapa strony pokazywała nagłówek pod oknem („Current Tasks"), a nie otwarte okno („Share this project") | okno jest pierwsze |
+| Projekt testów z odwołaniem „VIK-4772 criterion 2" dostawał uwagę „nieznane źródło" (15 na 15 sprawdzeń) i wracał do poprawki | klucz zadania z miejscem w nim jest rozpoznawany, tak samo ustalenia wcześniejszych faz („static #3") |
+| Wiersze, które format raportu sam dzieli (`BC1 … \| BC2 …`, `1) … 2) …`), były zgłaszane jako za długie zdania | liczy się każda część osobno (na 15 prawdziwych raportach: 10 uwag zamiast 19) |
+| Zapis akcji na stronie ucinany po 600 znakach: formularza z ok. 8 polami nie dało się powtórzyć bez modelu | zapis jest cały |
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

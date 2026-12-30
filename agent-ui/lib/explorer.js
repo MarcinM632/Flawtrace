@@ -111,9 +111,14 @@ const PAGE_SCAN = () => {
   if (chatInput) chat = { how: 'input', hint: (chatInput.getAttribute('placeholder') || chatInput.getAttribute('aria-label') || 'chat field').slice(0, 60) };
   if (!chat) { const b = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button]'))].find((el) => vis(el) && chatRe.test([el.getAttribute('aria-label'), el.title, el.id, typeof el.className === 'string' ? el.className : ''].join(' '))); if (b) chat = { how: 'button', hint: (b.getAttribute('aria-label') || b.title || text(b) || 'chat button').slice(0, 60) }; }
   if (!chat) { const v = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('iframe[src], script[src]'))].map((x) => x.src).find((src) => /intercom|drift\.com|crisp\.chat|tawk\.to|zopim|zendesk|hs-scripts|hubspot.*conversations|livechatinc|tidio|botpress|voiceflow|chatbase|ada\.support|kommunicate|landbot/i.test(src)); if (v) chat = { how: 'vendor', hint: new URL(v).hostname }; }
+  // An address can open a window over a page ("Share this project" over the list of tasks): its headings say what the page is.
+  const open = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]'))].filter((d) => d.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !d.closest('[aria-hidden=true]')
+    && [d, ...d.querySelectorAll('h1, h2, h3, button, input')].some(vis) && !/cookie|consent|gdpr|ciasteczk/i.test((d.innerText || '').slice(0, 400))).pop();
+  const headings = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('h1,h2,h3'))].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h), ...(open && open.contains(h) ? { window: true } : {}) }));
+  if (open && !headings.some((h) => h.window)) { const by = open.getAttribute('aria-labelledby'), t = open.getAttribute('aria-label') || (by && document.getElementById(by) || {}).innerText || ''; if (t.trim()) headings.push({ level: 2, text: t.replace(/\s+/g, ' ').trim().slice(0, 80), window: true }); }
   return {
     title: document.title, url: location.href, chat,
-    headings: [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('h1,h2,h3'))].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h) })).slice(0, 30),
+    headings: [...headings.filter((h) => h.window), ...headings.filter((h) => !h.window)].slice(0, 30),
     links, clickables, forms, looseHtml, a11y, blank,
     text: (document.body && document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 1500),
   };

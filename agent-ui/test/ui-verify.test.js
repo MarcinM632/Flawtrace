@@ -33,6 +33,16 @@ test('verifier: a missing or misspelt verdict stays a DEFECT', () => {
   const p = v.parse('Here: {"items":[{"n":2,"verdict":"not required","reason":"no banner in the scenario"},{"n":3,"verdict":"maybe"}]}', 3);
   assert.deepEqual(p.map((x) => x.verdict), ['DEFECT', 'NOT_REQUIRED', 'DEFECT']);
   assert.deepEqual(v.parse('no json', 2).map((x) => x.verdict), ['DEFECT', 'DEFECT']);
+  assert.deepEqual(p.map((x) => !!x.open), [true, false, true], 'and is marked: nobody judged it');
+});
+
+test('verifier: a finding without a verdict is not told as confirmed', async () => {
+  const say = async (text) => v.summary(await v.verify({ goal: 'g', report: REPORT, complete: async () => ({ text }) }));
+  assert.equal(await say('{"items":[]}'), 'Verifier: the answer had no verdict, so the 3 finding(s) stay as the agent wrote them, unreviewed.');
+  assert.equal(await say('{"items":[{"n":1,"verdict":"DEFECT"},{"n":2,"verdict":"NOT_REQUIRED"}]}'), 'Verifier: 1 of 3 finding(s) confirmed against the scenario; doubted: 2. not required; not judged: 3.');
+  assert.equal(await say('{"items":[{"n":1,"verdict":"DEFECT"},{"n":2,"verdict":"DEFECT"},{"n":3,"verdict":"DUPLICATE","of":1}]}'), 'Verifier: 2 of 3 finding(s) confirmed against the scenario; same cause joined: 3 into 1.');
+  const r = await v.verify({ goal: 'g', report: REPORT, complete: async () => ({ text: '{"items":[{"n":1,"verdict":"DEFECT"}]}' }) });
+  assert.deepEqual(r.verdicts.map((x) => x.refs), [undefined, ['a2'], v.list(REPORT)[2].refs], 'it is known by its failed lines, for the test without a person');
 });
 
 test('verifier: a doubted finding gets a Verifier line inside its own item; the grouping of FAIL lines does not change', async () => {

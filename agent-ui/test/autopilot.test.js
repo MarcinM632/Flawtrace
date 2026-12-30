@@ -40,6 +40,8 @@ test('a result is confirmed only when it was repeated, has evidence, is called a
   const ui = { id: 'ui:a1', layer: 'ui', members: [{ ref: 'a1' }], text: 'x' };
   assert.equal(AP.judge(ui, { meta: seen }).auto, 'confirmed');
   for (const [i, m] of [[ui, {}], [ui, { ...seen, verify: null }], [{ ...ui, text: 'x\nVerifier: not in the scenario' }, seen], [{ ...ui, members: [] }, seen], [ui, { ...seen, confirm: { fails: [{ ref: 'a1', result: 'not reproduced' }] } }], [ui, { ...seen, confirm: { fails: [{ ref: 'a1', result: 'no evidence' }] } }]]) assert.equal(AP.judge(i, { meta: m }).auto, 'doubtful');
+  const open = (refs) => AP.judge(ui, { meta: { ...seen, verify: { ...seen.verify, verdicts: [{ n: 1, verdict: 'DEFECT', open: true, refs }] } } });
+  assert.deepEqual([open(['a1']).auto, open(['a2']).auto], ['doubtful', 'confirmed'], 'a review that says nothing about this finding is no agreement'); assert.match(open(['a1']).because, /gave no verdict/);
   assert.equal(AP.judge({ id: 'step:1', layer: 'step' }).auto, 'doubtful');
 });
 
