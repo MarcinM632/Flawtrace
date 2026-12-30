@@ -25,5 +25,9 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Agent podał złą metodę albo ścieżkę z wartością (`POST /projects`, `/projects/3`): „Unknown endpoint" | apka mówi, jakie operacje ma ten adres, i przyjmuje ścieżkę z wartością |
 | Model na własnym komputerze: odpowiedź dłuższa niż 5 minut była zrywana i zaczynana od nowa | czeka do limitu przebiegu |
 | Kontekst modelu za mały: przebieg kończył się błędem albo serwer po cichu obcinał zadanie | rozmowa jest skracana, a przebieg mówi, że kontekst jest za mały |
+| Repozytorium podłączone jako folder na dysku: agenci czytali pliki, ale nie widzieli zmiany z zadania („repo is not connected") | apka robi z folderu własną kopię (folderu nie zmienia) i odświeża ją przed każdym przebiegiem; mówi, gdy folder ma niezapisane pliki albo jest w tyle za serwerem |
+| Zmiana z zadania była źle rozpoznawana: gałąź już scalona dawała pusty diff, `ABC-1` dostawało zmianę z `ABC-12`, klucz małymi literami w nazwie gałęzi był pomijany, przy dwóch gałęziach jedna była wybierana po cichu | szukanie w kolejności: najnowsza gałąź z kluczem, scalenie, zwykły commit; reszta jest wymieniona w `ALSO=`, a wyjątki w `NOTE=` |
+| Główna gałąź o innej nazwie niż develop, main, master: przygotowanie kodu kończyło się błędem; pole „Branch" ze Sources było pomijane | najpierw gałąź z pola „Branch", potem domyślna serwera |
+| „Run now" w CI/CD na folderze bez serwera szukało gałęzi „HEAD" | bierze gałąź, na której stoi folder |
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

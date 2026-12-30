@@ -102,7 +102,7 @@ async function verifyViaLoop({ report, kind, task, workDir, isCancelled }, cur, 
   const { runLoop } = require('./agent-loop');
   const dir = path.join(RUNS_DIR, 'work', 'verifier');
   fs.mkdirSync(dir, { recursive: true });
-  const repos = sources.repoList().filter((r) => r.ready).map((r) => r.path);
+  const repos = sources.repoList().filter((r) => r.ready).map(sources.agentPath);
   const res = await runLoop({
     provider: { id: cur.id, key: cur.key, model: cur.model, baseUrl: cur.baseUrl }, fallbacks: cur.fallbacks || [],
     system: systemText(kind),
@@ -150,7 +150,7 @@ function verifyReport({ report, kind, task, workDir, onProc, isCancelled }) {
     const cfg = path.join(dir, tag + '.mcp.json');
     fs.writeFileSync(sysFile, systemText(kind));
     fs.writeFileSync(cfg, JSON.stringify({ mcpServers: sources.mcpServers({ api: false, knowledge: true }) }));
-    const repos = sources.repoList().filter((r) => r.ready).map((r) => r.path);
+    const repos = sources.repoList().filter((r) => r.ready).map(sources.agentPath);
     const addDirs = [workDir, ...repos].filter(Boolean).flatMap((d) => ['--add-dir', d]);
     const args = ['-p', '--model', VERIFIER_MODEL, '--output-format', 'json', '--system-prompt-file', sysFile,
       '--mcp-config', cfg, '--strict-mcp-config', '--permission-mode', 'dontAsk', '--no-session-persistence',

@@ -138,7 +138,7 @@ async function srcSave(){SRC.data=await post('/api/sources',srcForm());SRC.specs
 const _kbRebuild=$('#srcKbRebuild');if(_kbRebuild)_kbRebuild.onclick=async()=>{_kbRebuild.disabled=true;try{renderKb(await post('/api/knowledge/init',{}))}catch(e){}finally{_kbRebuild.disabled=false;setTimeout(loadKb,800)}};
 /* What an imported specification gives: its endpoints, or why there are none. */
 const srcOps=r=>r.webhooks?`only ${r.webhooks} webhook${r.webhooks===1?'':'s'}: the application sends them itself, so there is nothing to call`:`${r.operations} endpoint${r.operations===1?'':'s'}`;
-const srcResult=rows=>'<div class="src-res">'+rows.map(r=>`<div class="chk ${r.ok?'ok':'bad'}"><b>${esc(r.label||r.name)}</b>: ${esc(r.ok?(r.operations!=null?srcOps(r):r.message||'ready'):r.message)}</div>`).join('')+'</div>';
+const srcResult=rows=>'<div class="src-res">'+rows.map(r=>`<div class="chk ${r.ok?'ok':'bad'}"><b>${esc(r.label||r.name)}</b>: ${esc((r.ok?(r.operations!=null?srcOps(r):r.message||'ready'):r.message)+(r.note?'. '+r.note:''))}</div>`).join('')+'</div>';
 const srcBusy=(btn,on,text)=>{btn.disabled=on;if(text)btn.textContent=text};
 
 $('#srcApiSave').onclick=async()=>{

@@ -907,7 +907,9 @@ function create({ dataDir, workspaceId = 'local', ci, fullTests, sources, repoPu
     const src = rule.sourceRepo ? list.find((r) => r.name === rule.sourceRepo) : (rule.repo ? list.find((r) => repoKey(r.url) === rule.repo) : list[0]);
     if (!src || !src.ready) throw err('Connect the repository in Sources first (and let it clone), or pick it in the rule.', 409);
     if (!src.local) await git(['-C', src.path, 'fetch', '--prune', 'origin']);
-    const br = String(branch || '').trim() || ((await git(['-C', src.path, 'rev-parse', '--abbrev-ref', 'origin/HEAD'])).out.trim().replace(/^origin\//, '') || 'main');
+    // Without a branch: the one a connected folder has checked out, else the default one of the server.
+    const now1 = src.local ? await git(['-C', src.path, 'symbolic-ref', '--quiet', '--short', 'HEAD']) : await git(['-C', src.path, 'rev-parse', '--abbrev-ref', 'origin/HEAD']);
+    const br = String(branch || '').trim() || (now1.code === 0 && now1.out.trim().replace(/^origin\//, '')) || 'main';
     if (!/^[A-Za-z0-9._\/-]+$/.test(br)) throw err('That branch name is not valid.');
     const ref = src.local ? br : 'origin/' + br;
     const after = (await git(['-C', src.path, 'rev-parse', ref])).out.trim();

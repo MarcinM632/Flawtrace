@@ -203,6 +203,14 @@ test('"Run now" checks the newest commit of a branch of the connected repository
   await assert.rejects(h.m.runNow(v.rules[0].id, 'nope'), /No branch|does not match/);
 });
 
+test('"Run now" without a branch on a repository connected as a folder: the branch it has checked out', async () => {
+  const fx = repoFixture(); // fx.up was never cloned from anywhere: it has no origin/HEAD
+  const h = harness({ repos: [{ name: 'shop-api', url: fx.up, path: fx.up, ready: true, local: true }] });
+  const v = h.m.saveRule({ name: 'folder', branches: 'main', checks: { whitebox: true } });
+  const e = await h.m.runNow(v.rules[0].id);
+  assert.deepEqual([e.branch, e.after], ['main', fx.after]);
+});
+
 test('workflow files gain the push trigger only when asked', () => {
   const ci = require('../lib/ci');
   assert.ok(!/\n  push:/.test(ci.githubWorkflow({ url: 'https://x' })));

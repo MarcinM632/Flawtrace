@@ -272,7 +272,11 @@ function startRun(agentKey, ticket, notes, extra = {}) {
     if (!readsCode || process.env.QA_REPO_REFRESH === '0' || !sources.refreshDue()) return beginSlot(jiraText, jiraErr);
     emit(r, { type: 'status', text: 'Updating the connected repositories…' });
     sources.refreshRepos()
-      .then((results) => { const bad = (results || []).filter((x) => !x.ok); if (bad.length) emit(r, { type: 'status', text: `Could not update ${bad.map((x) => `${x.name} (${x.message})`).join(', ')}; the agent reads the copy on disk.` }); })
+      .then((results) => {
+        const bad = (results || []).filter((x) => !x.ok);
+        if (bad.length) emit(r, { type: 'status', text: `Could not update ${bad.map((x) => `${x.name} (${x.message})`).join(', ')}; the agent reads the copy on disk.` });
+        for (const x of (results || []).filter((y) => y.ok && y.note)) emit(r, { type: 'status', text: `Repository ${x.name}: ${x.note}` });
+      })
       .catch(() => { /* the copy on disk is read */ })
       .finally(() => beginSlot(jiraText, jiraErr));
   };
@@ -770,7 +774,8 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     const skills = path.join(cwd, '.claude', 'skills');
     const cleanEnv = agentEnv({ QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/'), GIT_TERMINAL_PROMPT: '0' }, ['QA_MASTER_KEY']);
     return {
-      builtin: wanted, readRoots: [workDir, path.join(DATA_DIR, 'repos'), cwd, path.join(AGENTS_ROOT, '_shared')], writeRoots: [workDir], skillDirs: [skills],
+      // The copies of the connected repositories, and the folders connected without git, which have none.
+      builtin: wanted, readRoots: [workDir, path.join(DATA_DIR, 'repos'), cwd, path.join(AGENTS_ROOT, '_shared'), ...sources.repoList().filter((x) => x.ready && !x.copy).map((x) => x.path)], writeRoots: [workDir], skillDirs: [skills],
       shell: { workDir, qaGit: QA_GIT, validateRoots: [skills], env: cleanEnv },
     };
   };

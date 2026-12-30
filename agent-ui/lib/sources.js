@@ -546,6 +546,8 @@ async function confluencePublish({ title, html }) {
 
 const isLocal = (u) => !HOSTED && /^([A-Za-z]:[\\/]|\/|\.{1,2}[\\/])/.test(u) && fs.existsSync(path.resolve(ROOT, u));
 const repoPath = (r) => (isLocal(r.url) ? path.resolve(ROOT, r.url) : path.join(REPOS_DIR, r.name));
+/** Where agents read a repository: qa-git.sh (prepare, find, refs) knows it only by its name under REPOS_DIR. */
+const copyPath = (r) => path.join(REPOS_DIR, r.name);
 
 /* ---- The Git account: GitHub (github.com or Enterprise) or GitLab (gitlab.com or self-hosted) ---- */
 
@@ -646,19 +648,75 @@ function repoList() {
     const p = repoPath(r);
     const ready = fs.existsSync(path.join(p, '.git')) || (isLocal(r.url) && fs.existsSync(p));
     const { token, ...rest } = r;
-    return { ...rest, private: !!repoToken(r, c), viaAccount: !token && !!repoToken(r, c), path: p.split(path.sep).join('/'), local: isLocal(r.url), ready };
+    const copy = fs.existsSync(path.join(copyPath(r), '.git')) ? copyPath(r).split(path.sep).join('/') : '';
+    return { ...rest, private: !!repoToken(r, c), viaAccount: !token && !!repoToken(r, c), path: p.split(path.sep).join('/'), copy, local: isLocal(r.url), ready };
   });
 }
+/** The folder an agent is given for a repository: the copy qa-git.sh works on, else (plain files, no git) the folder itself. */
+const agentPath = (r) => r.copy || r.path;
 
-/** Clones missing repositories and updates the others. A local folder is used as it is. */
-async function syncRepos() {
+/** The branch set in Sources, kept in the copy: qa-git.sh compares changes with it and reads it first. */
+const keepBranch = (p, r) => git(['-C', p, 'config', ...(r.branch ? ['flawtrace.branch', r.branch] : ['--unset-all', 'flawtrace.branch'])], ROOT);
+
+/**
+ * The agents' copy of a repository connected as a folder on this disk: a clone of the folder under REPOS_DIR, brought up to
+ * date from it. The folder itself is only read. In the copy origin/* are the folder's own branches, and origin/on-server/*
+ * the ones it knows from its server: a branch fetched but never checked out, or a main newer than the folder's own.
+ * Committed code only; what is changed and not committed is counted and said (note), and so is a main branch that is
+ * behind the server's, because agents search the folder's own.
+ */
+async function copyFolder(r) {
+  const folder = repoPath(r), copy = copyPath(r);
+  const g = (...a) => git(a, ROOT, undefined, { GIT_OPTIONAL_LOCKS: '0' });
+  const real = (d) => { try { return fs.realpathSync(d); } catch (_) { return ''; } };
+  if (real(copy) === real(folder)) return { name: r.name, ok: true, message: 'Local folder' }; // the folder is the copy
+  const at = await g('-C', folder, 'rev-parse', '--show-prefix');
+  if (at.code !== 0 && /dubious ownership/i.test(at.err)) return { name: r.name, ok: false, message: `Git does not open this folder, because another user owns it. Run: git config --global --add safe.directory "${folder}"` };
+  if (at.code !== 0 || at.out) {
+    const top = at.out ? (await g('-C', folder, 'rev-parse', '--show-toplevel')).out : '';
+    return { name: r.name, ok: true, message: 'Local folder without git', note: (top ? `It is a part of the repository ${top}: connect that folder instead` : 'It is not a git repository') + '. Its files can be read, but agents cannot find a change in them.' };
+  }
+  if (fs.existsSync(path.join(copy, '.git')) && (await g('-C', copy, 'config', '--get', 'remote.origin.url')).out !== folder) fs.rmSync(copy, { recursive: true, force: true });
+  if (!fs.existsSync(path.join(copy, '.git'))) {
+    const made = await g('clone', '-q', '--no-checkout', '--', folder, copy);
+    if (made.code !== 0) return { name: r.name, ok: false, message: repoError(made.err, r) };
+    await g('-C', copy, 'config', 'remote.origin.url', folder);
+    await g('-C', copy, 'config', '--add', 'remote.origin.fetch', '+refs/remotes/origin/*:refs/remotes/origin/on-server/*');
+  }
+  await keepBranch(copy, r);
+  let res = await g('-C', copy, 'fetch', '-q', '--prune', 'origin');
+  if (res.code !== 0) return { name: r.name, ok: false, message: repoError(res.err, r) };
+  // The files agents read: the branch set in Sources, else what the folder has checked out now.
+  for (const ref of r.branch ? ['refs/heads/' + r.branch, 'refs/remotes/origin/' + r.branch] : ['HEAD']) {
+    res = await g('-C', copy, 'fetch', '-q', 'origin', ref);
+    if (res.code === 0) break;
+  }
+  if (res.code !== 0) return { name: r.name, ok: false, message: r.branch ? 'Branch not found.' : 'No commit yet.' };
+  res = await g('-C', copy, 'checkout', '-q', '-f', '--detach', 'FETCH_HEAD');
+  if (res.code !== 0) return { name: r.name, ok: false, message: repoError(res.err, r) };
+  const notes = [];
+  const st = await git(['-C', folder, 'status', '--porcelain'], ROOT, 20000, { GIT_OPTIONAL_LOCKS: '0' });
+  const open = st.code === 0 && st.out ? st.out.split('\n').length : 0;
+  if (open) notes.push(`${open} changed ${open === 1 ? 'file is' : 'files are'} not committed: agents read committed code only.`);
+  for (const b of [r.branch, 'develop', 'main', 'master'].filter(Boolean)) {
+    if ((await g('-C', copy, 'rev-parse', '-q', '--verify', `refs/remotes/origin/${b}`)).code !== 0) continue;
+    const old = Number((await g('-C', copy, 'rev-list', '--count', `refs/remotes/origin/${b}..refs/remotes/origin/on-server/${b}`)).out) || 0;
+    if (old) notes.push(`The folder's own ${b} is ${old} ${old === 1 ? 'commit' : 'commits'} behind its server: pull it to have agents read the newest code.`);
+    break;
+  }
+  return { name: r.name, ok: true, message: (await g('-C', copy, 'log', '-1', '--format=%h %s')).out, ...(notes.length ? { note: notes.join(' ') } : {}) };
+}
+
+/** Clones missing repositories and updates the others. remote: false leaves the ones on a server as they are. */
+async function syncRepos({ remote = true } = {}) {
   fs.mkdirSync(REPOS_DIR, { recursive: true });
   const out = [];
   const c = read();
   for (const r0 of c.repos) {
     const r = { ...r0, token: repoToken(r0, c) };
     const p = repoPath(r);
-    if (isLocal(r.url)) { out.push({ name: r.name, ok: true, message: 'Local folder' }); continue; }
+    if (isLocal(r.url)) { out.push(await copyFolder(r)); continue; }
+    if (!remote) { const last = lastSync.results.find((x) => x.name === r.name); if (last) out.push(last); continue; }
     let res;
     // A folder of that name holding a clone of another address (a repository removed, then another one with the same
     // name added) is cloned again: fetching would update the old repository and its code would be reviewed.
@@ -677,29 +735,34 @@ async function syncRepos() {
       if (HOSTED) { try { await require('./net-guard').assertPublicUrl(r.url, { schemes: ['https:'] }); } catch (e) { out.push({ name: r.name, ok: false, message: e.message }); continue; } }
       res = await git(['clone', '-q', ...(r.branch ? ['--branch', r.branch] : []), '--', r.url, p], ROOT, undefined, authEnv(r.url, r.token));
     }
+    if (res.code === 0) await keepBranch(p, r);
     const head = res.code === 0 ? (await git(['-C', p, 'log', '-1', '--format=%h %s'], ROOT)).out : '';
     out.push({ name: r.name, ok: res.code === 0, message: res.code === 0 ? head : repoError(res.err, r) });
   }
-  lastSync = { at: Date.now(), results: out };
+  lastSync = { at: remote ? Date.now() : lastSync.at, results: out };
   return out;
 }
 
-/** The last sync, so that a run started right after one does not fetch again. */
+/** The last sync, so that a run started right after one does not fetch from the servers again. */
 let lastSync = { at: 0, results: [] };
 let syncing = null;
+/** True when refreshRepos has something to do: a folder on this disk, or a remote repository not synced for maxAgeMs. */
+function refreshDue({ maxAgeMs = 120000 } = {}) {
+  const repos = read().repos;
+  return !!syncing || repos.some((r) => isLocal(r.url)) || (repos.length > 0 && Date.now() - lastSync.at >= maxAgeMs);
+}
 /**
  * Brings the connected repositories up to date before an agent reads code: a private one can be fetched only here, with
- * its token (qa-git.sh, run by the agent, holds no token). Skipped when a sync finished less than maxAgeMs ago; one at a time.
+ * its token (qa-git.sh, run by the agent, holds no token). Servers are asked again only after maxAgeMs; a folder on this
+ * disk is copied before every run, so that a commit made a minute ago is seen. One at a time.
  */
-/** True when refreshRepos would fetch: a remote repository is connected and the last sync is older than maxAgeMs. */
-function refreshDue({ maxAgeMs = 120000 } = {}) {
-  return !!syncing || (Date.now() - lastSync.at >= maxAgeMs && read().repos.some((r) => !isLocal(r.url)));
-}
 function refreshRepos({ maxAgeMs = 120000 } = {}) {
-  if (!read().repos.some((r) => !isLocal(r.url))) return Promise.resolve([]);
+  const repos = read().repos;
+  if (!repos.length) return Promise.resolve([]);
   if (syncing) return syncing;
-  if (Date.now() - lastSync.at < maxAgeMs) return Promise.resolve(lastSync.results);
-  syncing = syncRepos().finally(() => { syncing = null; });
+  const fresh = Date.now() - lastSync.at < maxAgeMs;
+  if (fresh && !repos.some((r) => isLocal(r.url))) return Promise.resolve(lastSync.results);
+  syncing = syncRepos({ remote: !fresh }).finally(() => { syncing = null; });
   return syncing;
 }
 
@@ -894,7 +957,7 @@ const MCP_DIR = path.join(APP_DIR, 'mcp');
 // can check the quotes of a report against the real source text (lib/report-format.js auditSourceQuotes).
 function mcpServers({ api = false, knowledge = true, callLog = '', sourceLog = '', inside = false, clock = null } = {}) {
   const servers = {};
-  const env = { QA_DATA_DIR: DATA_DIR, QA_SOURCES_FILE: FILE, QA_SPECS_DIR: SPECS_DIR, QA_KNOWLEDGE_DIR: knowledgeDir(), QA_REPOS: JSON.stringify(repoList().map((r) => ({ name: r.name, path: r.path }))) };
+  const env = { QA_DATA_DIR: DATA_DIR, QA_SOURCES_FILE: FILE, QA_SPECS_DIR: SPECS_DIR, QA_KNOWLEDGE_DIR: knowledgeDir(), QA_REPOS: JSON.stringify(repoList().map((r) => ({ name: r.name, path: agentPath(r) }))) };
   if (api) servers.qa = { command: process.execPath, args: [path.join(MCP_DIR, 'api-server.js')], env: { ...env, ...(callLog ? { QA_CALL_LOG: callLog } : {}), ...(inside ? { QA_INSIDE: '1' } : {}), ...(clock ? { QA_CLOCK_MARK: clock.mark, QA_CLOCK_OFFSET: String(clock.offset) } : {}) } };
   if (knowledge) servers.sources = { command: process.execPath, args: [path.join(MCP_DIR, 'sources-server.js')], env: { ...env, ...(sourceLog ? { QA_SOURCE_LOG: sourceLog } : {}) } };
   return servers;
@@ -935,7 +998,7 @@ function brief(mode, { inside = false, time = '' } = {}) {
   else lines.push('- Jira: not connected. Work from the text of the task; do not ask for Jira access.');
   if (s.confluence) lines.push(`- Confluence: ${confluenceBase(c)}${c.confluence.spaces ? ', spaces ' + c.confluence.spaces : ''}. Search requirements and specifications with mcp__sources__confluence_search and read pages with mcp__sources__confluence_get_page.`);
   const repos = repoList().filter((r) => r.ready);
-  if (repos.length) lines.push(`- Code repositories (local copies, read only): ${repos.map((r) => `${r.name} at "${r.path}"`).join('; ')}.${mode === 'qa' ? ' Read them with Read, Grep, Glob and git -C <path> log/show/diff.' : ' List them with mcp__sources__repo_list.'}`);
+  if (repos.length) lines.push(`- Code repositories (local copies, read only): ${repos.map((r) => `${r.name} at "${agentPath(r)}"${r.copy ? '' : ' (plain files without git: read them directly, qa-git.sh does not know this one)'}`).join('; ')}.${mode === 'qa' ? ' Read them with Read, Grep, Glob and git -C <path> log/show/diff.' : ' List them with mcp__sources__repo_list.'}`);
   if (s.api) lines.push(`- Test environment API: ${c.api.baseUrl}, ${s.endpoints} endpoints from the imported OpenAPI specifications.${mode === 'qamcp' ? ' Call them only through the qa MCP server.' : ' Endpoint contracts are listed by mcp__sources__api_endpoints.'}`);
   if (inside) {
     const on = require('./inside').usable(c);
@@ -954,6 +1017,6 @@ function brief(mode, { inside = false, time = '' } = {}) {
 module.exports = { atlassianUrl,
   apiReady, appModel, brief, catalogue, confluenceList, confluencePage, confluencePublish, confluencePublishTarget, confluenceSearch, fetchSpecs, jiraIssue, jiraIssueText, jiraSearch, specDocs,
   adfText, jiraCheck, jiraComment, jiraCreateBug, jiraStatuses, jiraCount, jiraLink, jiraProjectKeys, jiraProjectMap, jiraRest, jiraSearchAll, jiraUsers, jiraVersions, liveMap, productName, productUsed, projectClause, jql,
-  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, gitTokenFor, repoToken, test, removeSpec, uploadSpec, view,
+  knowledgeDir, knowledgeFiles, mcpServers, read, repoList, agentPath, save, status, syncRepos, refreshRepos, refreshDue, gitAccountRepos, gitTokenFor, repoToken, test, removeSpec, uploadSpec, view,
   SPECS_DIR, FILE,
 };

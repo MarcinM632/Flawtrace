@@ -73,6 +73,8 @@ Leave every field empty when Confluence is on the same Atlassian site as Jira. F
 
 Add one row per repository: a short name, the clone address or a local folder, and the branch with released code. Click **Save and sync**. Private repositories need git access on this computer, so first check that `git clone <address>` works in a terminal.
 
+A local folder is only read. Flawtrace keeps its own copy of what is committed there and refreshes it before every run, so commit a change before you have it tested. The agents find the change of a ticket by its key (for example `ABC-123`) in the name of a branch or in a commit message.
+
 ### 3.5 Knowledge base
 
 The folder `knowledge/` already holds the test process, performance testing and test techniques. Open `knowledge/how-we-test.md` and replace every line in angle brackets: environments, test data prefix, definition of done. The agents read this file before every run.

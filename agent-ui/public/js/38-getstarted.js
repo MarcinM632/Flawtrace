@@ -344,7 +344,7 @@ async function gsSaveRepo(){
       GS.msg.sources={ok:false,text:res.message};
       // A repository that cannot be read is not kept, so it does not fail every later sync.
       await post('/api/sources',{repos:repos.filter(x=>x.url!==url)});
-    }else GS.msg.sources={ok:true,text:`Repository added${res&&res.message?': '+res.message:''}.`};
+    }else GS.msg.sources={ok:true,text:`Repository added${res&&res.message?': '+res.message:''}.${res&&res.note?' '+res.note:''}`};
     GS.st=await api('/api/getstarted');if(res&&res.ok){GS.src='';gsForget('gsRUrl','gsRBr','gsRTok')}
   }catch(e){GS.msg.sources={ok:false,text:e.message}}
   GS.busy.src=false;gsPaint();gsNav();
