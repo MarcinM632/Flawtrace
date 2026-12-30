@@ -93,10 +93,10 @@ function create({ autotestRepo, dataDir, suiteLib, uiRun, scrub = (s) => s, quar
       let parsed = null;
       try { parsed = uiRun.parseResults(JSON.parse(fs.readFileSync(path.join(dir, 'flawtrace-results.json'), 'utf8'))); } catch (_) { /* below */ }
       if (!parsed) return { state: 'error', passed: 0, failed: 0, total: 0, text: t.timedOut ? 'the UI autotests timed out' : 'the UI autotests did not run', tail };
-      const s = parsed.stats;
-      const failures = parsed.tests.filter((x) => x.status !== 'passed' && x.status !== 'skipped').slice(0, 10).map((x) => ({ test: x.title, why: scrub(String(x.error || x.status), secretsList).split('\n')[0].slice(0, 300) }));
+      const s = parsed.stats, before = uiRun.stepFailed ? uiRun.stepFailed(parsed.tests) : '';
+      const failures = parsed.tests.filter((x) => x.status === 'unexpected').slice(0, 10).map((x) => ({ test: x.title, why: scrub(String(x.error || x.status), secretsList).split('\n')[0].slice(0, 300) }));
       if (!s.total) return { state: 'error', passed: 0, failed: 0, total: 0, text: 'no UI test was found to run', tail };
-      return { state: s.failed || t.timedOut ? 'failed' : 'passed', passed: s.passed, failed: s.failed, total: s.total, text: `UI autotests: ${s.passed} passed, ${s.failed} failed${s.flaky ? `, ${s.flaky} flaky` : ''}`, failures };
+      return { state: s.failed || t.timedOut ? 'failed' : 'passed', passed: s.passed, failed: s.failed, total: s.total, text: `UI autotests: ${s.passed} passed, ${s.failed} failed${s.flaky ? `, ${s.flaky} flaky` : ''}` + (before ? `. ${before}${creds ? '' : ' The rule has no login for the page.'}` : ''), failures };
     } catch (e) {
       return { state: 'error', passed: 0, failed: 0, total: 0, text: 'could not run the UI autotests: ' + ((e && e.message) || e), tail };
     } finally { uiBusy = false; }

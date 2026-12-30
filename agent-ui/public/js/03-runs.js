@@ -516,7 +516,7 @@ async function open(id){
     const inner=ev.type==='endpoint'
       ? (()=>{const [nm,...rest]=String(ev.text).split(' · ');
               return `<b>${esc(nm)}</b>${rest.length?' · '+esc(rest.join(' · ')):''}`})()
-      : esc(ev.type==='text'?ev.text.slice(0,300):ev.text);
+      : esc(ev.type==='text'?enL(ev.text).slice(0,300):ev.text);
     el.innerHTML=`<span class="k">${tag}</span><span class="tx">${inner}</span>`;
     if(ev.type==='endpoint'){el.dataset.ep=String(ev.text).split(' · ')[0];paintEp(el);epMethods()}
     feed.appendChild(el);if(live)feed.scrollTop=feed.scrollHeight;

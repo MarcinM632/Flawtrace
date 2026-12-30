@@ -35,6 +35,9 @@ before(async () => {
   fs.mkdirSync(knowledge);
   fs.mkdirSync(path.join(dataDir, 'runs'));
   fs.writeFileSync(path.join(dataDir, 'bugs.json'), '[]');
+  // A Playwright test written from a description: no page is known, and its project is gone, so nothing can really start.
+  fs.writeFileSync(path.join(dataDir, 'runs', 'written-1.json'), JSON.stringify({ meta: { id: 'written-1', agent: 'autotest', label: 'Autotests', layer: 'ui', stack: 'ts-playwright', ticket: 'Two links are on the list', status: 'done', startedAt: Date.now(), finishedAt: Date.now(), report: 'STATUS: AUTOTEST READY',
+    files: [{ path: 'ts-playwright/tests/two.spec.ts', status: 'new' }], staging: { state: 'pending', dir: path.join(dataDir, 'gone') } }, events: [] }));
   fs.writeFileSync(path.join(dataDir, 'jira-sync.json'), JSON.stringify({ lastTry: Date.now(), lastOk: Date.now(), lastComments: Date.now(), added: 0, found: 0, error: '' }));
   fs.writeFileSync(path.join(dataDir, 'sources.json'), JSON.stringify({ knowledgeDir: knowledge, repos: [], api: { baseUrl: 'http://127.0.0.1:9', authHeader: 'Authorization', authValue: '', specs: [], readOnly: true } }));
   const port = await freePort();
@@ -160,6 +163,23 @@ test('a Full test case renders through confirmation without an error', { skip: !
   assert.deepEqual(errors, []);
 });
 
+test('a Playwright test written from a description asks for the page it runs on', { skip: !pw && 'no Playwright' }, async () => {
+  const start = async (url) => { const r = await call('POST', '/api/runs/written-1/test-run', { url }); return [r.status, r.data.error]; };
+  assert.deepEqual(await start(''), [400, 'Enter the address of the page to test, for example https://test.example.com/login.']);
+  assert.match((await start('https://anna:pw@test.example.com/'))[1], /without a user name or password/);
+  assert.match((await start('ftp://test.example.com/'))[1], /Use an http\(s\) link/);
+  const { page, errors } = await openApp();
+  await page.evaluate(async () => { showTab('autotest'); await open('written-1'); });
+  const field = page.getByLabel('Address of the page');
+  await field.fill('https://test.example.com/orders', { timeout: 10000 }); await page.evaluate(() => reload('written-1'));
+  assert.equal(await field.inputValue(), 'https://test.example.com/orders', 'what was typed stays when the run is drawn again');
+  const sent = page.waitForRequest((r) => r.url().endsWith('/test-run')); await page.locator('#trRun').click();
+  assert.equal((await sent).postDataJSON().url, 'https://test.example.com/orders');
+  await page.getByText('The staged project is gone').waitFor({ timeout: 10000 }); // the address was accepted
+  assert.equal((await call('GET', '/api/runs/written-1')).data.meta.url, undefined, 'a run that did not start keeps no address');
+  assert.deepEqual(errors, []); await page.close();
+});
+
 test('autotests of a known defect: saved with the failing ones in quarantine, and the Suite runner says when they pass', { skip: !pw && 'no Playwright' }, async () => {
   const { page, errors } = await openApp();
   const id = '20260101000000-abcd', T = (row) => `tests/shares/test_share_password.py::test_password_of_wrong_length_creates_no_link[${row}]`, OK = 'tests/shares/test_share_password.py::test_link_opens';
@@ -180,7 +200,7 @@ test('autotests of a known defect: saved with the failing ones in quarantine, an
   await page.click('#stSaveKnown');
   await page.waitForFunction((p) => /Saved to autotests\//.test(document.querySelector(p).innerText), await page.evaluate(() => PANEL.autotest));
   assert.deepEqual(sent, [{ knownDefect: true }]);
-  assert.match(await panel.innerText(), /2 of the tests fail until the defect is fixed and wait in quarantine/);
+  assert.match(await panel.innerText(), /2 of the tests cover a known defect and went to quarantine until it is fixed/);
 
   // The suite: failures of a known defect are expected; once they pass, the tests can be released.
   const run = (results) => ({ id: 'r1', status: 'done', startedAt: 10, finishedAt: 2010, targets: ['tests/shares/test_share_password.py'], total: 3, results, messages: {}, output: '' });

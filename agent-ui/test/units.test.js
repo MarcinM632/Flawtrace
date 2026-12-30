@@ -299,6 +299,26 @@ test('saveStaged: only verified runs, refuses conflicts, copies, then cleans up'
   assert.throws(() => repo.saveStaged(r), /Nothing waiting/);
 });
 
+test('saveStaged of a Playwright project: a second test goes into the same project, somebody else\'s change is never overwritten', () => {
+  const { projectBase, projectFiles } = require('../lib/stacks'), put = (root, f, text) => { const to = path.join(root, 'ts-playwright', f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, text); };
+  const read = (f) => fs.readFileSync(path.join(AUTOTEST_REPO, 'ts-playwright', f), 'utf8');
+  put(AUTOTEST_REPO, 'pages/SharePage.ts', 'v1'); put(AUTOTEST_REPO, 'playwright.config.ts', 'config'); put(AUTOTEST_REPO, 'tests/one.spec.ts', 'one');
+  const run = (write) => { // as a run does it: a copy of the repository, its state, then the agent writes
+    const dir = fs.mkdtempSync(path.join(tmp, 'staged-')); fs.cpSync(path.join(AUTOTEST_REPO, 'ts-playwright'), path.join(dir, 'ts-playwright'), { recursive: true });
+    const base = projectBase(dir, 'ts-playwright'); write(dir);
+    return { meta: { id: 'proj-' + path.basename(dir), agent: 'autotest', stack: 'ts-playwright', status: 'done', files: projectFiles(dir, 'ts-playwright', base), staging: { dir, state: 'pending', base } }, events: [], listeners: new Set() };
+  };
+  try {
+    const second = run((dir) => { put(dir, 'pages/SharePage.ts', 'v2'); put(dir, 'tests/two.spec.ts', 'two'); });
+    const late = run((dir) => { put(dir, 'pages/SharePage.ts', 'v3'); });
+    put(AUTOTEST_REPO, 'playwright.config.ts', 'changed by a colleague'); // a file the run did not touch
+    assert.deepEqual(repo.saveStaged(second).map((f) => f.path).sort(), ['ts-playwright/pages/SharePage.ts', 'ts-playwright/tests/two.spec.ts']);
+    assert.deepEqual([read('pages/SharePage.ts'), read('tests/two.spec.ts'), read('playwright.config.ts')], ['v2', 'two', 'changed by a colleague']);
+    assert.throws(() => repo.saveStaged(late), (e) => e.code === 409 && /changed in autotests\/ after this run started.*SharePage\.ts/.test(e.message)); assert.equal(read('pages/SharePage.ts'), 'v2');
+    assert.throws(() => repo.saveStaged(run(() => {})), /no files to save/);
+  } finally { fs.rmSync(path.join(AUTOTEST_REPO, 'ts-playwright'), { recursive: true, force: true }); }
+});
+
 test('saveStaged: tests that fail because of a defect are saved only as tests of a known defect, the failing ones first in quarantine', () => {
   const id = 'tests/_unit/test_ping.py::test_ping_is_served', target = path.join(AUTOTEST_REPO, 'tests', '_unit', 'test_ping.py');
   fs.rmSync(path.dirname(target), { recursive: true, force: true }); // left by the test above

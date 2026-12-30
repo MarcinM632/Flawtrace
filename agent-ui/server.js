@@ -41,6 +41,14 @@ const workspace = require('./lib/workspace');
 const { hasLogin } = require('./lib/ui-users');
 /** The login fields of a request, one user or several (lib/ui-users.js); a wrong set of users is a 400. */
 const loginFor = (b) => { const l = require('./lib/ui-users').parse(b); if (l.error) throw Object.assign(new Error(l.error), { code: 400, status: 400 }); return l.credentials || { username: '', password: '' }; };
+/** The address of a page to test, as typed. Hosted: never the cloud metadata service or the internal network. */
+async function pageToTest(raw) {
+  const bad = (m) => Object.assign(new Error(m), { code: 400 });
+  let u; try { u = new URL(String(raw || '').trim()); } catch (_) { throw bad('Enter the address of the page to test, for example https://test.example.com/login.'); }
+  if (!/^https?:$/.test(u.protocol) || u.username || u.password) throw bad('Use an http(s) link without a user name or password in it. Type the login in the fields below.');
+  if (require('./lib/hosted').HOSTED) { try { await require('./lib/net-guard').assertPublicUrl(u.href); } catch (e) { throw bad(e.message); } }
+  return u.href;
+}
 // Full tests: the whole flow of one task, driven on the server (lib/pipeline.js). Started after loadAll(), so known runs are known.
 const lessonsLib = require('./lib/lessons');
 const onboarding = require('./lib/onboarding').create({ sources, llm: require('./lib/llm'), knowledgeDir: () => sources.knowledgeDir(), dataDir: DATA_DIR, runs: () => [...runs.values()] });
@@ -325,6 +333,9 @@ require('./routes/performance').register(router, { sources, testData, load });
 require('./routes/visual').register(router, { dir: path.join(DATA_DIR, 'ui-baselines'), runs, persist });
 require('./routes/ui-access').register(router, { dataDir: DATA_DIR, hosted: require('./lib/hosted').HOSTED });
 require('./routes/mail').register(router, { dataDir: DATA_DIR, mailReceiver, hosted: require('./lib/hosted').HOSTED });
+
+/** Meta of the run that wrote the test of an accepted UI run: null when it was deleted, undefined when the run was not accepted. */
+const acceptedTest = (meta) => (meta.accepted ? (runs.get(meta.accepted.testRun) || { meta: null }).meta : undefined);
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -1082,12 +1093,8 @@ const server = http.createServer(async (req, res) => {
       if (b.at && (a.mode === 'uitest' || a.mode === 'qamcp' || a.mode === 'execution')) { try { extra.at = require('./lib/clock').wanted(b.at, sources.read(), { browserOnly: a.mode === 'uitest' }); } catch (e) { return json(res, 400, { error: e.message }); } }
       if (a.mode === 'uitest') {
         // UI Tests: the page is required; the login (user name and password) is optional and lives only in memory of this run.
-        let u; try { u = new URL(String(b.url || '').trim()); } catch (_) { return json(res, 400, { error: 'Enter the address of the page to test, for example https://test.example.com/login.' }); }
-        if (!/^https?:$/.test(u.protocol) || u.username || u.password) return json(res, 400, { error: 'Use an http(s) link without a user name or password in it. Type the login in the fields below.' });
-        // Hosted: the agent's browser must not be pointed at the cloud metadata service or the internal network.
         // The other hosts the page uses are checked one by one before they are allowed (lib/uitest.js playwrightServer).
-        if (hostedLib.HOSTED) { try { await require('./lib/net-guard').assertPublicUrl(u.href); } catch (e) { return json(res, 400, { error: e.message }); } }
-        extra.url = u.href;
+        try { extra.url = await pageToTest(b.url); } catch (e) { return json(res, 400, { error: e.message }); }
         // One user, or several who each act in a browser of their own (lib/ui-users.js).
         const login = require('./lib/ui-users').parse(b);
         if (login.error) return json(res, 400, { error: login.error });
@@ -1220,7 +1227,9 @@ const server = http.createServer(async (req, res) => {
       try {
         if (req.method === 'DELETE') { uiRun.cancelTestRun(src); return json(res, 200, { ok: true }); }
         const b = await body(req);
-        return json(res, 202, uiRun.startTestRun(src, loginFor(b)));
+        // A test written from a description knows no page: its address comes with the run, and stays with it.
+        const page = b.url || !src.meta.url ? await pageToTest(b.url) : '';
+        return json(res, 202, uiRun.startTestRun(src, loginFor(b), page));
       } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     }
     // UI Tests: does the passing test catch a broken app? Mutation check through a proxy that breaks one API answer at a time.
@@ -1298,7 +1307,7 @@ const server = http.createServer(async (req, res) => {
     // UI Tests: the user accepts a fully passed run, and only then the TypeScript Playwright test is written from it.
     if ((m = p.match(/^\/api\/runs\/([\w-]+)\/uitest-accept$/)) && req.method === 'POST') {
       const src = runs.get(m[1]); if (!src) return json(res, 404, { error: 'Not found' });
-      const blocker = uiTestLib.acceptBlocker(src.meta);
+      const blocker = uiTestLib.acceptBlocker(src.meta, acceptedTest(src.meta));
       if (blocker) return json(res, 409, { error: blocker });
       if (!agentAvailable(AGENTS.autotest)) return json(res, 409, { error: 'autotests/ was not found next to the app (no README.md in ' + AGENTS.autotest.absDir + ')' });
       const flow = uiTestLib.buildFlow(src.meta, src.events);
@@ -1396,7 +1405,9 @@ const server = http.createServer(async (req, res) => {
       // Raport rozłożony na karty dla widoku; stare raporty też (parser rozumie dawny format). null = UI pokaże tekst.
       const mode = (AGENTS[r.meta.agent] || {}).mode || 'qa';
       const view = parseReport(mode, r.meta.report, r.meta.reportStatus);
-      return json(res, 200, { meta: r.meta, events: r.events, view });
+      // acceptAgain: the run was accepted, but its test was not written or was discarded.
+      const meta = r.meta.accepted && !uiTestLib.acceptBlocker(r.meta, acceptedTest(r.meta)) ? { ...r.meta, acceptAgain: true } : r.meta;
+      return json(res, 200, { meta, events: r.events, view });
     }
     if ((m = p.match(/^\/api\/runs\/([\w-]+)\/events$/)) && req.method === 'GET') {
       const r = runs.get(m[1]); if (!r) return json(res, 404, { error: 'Not found' });

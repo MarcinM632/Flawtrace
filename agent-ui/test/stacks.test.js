@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { STACKS, isProject, projectFiles, stackOf, stackPrompt } = require('../lib/stacks');
+const { STACKS, isProject, projectBase, projectFiles, stackOf, stackPrompt } = require('../lib/stacks');
 
 test('python is the built-in stack, unknown keys fall back to it', () => {
   assert.strictEqual(isProject('python'), false);
@@ -33,5 +33,12 @@ test('projectFiles lists the project folder and skips dependencies', () => {
   fs.writeFileSync(path.join(base, 'node_modules', 'x', 'i.js'), '');
   const files = projectFiles(root, 'ts-playwright').map((f) => f.path).sort();
   assert.deepStrictEqual(files, ['ts-playwright/package.json', 'ts-playwright/tests/a.spec.ts']);
+  // With the state before the run, only what the run wrote: a second test in the same project is not the whole project.
+  const before = projectBase(root, 'ts-playwright');
+  assert.deepStrictEqual(projectFiles(root, 'ts-playwright', before), []);
+  fs.writeFileSync(path.join(base, 'tests', 'a.spec.ts'), 'more');
+  fs.writeFileSync(path.join(base, 'tests', 'b.spec.ts'), '');
+  assert.deepStrictEqual(projectFiles(root, 'ts-playwright', before).sort((x, y) => x.path.localeCompare(y.path)), [{ path: 'ts-playwright/tests/a.spec.ts', status: 'changed' }, { path: 'ts-playwright/tests/b.spec.ts', status: 'new' }]);
+  assert.deepStrictEqual(projectFiles(root, 'js-cypress', {}), [], 'no project yet');
   fs.rmSync(root, { recursive: true, force: true });
 });

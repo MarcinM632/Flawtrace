@@ -78,7 +78,10 @@
       .replace(IMPACT_RE, (m, pre, k, sep, v) => pre + IMPACT_MAP[k] + sep + (v ? VALUE_MAP[v] : ''))
       .replace(/Brak krytycznych przypadków/g, 'No critical cases'));
   }
-  const api = { status, english, STATUS, LABELS };
+  /** A message of the activity log in English. It is shown as one line, so the labels stand in the middle of it: it is cut there first. */
+  const LINE_RE = new RegExp('\\s+(?=(?:JEST|' + LABELS.map((p) => p[0]).filter((w) => w === w.toUpperCase()).map(esc).join('|') + ')\\s*:|\\*\\*(?:' + LABELS.map((p) => esc(p[0])).join('|') + ')\\s*:)', 'g');
+  const line = (s) => english(String(s == null ? '' : s).replace(LINE_RE, '\n')).replace(/^JEST:/gm, 'ACTUAL:').replace(/\n/g, ' ');
+  const api = { status, english, line, STATUS, LABELS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.ReportLang = api;
 })(this);

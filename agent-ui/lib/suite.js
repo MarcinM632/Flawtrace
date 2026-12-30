@@ -22,19 +22,22 @@ const saveSuite = () => { try { require('./safe-write').safeWrite(SUITE_FILE, JS
 let suiteRun = null; // bieżący albo ostatni run: { id, status, startedAt, finishedAt, targets, total, results, messages, output, proc }
 let suiteListCache = [];
 
-/** Markery (@pytest.mark.XYZ) per funkcja testowa, z samego kodu — pytest --collect-only ich nie wypisuje. */
+/** Markery (@pytest.mark.XYZ, także z klasy i z pytestmark pliku) per funkcja testowa, z samego kodu — pytest --collect-only ich nie wypisuje. */
 function markersOf(file) {
   const out = {};
   let src = '';
   try { src = fs.readFileSync(path.join(AUTOTEST_REPO, file), 'utf8'); } catch (_) { return out; }
-  let pending = [];
-  for (const line of src.split(/\r?\n/)) {
-    const mk = line.match(/^\s*@pytest\.mark\.([A-Za-z_]\w*)/);
-    if (mk) { if (/^[A-Z][A-Z0-9_]*$/.test(mk[1])) pending.push(mk[1]); continue; }
-    const fn = line.match(/^\s*def\s+(test_\w+)/);
-    if (fn) { out[fn[1]] = pending; pending = []; } else if (!/^\s*(@|\)|$|#)/.test(line) && !/^\s/.test(line)) pending = [];
-  }
+  const lint = require('./autotest-lint');
+  for (const fn of lint.testFunctions(src)) out[fn.name] = [...new Set(lint.markersOf(fn, src).filter((m) => /^[A-Z][A-Z0-9_]*$/.test(m)))];
   return out;
+}
+/** The line that says why a test failed: the first line of its last error. pytest writes the comparison and "where …" lines under it. */
+function whyOf(block) {
+  const l = block.split('\n');
+  let i = l.length - 1;
+  while (i >= 0 && !/^E\s/.test(l[i])) i--;
+  while (i > 0 && /^E(\s|$)/.test(l[i - 1])) i--;
+  return i < 0 ? '' : l[i].replace(/^E\s*/, '');
 }
 
 /**
@@ -144,9 +147,9 @@ async function startSuiteRun(targets) {
     if (buf.trim()) onLine(buf.replace(/\r$/, ''));
     // Komunikaty błędów: bloki "____ nazwa testu ____" z sekcji FAILURES / ERRORS, z pierwszego przebiegu.
     for (const f of firstFailures || repoLib.failures(repoLib.scrubAuth(passText, childEnv), bad())) {
-      const block = f.block.trim(), why = block.split('\n').filter((l) => /^E\s/.test(l)).slice(-1)[0];
+      const block = f.block.trim(), why = whyOf(block);
       const limit = refused.has(f.id) && run.results[f.id] !== 'passed' ? repoLib.refusedText(1) + ', also after a wait. That is a limit of the environment, not the result of the test.\n\n' : '';
-      if (block) run.messages[f.id] = (limit + (why ? why.replace(/^E\s+/, '').slice(0, 300) + '\n\n' : '') + block).slice(0, 2500);
+      if (block) run.messages[f.id] = (limit + (why ? why.slice(0, 300) + '\n\n' : '') + block).slice(0, 2500);
     }
     run.paced = refused.size; run.note = '';
     run.status = run.timedOut ? 'failed' : status;

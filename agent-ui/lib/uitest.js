@@ -346,12 +346,18 @@ function auditReport(report, status, { seen = [], actions = null, seenRecorded =
   return issues;
 }
 
-/** Can the user accept this run? Only a fully passed, evidenced one. Returns '' when yes, else the reason. */
-function acceptBlocker(meta) {
+/** The test of an accepted run does not exist: it was never written, or it was thrown away. */
+const testLost = (t) => !t || ['failed', 'cancelled'].includes(t.status) || (t.status === 'done' && (!(t.files || []).length || (t.staging || {}).state === 'discarded'));
+/**
+ * Can the user accept this run? Only a fully passed, evidenced one. Returns '' when yes, else the reason.
+ * @param {any} meta @param {any} [test] for a run accepted before: the run that wrote its test (null: that run was deleted). When
+ * there is no test, the run can be accepted again.
+ */
+function acceptBlocker(meta, test) {
   if (meta.agent !== 'uitest') return 'Not a UI Tests run.';
   if (meta.status !== 'done') return 'Wait until the run has finished.';
-  if (meta.accepted) return 'Already accepted.';
-  if (meta.baseline && meta.baseline.allHeld) return `This run only replayed the accepted run ${meta.baseline.runId}, whose test already exists.`;
+  if (meta.accepted && (test === undefined || !testLost(test))) return 'Already accepted.';
+  if (meta.baseline && meta.baseline.allHeld) return `This run only repeated the accepted run ${meta.baseline.runId} without the agent. A test is written from that run.`;
   if (meta.partial) return 'The run is partial: not every planned check was performed. Split the scenario and run it again.';
   if (!meta.report) return 'The run produced no report.';
   if (!/^VERIFIED\b/i.test(meta.reportStatus || '')) return `The status is ${meta.reportStatus || 'unknown'}, not VERIFIED. Tests are written only from a run that passed fully.`;

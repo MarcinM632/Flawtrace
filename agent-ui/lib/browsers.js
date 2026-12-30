@@ -62,4 +62,27 @@ function projectsSnippet(browsers) {
   return '[' + list.map((b) => `{ name: '${b}', use: { ...devices['${DEVICES[b]}'] } }`).join(', ') + ']';
 }
 
-module.exports = { parse, parseDevices, installArgs, projectsSnippet, devicePlan, DEVICES, DEVICE_PRESETS };
+/**
+ * The lines of a generated configuration that define `projects` from those of the written project (`base`). Flawtrace
+ * chooses only the browser and the evidence. What a test project sets besides that (its saved session, its files, its
+ * order) stays, and so do the projects that others wait for, which sign in or clean up: without them every test of a
+ * page with a login would meet the login form.
+ * @param {string} snippet the list of browser projects, from projectsSnippet() or devicePlan()
+ */
+const projectsCode = (snippet) => `const browsers = ${snippet};
+const own = base.projects || [];
+const waitedFor = new Set(own.flatMap((p) => [...(p.dependencies || []), p.teardown]));
+const kept = ({ browserName, channel, screenshot, video, trace, actionTimeout, ...use } = {}) => use;
+const onBrowser = (p, b) => ({ ...p, retries: 0, use: { ...kept(p.use), ...b.use } });
+const plain = ({ timeout, expect, outputDir, retries, ...p }) => ({ ...p, use: kept(p.use) });
+// Projects that differ only in the browser, the device or what is set here are one project.
+const DEVICE = ['userAgent', 'viewport', 'screen', 'deviceScaleFactor', 'isMobile', 'hasTouch', 'defaultBrowserType', 'browserName', 'channel', 'launchOptions'];
+const sets = (p) => JSON.stringify({ ...plain(p), name: '' }, (k, v) => (DEVICE.includes(k) ? undefined : v instanceof RegExp ? String(v) : v));
+const tests = own.filter((p) => !waitedFor.has(p.name)).filter((p, i, all) => all.findIndex((q) => sets(q) === sets(p)) === i);
+const projects = [
+  ...own.filter((p) => waitedFor.has(p.name)).map((p) => ({ ...onBrowser(p, browsers[0]), metadata: { ...p.metadata, flawtrace: 'helper' } })),
+  ...browsers.flatMap((b) => (tests.length ? tests : [{}]).map((p) => ({ ...onBrowser(plain(p), b), name: tests.length > 1 ? b.name + ' ' + p.name : b.name }))),
+];
+`;
+
+module.exports = { parse, parseDevices, installArgs, projectsSnippet, projectsCode, devicePlan, DEVICES, DEVICE_PRESETS };

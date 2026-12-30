@@ -93,7 +93,7 @@ function jiraAsk(prompt, timeoutMs, model = MODEL, raw = false) {
     const dir = path.join(RUNS_DIR, 'work'); fs.mkdirSync(dir, { recursive: true });
     const args = ['-p', '--model', model, '--output-format', 'json', '--tools', 'ToolSearch', '--permission-mode', 'dontAsk',
       '--allowedTools', ...JIRA_TOOLS, '--no-session-persistence'];
-    const proc = spawn('claude', args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const proc = spawn(...require('./claude-cmd').claudeCommand(args), { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '', err = '', done = false;
     const end = (fn, v) => { if (done) return; done = true; clearTimeout(timer); fn(v); };
     const timer = setTimeout(() => { proc.kill(); end(reject, new Error('Jira sync timed out')); }, timeoutMs);

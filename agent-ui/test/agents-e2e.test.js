@@ -66,7 +66,7 @@ const MARK = {
   core: /update path/, svc: /update path/, mcp: /update path/, static: /15 minutes in the description/, design: /Password length \[BVA\]/,
   planning: /\[product\] P1/, analysis: /Coverage matrix/, implementation: /## Procedure/, completion: /Co to jest:/,
   qamcp: /8-character password is rejected/, execution: /8-character password is rejected/, pentest: /8-character password is rejected/,
-  uitest: /\[s1\] PASS/, autotest: /writes no files/,
+  uitest: /\[s1\] PASS/, autotest: /writes no files/, // the stand-in writes no test, so this run must not count as done
 };
 const TASK = 'DEMO-1: registration with a password of at least 8 characters';
 
@@ -81,7 +81,8 @@ test('every agent: runs, reports in its own format, loads its skills, and the ve
   for (const k of keys) {
     const run = await finished(ids[k]);
     const m = run.meta;
-    assert.equal(m.status, 'done', k + ': ' + m.error);
+    assert.equal(m.status, k === 'autotest' ? 'failed' : 'done', k + ': ' + m.error);
+    if (k === 'autotest') assert.match(m.error, /The agent wrote no tests, although its report may say so/);
     assert.match(m.report || '', MARK[k], k + ' got the report of another agent: ' + (m.report || '').slice(0, 120));
     const s = m.skills;
     if (k === 'autotest' || ['qamcp', 'execution', 'pentest', 'uitest'].includes(k)) {

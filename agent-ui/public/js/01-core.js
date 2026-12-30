@@ -478,4 +478,4 @@ function applyHash(){
 }
 (function(){const [c,t,d]=PAGE.fulltest;$('#crumb').textContent=c;$('#pageTitle').textContent=t;setTip($('#pageH'),esc(d||''))})();
 /* The agents' Polish layout words in English, for what a person reads (00-lang.js). */
-const enS=s=>ReportLang.status(s),enT=t=>ReportLang.english(t);
+const enS=s=>ReportLang.status(s),enT=t=>ReportLang.english(t),enL=t=>ReportLang.line(t);

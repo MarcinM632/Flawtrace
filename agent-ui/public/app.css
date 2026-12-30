@@ -387,6 +387,7 @@ body.modal-open{overflow:hidden}
 .sec-head h4{margin:0;font-family:var(--display);font-size:14px;font-weight:600;}
 .sec-head .sec-meta{font-family:var(--mono);font-size:11px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
 .sec-head .grow{flex:1}
+.sec-head.wraps{flex-wrap:wrap;row-gap:2px}  /* a long explanation goes under the heading, not next to it */
 .tag-s{
   font-size:10.5px;font-weight:600;padding:1px 8px;border-radius:var(--r-pill);line-height:18px;
   background:var(--bg-component);color:var(--text-primary);border:1px solid var(--border-default);font-family:var(--mono);
@@ -898,8 +899,8 @@ pre.errpre{border-color:color-mix(in srgb,var(--danger) 35%,transparent);backgro
 /* ================= autotests result, toast ================= */
 .files{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:7px}
 .files li{display:flex;gap:10px;align-items:center;font-size:12.5px;color:var(--text-primary)}
-.files .tg{font-size:10px;font-weight:600;letter-spacing:.05em;padding:0 7px;border-radius:var(--r-pill);line-height:19px;border:1px solid var(--border-default);background:var(--bg-component);color:var(--text-primary);font-family:var(--mono)}
-.files .tg.ok{color:var(--success);background:var(--success-bg);border-color:color-mix(in srgb,var(--success) 30%,transparent)}
+.tg{flex:none;font-size:10px;font-weight:600;letter-spacing:.05em;padding:0 7px;border-radius:var(--r-pill);line-height:19px;border:1px solid var(--border-default);background:var(--bg-component);color:var(--text-primary);font-family:var(--mono)}
+.tg.ok{color:var(--success);background:var(--success-bg);border-color:color-mix(in srgb,var(--success) 30%,transparent)}
 .chk{font-size:12.5px;padding:10px 14px;border-radius:var(--r-sm);border:1px solid var(--border-subtle);color:var(--text-primary)}
 .chk.ok{color:var(--success);background:var(--success-bg);border-color:color-mix(in srgb,var(--success) 30%,transparent)}
 .chk.bad{color:var(--danger);background:var(--danger-bg);border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
@@ -926,9 +927,14 @@ pre.errpre{border-color:color-mix(in srgb,var(--danger) 35%,transparent);backgro
 .su-mk{font-family:var(--mono);font-size:9.5px;font-weight:600;letter-spacing:.06em;color:var(--text-primary);border:1px solid var(--border-default);border-radius:var(--r-pill);padding:0 7px;flex:none}
 .su-st{font-size:11px;color:var(--text-secondary);display:inline-flex;gap:5px;align-items:center;flex:none}
 .su-st i{width:7px;height:7px;border-radius:50%;background:var(--text-tertiary)}
-.su-st.ok{color:var(--success)}.su-st.ok i{background:var(--success);border-radius:var(--r-pill);background:var(--bg-component);margin-top:10px;overflow:hidden}.su-bar i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.su-st.ok{color:var(--success)}.su-st.ok i{background:var(--success)}
+.su-st.bad{color:var(--danger)}.su-st.bad i{background:var(--danger)}
+.su-st.warn{color:var(--warning)}.su-st.warn i{background:var(--warning)}
+.su-bar{height:6px;border-radius:var(--r-pill);background:var(--bg-component);margin-top:10px;overflow:hidden}.su-bar i{display:block;height:100%;background:var(--accent);transition:width .3s}
 .su-res{list-style:none;margin:16px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
 .su-rh{display:flex;gap:10px;align-items:center;font-size:12.5px}
+.su-rh .mono{min-width:0;overflow-wrap:anywhere}
+.su-fixed .btn{margin-left:4px}
 .su-res details{margin:6px 0 0 0}.su-res summary,.su-out summary{cursor:pointer;font-size:12px;color:var(--text-primary)}
 .su-res pre,.su-out pre{max-height:260px;font-size:11.5px;margin-top:6px}
 .su-out{margin-top:16px}
@@ -936,10 +942,14 @@ pre.errpre{border-color:color-mix(in srgb,var(--danger) 35%,transparent);backgro
 .su-hist button{all:unset;cursor:pointer;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:9px 12px;border:1px solid var(--border-subtle);border-radius:var(--r-sm);font-size:12.5px;transition:background .12s,border-color .12s}
 .su-hist button:hover{background:var(--bg-component);border-color:var(--border-default)}
 .su-ed{width:100%;min-height:62vh;font-family:var(--mono);font-size:12.5px;line-height:1.55;white-space:pre;tab-size:4;resize:vertical}
-.tg.bad{color:var(--danger);background:var(--danger-bg)}
+.tg.bad{color:var(--danger);background:var(--danger-bg);border-color:color-mix(in srgb,var(--danger) 30%,transparent)}
+.tg.warn{color:var(--warning);background:var(--warning-bg);border-color:color-mix(in srgb,var(--warning) 30%,transparent)}
 .stg{margin-top:14px}.stg-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.stg-note{font-size:12px;color:var(--text-primary);margin-top:8px}
 .vf{margin-top:12px}.vf .at{font-size:12px;color:var(--text-primary);margin-top:6px}.vf .at b{color:var(--text-primary)}.vf details{margin-top:6px}.vf summary{cursor:pointer;font-size:12px;color:var(--text-primary)}
 .chk pre{margin-top:8px;max-height:180px;font-size:11.5px;color:var(--text-primary)}
+/* "Run on the page" and the report above it: air between the parts. */
+div.tr>*+*{margin-top:10px}
+.chk>.stg-act,.chk>.chk,.chk>details,.rv-audit{margin-top:8px}
 /* verify: one failing test, step by step */
 .vf .at-note{margin-top:6px;color:var(--text-primary);white-space:pre-wrap;line-height:1.6}
 .fc{margin-top:10px;padding:14px 16px;border:1px solid var(--border-default);border-radius:var(--r-sm);background:var(--bg-surface);color:var(--text-primary)}
@@ -1503,6 +1513,8 @@ body.modal-open{overflow:hidden}
 .rp-row{display:flex;gap:14px;align-items:baseline;justify-content:space-between;padding:8px 12px;font-size:12.5px}
 .rp-row+.rp-row{border-top:1px solid var(--border-subtle)}
 .rp-row .note{color:var(--text-secondary);text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-row .mono{min-width:0;overflow-wrap:anywhere}
+.rp-row .note.wrap{flex:1 1 50%;white-space:normal;text-align:left}
 
 /* ================= Autotests: language and tool tiles ================= */
 .at-stack{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px}
@@ -1750,7 +1762,7 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .rp-fails figure{margin:0;border:1px solid var(--border-default);border-radius:var(--r-sm, 8px);overflow:hidden;background:var(--bg-field)}
 .rp-fails img{display:block;width:100%;height:140px;object-fit:cover;object-position:top}
 .rp-fails figcaption{padding:7px 9px;font-size:12px;line-height:1.4;color:var(--text-secondary);word-break:break-word}
-.rp-list{margin:4px 0 0;padding-left:22px;font-size:13px;line-height:1.55}
+ol.rp-list{margin:4px 0 0;padding-left:22px;font-size:13px;line-height:1.55}
 .rp-list li.bad{color:var(--danger, #c33)}
 .fail-shots{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .fail-shots a{display:block;border:1px solid var(--border-default);border-radius:6px;overflow:hidden}
@@ -2228,6 +2240,7 @@ ul.lint .tg{margin-right:4px}
 .ft-logins{margin-top:12px;max-width:620px}
 .ft-logins .hint{margin:8px 0 0}
 .u-user-note{margin:10px 0 0;font-size:12.5px;line-height:1.5;color:var(--text-secondary)}
+.tr-page{display:block;width:100%;margin-bottom:8px}
 .tr-users{display:grid;gap:8px}
 .tr-users .u-cred{grid-template-columns:minmax(90px,.5fr) 1fr 1fr;align-items:center}
 .tr-who{font-size:13px;font-weight:500;overflow-wrap:anywhere}

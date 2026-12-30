@@ -66,6 +66,14 @@ Dla właściciela strony: do 4 nagłówków, np. token usługi Cloudflare Access
 - Telefon w oknie otwartym ręcznie to rozmiar ekranu i dotyk, bez zmiany nazwy przeglądarki.
 - Działanie sprawdzono na stronie testowej (`agent-ui/test/fixtures/real-site`), nie na prawdziwym Cloudflare. To, czy przepuści ono przebiegi po ręcznym przejściu, zależy od ustawień strony; pewna droga to nagłówek.
 
+## Test Playwright: od napisania do zapisu
+
+1. **Napisany.** Projekt trafia do poczekalni, do folderu `ts-playwright/`. Drugi test idzie do tego samego projektu i może rozszerzyć jego page objecty. Przebieg, który nie zapisał żadnego pliku, kończy się jako nieudany, cokolwiek pisze w raporcie.
+2. **Run on the page.** Aplikacja uruchamia projekt na stronie. Test napisany z opisu, a nie z przebiegu strony, potrzebuje jej adresu: podaje się go tutaj. Krok, który loguje się raz dla wszystkich testów (projekt, na który czekają inne), zostaje w przebiegu i ma na liście znacznik SETUP, ale nie liczy się jako test. Gdy padnie, wynik mówi to wprost.
+3. **Analyse the failures.** Agent na kopii projektu rozstrzyga, czy test jest przestarzały, czy zmieniła się aplikacja. Poprawka page objectu jest sprawdzana przebiegiem i czeka na decyzję.
+4. **Check the test against a broken app.** Test, który przeszedł, idzie jeszcze raz na aplikacji z jedną rzeczą zepsutą naraz. Zasady: [AGENT-SKILLS.md](AGENT-SKILLS.md), „Mutation testing autotestów”.
+5. **Save to repo.** Zapisywane są tylko pliki, które ten przebieg dodał albo zmienił. Plik, który ktoś zmienił w `autotests/` po starcie przebiegu, nie jest nadpisywany. Do repozytorium zespołu (PR) idzie cały projekt.
+
 ## Zaakceptowany przebieg jako baseline
 
 - Akcje przebiegu VERIFIED trafiają do `data/ui-baselines/steps/<run>.json`. To sam kod akcji Playwright, bez treści stron. Obok, w `<run>.shown.json`, jest zapisane, które teksty cytowane w raporcie były widoczne i po której akcji.
@@ -73,7 +81,8 @@ Dla właściciela strony: do 4 nagłówków, np. token usługi Cloudflare Access
 - Nowsza akceptacja zastępuje poprzedni baseline.
 - Linii PASS bez cytatu (np. „formularz działa”) nie da się potwierdzić maszynowo. Wtedy agent zawsze rusza, ale dostaje podpowiedź. Stan przycisku albo pola wyboru da się sprawdzić, gdy linia podaje jego nazwę w cudzysłowie.
 - Baseline sprzed 30.12.2026 nie ma zapisu, kiedy co było widać. Przy liniach o stanie agent rusza jeszcze raz, a kolejna akceptacja zapisuje już wszystko.
-- Przebieg zakończony samym odtworzeniem nie może być ponownie zaakceptowany, bo jego test już istnieje.
+- Przebieg zakończony samym odtworzeniem nie może być zaakceptowany: test pisze się z przebiegu, który odtworzył.
+- Zaakceptowany przebieg można zaakceptować jeszcze raz („Write the test again”), gdy jego testu nie ma: pisanie się nie udało, agent nie zapisał żadnego pliku albo test został odrzucony.
 - Przebiegi dzielone na części (`lib/ui-split.js`) nie mają jednego zapisu akcji, więc nie tworzą baseline.
 
 ## Odtworzenie bez modelu: co jest dowodem

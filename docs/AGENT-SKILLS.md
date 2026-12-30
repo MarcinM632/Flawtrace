@@ -70,12 +70,15 @@ Test design nie zgaduje wartości do testu ani oczekiwanych wyników. Liczy je a
 Wygenerowane autotesty mogą przechodzić, niczego nie sprawdzając. `agent-ui/lib/mutation-proxy.js` mierzy, czy suita wykrywa zmiany danych. Skrypt jest samodzielny, bez zależności: do pobrania z `/api/tools/mutation-test.js` jako `flawtrace-mutation.js`, a eksport CI ma gotowy job `mutation`.
 
 Jak działa:
-1. Proxy staje między suitą a aplikacją: suita dostaje `BASE_URL` wskazujący na proxy.
+1. Proxy staje między suitą a aplikacją: suita dostaje `BASE_URL` wskazujący na proxy. Strona, która woła swoje API pełnym adresem, też idzie przez proxy: adres aplikacji w jej odpowiedziach jest zamieniany na adres proxy, a w żądaniach z powrotem. API na innym adresie proxy obejmuje, gdy jest wpisane w Sources > API (`--also` w wierszu poleceń).
 2. Przebieg bazowy, dwa razy. Suita musi przejść za każdym razem. Suita zależna od stanu danych z poprzedniego przebiegu nie dostaje wyniku, bo porażki wynikałyby z danych, a nie z mutacji.
 3. Z zapisanych odpowiedzi powstają mutanty. Każdy zmienia jedną rzecz w jednym endpoincie: liczbę o 1, tekst, wartość logiczną, usunięte pole, krótszą listę albo odpowiedź błędu zamienioną na 200. Pola identyfikatorów, dat i linków są pomijane, bo ich zmiana psuje kolejne wywołania i zawyżałaby wynik.
-4. Suita biegnie raz dla każdego mutanta. Wynik = zabite / (zabite + przeżyłe). Raport wypisuje przeżyłe mutanty per endpoint, czyli konkretne pola, których żaden test nie sprawdza.
+4. W teście strony psute jest tylko to, co należy do scenariusza: zapis i usunięcie (odmowa z kodem 500), lista, która wraca pusta, i pola, które strona wysłała albo które zmieniły się w trakcie. Reszta odpowiedzi strony (ustawienia, zalogowany użytkownik) nic nie mówi o teście. Scenariusz, który niczego nie zapisuje, jest sprawdzany na odpowiedziach, o które pyta tylko badana strona. Wywołania własne testu (przygotowanie danych, sprzątanie) nie są psute.
+5. Suita biegnie raz dla każdego mutanta. Wynik = zabite / (zabite + przeżyłe). Raport wypisuje przeżyłe mutanty per endpoint, czyli konkretne pola, których żaden test nie sprawdza.
+6. Rekord, który zostawił test przerwany w połowie, jest usuwany tak, jak robi to suita, gdy przechodzi (tego samego rodzaju `DELETE`, tylko dla rekordu utworzonego w tym przebiegu). Na końcu suita idzie jeszcze raz bez mutanta: jeśli teraz pada, nie ma wyniku, bo środowisko nie jest już takie jak na początku.
+7. Gdy aplikacja odrzuca wywołania za tempo (429), przebieg czeka tyle, ile aplikacja prosi, i idzie jeszcze raz. Mutant, którego nie dało się rozstrzygnąć, nie liczy się do wyniku.
 
-Mutacje dotyczą odpowiedzi API, więc metoda działa z każdym stosem (Playwright, Cypress, pytest, REST Assured) i nie wymaga przebudowy aplikacji. Testy UI też: mutowane są odpowiedzi JSON, które frontend pobiera z tego samego adresu.
+Mutacje dotyczą odpowiedzi API, więc metoda działa z każdym stosem (Playwright, Cypress, pytest, REST Assured) i nie wymaga przebudowy aplikacji. Testy UI też: mutowane są odpowiedzi JSON, które frontend pobiera. W GraphQL każda operacja jest osobnym endpointem.
 
 Ograniczenie: mutacja odpowiedzi nie zastąpi mutowania logiki serwera. Nie zmierzy, czy testy wykryją błąd w obliczeniu, którego wynik nie wraca w odpowiedzi.
 

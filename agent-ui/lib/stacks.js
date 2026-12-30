@@ -2,7 +2,11 @@
 // zautomatyzowany przepływ (uruchomienie na środowisku, pętla poprawek, "Save to repo" po dwóch zielonych przebiegach).
 // Pozostałe stosy dostają samodzielny projekt w osobnym folderze autotests/<folder>/, zbudowany wg warstw gTAA z sylabusa
 // ISTQB TAE: definicja testów, adaptacja do SUT (klienty API / page objecty), konfiguracja i dane, wykonanie i raport.
-// Aplikacja ich sama nie uruchamia (każdy stos ma własny runner), więc w raporcie podaje gotową komendę.
+// Aplikacja uruchamia sama tylko projekt TypeScript / Playwright (lib/ui-run.js); dla reszty podaje w raporcie gotową komendę.
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
 const STACKS = {
   python: { key: 'python', label: 'Python', tool: 'pytest / Playwright', layer: null, folder: null },
   'ts-playwright': {
@@ -76,12 +80,25 @@ Na końcu podaj PO ANGIELSKU, prostym językiem, w sekcjach: WHAT WAS WRITTEN (l
 NOTES (czego nie dało się ustalić i co tester ma uzupełnić, np. zmienna środowiskowa). Nie twierdź, że testy przeszły: ich nie uruchamiałeś.`;
 }
 
-/** Wszystkie pliki projektu stosu w katalogu roboczym (poczekalnia), względne ścieżki. */
-function projectFiles(root, key) {
-  const fs = require('fs');
-  const path = require('path');
+/**
+ * Pliki projektu stosu w katalogu roboczym (poczekalnia), względne ścieżki. Z base (stan sprzed runu, projectBase) tylko
+ * te, które run zapisał: nowe i zmienione.
+ * @param {string} root @param {string} key @param {Record<string, string> | null} [base]
+ */
+function projectFiles(root, key, base = null) {
+  const out = [];
+  for (const rel of listProject(root, key)) {
+    const was = base ? base[rel] : undefined;
+    if (was === undefined) out.push({ path: rel, status: 'new' });
+    else if (was !== sha(path.join(root, rel))) out.push({ path: rel, status: 'changed' });
+  }
+  return out;
+}
+/** Skróty treści plików projektu przed runem: { ścieżka: sha1 }. */
+const projectBase = (root, key) => Object.fromEntries(listProject(root, key).map((rel) => [rel, sha(path.join(root, rel))]));
+const sha = (file) => crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex');
+function listProject(root, key) {
   const s = stackOf(key);
-  const base = path.join(root, s.folder);
   const out = [];
   const SKIP = new Set(['node_modules', 'target', '.git', 'test-results', 'playwright-report', '.idea']);
   const walk = (dir) => {
@@ -91,11 +108,11 @@ function projectFiles(root, key) {
       if (SKIP.has(e.name)) continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else if (out.length < 200) out.push({ path: path.relative(root, p).split(path.sep).join('/'), status: 'new' });
+      else if (out.length < 400) out.push(path.relative(root, p).split(path.sep).join('/'));
     }
   };
-  walk(base);
+  walk(path.join(root, s.folder));
   return out;
 }
 
-module.exports = { STACKS, isProject, projectFiles, stackOf, stackPrompt };
+module.exports = { STACKS, isProject, projectBase, projectFiles, stackOf, stackPrompt };

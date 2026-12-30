@@ -11,6 +11,7 @@ const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { MODEL } = require('./config');
 const { persist, runs } = require('./store');
+const { projectFiles } = require('./stacks');
 const { CONFIG_SOURCE, exec, parseResults, testEnv } = require('./ui-run');
 
 const FOLDER = 'ts-playwright';
@@ -188,7 +189,7 @@ function runClaude(cwd, prompt, tf) {
     const args = ['-p', '--output-format', 'json', '--model', MODEL, '--permission-mode', 'dontAsk', '--strict-mcp-config', '--no-session-persistence',
       '--tools', 'Read,Grep,Glob,Edit', '--allowedTools', 'Read', 'Grep', 'Glob', `Edit(${rule}/pages/**)`, '--append-system-prompt', FIX_SYSTEM];
     let proc;
-    try { proc = spawn('claude', args, { cwd, env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
+    try { proc = spawn(...require('./claude-cmd').claudeCommand(args), { cwd, env: { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); }
     catch (e) { return resolve({ ok: false, error: 'Could not start claude: ' + e.message }); }
     let out = '', err = '', done = false;
     const end = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
@@ -222,6 +223,8 @@ function applyFix(r) {
     if (!to.startsWith(project + path.sep)) continue;
     fs.copyFileSync(path.join(d.fix, f.path), to);
   }
+  // A repaired page object can be an older file of the project, which this run had not written: Save must take it too.
+  if (m.staging.base) m.files = projectFiles(m.staging.dir, m.stack, m.staging.base);
   tf.state = 'applied'; tf.appliedAt = Date.now();
   persist(r);
   return tf;

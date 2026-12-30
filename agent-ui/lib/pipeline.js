@@ -182,7 +182,7 @@ function autotestResult(a, m) {
   if (m.status === 'running') return { text: 'Writing the tests and running them on the environment…', busy: true, again: false };
   const v = m.verify || {}, st = (m.staging && m.staging.state) || '', files = (m.files || []).length, known = (v.failing || []).length;
   if (m.status !== 'done') return { text: m.status === 'cancelled' ? 'Cancelled' : `Not written: ${clip(m.error || 'the run failed', 160)}`, bad: m.status !== 'cancelled', again: true };
-  if (st === 'saved') return { text: `Saved to autotests/${(m.staging.known || []).length ? `, ${m.staging.known.length === 1 ? '1 test waits' : m.staging.known.length + ' tests wait'} in quarantine until the defect is fixed` : ''}`, ok: true, again: false };
+  if (st === 'saved') return { text: `Saved to autotests/${(m.staging.known || []).length ? `, ${plural(m.staging.known.length, 'test')} of a known defect went to quarantine` : ''}`, ok: true, again: false };
   if (st === 'discarded') return { text: 'Discarded, nothing was added to autotests/', again: true };
   if (!files) return { text: 'The agent wrote no tests', bad: true, again: true };
   const onPage = { passed: 'they pass on the page', failed: 'they fail on the page', flaky: 'they are unstable on the page' }[(m.testRun || {}).state];
@@ -916,7 +916,7 @@ function create(deps) {
         (e) => { c.autotests.api = { ...c.autotests.api, state: 'failed', error: clip((e && e.message) || e, 200) }; save(c); });
       return view(c);
     }
-    const blocker = deps.uiTest.acceptBlocker(src.meta);
+    const blocker = deps.uiTest.acceptBlocker(src.meta, src.meta.accepted ? runMeta(src.meta.accepted.testRun) : undefined);
     if (blocker) throw Object.assign(new Error('UI autotests are written only from a fully passed run. ' + blocker), { status: 409 });
     const m = startRun('autotest', String(src.meta.ticket).slice(0, 300), note, { stack: 'ts-playwright', url: src.meta.url, source: src.meta.id, title: c.ticket, flow: deps.uiTest.buildFlow(src.meta, src.events) });
     if (src.meta.users) m.users = src.meta.users; // running the test asks for a login of each of them

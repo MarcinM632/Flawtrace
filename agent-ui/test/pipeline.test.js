@@ -120,8 +120,8 @@ test('full flow: static -> whitebox -> design -> API and UI in parallel -> confi
   const known = { state: 'defect', failing: ['tests/a/test_a.py::t[1]', 'tests/a/test_a.py::t[7]'] }, pending = { state: 'pending' };
   assert.match(at({ staging: pending, verify: { state: 'passed' } }).text, /every test passed twice\. Not saved yet/); await blocked(/already written \(Verified/);
   assert.match(at({ staging: pending, verify: known }).text, /^2 tests fail because of a possible defect, the others pass\. Not saved yet/); await blocked(/Open the run to decide/);
-  assert.match(at({ staging: { state: 'saved', known: known.failing }, verify: known }).text, /^Saved to autotests\/, 2 tests wait in quarantine until the defect is fixed/); await blocked(/already written/);
-  assert.match(t.P.docsDraft(id).markdown, /API: Saved to autotests\/, 2 tests wait in quarantine until the defect is fixed \(run at-api\)/);
+  assert.match(at({ staging: { state: 'saved', known: known.failing }, verify: known }).text, /^Saved to autotests\/, 2 tests of a known defect went to quarantine/); await blocked(/already written/);
+  assert.match(t.P.docsDraft(id).markdown, /API: Saved to autotests\/, 2 tests of a known defect went to quarantine \(run at-api\)/);
   assert.equal(at({ stack: 'ts-playwright', staging: pending, testRun: { state: 'failed' } }).text, 'Written, they fail on the page. Not saved yet'); await blocked(/already written/);
   for (const [meta, says] of [[{ status: 'failed', error: 'limit reached' }, /Not written: limit reached/], [{ status: 'cancelled' }, /Cancelled/], [{ files: [] }, /wrote no tests/], [{ staging: { state: 'discarded' }, verify: known }, /Discarded/],
     [{ staging: pending, verify: { state: 'flaky', summary: '1 test failed, then passed' } }, /Not verified: 1 test failed, then passed/], [{ staging: pending, verify: { state: 'defect' } }, /fail because of a possible defect/]]) {

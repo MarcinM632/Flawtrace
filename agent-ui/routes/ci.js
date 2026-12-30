@@ -196,7 +196,9 @@ function register(router, d) {
       if (r.meta.status === 'running') return json(res, 409, { error: 'Wait until the run has finished.' });
       if (st && st.state === 'pending' && !r.meta.stack && !(r.meta.verify && r.meta.verify.state === 'passed')) return json(res, 409, { error: 'Only tests that passed on the environment can be sent.' });
       const root = st && st.state === 'pending' && fs.existsSync(st.dir) ? st.dir : AUTOTEST_REPO;
-      for (const f of r.meta.files || []) {
+      // A project of another stack goes as a whole: the repository of the team may not have its older files yet.
+      const stacks = require('../lib/stacks'), list = r.meta.stack ? stacks.projectFiles(root, r.meta.stack) : r.meta.files || [];
+      for (const f of list) {
         const full = path.join(root, f.path);
         if (!full.startsWith(root + path.sep) || !fs.existsSync(full)) continue;
         files.push({ path: f.path, content: fs.readFileSync(full, 'utf8') });

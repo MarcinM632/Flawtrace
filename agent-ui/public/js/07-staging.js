@@ -3,10 +3,10 @@
 function savedBlock(m){
   if(m.agent!=='autotest'||m.status==='running')return '';
   const f=m.files||[],c=m.collect,v=m.verify;
-  if(!f.length&&!c&&!v)return '';
+  if(!f.length&&!v&&(!c||m.status==='failed'))return '';
   const st=m.staging&&m.staging.state;
   const head=st==='pending'?['Waiting in staging','not in autotests/ yet · nothing was committed or pushed']
-    :st==='saved'?['Saved to autotests/',(m.staging.known||[]).length?m.staging.known.length+' of the tests fail until the defect is fixed and wait in quarantine · nothing was committed or pushed':'locally · nothing was committed or pushed']
+    :st==='saved'?['Saved to autotests/',(m.staging.known||[]).length?m.staging.known.length+' of the tests cover a known defect and went to quarantine until it is fixed · nothing was committed or pushed':'locally · nothing was committed or pushed']
     :st==='discarded'?['Discarded','these files were never added to autotests/']
     :['Saved locally','autotests/ · nothing was committed or pushed'];
   let h='<div class="sec-head" style="margin-top:20px"><h4>'+head[0]+'</h4><span class="sec-meta">'+head[1]+'</span></div>';
@@ -38,7 +38,7 @@ function savedBlock(m){
       +(known?'<button class="btn" id="stSaveKnown">'+ico('check',13)+' Save as tests of a known defect</button>':'')
       +(ok?'<button class="btn sm" data-ci-send="run" data-id="'+esc(m.id)+'" title="A new branch and a pull/merge request in your repository (set up in CI/CD)">Send to repository as PR</button>':'')
       +'<button class="btn sm" id="stDiscard">Discard</button></div>'
-      +'<div class="stg-note">'+(ok?proj?'This is a ready project folder. The app does not run it, so run it yourself with the command above. It is added to autotests/ only when you click Save.':'These tests passed twice on the environment. They are added to autotests/ only when you click Save.'
+      +'<div class="stg-note">'+(ok?proj?(m.stack!=='ts-playwright'?'This is a ready project folder. The app does not run it, so run it yourself with the command above.':!m.testRun||TR_BUSY.includes(m.testRun.state)?'This is a ready project folder. Nobody has run it yet: run the tests on the page first.':m.testRun.state==='passed'?'The tests passed on the page.':'The last run on the page did not pass. Look at it before you save.')+' It is added to autotests/ only when you click Save.':'These tests passed twice on the environment. They are added to autotests/ only when you click Save.'
         :known?'Save them when the evidence above shows a real defect. '+(known===1?'The failing test goes':'The '+known+' failing tests go')+' to quarantine: '+(known===1?'it still runs, but its failure does':'they still run, but their failures do')+' not turn a push red. After the fix '+(known===1?'it passes':'they pass')+', and the Suite runner tells you to release '+(known===1?'it':'them')+'.'
         :'Only tests that pass on the environment can be saved, so there is no Save button for this result. Nothing was added to autotests/.')+'</div></div>';
   }
@@ -60,13 +60,15 @@ const TR_LABEL={preparing:'Preparing the project',installing:'Installing Playwri
 function tsRunBlock(m){
   if(m.stack!=='ts-playwright'||m.status!=='done'||!(m.staging&&m.staging.state==='pending'))return '';
   const tr=m.testRun,busy=!!tr&&TR_BUSY.includes(tr.state);
-  let h='<div class="sec-head" style="margin-top:20px"><h4>Run on the page</h4><span class="sec-meta">the app runs the project itself and keeps screenshots, video and a trace of every test</span></div><div class="tr">';
+  let h='<div class="sec-head wraps" style="margin-top:20px"><h4>Run on the page</h4><span class="sec-meta">the app runs the project itself and keeps screenshots, video and a trace of every test</span></div><div class="tr">';
   if(busy){
     h+='<div class="chk warn"><b>'+esc(TR_LABEL[tr.state])+'</b> · '+Math.max(0,Math.round((Date.now()-tr.startedAt)/1000))+' s'
       +(tr.tail?'<details><summary>output</summary><pre>'+esc(tr.tail)+'</pre></details>':'')+'</div>'
       +'<div class="stg-act"><button class="btn sm" id="trCancel">Cancel</button></div>';
   }else{
     const us=m.users||[];
+    // Written from a description, not from a run on a page: the app does not know the page yet.
+    if(!m.source||!m.url)h+='<input type="url" class="tr-page" id="trPage" aria-label="Address of the page" placeholder="Address of the page, e.g. https://test.example.com/login" autocomplete="off" spellcheck="false" value="'+esc(trPage.id===m.id?trPage.v:m.url||'')+'">';
     h+=loginRows('tr',us)+'<div class="hint">'+(us.length>1
       ?'Each login is given to the tests for this run only (E2E_USERNAME and E2E_PASSWORD, then E2E_USERNAME_2 and E2E_PASSWORD_2, in this order). It is not saved. Leave a visitor without a login empty.'
       :'Only if the page has a login. It is given to the tests as E2E_USERNAME and E2E_PASSWORD for this run only. It is not saved.')+'</div>';
@@ -81,8 +83,8 @@ function tsRunBlock(m){
       +(tr.finishedAt?' · '+Math.round((tr.finishedAt-tr.startedAt)/1000)+' s':'')
       +(tr.error?'<div>'+esc(tr.error)+'</div>':'')
       +(tr.stability&&tr.stability.unstable&&tr.stability.unstable.length?'<ul class="files">'+tr.stability.unstable.map(u=>'<li><span class="tg">'+u.passed+'/'+u.of+'</span><span>'+esc(u.title)+'</span>'+(u.error?'<pre>'+esc(u.error)+'</pre>':'')+'</li>').join('')+'</ul>':'')
-      +(tr.selfHeal?'<div class="chk '+(tr.selfHeal.action==='redrive'?'warn':'')+'" style="margin:.4rem 0 0">'+ico(tr.selfHeal.action==='redrive'?'refresh':'wrench',13)+' <b>'+esc({redrive:'Re-drive from intent',patch:'Patch the test',investigate:'Investigate'}[tr.selfHeal.action]||tr.selfHeal.action)+'</b> · '+esc(tr.selfHeal.reason)+(tr.selfHeal.action==='redrive'?'<div class="stg-act"><button class="btn sm" id="shGo">'+ico('refresh',13)+' Re-drive from intent</button></div>':'')+'</div>':'')
-      +((tr.tests||[]).length?'<ul class="files">'+tr.tests.map(t=>'<li><span class="tg'+(t.status==='expected'?' ok':'')+'">'+esc(t.status==='expected'?'PASS':t.status==='unexpected'?'FAIL':String(t.status).toUpperCase())+'</span><span>'+esc(t.title)+'</span> <span class="mono">'+(t.ms/1000).toFixed(1)+' s</span>'+(t.error?'<pre>'+esc(t.error)+'</pre>':'')+'</li>').join('')+'</ul>':'')
+      +(tr.selfHeal?'<div class="chk '+(tr.selfHeal.action==='redrive'?'warn':'')+'" style="margin:.4rem 0 0">'+ico(tr.selfHeal.action==='redrive'?'restart':'gear',13)+' <b>'+esc({redrive:'Re-drive from intent',patch:'Patch the test',investigate:'Investigate'}[tr.selfHeal.action]||tr.selfHeal.action)+'</b> · '+esc(tr.selfHeal.reason)+(tr.selfHeal.action==='redrive'?'<div class="stg-act"><button class="btn sm" id="shGo">'+ico('restart',13)+' Re-drive from intent</button></div>':'')+'</div>':'')
+      +((tr.tests||[]).length?'<ul class="files">'+tr.tests.map(t=>'<li><span class="tg'+(t.status==='expected'?t.helper?'':' ok':t.status==='unexpected'?' bad':'')+'"'+(t.helper?' title="Runs before the tests, usually to sign in"':'')+'>'+esc(t.status==='expected'?t.helper?'SETUP':'PASS':t.status==='unexpected'?'FAIL':String(t.status).toUpperCase())+'</span><span>'+esc(t.title)+'</span> <span class="mono">'+(t.ms/1000).toFixed(1)+' s</span>'+(t.error?'<pre>'+esc(t.error)+'</pre>':'')+'</li>').join('')+'</ul>':'')
       +(tr.hasReport?'<div class="stg-act"><a class="btn" id="trReport" target="_blank" rel="noopener" href="/api/runs/'+encodeURIComponent(m.id)+'/test-report/">'+ico('chart',13)+' Open the report with screenshots and video</a></div>':'')
       +(tr.tail?'<details><summary>output</summary><pre>'+esc(tr.tail)+'</pre></details>':'')+'</div>';
   }
@@ -95,15 +97,16 @@ function mutationBlock(m){
   // Playwright UI tests after a green run on the page; Python API tests after they passed twice on the environment.
   const ready=(tr&&tr.state==='passed')||(!m.stack&&m.verify&&m.verify.state==='passed'&&m.staging&&m.staging.state==='pending');
   if(!ready)return '';
-  let h='<div class="sec-head" style="margin-top:20px"><h4>Does the test catch a broken app?</h4><span class="sec-meta">the app changes one answer of the API at a time (a number, a text, a missing field, an error turned into success) and runs the test again</span></div>';
-  if(mu&&mu.state==='running')return h+'<div class="chk warn"><b>Checking</b> · '+(mu.total?mu.done+' of '+mu.total+' broken versions':'baseline run')+' · '+Math.max(0,Math.round((Date.now()-mu.startedAt)/1000))+' s</div>';
-  if(mu&&mu.state==='error')h+='<div class="chk bad">'+esc(mu.error||'The check failed.')+'</div>';
+  let h='<div class="sec-head wraps" style="margin-top:20px"><h4>Does the test catch a broken app?</h4><span class="sec-meta">'+(m.stack?'the app breaks one thing at a time (a save that is refused, a list that comes back empty, another text or number) and runs the test again. What a stopped test leaves behind is removed the way the test itself removes it':'the app changes one answer of the API at a time (a number, a text, a missing field, an error turned into success) and runs the test again')+'</span></div>';
+  if(mu&&mu.state==='running')return h+'<div class="chk warn"><b>Checking</b> · '+(mu.total?mu.done+' of '+mu.total+' broken versions':'baseline run')+' · '+Math.max(0,Math.round((Date.now()-mu.startedAt)/1000))+' s'+(/HTTP 429[^\n]*\n?$/.test(mu.log||'')?'<div>The app limits how often it can be called (HTTP 429), so the check is waiting.</div>':'')+'</div>';
+  if(mu&&mu.state==='error')h+='<div class="chk bad">'+esc(mu.error||'The check failed.')+(mu.tail?'<details><summary>output</summary><pre>'+esc(mu.tail)+'</pre></details>':'')+'</div>';
   if(mu&&mu.state==='done'){
-    const v=MU_VERDICT[mu.verdict]||[mu.verdict,''];
+    const own=mu.main&&(mu.main.killed||mu.main.survived); // faults that every test of this scenario must notice
+    const v=own&&mu.verdict==='strong'?['Strong: the tests notice when the scenario itself is broken','ok']:MU_VERDICT[mu.verdict]||[mu.verdict,''];
     const surv=Object.entries(mu.survivors||{});
-    h+='<div class="chk '+v[1]+'"><b>'+esc(v[0])+'</b>'+(mu.score!=null?' · score '+mu.score+'% ('+mu.killed+' caught, '+mu.survived+' not caught'+(mu.notReached?', '+mu.notReached+' not reached':'')+')':'')
+    h+='<div class="chk '+v[1]+'"><b>'+esc(v[0])+'</b>'+(mu.score!=null?' · score '+mu.score+'% ('+mu.killed+' caught, '+mu.survived+' not caught'+(mu.notReached?', '+mu.notReached+' not reached':'')+(mu.refused?', '+mu.refused+' not decided: the app refused the calls for their pace':'')+')':'')
       +(mu.error?'<div>'+esc(mu.error)+'</div>':'')
-      +(surv.length?'<div style="margin-top:.4rem">Not checked by any test:</div><ul class="files">'+surv.map(([ep,list])=>'<li><span class="mono">'+esc(ep)+'</span><span>'+list.map(esc).join('; ')+'</span></li>').join('')+'</ul>':'')+'</div>';
+      +(surv.length?'<div style="margin-top:.4rem">Not checked by any test'+(own?' (a number or a flag may not be visible on the page)':'')+':</div><ul class="files">'+surv.map(([ep,list])=>'<li><span class="mono">'+esc(ep)+'</span><span>'+list.map(esc).join('; ')+'</span></li>').join('')+'</ul>':'')+'</div>';
   }
   return h+'<div class="stg-act"><button class="btn'+(mu?' sm':'')+'" id="muGo">'+ico('spark',13)+' '+(mu&&mu.state!=='error'?'Check again':'Check the test against a broken app')+'</button></div>';
 }
@@ -136,6 +139,7 @@ function fixBlock(m){
   return h;
 }
 let trTimer=null;
+let trPage={id:'',v:''}; // what is typed stays when the run is drawn again
 const trLogin=()=>{const u=$('#trUser');return u?loginTyped(u.closest('[data-logins]').parentElement):{}};
 function bindTsRun(m){
   const busy=(!!m.testRun&&TR_BUSY.includes(m.testRun.state))||(!!m.testFix&&['analyzing','verifying'].includes(m.testFix.state))||(!!m.mutation&&m.mutation.state==='running');
@@ -148,10 +152,12 @@ function bindTsRun(m){
   if($('#shGo'))$('#shGo').onclick=()=>{$('#shGo').disabled=true;post('/api/runs/'+m.id+'/self-heal',{action:'redrive',...trLogin()}).then(j=>{toast('Re-driving from intent: a new UI test run started.');if(j&&j.id)location.hash='run-'+j.id;reload(m.id)}).catch(e=>{toast(e.message,'bad');$('#shGo').disabled=false})};
   if(busy&&!trTimer)trTimer=setInterval(()=>{if(!current||current.id!==m.id){clearInterval(trTimer);trTimer=null;return}reload(m.id)},2000);
   if(!busy&&trTimer){clearInterval(trTimer);trTimer=null}
+  if($('#trPage'))$('#trPage').oninput=e=>{trPage={id:m.id,v:e.target.value}};
   if($('#trRun'))$('#trRun').onclick=async()=>{
+    const page=$('#trPage');
     $('#trRun').disabled=true;
     try{
-      await post('/api/runs/'+m.id+'/test-run',trLogin());
+      await post('/api/runs/'+m.id+'/test-run',{...trLogin(),...(page?{url:page.value.trim()}:{})});
       await reload(m.id);
     }catch(e){toast(e.message,'bad');$('#trRun').disabled=false}
   };

@@ -12,6 +12,7 @@ test('sending tests to the repository through the routes: saved tests with a pip
   const repo = path.join(dir, 'autotests');
   fs.mkdirSync(path.join(repo, 'ts-playwright', 'tests'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'ts-playwright', 'tests', 'login.spec.ts'), 'test()');
+  fs.writeFileSync(path.join(repo, 'ts-playwright', 'playwright.config.ts'), 'config');
   const code = `process.env.QA_DATA_DIR = ${JSON.stringify(dir)};
     const http = require('http');
     const realFetch = globalThis.fetch;
@@ -34,7 +35,8 @@ test('sending tests to the repository through the routes: saved tests with a pip
     const review = { repo: 'O/R.git', ref: 'feature/discount', tests: { [F]: { path: 'test/orders.test.js', code: 'x' } },
       result: { findings: [{ fp: F, title: 'Discount applied twice', file: 'src/orders.js', line: 3, why: 'The discount is added twice.' }] } };
     const router = createRouter();
-    require('./routes/ci').register(router, { AUTOTEST_REPO: ${JSON.stringify(repo)}, ci: { get: (id) => (id === R ? review : null) } });
+    require('./routes/ci').register(router, { AUTOTEST_REPO: ${JSON.stringify(repo)}, ci: { get: (id) => (id === R ? review : null) },
+      runs: new Map([['run1', { meta: { id: 'run1', status: 'done', stack: 'ts-playwright', ticket: 'Login', files: [{ path: 'ts-playwright/tests/login.spec.ts' }], staging: { state: 'saved', dir: '' } } }]]) });
     const server = http.createServer((req, res) => router.dispatch(req, res, { p: new URL(req.url, 'http://x').pathname, json, hosted: false }));
     (async () => {
       await rp.update({ provider: 'github', repo: 'https://github.com/o/r', folder: 'qa', token: 'T' });
@@ -44,6 +46,9 @@ test('sending tests to the repository through the routes: saved tests with a pip
       const out = { repo: rp.configuredRepo(), provider: rp.configuredProvider() };
       out.saved = await post('/api/cicd/publish', { source: 'saved' });
       out.savedTree = sent.filter((s) => s.body && Array.isArray(s.body.tree)).map((s) => s.body.tree.map((x) => x.path));
+      sent.length = 0;
+      out.run = await post('/api/cicd/publish', { source: 'run', id: 'run1' });
+      out.runTree = sent.filter((s) => s.body && Array.isArray(s.body.tree)).flatMap((s) => s.body.tree.map((x) => x.path));
       sent.length = 0;
       out.finding = await post('/api/cicd/reviews/' + R + '/findings/' + F + '/test/publish', {});
       out.findingCalls = sent.map((s) => s.call);
@@ -60,6 +65,8 @@ test('sending tests to the repository through the routes: saved tests with a pip
   assert.deepEqual(out.saved.body.url, 'https://github.com/o/r/pull/9');
   assert.ok(out.savedTree[0].includes('qa/ts-playwright/tests/login.spec.ts'), JSON.stringify(out.savedTree));
   assert.ok(out.savedTree[0].some((p) => /^\.github\/workflows\//.test(p)), 'the pipeline goes with the tests: ' + JSON.stringify(out.savedTree));
+  assert.equal(out.run.status, 201, JSON.stringify(out.run.body));
+  for (const f of ['qa/ts-playwright/tests/login.spec.ts', 'qa/ts-playwright/playwright.config.ts']) assert.ok(out.runTree.includes(f), 'one test alone would not run: ' + JSON.stringify(out.runTree));
   assert.equal(out.finding.status, 201, JSON.stringify(out.finding.body));
   assert.ok(out.findingCalls.includes('GET /repos/o/r/git/ref/heads/feature/discount'), 'the test goes into the change\'s own branch');
   assert.equal(out.findingPr.base, 'feature/discount');

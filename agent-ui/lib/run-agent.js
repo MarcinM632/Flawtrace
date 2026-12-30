@@ -22,7 +22,7 @@ function jiraFence(text, keys, say) {
   if (f.hits.length && say) say(`Possible prompt injection in the Jira ticket text: ${f.hits.map((h) => `${h.id} ("${h.match.slice(0, 60)}")`).join(', ')}. Treated as data.`);
   return f.text;
 }
-const { isProject, projectFiles, stackOf, stackPrompt } = require('./stacks');
+const { isProject, projectBase, projectFiles, stackOf, stackPrompt } = require('./stacks');
 const { collectCheck, diffSnap, hashTree, snapTests, stageRepo, verifyAutotests } = require('./autotest-repo');
 const { emit, nameOf, persist, release, runs } = require('./store');
 const { BUILTIN_TOOLS, addUsage, billableTokens, runLimitMs } = require('./scope');
@@ -251,7 +251,7 @@ function startRun(agentKey, ticket, notes, extra = {}) {
   meta.device = extra.device || '';
   if (extra.at && (agent.mode === 'uitest' || seesInside(agent.mode))) meta.at = extra.at; // the time the application is at when the run starts, as the tester wrote it (lib/clock.js)
   const r = { meta, events: [], listeners: new Set(), proc: null, repoDir: stagingDir, flow: extra.flow || null, sourceStatus: extra.sourceStatus || '', knownPaths: Array.isArray(extra.knownPaths) ? extra.knownPaths.slice(0, 200) : [], layer, secrets: uiUsers.passwords(cred), runFiles: [], users: null }; // only the password is secret; the user name is not (reports quote it, e.g. "Logged in as anna")
-  if (stagingDir) meta.staging = { dir: stagingDir, state: 'pending', base: hashTree(stagingDir) };
+  if (stagingDir) meta.staging = { dir: stagingDir, state: 'pending', base: stack ? projectBase(stagingDir, stack) : hashTree(stagingDir) };
   runs.set(id, r);
   const snapBefore = stagingDir ? snapTests(stagingDir) : null;
   // QA MCP nie ma dostępu do Jiry (--strict-mcp-config odcina konektor Atlassian), więc tickety wskazane w zleceniu
@@ -651,9 +651,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     try {
       // Bez pamięci roboczej Claude Code: QA MCP startuje w katalogu QA MANAGER i wczytywał notatki operatora
       // (np. o podejrzanym zachowaniu), które wpływały na werdykt. Agent ma pracować na instrukcjach i danych z runu.
-      // QA_CLAUDE_CMD: a Node script that stands in for the claude CLI (end-to-end tests of the flow without a model).
-      const [bin, pre] = process.env.QA_CLAUDE_CMD ? [process.execPath, [process.env.QA_CLAUDE_CMD]] : ['claude', []];
-      proc = spawn(bin, [...pre, ...args, ...extraArgs], { cwd, env: agentEnv({ QA_REPOS_DIR: path.join(DATA_DIR, 'repos').replace(/\\/g, '/'), WORK_DIR: workDir.replace(/\\/g, '/'), CLAUDE_CODE_SUBAGENT_MODEL: MODEL, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT || '1800000' }), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: require('./kill-tree').detached });
+      proc = spawn(...require('./claude-cmd').claudeCommand([...args, ...extraArgs]), { cwd, env: agentEnv({ QA_REPOS_DIR: path.join(DATA_DIR, 'repos').replace(/\\/g, '/'), WORK_DIR: workDir.replace(/\\/g, '/'), CLAUDE_CODE_SUBAGENT_MODEL: MODEL, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT || '1800000' }), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: require('./kill-tree').detached });
     } catch (e) {
       if (e && e.code === 'ENAMETOOLONG') e.message += ` (command line ${[...args, ...extraArgs].reduce((n, a) => n + String(a).length + 3, 0)} characters; Windows allows 32767)`;
       out.spawnError = e; out.done = Promise.resolve({ spawnError: e }); return out;
@@ -1087,13 +1085,14 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       // Pliki, sprawdzenie pytestem i uruchomienie testów są częścią wyniku, więc status zmienia się dopiero po nich —
       // inaczej ktoś odpytujący API w tej szczelinie widzi "done" bez listy plików.
       if (stack) {
-        // Inny stos niż Python: projekt w osobnym folderze, aplikacja go sama nie uruchamia (każdy stos ma własny runner).
-        meta.files = projectFiles(stagingDir, stack);
+        // Inny stos niż Python: projekt w osobnym folderze. Playwright w TypeScript aplikacja uruchamia na stronie na
+        // żądanie (lib/ui-run.js), pozostałe stosy uruchamia tester własną komendą.
+        meta.files = projectFiles(stagingDir, stack, meta.staging.base);
         // The code gate for the specs (no model): what would make the project slow, flaky or silently partial in CI.
         try { const q = require('./autotest-lint').lint(stagingDir, meta.files); if (q.errors.length || q.warnings.length) meta.quality = { errors: q.errors.slice(0, 30), warnings: q.warnings.slice(0, 30) }; } catch (_) { /* a note, never a condition */ }
-        meta.collect = { ok: meta.files.length ? null : false, summary: meta.files.length
-          ? `${meta.files.length} files written to ${stackOf(stack).folder}/. The app does not run ${stackOf(stack).tool} tests itself. Run: cd ${stackOf(stack).folder} && ${stackOf(stack).run}`
-          : 'The agent wrote no files.' };
+        const n = meta.files.length, s = stackOf(stack), cmd = `cd ${s.folder} && ${s.run}`;
+        meta.collect = { ok: n ? null : false, summary: !n ? `The agent wrote no files in ${s.folder}/.`
+          : `${n} file${n === 1 ? '' : 's'} written to ${s.folder}/. ` + (stack === 'ts-playwright' ? `Run the tests on the page below, or on your computer: ${cmd}` : `The app does not run ${s.tool} tests itself. Run: ${cmd}`) };
       } else if (snapBefore) {
         try {
           meta.files = diffSnap(snapBefore, snapTests(stagingDir)); meta.collect = await collectCheck(meta.files, stagingDir);
@@ -1112,6 +1111,10 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
           }
         } catch (_) { /* sprawdzenie jest dodatkiem, nie warunkiem */ }
         if (meta.status === 'cancelled') return finish(r);
+      }
+      // The agent says the tests are ready and there is no file: the result is what is on the disk, not what the report says.
+      if (stagingDir && !(meta.files || []).length && !meta.error && meta.status !== 'cancelled' && !/PRZERWANO/i.test(status || '')) {
+        meta.error = `The agent wrote no tests${stack ? ` in ${stackOf(stack).folder}/` : ''}, although its report may say so. Read the report, make the task more exact and run it again.`;
       }
       if (res.code !== 0 && !meta.finalText) { meta.status = 'failed'; meta.error = meta.error || (res.stderr.trim().slice(-800) || `claude exited with code ${res.code}`); }
       else if (meta.error) meta.status = 'failed';

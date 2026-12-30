@@ -38,7 +38,7 @@ test('the PASS lines of the baseline: held, changed, or no quoted evidence; a ru
   assert.match(p, /REGRESSION REPLAY[\s\S]*2026-11-02[\s\S]*broke at: "click Save"[\s\S]*not seen again: "Welcome, anna"[\s\S]*same evidence again: s1/);
   assert.equal(bl.promptText({ ...c, allHeld: true }), '');
   assert.match(uiTest.uiPrompt({ goal: 'g', url: 'http://h/', baseline: p }), /REGRESSION REPLAY/);
-  assert.match(uiTest.acceptBlocker({ agent: 'uitest', status: 'done', report: '[s1] PASS — a\n[a1] PASS — b', reportStatus: 'VERIFIED', baseline: { allHeld: true, runId: 'r1' } }), /only replayed the accepted run r1/);
+  assert.match(uiTest.acceptBlocker({ agent: 'uitest', status: 'done', report: '[s1] PASS — a\n[a1] PASS — b', reportStatus: 'VERIFIED', baseline: { allHeld: true, runId: 'r1' } }), /only repeated the accepted run r1/);
 });
 
 let pw = null;

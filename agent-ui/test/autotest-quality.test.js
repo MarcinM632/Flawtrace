@@ -542,3 +542,40 @@ def test_missing_endpoint_answers(request):
   const h = require('../lib/suite-health').buildHealth(suite.suite, []);
   assert.ok(h.flaky.some((f) => f.id.endsWith('test_flaky_endpoint_answers')), 'the health view lists it as flaky after one run');
 });
+
+test('suite: a level given to the whole file counts, and the first line of a failure says why the test failed', { skip: NO_PY }, async () => {
+  const suite = require('../lib/suite');
+  const dir = path.join(repoCopy, 'tests', 'levels');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'test_levels.py'), `from utils.imports import *
+
+pytestmark = pytest.mark.INTEGRATION
+
+
+class Answer:
+    status_code = 201
+
+
+@pytest.mark.parametrize("expected", [412])
+def test_wrong_value_is_refused(request, expected):
+    add_scenario_to_report(request, "GIVEN a\\nWHEN b\\nTHEN c")
+    answer = Answer()
+    assert answer.status_code == expected, f"The server answered {answer.status_code}, expected {expected}"
+
+
+def test_total_is_in_the_answer(request):
+    try:
+        {}["total"]
+    except KeyError as e:
+        raise RuntimeError("no total in the answer") from e
+`);
+  const listed = (await suite.listSuite()).tests.filter((t) => t.file === 'tests/levels/test_levels.py');
+  assert.deepEqual(listed.map((t) => [t.name, t.markers]), [['test_wrong_value_is_refused', ['INTEGRATION']], ['test_total_is_in_the_answer', ['INTEGRATION']]]);
+  const run = await suite.startSuiteRun(['tests/levels/test_levels.py']);
+  await new Promise((resolve) => { const t = setInterval(() => { if (run.finishedAt) { clearInterval(t); resolve(); } }, 100); });
+  const why = (name) => run.messages[Object.keys(run.results).find((k) => k.includes(name))].split('\n')[0];
+  assert.equal(why('test_wrong_value_is_refused'), 'AssertionError: The server answered 201, expected 412', 'not the "where …" line that pytest writes under it');
+  assert.equal(why('test_total_is_in_the_answer'), 'RuntimeError: no total in the answer', 'of two errors, the last one');
+  assert.equal(require('../lib/test-quarantine').classify(why('test_wrong_value_is_refused')), 'assertion');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

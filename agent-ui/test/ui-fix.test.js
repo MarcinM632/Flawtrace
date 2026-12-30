@@ -86,6 +86,20 @@ test('apply and reject need a patch that is waiting, and say so otherwise', () =
   assert.strictEqual(code(fix.applyFix, { testFix: { state: 'ready', files: [{ path: 'pages/A.ts', problem: 'x' }] } }), 409);
 });
 
+test('a repaired page object is saved also when an earlier test had written it', () => {
+  const { projectBase } = require('../lib/stacks');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'uifix-')), staged = path.join(work, 'autotests'), put = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  const at = (...p) => path.join(staged, 'ts-playwright', ...p);
+  put(at('pages', 'LoginPage.ts'), 'old'); put(at('pages', 'CartPage.ts'), 'cart'); put(at('tests', 'login.spec.ts'), 'login');
+  const base = projectBase(staged, 'ts-playwright');
+  put(at('tests', 'cart.spec.ts'), 'the new test'); put(path.join(work, 'ts-fix', 'pages', 'LoginPage.ts'), 'repaired');
+  const r = { meta: { id: 'fix1', agent: 'autotest', stack: 'ts-playwright', status: 'done', files: [{ path: 'ts-playwright/tests/cart.spec.ts', status: 'new' }], staging: { dir: staged, state: 'pending', base }, testFix: { state: 'ready', files: [{ path: 'pages/LoginPage.ts', diff: '' }] } }, events: [] };
+  fix.applyFix(r);
+  assert.strictEqual(fs.readFileSync(at('pages', 'LoginPage.ts'), 'utf8'), 'repaired');
+  assert.deepStrictEqual(r.meta.files.map((f) => [f.path, f.status]).sort(), [['ts-playwright/pages/LoginPage.ts', 'changed'], ['ts-playwright/tests/cart.spec.ts', 'new']]);
+  fs.rmSync(work, { recursive: true, force: true });
+});
+
 test('startFix refuses what cannot be analysed', () => {
   const code = (meta) => { try { fix.startFix({ meta }, {}); return null; } catch (e) { return e.code; } };
   assert.strictEqual(code({ id: 'a', agent: 'qamcp' }), 400);

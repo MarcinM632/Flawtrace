@@ -25,6 +25,7 @@ const browsers = require('./browsers');
 const configSource = (projectsOrList) => { const projects = Array.isArray(projectsOrList) ? browsers.projectsSnippet(projectsOrList) : String(projectsOrList); return `import { defineConfig, devices } from '@playwright/test';
 import base from './playwright.config';
 
+${browsers.projectsCode(projects)}
 export default defineConfig({
   ...base,
   retries: 0,
@@ -33,7 +34,7 @@ export default defineConfig({
   outputDir: 'test-results',
   reporter: [['list'], ['json', { outputFile: 'flawtrace-results.json' }], ['html', { outputFolder: 'flawtrace-report', open: 'never' }]],
   use: { ...base.use, actionTimeout: 8000, screenshot: 'on', video: 'on', trace: 'on' },
-  projects: ${projects},
+  projects,
 });
 `; };
 /** The stability check: the same projects, the evidence off (no screenshots, video or trace), so repeats are fast. */
@@ -78,9 +79,13 @@ function testEnv(meta, creds, base = process.env) {
 }
 
 const ANSI = /\x1b\[[0-9;]*m/g;
-/** Playwright JSON report -> counts and one row per test. */
+/**
+ * Playwright JSON report -> counts and one row per test. A project that the tests wait for (a sign-in) is a row marked
+ * helper: it is no test, so it does not count as a passed one, but its failure is a failure of the run.
+ */
 function parseResults(json) {
   const tests = [];
+  const helpers = new Set(((json && json.config && json.config.projects) || []).filter((p) => p.metadata && p.metadata.flawtrace === 'helper').map((p) => p.name));
   const walk = (suite, file) => {
     for (const spec of suite.specs || []) {
       for (const t of spec.tests || []) {
@@ -88,6 +93,7 @@ function parseResults(json) {
         const last = results[results.length - 1] || {};
         tests.push({
           title: spec.title, file: spec.file || file || suite.file || '', project: t.projectName || '',
+          ...(helpers.has(t.projectName) ? { helper: true } : {}),
           status: t.status, ms: results.reduce((s, x) => s + (x.duration || 0), 0),
           error: last.error && last.error.message ? String(last.error.message).replace(ANSI, '').split('\n').slice(0, 6).join('\n').slice(0, 600) : '',
         });
@@ -97,8 +103,12 @@ function parseResults(json) {
   };
   for (const s of (json && json.suites) || []) walk(s, s.file);
   const st = (json && json.stats) || {};
-  return { stats: { passed: st.expected || 0, failed: st.unexpected || 0, flaky: st.flaky || 0, skipped: st.skipped || 0, total: tests.length }, tests };
+  const done = tests.filter((t) => t.helper && t.status === 'expected').length;
+  return { stats: { passed: (st.expected || 0) - done, failed: st.unexpected || 0, flaky: st.flaky || 0, skipped: st.skipped || 0, total: tests.filter((t) => !t.helper).length }, tests };
 }
+
+/** The words for a run whose tests never started, because a step of the project before them failed; '' when none did. */
+const stepFailed = (tests) => (tests.some((x) => x.helper && x.status === 'unexpected') ? 'The step before the tests failed (usually the sign-in), so the tests could not run.' : '');
 
 /** One child process with a time limit; stdout and stderr go to onData. Resolves { code, timedOut }. */
 /** @param {string} cmd @param {string[]} args @param {{ cwd?: string, env?: object, ms?: number, onData?: Function, onProc?: Function }} opts */
@@ -119,16 +129,17 @@ function exec(cmd, args, { cwd, env, ms, onData, onProc }) {
 }
 
 /** Starts the run in the background; progress is in meta.testRun, which the UI polls. */
-function startTestRun(r, creds) {
+function startTestRun(r, creds, page = '') {
   const m = r.meta;
   if (m.agent !== 'autotest' || m.stack !== 'ts-playwright') throw httpErr(400, 'Only a TypeScript Playwright project can be run here.');
   if (m.status !== 'done') throw httpErr(409, 'Wait until the test is written.');
   const project = m.staging && path.join(m.staging.dir, FOLDER);
   if (!project || !fs.existsSync(project)) throw httpErr(410, 'The staged project is gone, so there is nothing to run. Accept the UI run again.');
-  if (!m.url) throw httpErr(400, 'This run has no page address.');
+  if (!page && !m.url) throw httpErr(400, 'Enter the address of the page to test.');
   if (active.has(m.id)) throw httpErr(409, 'The test is already running.');
   const secrets = usersLib.passwords(creds);
   if (m.mutation && m.mutation.state === 'running') throw httpErr(409, 'The mutation check is running on this project. Wait until it ends.');
+  if (page) m.url = page; // a test written from a description gets its page here; it stays with the run
   m.testFix = null; // a new run starts a new question; an older patch no longer belongs to it
   m.mutation = null; // so does an older mutation check: the project may have changed
   /** @type {any} */
@@ -179,7 +190,9 @@ function startTestRun(r, creds) {
       Object.assign(tr, parsed);
       tr.state = parsed.stats.failed || t.timedOut || !parsed.stats.total ? 'failed' : 'passed';
       // Samonaprawianie: gdy test padł, klasyfikacja awarii doradza odtworzyć z intencji (zmiana UI) albo załatać.
-      if (tr.state === 'failed' && parsed.stats.failed) {
+      const before = stepFailed(parsed.tests);
+      if (before) tr.error = before + (tr.withLogin ? '' : ' No login was given: type it above and run again.');
+      else if (tr.state === 'failed' && parsed.stats.failed) {
         const bad = (parsed.tests || []).filter((x) => x.status !== 'passed' && x.error).map((x) => x.error);
         tr.selfHeal = require('./self-heal').recommend({ failures: bad, hasIntent: !!require('./self-heal').intentFrom(m) });
       }
@@ -194,6 +207,7 @@ function startTestRun(r, creds) {
         if (entry.cancelled) return;
         let rep = null;
         try { rep = parseResults(JSON.parse(fs.readFileSync(path.join(dir, 'flawtrace-stability.json'), 'utf8'))); } catch (_) { /* below */ }
+        tr.state = 'passed'; // the repeats are over; only an unstable test takes the result back
         if (!rep) tr.stability = { repeats: n, checked: false, note: st.timedOut ? 'The repeats timed out.' : 'The repeats did not run.' };
         else {
           for (const x of rep.tests) x.error = scrub(x.error, secrets);
@@ -203,7 +217,7 @@ function startTestRun(r, creds) {
         }
       }
       if (t.timedOut) tr.error = `Stopped after ${TEST_MS / 60000} min (QA_UI_TEST_MIN).`;
-      else if (!parsed.stats.total) tr.error = 'No tests were found to run.';
+      else if (!parsed.stats.total && !before) tr.error = 'No tests were found to run.';
     } catch (e) {
       fail('Could not run the test: ' + ((e && e.message) || e));
     } finally {
@@ -263,4 +277,4 @@ function serveReport(req, res, meta, rel) {
   return true;
 }
 
-module.exports = { CONFIG_SOURCE, configSource, stabilityConfigSource, unstable, repeats, cancelTestRun, exec, parseResults, reconcile, reportFile, serveReport, startTestRun, testEnv };
+module.exports = { CONFIG_SOURCE, configSource, stabilityConfigSource, unstable, repeats, cancelTestRun, exec, parseResults, reconcile, reportFile, serveReport, startTestRun, stepFailed, testEnv };

@@ -16,7 +16,7 @@ function claudeCliOnce(system, input, timeoutMs = 240000) {
     fs.writeFileSync(sysFile, system);
     const args = ['-p', '--model', MODEL, '--output-format', 'json', '--system-prompt-file', sysFile,
       '--tools', '', '--permission-mode', 'dontAsk', '--strict-mcp-config', '--no-session-persistence'];
-    const proc = spawn('claude', args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const proc = spawn(...require('./claude-cmd').claudeCommand(args), { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '', err = '', done = false;
     const end = (fn, v) => { if (done) return; done = true; clearTimeout(timer); fs.rm(sysFile, { force: true }, () => {}); fn(v); };
     const timer = setTimeout(() => { proc.kill(); end(reject, new Error('Timed out after ' + timeoutMs / 1000 + ' s')); }, timeoutMs);

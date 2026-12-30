@@ -67,5 +67,24 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Raport z pisania autotestów był po polsku, choć w ustawieniach jest angielski | jest po angielsku; w starszych raportach słowa układu są tłumaczone na ekranie |
 | Full test pokazywał przy autotestach „Started" już na zawsze, a po nieudanym pisaniu nie dało się zacząć od nowa | jest wynik (napisane, padają przez błąd, zapisane, odrzucone) i „Create again", gdy nie ma czego zapisać |
 | Test, który padał, a po poprawce przechodzi, był na liście niestabilnych z radą, żeby dać go do kwarantanny | niestabilny jest dopiero test, który zmienił wynik dwa razy albo przeszedł po powtórce |
+| Suite runner podawał jako powód padnięcia ostatnią linię („assert 201 == 412"), bez słów testu | jest pierwsza linia błędu, czyli to, co test o nim mówi |
+| Dziennik przebiegu na ekranie mieszał polski z angielskim | jest po angielsku |
+| Poziom testu (Smoke, Regression) nadany całej klasie albo całemu plikowi nie był widoczny | jest |
+| Test strony, który loguje się raz dla wszystkich testów, nigdy nie mógł przejść w apce: krok logowania ginął przy uruchomieniu | krok zostaje, jest na liście jako SETUP, nie liczy się jako test, a gdy padnie, wynik mówi to wprost |
+| Projekty przeglądarek różniące się tylko limitem czasu albo zrzutami ekranu biegły dwa razy | biegną raz |
+| Drugi test w tym samym projekcie Playwright był nie do zapisania: każdy plik pierwszego testu był konfliktem | zapisywane są tylko pliki dodane albo zmienione; konflikt jest dopiero wtedy, gdy ktoś zmienił ten sam plik. Do repozytorium zespołu idzie cały projekt |
+| Naprawiony page object z wcześniejszego testu nie trafiłby do repozytorium | trafia |
+| Agent nie zapisał żadnego pliku, a przebieg był „Completed" | jest nieudany i mówi dlaczego |
+| Po nieudanym pisaniu testu strony nie dało się go napisać jeszcze raz: przebieg był „już zaakceptowany" | „Write the test again" |
+| Testu strony napisanego z opisu nie dało się uruchomić: przycisk był, ale apka nie znała adresu strony i nie miała gdzie o niego zapytać | jest pole na adres, a adres zostaje przy przebiegu |
+| Stabilny, zaliczony test strony był pokazywany jako „Interrupted" | „PASSED, stable in 3 runs" |
+| Po pushu test bez loginu wyglądał jak zepsuty test | wynik mówi, że reguła nie ma loginu do strony |
+| Przyciski z pustym kwadratem zamiast ikony | są ikony; test pilnuje, żeby każda nazwa istniała |
+| Naprawa testów strony i dwie inne funkcje uruchamiały `claude` z pominięciem ustawienia `QA_CLAUDE_CMD` | jest jedno miejsce |
+| „Does the test catch a broken app?" nie działało dla strony, która woła swoje API pełnym adresem: wywołania omijały sprawdzenie, a powodu nie było widać | adres jest zamieniany w obie strony, API na innym adresie też; widać wyjście testu |
+| To samo sprawdzenie psuło pola, które nie mają nic wspólnego ze scenariuszem (link do schematu, zalogowany użytkownik, numer strony), więc każdy test wychodził „Weak" | psuje to, co scenariusz zapisuje: zapis, usunięcie, listę i wartości, które strona wysłała; ocenę daje to, co każdy test tego scenariusza musi zauważyć |
+| Test zatrzymany w trakcie sprawdzenia zostawiał w aplikacji swoje rekordy, a one mogły zepsuć następne przebiegi | są usuwane tak, jak usuwa je sam test; na końcu test idzie jeszcze raz bez zepsucia, a gdy pada, nie ma oceny |
+| Pola takie jak „paid", „valid" i „format" nigdy nie były psute: apka brała je za identyfikator albo datę | są |
+| GraphQL: wszystkie operacje były jednym endpointem | każda jest osobno |
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

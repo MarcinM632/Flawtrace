@@ -189,6 +189,14 @@ test('only a fully passed, evidenced run can be accepted', () => {
   assert.match(ui.acceptBlocker(meta({ agent: 'qamcp' })), /Not a UI Tests/);
 });
 
+test('an accepted run can be accepted again only when its test does not exist', () => {
+  const run = meta({ accepted: { at: 1, testRun: 't1' } }), test = (over) => ({ agent: 'autotest', status: 'done', files: [{ path: 'ts-playwright/tests/a.spec.ts' }], staging: { state: 'pending' }, ...over });
+  assert.match(ui.acceptBlocker(run), /Already accepted/, 'nothing is known of the test');
+  for (const there of [test({ status: 'running', files: [] }), test({}), test({ staging: { state: 'saved' } })]) assert.match(ui.acceptBlocker(run, there), /Already accepted/, JSON.stringify(there));
+  for (const lost of [null, test({ status: 'failed' }), test({ status: 'cancelled' }), test({ files: [] }), test({ staging: { state: 'discarded' } })]) assert.strictEqual(ui.acceptBlocker(run, lost), '', JSON.stringify(lost));
+  assert.match(ui.acceptBlocker({ ...run, reportStatus: 'FAILED' }, null), /not VERIFIED/, 'the other rules still hold');
+});
+
 test('the test-writing task has the report, the rules and env-var login, never the password', () => {
   const flow = ui.buildFlow(meta(), [{ type: 'browser', text: 'click · button "Log in"', input: '{"element":"button \\"Log in\\""}' }, { type: 'browser', text: 'snapshot', input: '{}' }]);
   assert.match(flow, /PAGE: https:\/\/t\.example\.com\/login/);

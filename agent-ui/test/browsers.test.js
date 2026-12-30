@@ -63,11 +63,48 @@ test('the UI Tests device picker offers exactly the known presets, plus a deskto
 });
 
 test('default generated config stays chromium-only and valid', () => {
-  assert.match(uiRun.CONFIG_SOURCE, /projects: \[\{ name: 'chromium'/);
+  assert.match(uiRun.CONFIG_SOURCE, /const browsers = \[\{ name: 'chromium'/);
   assert.match(uiRun.CONFIG_SOURCE, /import \{ defineConfig, devices \}/);
   for (const s of ["screenshot: 'on'", 'retries: 0', 'timeout: 20000']) assert.ok(uiRun.CONFIG_SOURCE.includes(s), s);
   // A multi-browser config lists all three.
   const multi = uiRun.configSource(['chromium', 'firefox', 'webkit']);
   assert.match(multi, /name: 'webkit'/);
   assert.match(multi, /name: 'firefox'/);
+});
+
+/** What Playwright gets from a generated configuration, for a project with the given own configuration. */
+function evaluated(source, base) {
+  const js = source.replace(/^import .*$/gm, '').replace('export default', 'return');
+  return new Function('defineConfig', 'devices', 'base', js)((c) => c, new Proxy({}, { get: (_, name) => ({ device: name }) }), base);
+}
+const signedIn = { storageState: 'playwright/.auth/user.json' };
+const WRITTEN = {
+  testDir: './tests', use: { baseURL: 'http://shop', locale: 'pl-PL' },
+  projects: [
+    { name: 'setup', testMatch: /.*\.setup\.ts/, teardown: 'cleanup' },
+    { name: 'cleanup', testMatch: /.*\.teardown\.ts/ },
+    { name: 'chromium', use: { ...signedIn, viewport: { width: 1 }, trace: 'off', video: 'off' }, dependencies: ['setup'], retries: 3, timeout: 1000, expect: { timeout: 1 }, outputDir: 'elsewhere' },
+    { name: 'firefox', use: { ...signedIn, browserName: 'firefox' }, dependencies: ['setup'] },
+    { name: 'webkit', use: { ...signedIn, defaultBrowserType: 'webkit' }, dependencies: ['setup'] },
+  ],
+};
+
+test('the sign-in step of a written project stays in the runs of the app, which choose only the browser and the evidence', () => {
+  for (const [what, source] of [['the run on the page', uiRun.CONFIG_SOURCE], ['the check against a broken app', require('../lib/ui-mutation').CONFIG]]) {
+    const { projects, use, testDir } = evaluated(source, WRITTEN);
+    assert.deepEqual(projects.map((p) => p.name), ['setup', 'cleanup', 'chromium'], what + ': three browsers of the project are one here');
+    const [setup, cleanup, tests] = projects;
+    assert.deepEqual([setup.metadata.flawtrace, cleanup.metadata.flawtrace, tests.metadata], ['helper', 'helper', undefined], what);
+    assert.deepEqual([setup.teardown, String(setup.testMatch), setup.use.device], ['cleanup', String(/.*\.setup\.ts/), 'Desktop Chrome'], what);
+    assert.deepEqual([tests.dependencies, tests.use.storageState, tests.use.device], [['setup'], signedIn.storageState, 'Desktop Chrome'], what + ': the tests use the saved session');
+    assert.deepEqual([tests.retries, 'timeout' in tests, 'expect' in tests, 'outputDir' in tests, 'trace' in tests.use, 'video' in tests.use], [0, false, false, false, false, false], what + ': evidence, limits and repeats are set by the app');
+    assert.deepEqual([testDir, use.baseURL, use.locale], ['./tests', 'http://shop', 'pl-PL'], what);
+  }
+});
+
+test('a project without own browser projects runs in the chosen browsers, and a project with two groups of tests keeps both', () => {
+  assert.deepEqual(evaluated(uiRun.CONFIG_SOURCE, { testDir: './tests' }).projects.map((p) => [p.name, p.use.device]), [['chromium', 'Desktop Chrome']]);
+  assert.deepEqual(evaluated(uiRun.configSource(['chromium', 'webkit']), WRITTEN).projects.map((p) => p.name), ['setup', 'cleanup', 'chromium', 'webkit']);
+  const groups = { projects: [{ name: 'guest', testMatch: /guest/ }, { name: 'member', testMatch: /member/, use: signedIn }] };
+  assert.deepEqual(evaluated(uiRun.CONFIG_SOURCE, groups).projects.map((p) => [p.name, p.use.storageState]), [['chromium guest', undefined], ['chromium member', signedIn.storageState]]);
 });

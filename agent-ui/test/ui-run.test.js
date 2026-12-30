@@ -19,6 +19,18 @@ test('parseResults: counts, one row per test, the last attempt error without col
   assert.deepStrictEqual(ur.parseResults(null).stats.total, 0);
 });
 
+test('parseResults: the step that signs in is shown, but it is no test; when it fails the reason is said', () => {
+  const row = (title, projectName, status) => ({ title, tests: [{ projectName, status, results: status === 'skipped' ? [] : [{ duration: 10 }] }] });
+  const report = (signIn, rest) => ({ config: { projects: [{ name: 'setup', metadata: { flawtrace: 'helper' } }, { name: 'chromium' }] }, stats: signIn === rest ? { [rest]: 2 } : { [signIn]: 1, [rest]: 1 }, suites: [{ file: 'x.ts', specs: [row('signs in', 'setup', signIn), row('total is 5', 'chromium', rest)] }] });
+  const ok = ur.parseResults(report('expected', 'expected'));
+  assert.deepStrictEqual([ok.stats.passed, ok.stats.total, ok.tests.map((t) => !!t.helper)], [1, 1, [true, false]]);
+  assert.strictEqual(ur.stepFailed(ok.tests), '');
+  const out = ur.parseResults(report('unexpected', 'skipped'));
+  assert.deepStrictEqual([out.stats.passed, out.stats.failed, out.stats.skipped], [0, 1, 1]);
+  assert.match(ur.stepFailed(out.tests), /^The step before the tests failed \(usually the sign-in\), so the tests could not run\.$/);
+  assert.strictEqual(ur.stepFailed(ur.parseResults(report('expected', 'unexpected')).tests), '', 'a failed test is not a failed sign-in');
+});
+
 test('testEnv gives the tests the page origin and the login, drops CI, and does not touch other variables', () => {
   const env = ur.testEnv({ url: 'https://t.example.com/login?x=1' }, { username: 'anna', password: 'pw' }, { PATH: 'p', CI: '1' });
   assert.strictEqual(env.BASE_URL, 'https://t.example.com');

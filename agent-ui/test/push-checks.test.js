@@ -333,6 +333,26 @@ test('push-autotests: lists the saved tests and runs the chosen API files throug
   assert.equal((await m.runUi({ url: '' })).state, 'error');
 });
 
+test('push-autotests: the saved page tests report only the tests that failed, and a failed sign-in by its name', async () => {
+  const pa = require('../lib/push-autotests'), real = require('../lib/ui-run');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-at-'));
+  fs.mkdirSync(path.join(repo, 'ts-playwright', 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'ts-playwright', 'playwright.config.ts'), '');
+  fs.writeFileSync(path.join(repo, 'ts-playwright', 'tests', 'login.spec.ts'), '');
+  const row = (title, status, projectName = 'chromium', why = '') => ({ title, tests: [{ projectName, status, results: status === 'skipped' ? [] : [{ duration: 1, ...(why ? { error: { message: why } } : {}) }] }] });
+  const run = async (specs, creds) => {
+    const results = { config: { projects: [{ name: 'setup', metadata: { flawtrace: 'helper' } }, { name: 'chromium' }] }, suites: [{ file: 'a.spec.ts', specs }], stats: {} };
+    for (const s of specs) results.stats[s.tests[0].status] = (results.stats[s.tests[0].status] || 0) + 1;
+    const uiRun = { ...real, exec: async (cmd, args, o) => { if (args.includes('test')) fs.writeFileSync(path.join(o.cwd, 'flawtrace-results.json'), JSON.stringify(results)); return { code: 0 }; } };
+    return pa.create({ autotestRepo: repo, dataDir: repo, suiteLib: {}, uiRun, scrub: (s, secrets) => (secrets || []).reduce((x, v) => String(x).split(v).join('***'), s) }).runUi({ url: 'http://127.0.0.1:9/', creds });
+  };
+  const some = await run([row('signs in', 'expected', 'setup'), row('total is 5', 'expected'), row('discount', 'unexpected', 'chromium', 'Error: expected 20\nmore'), row('later', 'skipped'), row('slow', 'flaky')], { username: 'a', password: 'pw' });
+  assert.deepEqual([some.state, some.failed, some.failures], ['failed', 1, [{ test: 'discount', why: 'Error: expected 20' }]], JSON.stringify(some)); assert.doesNotMatch(some.text, /sign-in/);
+  const out = await run([row('signs in', 'unexpected', 'setup', 'Error: no heading'), row('total is 5', 'skipped')]);
+  assert.equal(out.state, 'failed'); assert.match(out.text, /The step before the tests failed \(usually the sign-in\).*The rule has no login for the page\./);
+  assert.deepEqual((await run([row('signs in', 'expected', 'setup'), row('total is 5', 'expected')], { username: 'a', password: 'pw' })).state, 'passed');
+});
+
 test('the pipeline client on a push waits for the autotests and fails the job when one fails', async () => {
   const http = require('http');
   const { spawn } = require('child_process');

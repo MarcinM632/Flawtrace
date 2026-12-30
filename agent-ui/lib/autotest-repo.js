@@ -111,15 +111,21 @@ function knownDefects(meta) {
     return { id, defect: true, reason: `Known defect${c ? `: expected ${c.expected || '?'}, got ${c.actual || '?'}`.replace(/\s+/g, ' ').slice(0, 190) : ''} (${task})` };
   });
 }
-/** Stos inny niż Python: kopiuje pliki projektu do autotests/<folder>/, nie nadpisując niczego, co już tam jest i różni się treścią. */
+/**
+ * Stos inny niż Python: kopiuje pliki, które run zapisał, do autotests/<folder>/. Plik, który ktoś zmienił w repo po starcie
+ * runu, nie jest nadpisywany; plik, który run rozszerzył (np. page object z poprzedniego testu), tak.
+ */
 function saveProject(r) {
   const m = r.meta;
   const st = m.staging;
   const files = m.files || [];
   if (!files.length) throw Object.assign(new Error('There are no files to save'), { code: 409 });
   if (!fs.existsSync(st.dir)) throw Object.assign(new Error('The staged copy is gone, so there is nothing to save. Run the case again.'), { code: 410 });
-  const conflicts = files.filter((f) => { const real = path.join(AUTOTEST_REPO, f.path); return fs.existsSync(real) && sha(real) !== sha(path.join(st.dir, f.path)); }).map((f) => f.path);
-  if (conflicts.length) throw Object.assign(new Error('These files already exist in autotests/ with different content, so saving would overwrite them: ' + conflicts.join(', ')), { code: 409 });
+  const conflicts = files.filter((f) => {
+    const real = path.join(AUTOTEST_REPO, f.path), now = fs.existsSync(real) ? sha(real) : null;
+    return now !== null && now !== sha(path.join(st.dir, f.path)) && now !== ((st.base || {})[f.path] || null);
+  }).map((f) => f.path);
+  if (conflicts.length) throw Object.assign(new Error('These files changed in autotests/ after this run started, so saving would overwrite that work: ' + conflicts.join(', ')), { code: 409 });
   for (const f of files) {
     const to = path.join(AUTOTEST_REPO, f.path);
     fs.mkdirSync(path.dirname(to), { recursive: true });

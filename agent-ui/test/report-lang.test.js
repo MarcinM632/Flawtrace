@@ -70,5 +70,8 @@ test('the words of the Autotests agent are shown in English, also in reports wri
   const old = ['STATUS: AUTOTEST GOTOWY', '**Pliki:** `tests/a.py` (utworzony)', '**Markery:** SMOKE', '**Nowe helpery:** brak', 'Testy:', 'Wzorowane na: `tests/b.py`'].join('\n');
   assert.deepEqual(L.english(old).split('\n').map((l) => l.split(':')[0].replace(/\*/g, '')), ['STATUS', 'Files', 'Markers', 'New helpers', 'Tests', 'Modelled on']);
   assert.match(L.english('ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA'), /^RESULT: ENVIRONMENT DEFECT$/);
+  assert.equal(L.line('ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA --- TREŚĆ --- ### TEST: test_x[1] WERDYKT: DEFEKT ŚRODOWISKA KROKI: 1. A call 2. [BŁĄD] The server says "Nowa lista: brak" OCZEKIWANO: 412 JEST: 201 PRZYCZYNA: no check --- KONIEC TREŚCI ---'),
+    'RESULT: ENVIRONMENT DEFECT --- CONTENT --- ### TEST: test_x[1] VERDICT: ENVIRONMENT DEFECT STEPS: 1. A call 2. [ERROR] The server says "Nowa lista: brak" EXPECTED: 412 ACTUAL: 201 CAUSE: no check --- END OF CONTENT ---', 'in the log a message is one line');
+  assert.equal(L.line(undefined), '');
   for (const [pl, en] of [['DEFEKT ŚRODOWISKA', 'ENVIRONMENT DEFECT'], ['POPRAWIONO TEST', 'TEST CORRECTED'], ['NAPRAWIONO', 'CORRECTED'], ['NIE UDAŁO SIĘ', 'NOT CORRECTED'], ['NIE WIEM', 'NOT CLEAR']]) assert.equal(L.status(pl), en);
 });

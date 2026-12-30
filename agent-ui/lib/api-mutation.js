@@ -11,7 +11,7 @@ const path = require('path');
 const { persist } = require('./store');
 const { RUNS_DIR } = require('./config');
 const mutation = require('./mutation-proxy');
-const { verdictOf } = require('./ui-mutation');
+const { verdictOf, tailOf } = require('./ui-mutation');
 
 const active = new Set();
 const httpErr = (code, message) => Object.assign(new Error(message), { code });
@@ -34,7 +34,7 @@ function startApiMutation(r, deps = {}) {
   if (!/^https?:\/\//.test(base)) throw httpErr(409, 'No test environment address under Sources > API, so there is nothing to put the proxy in front of.');
   if (active.has(m.id)) throw httpErr(409, 'The mutation check is already running.');
   const origin = new URL(base).origin;
-  const mu = m.mutation = { kind: 'api', state: 'running', startedAt: Date.now(), finishedAt: null, done: 0, total: null, score: null, killed: 0, survived: 0, notReached: 0, survivors: {}, verdict: '', error: null, log: '' };
+  const mu = m.mutation = { kind: 'api', state: 'running', startedAt: Date.now(), finishedAt: null, done: 0, total: null, score: null, killed: 0, survived: 0, notReached: 0, survivors: {}, verdict: '', error: null, tail: '', log: '' };
   active.add(m.id);
   persist(r);
   (async () => {
@@ -51,8 +51,8 @@ function startApiMutation(r, deps = {}) {
         envFor: (proxyUrl) => ({ ...env, BASE_URL: proxyUrl, API_BASE_URL: proxyUrl }),
         log: (line) => { mu.log = (mu.log + scrubAuth(line, env) + '\n').slice(-4000); if (/^M\d+\s/.test(line)) mu.done += 1; const t = line.match(/(\d+) mutant\(s\)/); if (t) mu.total = Number(t[1]); },
       });
-      if (res.error) { mu.state = 'error'; mu.error = res.error; return; }
-      Object.assign(mu, { score: res.score, killed: res.killed, survived: res.survived, notReached: res.notReached, survivors: res.survivors || {}, endpoints: res.baseline.endpoints });
+      if (res.error) { mu.state = 'error'; mu.error = res.error; mu.tail = tailOf(res, (t) => scrubAuth(t, env)); return; }
+      Object.assign(mu, { score: res.score, killed: res.killed, survived: res.survived, notReached: res.notReached, refused: res.refused || 0, survivors: res.survivors || {}, endpoints: res.baseline.endpoints });
       mu.verdict = verdictOf(res);
       mu.state = 'done';
       if (mu.verdict === 'none') mu.error = res.baseline.endpoints ? 'No mutant reached the tests.' : 'The tests made no call through the proxy: the suite reads the environment address from somewhere other than BASE_URL or API_BASE_URL.';
