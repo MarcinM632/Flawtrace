@@ -156,6 +156,58 @@ test('geminiSchema flattens unions and drops unsupported keywords', () => {
   assert.deepEqual(s.required, ['a']);
 });
 
+test('the conversation goes on: an earlier pass is sent again in front of the new question, to the provider that answered last', async () => {
+  script = [anth([{ type: 'text', text: 'no form' }], 'end_turn')];
+  const first = await run({});
+  script = [anth([{ type: 'text', text: 'the form' }], 'end_turn')];
+  const said = [];
+  const r = await run({ prompt: 'and the form?', history: first.messages, from: first.providerIndex, onStatus: (t) => said.push(t) });
+  assert.equal(r.lastText, 'the form');
+  assert.deepEqual(seen[0].body.messages.map((m) => m.role), ['user', 'assistant', 'user']);
+  assert.equal(r.messages.length, 4);
+  assert.equal(first.messages.length, 2, 'the kept conversation is not changed by the next pass');
+  assert.deepEqual(said, []);
+  // The second provider of the chain answered: the next pass starts with it, not with the one that failed.
+  script = [{ status: 401, json: { error: { message: 'invalid x-api-key' } } }, anth([{ type: 'text', text: 'from the backup' }], 'end_turn')];
+  const over = await run({ fallbacks: [{ id: 'anthropic', key: 'k2', model: 'm2', baseUrl: base }] });
+  assert.equal(over.providerIndex, 1);
+  script = [anth([{ type: 'text', text: 'again' }], 'end_turn')];
+  const next = await run({ prompt: 'more', history: over.messages, from: over.providerIndex, fallbacks: [{ id: 'anthropic', key: 'k2', model: 'm2', baseUrl: base }] });
+  assert.equal(next.provider, 'anthropic/m2');
+  assert.equal(seen[0].body.model, 'm2');
+});
+
+test('a model with a smaller context: the conversation is made shorter and asked again; a task that never fits says so', async () => {
+  const full = { status: 400, json: { error: { type: 'exceed_context_size_error', message: 'request (70000 tokens) exceeds the available context size (65536 tokens), try increasing it' } } };
+  const call = (id) => anth([{ type: 'tool_use', id, name: 'mcp__fake__big', input: {} }], 'tool_use');
+  script = [call('t1'), call('t2'), full, anth([{ type: 'text', text: 'fits now' }], 'end_turn')];
+  const said = [];
+  const r = await run({ allow: ['mcp__fake'], onStatus: (t) => said.push(t) });
+  assert.equal(r.error, null);
+  assert.equal(r.lastText, 'fits now');
+  assert.match(said.join('\n'), /longer than the context of m: 1 tool answer/);
+  const size = (i) => JSON.stringify(seen[i].body.messages).length;
+  assert.ok(size(3) < size(2) * 0.6, 'the older answer is gone');
+  assert.match(JSON.stringify(seen[3].body.messages), /older tool answer removed/);
+  script = [full];
+  const no = await run({});
+  assert.match(no.error, /does not fit the context of m .*70000 tokens.*larger context/);
+  assert.equal(seen.length, 1, 'nothing to shorten: not asked again');
+});
+
+test('a local server that reads only a part of the task is told apart from a weak model', async () => {
+  const answer = (read) => ({ choices: [{ finish_reason: 'stop', message: { content: 'hm' } }], usage: { prompt_tokens: read, completion_tokens: 1 } });
+  const ask = (read, extra) => { seen = []; script = [answer(read)]; const said = []; return runLoop({ provider: { id: 'openai-compatible', key: '', model: 'm', baseUrl: base }, system: 'word '.repeat(12000), prompt: 'go', mcpServers: { fake: FAKE }, cwd: tmp, allow: ['mcp__fake'], timeoutMs: 20000, onStatus: (t) => said.push(t), ...extra }).then((r) => ({ r, said: said.join('\n') })); };
+  const cut = await ask(4096);
+  assert.equal(cut.r.shortContext.read, 4096);
+  assert.ok(cut.r.shortContext.sent > 10000);
+  assert.match(cut.said, /read only 4,096 tokens of a task of more than .*OLLAMA_CONTEXT_LENGTH/);
+  const whole = await ask(13000);
+  assert.equal(whole.r.shortContext, null);
+  assert.doesNotMatch(whole.said, /read only/);
+  assert.equal((await ask(0)).r.shortContext, null, 'a server that counts no tokens says nothing about its context');
+});
+
 test('names: long and odd names get a valid alias, allowlist prefixes work', () => {
   const used = new Set();
   const long = 'mcp__qa__' + 'x'.repeat(80);

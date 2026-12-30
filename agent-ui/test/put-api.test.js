@@ -23,7 +23,8 @@ const SPEC = {
   swagger: '2.0', info: { title: 'Board' }, basePath: '/api/v1',
   definitions: {
     User: { type: 'object', properties: { id: int, username: { type: 'string', minLength: 1 } } },
-    Message: { type: 'object', properties: { message: str } },
+    Message: { type: 'object', properties: { message: str } }, Token: { type: 'object', properties: { token: str } },
+    Login: { type: 'object', properties: { username: str, password: str, long_token: { type: 'boolean' }, totp_passcode: str } },
     Project: { type: 'object', properties: { id: int, title: { type: 'string', minLength: 1, maxLength: 40 }, color: { type: 'string', maxLength: 7 }, due_date: str, password: { type: 'string', description: 'You can only set it, not retrieve it.' }, hash: { type: 'string', description: 'The public id.' }, created: stamp, owner: { description: 'The user who created this project.', allOf: [T('User')] } } },
     Task: { type: 'object', properties: { id: int, title: { type: 'string', minLength: 1 }, created: stamp, assignees: { type: 'array', items: T('User') } } },
     Label: { type: 'object', properties: { id: int, title: { type: 'string', minLength: 1, maxLength: 40 }, created: stamp } },
@@ -43,6 +44,7 @@ const SPEC = {
     '/labels': { get: list('Label'), put: { parameters: [takes('Label')], ...gives(201, 'Label') } },
     '/labels/{id}': { get: { parameters: [id('id')], ...gives(200, 'Label') }, delete: { parameters: [id('id')], ...gives(200, 'Message') } },
     '/user/password': { post: gives(200, 'Message') },
+    '/login': { post: { parameters: [takes('Login')], ...gives(200, 'Token') } },
   },
 };
 const EPS = parseSpec(SPEC, 'board').endpoints;
@@ -116,6 +118,15 @@ test('a repeated proof takes the ids of records made with PUT, and a scenario th
   assert.deepEqual(d.steps.map((s) => [s.method, s.path]), [['PUT', '/labels'], ['DELETE', '/labels/{{labels}}']]);
 });
 
+test('a scenario signs in with the account alone, and reads and deletes the task it has made under a project', () => {
+  const { check, draft } = require('../lib/load-scenario'); let have = [], auth = '';
+  for (const w of ['POST /login', 'PUT /projects/{projectID}/tasks', 'GET /tasks/{id}', 'DELETE /tasks/{id}']) { const d = draft([SPEC], EPS, w, have); have = [...have, ...d.steps]; auth = d.auth || auth; assert.deepEqual(d.notes, []); }
+  assert.deepEqual(have.map((s) => `${s.method} ${s.path}`), ['POST /login', 'PUT /projects', 'PUT /projects/{{projects}}/tasks', 'GET /tasks/{{tasks}}', 'DELETE /tasks/{{tasks}}']);
+  assert.deepEqual([have[0].body, auth], [{ username: '{{user}}', password: '{{password}}' }, 'Bearer {{login.token}}'], 'no made-up one-time code');
+  assert.deepEqual(check({ steps: have, auth }, EPS, 1).stay, []);
+  assert.deepEqual(draft([SPEC], EPS, 'DELETE /tasks/{id}', []).steps.map((s) => `${s.method} ${s.path}`), ['PUT /projects', 'PUT /projects/{{projects}}/tasks', 'DELETE /tasks/{{tasks}}'], 'a task to delete is made first');
+});
+
 test('boundary values: a made-up value blocks only itself, and only the real defect is one', async () => {
   const { items } = tech.build({ docs: [SPEC], endpoints: ['PUT /projects', 'PUT /labels'] });
   assert.deepEqual([...new Set(items.map((x) => `${x.endpoint} ${x.field}`))], ['PUT /projects title', 'PUT /projects color', 'PUT /projects due_date', 'PUT /projects password', 'PUT /projects hash', 'PUT /labels title'], 'no tests of what the application fills itself, nor of the user');
@@ -162,4 +173,33 @@ test('Check connections reads a list with the authorization, and says what is wr
   assert.match(await check({ authValue: 'Bearer old' }), /^no: .*GET \/projects answers 401: the authorization set here is wrong, expired or has no access\.$/);
   assert.match(await check({ baseUrl: base.replace('/api/v1', '/app'), authValue: 'Bearer good' }), /^no: .*a web page, not data\. Is the path in the address right\? The specification says \/api\/v1\.$/);
   log = []; await check({ authValue: 'Bearer good' }); assert.ok(log.every((x) => x.startsWith('GET ')) && log.length <= 6, log.join());
+});
+
+test('the tools of the agents: a wrong method is answered with what the address has, a concrete path works, calls are numbered on', async () => {
+  const mcp = require('../lib/mcp-client'), calls = path.join(dir, 'calls.jsonl');
+  fs.mkdirSync(path.join(dir, 'specs2'), { recursive: true }); fs.writeFileSync(path.join(dir, 'specs2', 'board.json'), JSON.stringify(SPEC));
+  const own = path.join(dir, 'sources2.json'); fs.writeFileSync(own, JSON.stringify({ api: { baseUrl: base, authHeader: 'Authorization', authValue: 'Bearer good' } }));
+  const open = () => mcp.connectAll({ qa: { command: process.execPath, args: [path.join(__dirname, '..', 'mcp', 'api-server.js')] } }, { cwd: dir, env: { QA_DATA_DIR: dir, QA_SOURCES_FILE: own, QA_SPECS_DIR: path.join(dir, 'specs2'), QA_CALL_LOG: calls } });
+  let s = await open();
+  const ask = async (a) => (await s.clients[0].call('general_call_endpoint', a)).text;
+  try {
+    const wrong = await ask({ name: 'post_projects', body: { title: 'A' } });
+    assert.match(wrong, /Unknown endpoint post_projects\. This address has: get_projects \(GET \/projects\); put_projects \(PUT \/projects\)\./);
+    assert.match(await ask({ method: 'POST', path: '/projects' }), /This address has: get_projects .*put_projects/);
+    assert.match(await ask({ method: 'PATCH', path: '/tasks/5' }), /This address has: get_tasks_id .*post_tasks_id .*delete_tasks_id/);
+    assert.deepEqual(log, [], 'nothing was sent');
+    const made = JSON.parse(await ask({ method: 'put', path: '/projects', body: { title: 'A' } }));
+    assert.equal(made._call, 'c1'); assert.equal(made.status, 201);
+    assert.match(await ask({ name: 'get_projects_id' }), /\[c2\] Missing path parameter "id" of \/projects\/\{id\}\. Send it in path_params, such as \{"id": "3"\}/);
+    // The path as the documentation, the browser or a log shows it, with the value in it.
+    for (const p of ['/projects/1', '/projects/1/', '/api/v1/projects/1', '/projects/1?x=2']) assert.equal(JSON.parse(await ask({ method: 'GET', path: p })).body.title, 'A', p);
+    assert.equal(JSON.parse(await ask({ method: 'GET', path: '/projects/{id}', path_params: { id: 1 } })).body.id, 1);
+    log = []; await ask({ method: 'POST', path: '/tasks/bulk', body: { title: 'x' } }); await ask({ method: 'POST', path: '/tasks/9', body: { title: 'x' } });
+    assert.deepEqual(log, ['POST /tasks/bulk', 'POST /tasks/9'], 'the fixed path before the one with a parameter');
+  } finally { s.close(); }
+  // The correction turn of a run starts the server again: [c1] in the report still means one call.
+  s = await open();
+  try { assert.equal(JSON.parse(await ask({ name: 'get_projects' }))._call, 'c10'); } finally { s.close(); }
+  const refs = fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l).ref);
+  assert.deepEqual(refs, ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10']);
 });

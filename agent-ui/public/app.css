@@ -237,6 +237,7 @@ select option{background:var(--bg-surface);color:var(--text-primary)}
 .btn:active:not(:disabled){background:var(--bg-component)}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn svg{color:currentColor}
+a.btn{text-decoration:none}
 .btn.sm{height:var(--ctl-h-sm);padding:0 10px;font-size:12.5px;border-radius:var(--r-xs);gap:6px}
 .btn.icon{width:var(--ctl-h);padding:0}
 .btn.sm.icon{width:var(--ctl-h-sm)}
@@ -529,6 +530,7 @@ pre.errpre{border-color:color-mix(in srgb,var(--danger) 35%,transparent);backgro
 .jirabar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 12px;padding:10px 20px;border-bottom:1px solid var(--border-subtle);font-size:12px;color:var(--text-secondary)}
 .jirabar .jbtns{display:flex;gap:6px;flex-wrap:wrap}
 .jirabar .bad{color:var(--danger)}
+.jirabar [hidden]{display:none}
 .jirabar button{font:inherit;font-size:12.5px;font-weight:500;height:var(--ctl-h-sm);padding:0 11px;border:1px solid var(--border-default);border-radius:var(--r-xs);background:var(--bg-surface);color:var(--text-primary);cursor:pointer;transition:background .12s,border-color .12s}
 .jirabar button:hover:not(:disabled){background:var(--bg-subtle);border-color:var(--border-interactive)}
 .jirabar button:disabled{opacity:.5;cursor:default}
@@ -1687,7 +1689,6 @@ table.tr tr.bad td{background:color-mix(in srgb,var(--danger, #d33) 6%,transpare
 .qt-chip.bad{border-color:color-mix(in srgb,var(--danger, #d33) 60%,transparent);color:var(--danger, #d33)}
 .qt-chip.muted{opacity:.75}
 .qt-job{margin-bottom:16px}
-.qt-actions a.btn{text-decoration:none}
 .qt-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start}
 .qt-title{font-weight:700;font-size:16px;word-break:break-all}
 .qt-sub{font-size:12px;color:var(--text-secondary);margin-top:4px}

@@ -80,6 +80,8 @@ const JIRA_TOOLS = [
  * that, with no connector on the machine, brings nothing back.
  */
 const jiraViaClaude = () => process.env.QA_JIRA_VIA_CLAUDE === '1' && !require('./hosted').HOSTED;
+/** Is there a Jira to read at all, by its REST address or through the connector. */
+const jiraConnected = () => src().jiraRest() || jiraViaClaude();
 const JIRA_NOT_CONNECTED = 'Jira is not connected. Add its address, e-mail and API token under Sources.';
 
 /** Jeden tylko-odczytowy przebieg `claude -p` z narzędziami Jiry; zwraca tablicę JSON z odpowiedzi (raw: sam tekst). */
@@ -306,7 +308,7 @@ function mergeJiraCommentBugs(list) {
 function jiraSync(force, full) {
   if (jira.state === 'running') return;
   // No Jira to read: nothing is started and nothing is reported, the registry holds the bugs added by hand.
-  if (!src().jiraRest() && !jiraViaClaude()) { jira.error = ''; return; }
+  if (!jiraConnected()) { jira.error = ''; return; }
   if (!force && Date.now() - jira.lastTry < JIRA_SYNC_EVERY) return;
   jira.state = 'running'; jira.lastTry = Date.now(); jira.error = ''; jira.lastCost = 0;
   // Pierwszy import bierze wszystko; kolejne tylko ostatnie dni (z zapasem), resztę i tak odsiewa deduplikacja.
@@ -336,6 +338,7 @@ module.exports = {
   SEVERITIES,
   jira,
   jiraAsk,
+  jiraConnected,
   jiraViaClaude,
   jiraIssueText,
   issueTextCached,

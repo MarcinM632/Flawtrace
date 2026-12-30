@@ -97,6 +97,16 @@ test('build: agents with their own and shared skills, availability, the verifier
   assert.equal(v.loop.find((l) => l.id === 'code').on, false);
 });
 
+test('build: an agent of a product that is not set up here is not on the map, unless it has run', () => {
+  const { root, lib, phases } = fixture();
+  lib.AGENTS.core = { label: 'Product 1', dir: 'static' }; lib.AGENTS.B = { label: 'Product 2', dir: 'static' };
+  const map = (over) => sm.build({ agentsLib: lib, agentsRoot: root, phases, stageKeys: ['static'], verifierOn: true, runMetas: [], sources: {}, envCheckOn: false, fullTests: [], ...over }).agents.map((a) => a.key);
+  assert.ok(map({ used: (k) => k === 'core' }).includes('core'));
+  assert.ok(!map({ used: (k) => k === 'core' }).includes('B'));
+  assert.ok(map({ used: (k) => k === 'core', runMetas: [{ agent: 'B', startedAt: 1, status: 'done' }] }).includes('B'), 'its earlier runs stay reachable');
+  assert.ok(map({}).includes('B'), 'nothing known about products: all are shown');
+});
+
 test('build: the verifier reads as off when it is switched off', () => {
   const { root, lib, phases } = fixture();
   const v = sm.build({ agentsLib: lib, agentsRoot: root, phases, stageKeys: [], verifierOn: false });

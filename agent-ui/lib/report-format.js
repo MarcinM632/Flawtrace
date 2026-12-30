@@ -674,6 +674,14 @@ function auditWhitebox(report, workDir) {
   return issues;
 }
 
+/** Asks an agent that has ended without the agreed report for it, from what it has already done. */
+function missingReportPrompt(mode) {
+  return 'YOUR ANSWER HAS NO REPORT IN THE REQUIRED FORM, so the app cannot read a result from it. Write the final answer now, exactly in the form your instructions give:\n'
+    + 'the line "STATUS: …" with one of the statuses named there, then a line "--- TREŚĆ ---", the report, and a line "--- KONIEC TREŚCI ---".\n'
+    + (mode === 'uitest' ? 'Do not use the browser again. ' : 'Do not write or change anything in the environment. ')
+    + 'Report only what you really did and saw in this run. What you did not check is listed as not checked, never as passed; with nothing checked the status says so.';
+}
+
 function correctionPrompt(mode, issues) {
   const list = issues.map((i) => '- ' + i.text).join('\n');
   if (mode === 'uitest') {
@@ -787,6 +795,7 @@ module.exports = {
   auditEvidence,
   auditQamcp,
   correctionPrompt,
+  missingReportPrompt,
   hasTesterFlow,
   parseAnalysis,
   parseDesign,

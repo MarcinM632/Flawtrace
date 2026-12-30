@@ -15,6 +15,9 @@ $('#bAgents').onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.k){
 let jiraPoll=null,jiraWasRunning=false;
 function jiraStatus(j){
   const el=$('#jiraSt'); if(!el||!j)return;
+  const off=j.connected===false;
+  $('#jiraGo').hidden=$('#jiraFull').hidden=off; $('#jiraConnect').hidden=!off;
+  if(off){el.textContent='Jira is not connected. The registry holds the defects confirmed here and those added by hand.';el.className='';return}
   const ago=j.lastOk?Math.max(0,Math.round((Date.now()-j.lastOk)/60000)):null;
   el.textContent=j.state==='running'?'Jira sync: fetching new bugs…'
     :j.error?jiraWhy(j.error)

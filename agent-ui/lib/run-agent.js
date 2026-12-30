@@ -30,7 +30,7 @@ const { glossaryFor, glossaryPrompt } = require('./glossary');
 const { writeTestScope } = require('./test-scope');
 const { AUTOTEST_LAYER_API, AUTOTEST_LAYER_UI, DOMAIN_BRIEF, qamcpSkills, autotestSkills, pentestSkills, QA_URL_PROMPT, OVERRIDE, OVERRIDE_ANALYSIS, OVERRIDE_AUTOTEST, OVERRIDE_COMPLETION, OVERRIDE_DESIGN, OVERRIDE_EXECUTION, OVERRIDE_IMPLEMENTATION, OVERRIDE_PLANNING, OVERRIDE_STATIC, OVERRIDE_QAMCP, OVERRIDE_PENTEST } = require('./prompts');
 const { extractReport, isBrowser, isEndpoint, summarizeTool } = require('./run-format');
-const { auditDesignBugs, auditDesignBusiness, auditDesignConcrete, auditDesignFlow, auditEvidence, auditQamcp, auditSourceQuotes, auditStatic, auditWhitebox, correctionPrompt, SOURCE_LOG } = require('./report-format');
+const { auditDesignBugs, auditDesignBusiness, auditDesignConcrete, auditDesignFlow, auditEvidence, auditQamcp, auditSourceQuotes, auditStatic, auditWhitebox, correctionPrompt, missingReportPrompt, SOURCE_LOG } = require('./report-format');
 const uiTest = require('./uitest');
 const bugsLib = require('./bugs');
 const verifierLib = require('./verifier');
@@ -721,7 +721,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   };
 
   // The same pass on the customer's own coding agent (ACP). Same events, same result shape; no session to resume,
-  // so the one correction turn that Claude Code allows is skipped (res.sessionId stays null).
+  // so the one correction turn is skipped (res.sessionId stays null).
   /** @type {any} */
   const runner = llmLib.runnerFor(agent.mode || 'qa');
   if (runner.note) emit(r, { type: 'status', text: runner.note });
@@ -780,12 +780,14 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     if (agent.absDir) return '';
     try { return fs.readFileSync(path.join(cwd, 'CLAUDE.md'), 'utf8').trim() + '\n\n'; } catch (_) { return ''; }
   };
-  const launchApi = (promptText) => {
+  // The conversation of the first pass, for the one correction turn: { messages, from, spent }, or null when it cannot go on.
+  let talk = /** @type {any} */ (null);
+  const launchApi = (promptText, more = null) => {
     const out = { spawnError: null, done: null };
-    const pendingApi = new Map();
-    emit(r, { type: 'status', text: `Running on your own API key: ${runner.label} / ${runner.provider.model} (agent loop)` });
+    const pendingApi = new Map(), budget = (runner.budget && runner.budget.runTokens) || Infinity;
+    if (!more) emit(r, { type: 'status', text: `Running on your own API key: ${runner.label} / ${runner.provider.model} (agent loop)` });
     out.done = runLoop({
-      provider: runner.provider, fallbacks: runner.fallbacks || [], maxTokens: (runner.budget && runner.budget.runTokens) || Infinity, system: ownInstruction() + sysFor(agent.mode), prompt: promptText, mcpServers: acpServers || {}, cwd,
+      provider: runner.provider, fallbacks: runner.fallbacks || [], ...(more ? { history: more.messages, from: more.from } : {}), maxTokens: Math.max(1, budget - (more ? more.spent : 0)), system: ownInstruction() + sysFor(agent.mode), prompt: promptText, mcpServers: acpServers || {}, cwd,
       env: { QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/') },
       ...apiTools(), allow: toolsFor(agent.mode), timeoutMs: runLimitMs(agent.mode),
       isCancelled: () => meta.status === 'cancelled' || !!r.uiAbort,
@@ -807,20 +809,23 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       if (res.injections && res.injections.length) meta.injectionSuspects = res.injections.slice(0, 20).map((x) => ({ tool: x.tool, kinds: x.hits.map((h) => h.id) }));
       if (res.failovers && res.failovers.length) meta.failovers = res.failovers.slice(0, 5);
       if (res.provider) meta.provider = res.provider;
+      if (res.shortContext) meta.shortContext = res.shortContext;
+      const spent = (more ? more.spent : 0) + (res.usage.input - res.usage.cached) + res.usage.output;
+      talk = res.stopReason === 'end_turn' && !res.error && !res.budgetStop && spent < budget ? { messages: res.messages, from: res.providerIndex, spent } : null;
       if (res.budgetStop) { meta.budgetStop = true; emit(r, { type: 'status', text: 'Finished early: the token budget of this run was used up; the report covers what was checked until then.' }); }
       return res;
     }).then((res) => ({
       // The price from the provider's token counts (lib/llm/prices.js); null when a model in the run has no known price.
       lastText: res.lastText, finalText: res.lastText || res.text, cost: res.usage.usdUnknown ? null : Math.round((res.usage.usd || 0) * 1e4) / 1e4, costUnknownReason: res.usage.usdUnknown ? 'no published price for this model' : '',
       usage: { input_tokens: res.usage.input - res.usage.cached, output_tokens: res.usage.output, cache_read_input_tokens: res.usage.cached }, turns: res.steps,
-      timedOut: res.timedOut, isError: !!res.error && !res.cancelled, stderr: res.error ? res.error + (res.stderr ? ' | ' + res.stderr : '') : res.stderr, sessionId: null, code: res.error ? 1 : 0,
+      timedOut: res.timedOut, isError: !!res.error && !res.cancelled, stderr: res.error ? res.error + (res.stderr ? ' | ' + res.stderr : '') : res.stderr, sessionId: talk ? 'loop' : null, code: res.error ? 1 : 0,
     }));
     return out;
   };
   // No way to run this agent on the chosen provider (no key, or an agent that needs a shell on a hosted deployment).
   const launchUnsupported = () => ({ spawnError: null, done: Promise.resolve({ lastText: '', finalText: runner.note, cost: null, usage: null, turns: null, timedOut: false, isError: true, stderr: runner.note, sessionId: null, code: 1 }) });
   // Język raportów: dyrektywa także na końcu zlecenia, bo zlecenie (późniejsze) mówi „Cały wynik po angielsku”.
-  const launch = (promptText, extraArgs = []) => (promptText = promptText + require('./llm').languageDirective(), runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs));
+  const launch = (promptText, extraArgs = []) => (promptText = promptText + require('./llm').languageDirective(), runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText, extraArgs[0] === '--resume' ? talk : null) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs));
 
   // Audyt raportu przez apkę (lib/report-format.js): QA MCP kontra log wywołań, Analyses / Test design kontra pobrany kod.
   // Gdy coś się nie zgadza, ta sama sesja dostaje jedną turę korekty; to, czego agent nie poprawi, zostaje w meta.audit.
@@ -962,12 +967,27 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       addUsage(meta, res);
       if (res.isError) meta.error = res.finalText || 'Agent error';
       const text = meta.finalText || res.lastText || '';
-      const { report, status } = extractReport(text);
+      let { report, status } = extractReport(text);
+      // An answer without the agreed report gives no result that the app could check. The agent is asked for it once; a run
+      // that still has none has failed, and what the agent wrote stays below the error.
+      const noReport = () => !report && !/PRZERWANO/i.test(status || '') && agent.mode !== 'autotest' && !meta.error;
+      if (noReport() && res.sessionId) {
+        emit(r, { type: 'status', text: 'The answer has no report in the agreed form. Asking the agent for it…' });
+        const again = await launch(missingReportPrompt(agent.mode), ['--resume', res.sessionId]).done;
+        if (again && again.cost) meta.costUsd = (meta.costUsd || 0) + again.cost;
+        addUsage(meta, again);
+        if (meta.status === 'cancelled') return finish(r);
+        const x = extractReport((again && (again.finalText || again.lastText)) || '');
+        if (x.report || /PRZERWANO/i.test(x.status || '')) { report = x.report; status = x.status; meta.finalText = again.finalText || again.lastText; if (again.sessionId) res.sessionId = again.sessionId; }
+      }
+      if (noReport()) {
+        meta.error = 'The agent gave no report in the agreed form, so this run has no result.'
+          + (meta.shortContext ? ` The server of the model read only ${meta.shortContext.read.toLocaleString('en')} tokens of a task of more than ${meta.shortContext.sent.toLocaleString('en')}: give the model a larger context.` : '');
+      }
       meta.report = report; meta.reportStatus = status;
       if (isUi) {
         // The final text and the report may not carry the password; the model is told not to write it, this makes sure.
         meta.finalText = uiTest.scrub(meta.finalText, r.secrets); meta.report = meta.report && uiTest.scrub(meta.report, r.secrets);
-        if (!meta.report) meta.error = meta.error || 'The agent returned no report in the required format.';
       }
       // The browser budget ran out or checks were skipped: the report covers only a part, and it can never be VERIFIED.
       const uiLimit = isUi ? uiTest.partialReason(workDir, meta.report) : '';

@@ -1,7 +1,7 @@
 // AI providers. Each one turns (system, input) into text with one HTTP call, using the key the USER supplies.
 // The owner of Flawtrace never pays for anybody's tokens: a key lives in the user's own data folder.
-// `agents: true` marks a provider that can also drive the full agents (tool use). Today that is only the Claude Code
-// CLI; the API providers serve the single-step features until the agent loop exists (see docs/saas-plan.md).
+// `agents: true` marks a provider that brings its own agent loop (Claude Code). With an API provider the agents named in
+// API_MODES below run on the built-in loop (lib/agent-loop.js).
 
 const PROVIDERS = {
   'claude-cli': { label: 'Claude Code (your own login)', needsKey: false, needsModel: false, baseUrl: false, agents: true,
@@ -16,8 +16,12 @@ const PROVIDERS = {
 
 const trim = (s) => String(s || '').replace(/\/+$/, '');
 
+const own = require('./own-server');
+
 async function post(url, headers, body, timeoutMs) {
-  const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  const slow = own.onOwnNetwork(url); // a model on the user's own computer gets three times as long
+  const req = { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(slow ? timeoutMs * 3 : timeoutMs) };
+  const res = await (slow ? own.ask(url, req) : fetch(url, req));
   const text = await res.text();
   let json = null; try { json = JSON.parse(text); } catch (_) { /* not JSON */ }
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${(json && (json.error && (json.error.message || json.error) || json.message)) || text.slice(0, 300)}`);

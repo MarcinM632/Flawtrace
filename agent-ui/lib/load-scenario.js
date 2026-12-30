@@ -126,8 +126,11 @@ function draft(docs, endpoints, want, have = []) {
   if (method === 'POST' && isSession(path)) {
     const d = plan.draft(docs, endpoints, [{ endpoint: want }], []), s = d.steps[d.steps.length - 1], body = s.body && !Array.isArray(s.body) ? s.body : {};
     for (const k of Object.keys(body)) if (/pass(word|wd)?$|^pwd$/i.test(k)) body[k] = '{{password}}'; else if (/^(user(_?name)?|login|e-?mail)$/i.test(k)) body[k] = '{{user}}';
-    if (!plan.placeholders(body).includes('password')) notes.push(`${want}: write {{user}} and {{password}} where the account belongs.`);
-    const name = named(s.name), token = tokenIn(tech.operations(docs).find((o) => o.method === e.method && o.path === e.path));
+    const o = tech.operations(docs).find((x) => x.method === e.method && x.path === e.path), account = plan.placeholders(body);
+    if (!account.includes('password')) notes.push(`${want}: write {{user}} and {{password}} where the account belongs.`);
+    // A specification that marks nothing as required: a made-up one-time code or option would only spoil the sign-in.
+    else if (account.includes('user') && !tech.endpointFields(o).some((f) => f.in === 'body' && f.required)) for (const [k, v] of Object.entries(body)) if (!plan.placeholders(v).some((x) => /^(user|password)$/.test(x)) && !/^(client|grant|scope|tenant|realm|audience|organi[sz]ation|domain)/i.test(k)) delete body[k];
+    const name = named(s.name), token = tokenIn(o);
     if (!token) notes.push(`If the answer of ${want} holds a token, write it as the authorization of each user: Bearer {{${name}.token}}. A sign-in with cookies needs nothing more.`);
     return { steps: [{ name, method, path, body: s.body ? body : { username: '{{user}}', password: '{{password}}' }, once: true }], notes, auth: token ? `Bearer {{${name}.${token}}}` : '' };
   }
@@ -159,9 +162,14 @@ function draft(docs, endpoints, want, have = []) {
     const list = '/' + segs.slice(0, i).join('/'), shape = list.replace(/\{[^}]*\}/g, '{}');
     const from = [...have, ...steps].reverse().find((s) => { const h = plan.match(endpoints, s.method, String(s.path).replace(plan.PLACE, 'x')); return h && h.path.replace(/\{[^}]*\}/g, '{}') === shape && (s.method === 'GET' ? method === 'GET' : ix.creates.has(h)); });
     if (from) return `{{${from.name}}}`;
+    // /tasks/{id} reads what PUT /projects/{id}/tasks has made in an earlier step.
+    const word = i && !model.isParam(segs[i - 1]) ? segs[i - 1] : '', same = (x) => !!x && x.path !== list && model.singular(x.name) === model.singular(word);
+    const made = word && !/[{}]/.test(list) && [...have, ...steps].reverse().find((s) => s.method !== 'GET' && same(ix.creates.get(plan.match(endpoints, s.method, String(s.path).replace(plan.PLACE, 'x')))));
+    if (made) return `{{${made.name}}}`;
     const r = ix.res.get(list), all = endpoints.find((y) => y.method === 'GET' && y.path === list);
     if (method === 'GET' && all && !/[{}]/.test(list) && !all.params.some((p) => p.required && p.in === 'query')) { const name = named(lastWord(list) + '-list'); steps.push({ name, method: 'GET', path: list, body: null, once: false }); return `{{${name}}}`; }
-    if (method === 'DELETE' && r && ix.creatable(r) && !/[{}]/.test(list)) { const d = draft(docs, endpoints, `${r.ops.create[0].method} ${r.ops.create[0].path}`, [...have, ...steps]); d.steps.forEach((s) => taken.add(s.name)); steps.push(...d.steps); notes.push(...d.notes); return `{{${d.steps[d.steps.length - 1].name}}}`; }
+    const by = method === 'DELETE' && !/[{}]/.test(list) ? (r && ix.creatable(r) ? r : word && ix.maker(word)) : null;
+    if (by) { const d = draft(docs, endpoints, `${by.ops.create[0].method} ${by.ops.create[0].path}`, [...have, ...steps]); d.steps.forEach((s) => taken.add(s.name)); steps.push(...d.steps); notes.push(...d.notes); return `{{${d.steps[d.steps.length - 1].name}}}`; }
     notes.push(`${method} ${e.path}: put a real value in place of ${x}.`);
     return x;
   }).join('/');

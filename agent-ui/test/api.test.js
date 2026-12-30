@@ -129,6 +129,9 @@ test('POST /api/runs validates before any model is called', async () => {
 
 test('bug registry: add, correct, list, never delete', async () => {
   const empty = await j('/api/bugs');
+  assert.equal(empty.body.jira.connected, false);
+  const sync = await send('POST', '/api/bugs/jira-sync', {});
+  assert.equal(sync.status, 400, 'nothing to fetch from'); assert.match(sync.body.error, /Jira is not connected\. Add its address, e-mail and API token under Sources/);
   assert.equal(empty.status, 200); assert.deepEqual(empty.body.bugs, []); assert.deepEqual(empty.body.severities, ['krytyczny', 'wazny', 'drobny']);
   assert.equal((await send('POST', '/api/bugs', { agent: 'zzz', service: 's', title: 't' })).status, 400);
   assert.equal((await send('POST', '/api/bugs', { agent: 'core', service: '', title: 't' })).status, 400);

@@ -6,6 +6,7 @@
 //   { role: 'tool', results: [{ id, name, text, isError }] }
 // tools: [{ name, description, schema }]   (names must already be valid for the provider: [A-Za-z0-9_-], at most 64)
 // Failed calls with a transient cause (429, 5xx, overloaded) are retried with a growing pause.
+const own = require('./own-server');
 
 const trim = (s) => String(s || '').replace(/\/+$/, '');
 const sleep = (ms, signal) => new Promise((res) => { const t = setTimeout(res, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true }); });
@@ -13,12 +14,14 @@ const sleep = (ms, signal) => new Promise((res) => { const t = setTimeout(res, m
 /** @param {string} url @param {object} headers @param {any} body @param {{ signal?: AbortSignal, timeoutMs?: number, retries?: number }} [opts] */
 async function post(url, headers, body, { signal, timeoutMs = 300000, retries = 4 } = {}) {
   let last;
+  const slow = own.onOwnNetwork(url); // the time limit of the run (the signal) is then the only one
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (signal && signal.aborted) throw Object.assign(new Error('Cancelled'), { cancelled: true });
-    const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+    const sig = signal ? (slow ? signal : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])) : AbortSignal.timeout(timeoutMs);
     let res, text;
     try {
-      res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: sig });
+      const req = { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: sig };
+      res = await (slow ? own.ask(url, req) : fetch(url, req));
       text = await res.text();
     } catch (e) {
       if (signal && signal.aborted) throw Object.assign(new Error('Cancelled'), { cancelled: true });

@@ -15,7 +15,7 @@ const src = () => require('./sources');
 // product -> its Jira project. With Jira connected in Sources: the first project of the Projects field is the first product.
 const PROJECTS = src().liveMap(() => {
   const out = {};
-  if (!src().jiraRest() && !require('./bugs').jiraViaClaude()) return out; // releases are read from Jira only
+  if (!require('./bugs').jiraConnected()) return out; // releases are read from Jira only
   for (const [jiraKey, agent] of Object.entries(src().jiraProjectMap())) if (agent && AGENTS[agent] && !out[agent]) out[agent] = { jiraKey, label: jiraKey };
   return out;
 });

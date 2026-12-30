@@ -37,9 +37,9 @@ function modeSkillNames() {
 // Role of each agent, in a word a newcomer understands, and the group it is shown in.
 const ROLE = {
   static: ['review', 'Reviews the task itself against the code and the specification: gaps, contradictions, requirements that cannot work.'],
-  core: ['review', 'Whitebox: follows the change through the code of application A, its integrations and what it breaks outside.'],
-  svc: ['review', 'Whitebox for application B.'],
-  mcp: ['review', 'Whitebox for application C.'],
+  core: ['review', 'Whitebox: follows the change through the code, its integrations and what it breaks outside.'],
+  svc: ['review', 'Whitebox for the second Jira project.'],
+  mcp: ['review', 'Whitebox for the third Jira project.'],
   analysis: ['design', 'Chooses the test strategy, the test conditions with priority and the coverage matrix that aim the design.'],
   design: ['design', 'Designs the blackbox checks: business cases, boundaries, expected results with their source.'],
   execution: ['execution', 'Runs the designed checks against the test environment through its API, citing every call.'],
@@ -151,7 +151,7 @@ function lastRuns(metas) {
   return out;
 }
 
-function build({ agentsLib, agentsRoot, phases, stageKeys, runMetas = [], sources = {}, verifierOn = true, fullTests = [], skillNames = modeSkillNames(), envCheckOn = process.env.QA_FT_ENV_CHECK !== '0' }) {
+function build({ agentsLib, used = (_k) => true, agentsRoot, phases, stageKeys, runMetas = [], sources = {}, verifierOn = true, fullTests = [], skillNames = modeSkillNames(), envCheckOn = process.env.QA_FT_ENV_CHECK !== '0' }) {
   const { AGENTS, agentAvailable, agentReason, agentDir } = agentsLib;
   const last = lastRuns(runMetas);
   const rel = (abs) => path.relative(path.dirname(agentsRoot), abs).split(path.sep).join('/');
@@ -170,7 +170,8 @@ function build({ agentsLib, agentsRoot, phases, stageKeys, runMetas = [], source
     try { available = !!agentAvailable(a); reason = available ? '' : agentReason(a); } catch (e) { reason = e.message; }
     return { key, label: a.label, group, role, available, reason, instructions: instr, skills: [...own, ...shared], last: last[key] || null };
   };
-  const agents = Object.entries(AGENTS).map(([k, a]) => agentView(k, a));
+  // A product agent without a Jira project of its own is shown only when it has runs.
+  const agents = Object.entries(AGENTS).filter(([k]) => used(k) || last[k]).map(([k, a]) => agentView(k, a));
 
   // The verifier is not a tab and not in AGENTS: it runs after each report (lib/run-agent.js, lib/verifier.js).
   const vDir = path.join(agentsRoot, 'claudeAgentVerifier');

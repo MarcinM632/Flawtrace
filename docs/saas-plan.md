@@ -68,7 +68,7 @@ Risk: agent quality differs between models. Start with Claude and one more provi
 
 - `agent-ui/lib/llm/`: provider registry (Claude Code, Anthropic, OpenAI, Gemini, any OpenAI-compatible address), one `complete(system, input)` entry point, user key stored locally in `llm.json`, never returned by the API or written into errors.
 - Settings > AI provider: choose provider, model, address and key, then Test. Only a direct local request may change it.
-- Single-step features (prompt engineer, metrics text, coverage text) use the selected provider. **Agents still run on Claude Code** until the agent loop (phase 2) exists; the UI says so.
+- Single-step features (prompt engineer, metrics text, coverage text) use the selected provider. The agents run on the built-in loop (`lib/agent-loop.js`) with a key or a local address too; only Autotests need Claude Code.
 
 ## Phases
 

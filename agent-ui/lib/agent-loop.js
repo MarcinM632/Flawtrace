@@ -142,7 +142,6 @@ function fileTools(roots, cwd) {
 const clip = (s, n = MAX_RESULT_CHARS) => (s.length > n ? s.slice(0, n) + `\n... (cut: ${s.length} characters in total, ask for a narrower part)` : s);
 const sizeOf = (m) => (m.text ? m.text.length : 0) + (m.results ? m.results.reduce((s, r) => s + r.text.length, 0) : 0) + (m.calls ? m.calls.reduce((s, c) => s + JSON.stringify(c.input || {}).length, 0) : 0);
 
-/** Drops the oldest tool answers when the conversation gets too long; the newest ones stay. */
 /** Czy błąd dostawcy jest powodem do przejścia na zapasowego (ponawianie u tego samego nie pomoże). */
 function shouldFailover(e) {
   const st = e && e.status;
@@ -162,15 +161,20 @@ function normalizeIds(messages) {
   }
 }
 
-function trimContext(messages) {
-  let total = messages.reduce((s, m) => s + sizeOf(m), 0);
-  if (total <= CONTEXT_CHARS) return 0;
+/** The provider refused a turn because the conversation is longer than the context of the model. */
+const tooLong = (e) => !!e && [400, 413, 422, 500].includes(e.status) && /context (size|length|window|limit)|maximum context|prompt is too long|exceed[a-z]* .{0,40}tokens?\b/i.test(String(e.message || ''));
+const lengthOf = (messages) => messages.reduce((s, m) => s + sizeOf(m), 0);
+
+/** Drops the oldest tool answers when the conversation is longer than `limit` characters; the newest `keep` turns stay. */
+function trimContext(messages, limit = CONTEXT_CHARS, keep = KEEP_RESULTS) {
+  let total = lengthOf(messages);
+  if (total <= limit) return 0;
   // Po przekroczeniu limitu tniemy od razu do ~60%, a nie tuż pod limit: każda zmiana starej wiadomości unieważnia
   // cache promptu od tego miejsca, więc cięcie "po trochu" w każdej turze płaciło za całą rozmowę od nowa co turę.
-  const target = Math.floor(CONTEXT_CHARS * 0.6);
+  const target = Math.floor(limit * 0.6);
   const toolMsgs = messages.filter((m) => m.role === 'tool');
   let dropped = 0;
-  for (const m of toolMsgs.slice(0, Math.max(0, toolMsgs.length - KEEP_RESULTS))) {
+  for (const m of toolMsgs.slice(0, Math.max(0, toolMsgs.length - keep))) {
     for (const r of m.results) {
       if (total <= target) return dropped;
       if (r.text.length > 200) { total -= r.text.length - 60; r.text = '[older tool answer removed to save context]'; dropped++; }
@@ -179,19 +183,30 @@ function trimContext(messages) {
   return dropped;
 }
 
+/** Makes a refused conversation shorter: first the old tool answers go, then the long ones are cut. 0: nothing left to cut. */
+function makeShorter(messages) {
+  const now = lengthOf(messages), n = trimContext(messages, Math.floor(now * 0.9)) || trimContext(messages, Math.floor(now * 0.9), 1);
+  if (n) return n;
+  let cut = 0;
+  for (const m of messages) for (const r of m.results || []) if (r.text.length > 6000) { r.text = r.text.slice(0, 3000) + '\n... (cut to fit the context of the model; ask for a narrower part)\n' + r.text.slice(-400); cut++; }
+  return cut;
+}
+
 /**
- * opts: { provider: { id, key, model, baseUrl }, system, prompt, mcpServers: { name: { command, args, env } }, cwd, env,
+ * opts: { provider: { id, key, model, baseUrl }, system, prompt, history, from, mcpServers: { name: { command, args, env } }, cwd, env,
  *   builtin: ['Read','Grep','Glob','Bash','Write','Edit','Skill','Agent'], readRoots: [folders], writeRoots: [folders],
  *   shell: { workDir, qaGit, validateRoots, env }, skillDirs: [folders], allow: [names], maxSteps, maxTokens, timeoutMs, depth,
  *   isCancelled(), onToolUse({id,name,input}), onToolResult({id,text,error}), onText(text), onStatus(text), onProc() }
- * Resolves { text, lastText, stopReason, usage, stderr, timedOut, cancelled, error, steps }.
+ * history: the messages of an earlier pass that ended well; the prompt then goes on with that conversation, from the
+ * provider number `from` of the chain. Resolves { text, lastText, stopReason, usage, stderr, timedOut, cancelled, error,
+ * steps, messages, providerIndex, shortContext: { read, sent } | null }.
  */
 async function runLoop(opts) {
-  const state = { text: '', lastText: '', stopReason: null, usage: { input: 0, output: 0, cached: 0 }, stderr: '', timedOut: false, cancelled: false, error: null, steps: 0, injections: [], provider: null, failovers: [] };
+  const state = { text: '', lastText: '', stopReason: null, usage: { input: 0, output: 0, cached: 0 }, stderr: '', timedOut: false, cancelled: false, error: null, steps: 0, injections: [], provider: null, failovers: [], messages: /** @type {any[]} */ ([]), providerIndex: 0, shortContext: null };
   const nonce = require('crypto').randomBytes(8).toString('hex');
   const ctl = new AbortController();
   const started = Date.now();
-  let servers = null;
+  let servers = null, pi = 0; // pi: the provider of the chain that answers now
   const timer = setTimeout(() => { state.timedOut = true; ctl.abort(); }, opts.timeoutMs || 30 * 60000);
   const poll = setInterval(() => { if (opts.isCancelled && opts.isCancelled() && !state.cancelled) { state.cancelled = true; ctl.abort(); } }, 500);
   const say = (t) => { if (opts.onStatus) opts.onStatus(t); };
@@ -225,7 +240,7 @@ async function runLoop(opts) {
       add('Agent', 'Runs a sub-agent with its own context on one self-contained task and returns its final answer. Give it all it needs in the prompt.',
         { type: 'object', properties: { description: { type: 'string', description: 'three to five words' }, prompt: { type: 'string' } }, required: ['prompt'] },
         async (input) => {
-          const r = await runLoop({ ...opts, depth: 1, maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title, sub: true }), onToolResult: opts.onToolResult, onText: null });
+          const r = await runLoop({ ...opts, history: null, from: pi, depth: 1, maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title, sub: true }), onToolResult: opts.onToolResult, onText: null });
           state.usage.input += r.usage.input; state.usage.output += r.usage.output; state.usage.cached += r.usage.cached; state.usage.usd = (state.usage.usd || 0) + (r.usage.usd || 0); if (r.usage.usdUnknown) state.usage.usdUnknown = true; state.steps += r.steps; state.injections.push(...(r.injections || [])); state.failovers.push(...(r.failovers || []));
           return { text: r.lastText || r.error || '(the sub-agent returned nothing)', isError: !!r.error && !r.lastText };
         });
@@ -234,14 +249,16 @@ async function runLoop(opts) {
     // którego ponawianie nie naprawi (przeciążenie po wszystkich próbach, limit, brak środków, zły klucz), ta sama
     // rozmowa jedzie dalej na następnym, zamiast kończyć run błędem.
     const chain = [opts.provider, ...(opts.fallbacks || [])].filter((p) => p && p.id && p.model);
-    let pi = 0;
-    state.provider = `${chain[0].id}/${chain[0].model}`;
-    say(`Agent loop: ${opts.provider.id} / ${opts.provider.model}, ${tools.length} tools${chain.length > 1 ? `; backup: ${chain.slice(1).map((p) => p.id + '/' + p.model).join(', ')}` : ''}`);
+    pi = Math.min(opts.from || 0, chain.length - 1);
+    state.provider = `${chain[pi].id}/${chain[pi].model}`;
+    if (!opts.history) say(`Agent loop: ${chain[pi].id} / ${chain[pi].model}, ${tools.length} tools${chain.length > pi + 1 ? `; backup: ${chain.slice(pi + 1).map((p) => p.id + '/' + p.model).join(', ')}` : ''}`);
     if (tools.length > 120) say(`Warning: ${tools.length} tools are offered to the model; some providers allow fewer.`);
 
     /** @type {any[]} */
-    const messages = [{ role: 'user', text: opts.prompt }];
+    const messages = state.messages = [...(opts.history || []), { role: 'user', text: opts.prompt }];
     const maxSteps = opts.maxSteps || DEFAULT_STEPS, maxTokens = opts.maxTokens || DEFAULT_TOKENS;
+    const fixed = String(opts.system || '').length + SAFETY_NOTE.length + JSON.stringify(tools).length;
+    let limit = CONTEXT_CHARS, shorter = 0;
     let continued = 0, wrap = 0; // wrap: 1 = poproszony o zakończenie, 2 = budżet wyczerpany, ostatnia tura
     const note = (t) => { // dopisuje uwagę do najnowszej wiadomości (nie zmienia starszych, więc cache zostaje)
       const last = messages[messages.length - 1];
@@ -261,7 +278,7 @@ async function runLoop(opts) {
         wrap = 1; note(WRAP_UP_NOTE);
         say(`Token budget of this run at ${Math.round((spent / maxTokens) * 100)}% (${spent.toLocaleString('en')} of ${maxTokens.toLocaleString('en')}): asking the agent to wrap up`);
       }
-      const dropped = trimContext(messages);
+      const dropped = trimContext(messages, limit);
       if (dropped) say(`Context getting long: ${dropped} older tool answer(s) removed`);
       state.steps++;
       let turn;
@@ -272,6 +289,12 @@ async function runLoop(opts) {
           break;
         } catch (e) {
           if (e && e.cancelled) break;
+          if (tooLong(e)) { // a model with a smaller context (often a local one): shorten the conversation and ask again
+            limit = Math.min(limit, Math.floor(lengthOf(messages) * 0.9));
+            const n = shorter++ < 12 ? makeShorter(messages) : 0;
+            if (n) { say(`The conversation is longer than the context of ${pv.model}: ${n} tool answer(s) removed or cut`); continue; }
+            throw new Error(`The task does not fit the context of ${pv.model} (${String(e.message).slice(0, 200)}). Give the model a larger context or choose another one.`);
+          }
           if (pi + 1 >= chain.length || !shouldFailover(e)) throw e;
           const from = `${pv.id}/${pv.model}`; pi++;
           const to = `${chain[pi].id}/${chain[pi].model}`;
@@ -283,6 +306,11 @@ async function runLoop(opts) {
       }
       if (!turn) break;
       state.usage.input += turn.usage.input || 0; state.usage.output += turn.usage.output || 0; state.usage.cached += turn.usage.cached || 0;
+      // Some local servers cut a long prompt without a word (Ollama to its num_ctx): the model then never sees its task.
+      if (state.steps === 1 && chain[pi].id === 'openai-compatible' && turn.usage.input > 0) {
+        const read = turn.usage.input + (turn.usage.cached || 0), sent = Math.round((fixed + lengthOf(messages)) / 6); // never fewer than one token in 6 characters
+        if (read < sent) { state.shortContext = { read, sent }; say(`Warning: the server read only ${read.toLocaleString('en')} tokens of a task of more than ${sent.toLocaleString('en')}: the context of the model is too small. Ollama: set OLLAMA_CONTEXT_LENGTH=65536; llama.cpp: -c 65536.`); }
+      }
       // The price of this turn on the model that answered it (a backup may be another model); unknown stays unknown.
       const usd = costOf(chain[pi].id, chain[pi].model, turn.usage);
       if (usd == null) state.usage.usdUnknown = true; else state.usage.usd = (state.usage.usd || 0) + usd;
@@ -329,8 +357,8 @@ async function runLoop(opts) {
     clearTimeout(timer); clearInterval(poll);
     if (servers) { state.stderr = servers.clients.map((c) => c.stderr || '').join('\n').slice(-2000); servers.close(); }
   }
-  state.ms = Date.now() - started;
+  state.ms = Date.now() - started; state.providerIndex = pi;
   return state;
 }
 
-module.exports = { allowedBy, fileTools, normalizeIds, providerName, runLoop, shouldFailover, trimContext };
+module.exports = { allowedBy, fileTools, normalizeIds, providerName, runLoop, shouldFailover, tooLong, trimContext };

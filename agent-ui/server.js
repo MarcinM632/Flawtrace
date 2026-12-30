@@ -17,7 +17,7 @@ const sources = require('./lib/sources');
 const { AGENTS_ROOT, AGENT_DIRS, AUTOTEST_REPO, DATA_DIR, HOST, MODEL, PORT, ROOT, RUNS_DIR, TICKET_KEY } = require('./lib/config');
 const { parseAnalysis, parseDesign, parseReport } = require('./lib/report-format');
 const { PE_TARGETS, autotestsFromRun, bgJobs, claudeOnce, parsePE, peBusyRuns, peRun, peSystem, startJob, stripTag, unknownToolsIn } = require('./lib/pe');
-const { SEVERITIES, jira, jiraSync, saveBugs, syncBugs } = require('./lib/bugs');
+const { SEVERITIES, jira, jiraConnected, jiraSync, saveBugs, syncBugs } = require('./lib/bugs');
 const { loadAll, persist, runs } = require('./lib/store');
 const uiTestLib = require('./lib/uitest');
 const uiRun = require('./lib/ui-run');
@@ -152,7 +152,7 @@ const fullTests = require('./lib/pipeline').create({
 /** The System map: the board as built now (lib/system-map.js). */
 function systemMap() {
   return require('./lib/system-map').build({
-    agentsLib, agentsRoot: AGENTS_ROOT, phases: require('./lib/agent-routes').PHASES, stageKeys: require('./lib/pipeline').STAGE_KEYS,
+    agentsLib, used: sources.productUsed, agentsRoot: AGENTS_ROOT, phases: require('./lib/agent-routes').PHASES, stageKeys: require('./lib/pipeline').STAGE_KEYS,
     runMetas: [...runs.values()].map((r) => r.meta), sources: sources.status(), verifierOn: require('./lib/verifier').enabled(), fullTests: fullTests.list(),
   });
 }
@@ -915,12 +915,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/bugs' || p.startsWith('/api/bugs/')) syncBugs();
     if (req.method === 'POST' && p === '/api/bugs/jira-sync') {
+      if (!jiraConnected()) return json(res, 400, { error: 'Jira is not connected. Add its address, e-mail and API token under Sources.' });
       jiraSync(true, url.searchParams.get('full') === '1');
       return json(res, 202, { state: jira.state });
     }
     if (req.method === 'GET' && p === '/api/bugs') {
       jiraSync(false); // w tle; nowe wpisy widać przy kolejnym odczycie
-      return json(res, 200, { bugs: bugsLib.bugs, severities: SEVERITIES, jira: { state: jira.state, lastOk: jira.lastOk, added: jira.added, error: jira.error } });
+      return json(res, 200, { bugs: bugsLib.bugs, severities: SEVERITIES, jira: { connected: jiraConnected(), state: jira.state, lastOk: jira.lastOk, added: jira.added, error: jira.error } });
     }
     if (req.method === 'POST' && p === '/api/bugs') {
       const b = await body(req);

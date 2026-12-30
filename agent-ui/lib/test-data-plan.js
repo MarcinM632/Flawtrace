@@ -46,7 +46,10 @@ function index(endpoints) {
   };
   // The resources, and the records that only an address under another one makes.
   const records = [...new Set([...g.all, ...creates.values()])];
-  return { ...g, creates, records, item, creatable: (r) => !!(r && r.ops.create.length && !(SESSION.test(r.name) && !item(r, 'read') && !item(r, 'delete'))) };
+  const creatable = (r) => !!(r && r.ops.create.length && !(SESSION.test(r.name) && !item(r, 'read') && !item(r, 'delete')));
+  /** The resource whose records carry this word. /tasks may only read while PUT /projects/{id}/tasks makes the tasks. */
+  const maker = (word, skip = (_) => false) => records.filter((r) => creatable(r) && !skip(r) && model.singular(r.name) === model.singular(word)).sort((a, b) => model.segs(a.path).length - model.segs(b.path).length)[0];
+  return { ...g, creates, records, item, creatable, maker };
 }
 
 /* ------------------------------------------------ created record ------------------------------------------------ */
@@ -135,8 +138,7 @@ function draft(docs, endpoints, want, have = []) {
     const base = n; for (let i = 2; taken.has(n) || RESERVED.test(n); i++) n = `${base}-${i}`;
     taken.add(n); return n;
   };
-  /** The resource whose records carry this word. /tasks may only read while PUT /projects/{id}/tasks makes the tasks. */
-  const maker = (word) => ix.records.filter((r) => ix.creatable(r) && !open.has(r.path) && model.singular(r.name) === model.singular(word)).sort((a, b) => model.segs(a.path).length - model.segs(b.path).length)[0];
+  const maker = (word) => ix.maker(word, (r) => open.has(r.path));
   /** The placeholder of a record of this resource, drafted first when the set has none yet. */
   const refTo = (r) => {
     if (!r || !ix.creatable(r)) return null;

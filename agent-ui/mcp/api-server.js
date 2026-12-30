@@ -50,7 +50,10 @@ const timeHeaders = () => (clock ? clock.headers() : {});
 
 const cat = loadFolder(SPECS_DIR, BASE);
 const byName = new Map(cat.endpoints.map((e) => [e.name, e]));
+// A run that goes on after its first answer (the correction turn) starts this server again: its calls are numbered on,
+// so that [c1] in a report means one call.
 let seq = 0;
+if (CALL_LOG) try { for (const m of fs.readFileSync(CALL_LOG, 'utf8').matchAll(/^\{"ref":"c(\d+)"/gm)) seq = Math.max(seq, Number(m[1])); } catch (_) { /* a new run */ }
 const called = new Map(); // endpoint name -> number of calls
 
 function log(entry) {
@@ -58,18 +61,34 @@ function log(entry) {
   try { fs.appendFileSync(CALL_LOG, JSON.stringify(entry) + '\n'); } catch (_) { /* the log is evidence, not a precondition */ }
 }
 
+const BASE_PATH = (() => { try { return new URL(BASE).pathname.replace(/\/+$/, ''); } catch (_) { return ''; } })();
+/** The values a concrete path gives to the parameters of a template: /projects/3 on /projects/{id} -> { id: '3' }. Null when it is another path. */
+function fits(template, given) {
+  let p = String(given || '').split(/[?#]/)[0].replace(/\/+$/, '');
+  if (BASE_PATH && p.startsWith(BASE_PATH + '/')) p = p.slice(BASE_PATH.length); // the whole path, as the documentation or the browser shows it
+  const a = template.split('/'), b = p.split('/'), out = {};
+  if (a.length !== b.length) return null;
+  for (let i = 0; i < a.length; i++) {
+    const m = a[i].match(/^\{([^}]+)\}$/);
+    if (!m) { if (a[i] !== b[i]) return null; } else if (!b[i]) return null;
+    else if (!/^\{.*\}$/.test(b[i])) try { out[m[1]] = decodeURIComponent(b[i]); } catch (_) { return null; }
+  }
+  return out;
+}
 function find(args) {
   if (args.name) {
     const e = byName.get(String(args.name));
     if (e) return e;
   }
-  if (args.method && args.path) {
-    const m = String(args.method).toUpperCase();
-    const e = cat.endpoints.find((x) => x.method === m && x.path === args.path);
-    if (e) return e;
-  }
-  const hint = cat.endpoints.filter((e) => args.name && e.name.includes(String(args.name).toLowerCase().slice(0, 12))).slice(0, 5).map((e) => e.name);
-  throw new Error(`Unknown endpoint ${args.name || (args.method + ' ' + args.path)}.${hint.length ? ' Similar: ' + hint.join(', ') : ''} Use general_read_list_endpoints.`);
+  // The fixed path before the one with a parameter: /tasks/bulk before /tasks/{id}.
+  const here = args.path ? cat.endpoints.filter((x) => x.path === args.path || fits(x.path, args.path)).sort((x, y) => (x.path.match(/\{/g) || []).length - (y.path.match(/\{/g) || []).length) : [];
+  const m = String(args.method || '').toUpperCase(), e = here.find((x) => x.method === m);
+  if (e) return e;
+  // The address is right and the method is not: many applications create with PUT and change with POST.
+  const bare = (n) => String(n || '').toLowerCase().replace(/^(get|post|put|patch|delete)_/, ''), same = here.length ? here : cat.endpoints.filter((x) => args.name && bare(x.name) === bare(args.name));
+  const say = (x) => `${x.name} (${x.method} ${x.path}${x.summary ? ', ' + x.summary : ''})`;
+  const hint = same.length ? ` This address has: ${same.slice(0, 6).map(say).join('; ')}.` : (() => { const l = cat.endpoints.filter((x) => args.name && x.name.includes(String(args.name).toLowerCase().slice(0, 12))).slice(0, 5).map(say); return l.length ? ` Similar: ${l.join('; ')}.` : ''; })();
+  throw new Error(`Unknown endpoint ${args.name || (args.method + ' ' + args.path)}.${hint} Use general_read_list_endpoints.`);
 }
 
 const describe = (e) => ({
@@ -86,9 +105,9 @@ async function call(args) {
   try {
     if (!BASE) throw new Error('No base address of the test environment. Set it in the Sources tab.');
     if (READ_ONLY && !e.read) throw new Error(`The environment is read only in the Sources settings, so ${e.method} is not allowed.`);
-    const pp = args.path_params || {};
+    const pp = { ...(args.path ? fits(e.path, args.path) || {} : {}), ...(args.path_params || {}) };
     let p = e.path.replace(/\{([^}]+)\}/g, (_, k) => {
-      if (pp[k] === undefined) throw new Error(`Missing path parameter "${k}"`);
+      if (pp[k] === undefined) throw new Error(`Missing path parameter "${k}" of ${e.path}. Send it in path_params, such as {"${k}": "3"}.`);
       return encodeURIComponent(String(pp[k]));
     });
     const missing = e.params.filter((x) => x.required && x.in === 'query' && (args.query || {})[x.name] === undefined).map((x) => x.name);
