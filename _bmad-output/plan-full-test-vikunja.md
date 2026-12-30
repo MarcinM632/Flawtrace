@@ -62,5 +62,10 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Autotesty uruchomione kilka razy pod rząd wpadały w limit logowań aplikacji (429): „5 failed", a przy pisaniu testów płatna poprawka albo fałszywy „POSSIBLE DEFECT" | testy same czekają tyle, ile aplikacja prosi; w cudzym repozytorium czeka apka i mówi, że to limit, a nie wynik testu |
 | Test, którego sprzątanie pada za każdym razem, był „niestabilny" | jest błędem |
 | Przebiegi API i strony z Full testu miały na listach nazwę z instrukcji dla agenta („Execute this test design on…"), a koszty wszystkich zadań wpadały do jednego worka | mają nazwę zadania, także starsze |
+| Testów, które pilnują potwierdzonego błędu, nie dało się zapisać: apka zapisywała tylko te, które przechodzą | zapis jako testy znanego błędu: padające czekają w kwarantannie i nie psują pusha, a po poprawce apka mówi, że przechodzą i można je zwolnić |
+| Wynik „POSSIBLE DEFECT" nie mówił, które testy padają, i nie sprawdzał drugi raz pozostałych | wymienia testy z parametrami; wszystkie idą jeszcze raz, a inny wynik to „FLAKY" |
+| Raport z pisania autotestów był po polsku, choć w ustawieniach jest angielski | jest po angielsku; w starszych raportach słowa układu są tłumaczone na ekranie |
+| Full test pokazywał przy autotestach „Started" już na zawsze, a po nieudanym pisaniu nie dało się zacząć od nowa | jest wynik (napisane, padają przez błąd, zapisane, odrzucone) i „Create again", gdy nie ma czego zapisać |
+| Test, który padał, a po poprawce przechodzi, był na liście niestabilnych z radą, żeby dać go do kwarantanny | niestabilny jest dopiero test, który zmienił wynik dwa razy albo przeszedł po powtórce |
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

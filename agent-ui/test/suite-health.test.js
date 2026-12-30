@@ -24,6 +24,16 @@ test('flaky, always failing and trend are derived from run history', () => {
   assert.ok(h.score > 0 && h.score <= 100);
 });
 
+test('a test that changed its result once was broken or repaired: that does not make it unstable', () => {
+  const [fixed, broken, twice] = ['tests/a.py::t_fixed', 'tests/a.py::t_broken', 'tests/a.py::t_twice'];
+  const h = buildHealth({ last: { [fixed]: { outcome: 'passed' }, [broken]: { outcome: 'failed' }, [twice]: { outcome: 'failed' } }, runs: [
+    run('4', { [fixed]: 'passed', [broken]: 'failed', [twice]: 'failed' }, 4000), run('3', { [fixed]: 'passed', [broken]: 'passed', [twice]: 'passed' }, 3000),
+    run('2', { [fixed]: 'failed', [broken]: 'passed', [twice]: 'failed' }, 2000), run('1', { [fixed]: 'failed', [broken]: 'passed', [twice]: 'failed' }, 1000)] });
+  assert.deepStrictEqual(h.flaky.map((f) => f.id), [twice]);
+  assert.deepStrictEqual(h.failingNow.map((f) => f.id), [broken, twice]);
+  assert.deepStrictEqual(require('../lib/test-quarantine').suggest(h).map((f) => f.id), [twice], 'a repaired test is not offered for quarantine');
+});
+
 test('empty history gives no score and no crash', () => {
   const h = buildHealth({ runs: [], last: {} }, []);
   assert.strictEqual(h.score, null);

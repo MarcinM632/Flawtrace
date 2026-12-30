@@ -155,6 +155,8 @@ test('verify: an agent that blames the environment and changes nothing yields "d
   fs.writeFileSync(file, BAD);
   const v = await repo.verifyAutotests(r, before, async () => ({ finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA\n--- TREŚĆ ---\nping zwraca 404', cost: 0 }));
   assert.equal(v.state, 'defect');
+  assert.deepEqual(v.failing, ['tests/_unit/test_ping.py::test_ping_is_served'], 'the result names the tests that wait for the fix');
+  assert.match(v.summary, /^The test fails in the same way twice/);
   assert.equal(fs.readFileSync(file, 'utf8'), BAD, 'the assertion was not weakened to make it pass');
 });
 
@@ -295,6 +297,25 @@ test('saveStaged: only verified runs, refuses conflicts, copies, then cleans up'
   assert.ok(!fs.existsSync(dir), 'staging removed');
   assert.equal(r.meta.staging.state, 'saved');
   assert.throws(() => repo.saveStaged(r), /Nothing waiting/);
+});
+
+test('saveStaged: tests that fail because of a defect are saved only as tests of a known defect, the failing ones first in quarantine', () => {
+  const id = 'tests/_unit/test_ping.py::test_ping_is_served', target = path.join(AUTOTEST_REPO, 'tests', '_unit', 'test_ping.py');
+  fs.rmSync(path.dirname(target), { recursive: true, force: true }); // left by the test above
+  const { r, before, file, dir } = newRun('save-known');
+  fs.writeFileSync(file, GOOD);
+  fs.mkdirSync(RUNS_DIR, { recursive: true });
+  Object.assign(r.meta, { status: 'done', ticket: 'QA-7: the ping', files: repo.diffSnap(before, repo.snapTests(dir)), verify: { state: 'defect' } });
+  assert.throws(() => repo.saveStaged(r, { hold: () => {} }), /passed on the environment/, 'no failing test is named, so nothing can wait in quarantine');
+  r.meta.verify = { state: 'defect', failing: [id], attempts: [{ cases: [{ test: 'test_ping_is_served', expected: 'ok', actual: '404' }] }] };
+  assert.throws(() => repo.saveStaged(r), /1 of these tests fails because of a possible defect\. They can be saved only as tests of a known defect/);
+  assert.throws(() => repo.saveStaged(r, { hold: () => { throw new Error('disk full'); } }), /disk full/);
+  assert.ok(!fs.existsSync(target), 'without the quarantine nothing is saved'); assert.equal(r.meta.staging.state, 'pending');
+  const held = [];
+  repo.saveStaged(r, { hold: (tests) => { held.push(...tests); } });
+  assert.deepEqual(held, [{ id, defect: true, reason: 'Known defect: expected ok, got 404 (QA-7: the ping)' }]);
+  assert.deepEqual([r.meta.staging.state, r.meta.staging.known], ['saved', [id]]);
+  assert.equal(fs.readFileSync(target, 'utf8'), GOOD);
 });
 
 test('discardStaged removes the copy and never touches the repo', () => {

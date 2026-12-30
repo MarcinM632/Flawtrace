@@ -908,18 +908,19 @@ tylko wtedy, gdy żaden istniejący nie pasuje, i bez \`__init__.py\`. Gdy zacho
 istniejącego pliku, dopisz tam kolejną funkcję zamiast tworzyć nowy plik. Gdy zlecenie wskazuje
 katalog, użyj go. Nazwa pliku: \`test_<co_testowane>.py\`, tak samo prosta jak nazwy testów.
 
-ODPOWIEDŹ KOŃCOWA — krótka, bez wstępów i bez powtarzania kodu:
+ODPOWIEDŹ KOŃCOWA — krótka, bez wstępów i bez powtarzania kodu. Wszystkie zdania, także powód przerwania i PYTANIA,
+piszesz PO ANGIELSKU, prostym językiem (cała aplikacja jest po angielsku); słowa układu przepisujesz bez zmian:
 STATUS: AUTOTEST GOTOWY     (albo: PRZERWANO)
 --- TREŚĆ ---
-**Pliki:** \`<ścieżka względna>\` (<utworzony|rozszerzony>), po jednej na linię
-**Markery:** <lista markerów>
-**Nowe helpery:** <nazwy albo "brak">
+**Files:** \`<ścieżka względna>\` (<created|extended>), po jednej na linię
+**Markers:** <lista markerów>
+**New helpers:** <nazwy albo "none">
 
-Testy:
+Tests:
 1. \`<nazwa_testu>\` — <jedno krótkie zdanie po ludzku: co sprawdza>
 2. \`<nazwa_testu>\` — <jedno krótkie zdanie>
 
-Wzorowane na: \`<ścieżka istniejącego testu, z którego wziąłeś układ>\`
+Modelled on: \`<ścieżka istniejącego testu, z którego wziąłeś układ>\`
 --- KONIEC TREŚCI ---
 
 LIMITY

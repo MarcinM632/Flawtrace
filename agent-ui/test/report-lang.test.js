@@ -54,3 +54,21 @@ test('planning: the English verdict maps to the shared scale like the Polish one
   assert.equal(pipeline.staticVerdict('STATUS: NEEDS REWORK — P1'), 'NEEDS REWORK');
   assert.equal(pipeline.staticVerdict('STATUS: WYMAGA POPRAWY — P1'), 'NEEDS REWORK');
 });
+
+test('every agent is told to answer in English, also the one that writes and corrects the autotests', () => {
+  const P = require('../lib/prompts'), english = /PO ANGIELSKU|po angielsku/, repo = require('../lib/autotest-repo');
+  const own = Object.keys(P).filter((k) => /^OVERRIDE/.test(k) && k !== 'OVERRIDE'); // OVERRIDE is the code review: its CLAUDE.md says it
+  assert.ok(own.length >= 9);
+  for (const k of own) assert.match(P[k], english, k);
+  for (const d of ['claudeAgent', 'claudeAgentB', 'claudeAgentMcp']) assert.match(fs.readFileSync(path.join(__dirname, '..', '..', 'agents', d, 'CLAUDE.md'), 'utf8'), /English|angielsku/, d);
+  const fix = repo.fixPrompt({ output: 'FAILED tests/a.py::t - assert 1 == 2', failed: 1, passed: 0 }, ['tests/a.py'], '', []);
+  assert.match(fix, /ODPOWIEDŹ KOŃCOWA[^\n]*PO ANGIELSKU/); assert.doesNotMatch(fix, /po polsku/);
+  for (const k of Object.keys(require('../lib/stacks').STACKS)) if (require('../lib/stacks').isProject(k)) assert.match(require('../lib/stacks').stackPrompt(k), /RAPORT\n[^\n]*PO ANGIELSKU/, k);
+});
+
+test('the words of the Autotests agent are shown in English, also in reports written before', () => {
+  const old = ['STATUS: AUTOTEST GOTOWY', '**Pliki:** `tests/a.py` (utworzony)', '**Markery:** SMOKE', '**Nowe helpery:** brak', 'Testy:', 'Wzorowane na: `tests/b.py`'].join('\n');
+  assert.deepEqual(L.english(old).split('\n').map((l) => l.split(':')[0].replace(/\*/g, '')), ['STATUS', 'Files', 'Markers', 'New helpers', 'Tests', 'Modelled on']);
+  assert.match(L.english('ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA'), /^RESULT: ENVIRONMENT DEFECT$/);
+  for (const [pl, en] of [['DEFEKT ŚRODOWISKA', 'ENVIRONMENT DEFECT'], ['POPRAWIONO TEST', 'TEST CORRECTED'], ['NAPRAWIONO', 'CORRECTED'], ['NIE UDAŁO SIĘ', 'NOT CORRECTED'], ['NIE WIEM', 'NOT CLEAR']]) assert.equal(L.status(pl), en);
+});

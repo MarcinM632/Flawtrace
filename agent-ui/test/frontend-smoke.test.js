@@ -151,6 +151,56 @@ test('a Full test case renders through confirmation without an error', { skip: !
   assert.match(await page.locator(`.item[data-id="${api}"] b`).first().textContent(), /^DEMO-1: registration/);
   assert.match(await page.locator('#title').innerText(), /DEMO-1: registration/);
   assert.match(await page.evaluate(() => document.querySelector(PANEL[TAB_OF('execution')]).textContent), /Execute this test design on the test environment/);
+  // The autotests of the case: how their writing ended, and a second try only when nothing is left to save.
+  const rows = (result) => page.evaluate((r) => { const d = document.createElement('div'); d.innerHTML = ftAutotestsHtml({ confirm: { status: 'done' }, stages: { api: { status: 'done' }, ui: { status: 'skipped' } }, autotests: { api: { state: 'started', runId: 'x1', result: r } } });
+    const row = d.querySelector('.ft-row'); return [row.querySelector('.ft-sub').textContent, [...row.querySelectorAll('button')].map((b) => b.textContent + (b.disabled ? ' (off)' : ''))]; }, result);
+  assert.deepEqual(await rows({ text: 'Verified: every test passed twice. Not saved yet', ok: true, again: false }), ['Verified: every test passed twice. Not saved yet', ['Open run']]);
+  assert.deepEqual(await rows({ text: 'Discarded', again: true }), ['Discarded', ['Open run', 'Create again']]);
+  await page.close();
+  assert.deepEqual(errors, []);
+});
+
+test('autotests of a known defect: saved with the failing ones in quarantine, and the Suite runner says when they pass', { skip: !pw && 'no Playwright' }, async () => {
+  const { page, errors } = await openApp();
+  const id = '20260101000000-abcd', T = (row) => `tests/shares/test_share_password.py::test_password_of_wrong_length_creates_no_link[${row}]`, OK = 'tests/shares/test_share_password.py::test_link_opens';
+  const failing = [T(1), T(73)], sent = [], released = [];
+  const meta = { id, agent: 'autotest', layer: 'api', ticket: 'QA-1: limits of the share password', status: 'done', startedAt: 1, finishedAt: 2, reportStatus: 'AUTOTEST GOTOWY',
+    report: '**Files:** `tests/shares/test_share_password.py` (created)', files: [{ path: 'tests/shares/test_share_password.py', status: 'new' }], staging: { state: 'pending' },
+    verify: { state: 'defect', summary: '2 of 3 tests fail in the same way twice and the agent judges that the environment, not the test, is wrong.', failing,
+      attempts: [{ round: 0, passed: 1, failed: 2, cases: [{ test: 'test_password_of_wrong_length_creates_no_link', verdict: 'DEFEKT ŚRODOWISKA', steps: [], expected: '412', actual: '201', cause: 'the length is not checked' }] },
+        { round: 0, passed: 0, failed: 2, only: ['test_password_of_wrong_length_creates_no_link'], count: 2 }] } };
+  await page.route('**/api/runs/' + id, (r) => r.fulfill({ json: { meta, events: [] } }));
+  await page.route(`**/api/runs/${id}/autotests/save`, (r) => { sent.push(r.request().postDataJSON()); meta.staging = { state: 'saved', known: failing }; return r.fulfill({ json: { ok: true, files: meta.files, quarantined: 2 } }); });
+  await page.evaluate(async (rid) => { showTab('autotest'); atSetSub('write'); await open(rid); }, id);
+  const panel = page.locator(await page.evaluate(() => PANEL.autotest));
+  let text = await panel.innerText();
+  assert.match(text, /ENVIRONMENT DEFECT/); assert.match(text, /only the 2 that failed/); assert.match(text, /The 2 failing tests go to quarantine/);
+  assert.doesNotMatch(text, /DEFEKT|ŚRODOWISKA|GOTOWY/, 'the words of the layout are shown in English');
+  assert.equal(await page.locator('#stSave').count(), 0, 'not as ordinary tests');
+  await page.click('#stSaveKnown');
+  await page.waitForFunction((p) => /Saved to autotests\//.test(document.querySelector(p).innerText), await page.evaluate(() => PANEL.autotest));
+  assert.deepEqual(sent, [{ knownDefect: true }]);
+  assert.match(await panel.innerText(), /2 of the tests fail until the defect is fixed and wait in quarantine/);
+
+  // The suite: failures of a known defect are expected; once they pass, the tests can be released.
+  const run = (results) => ({ id: 'r1', status: 'done', startedAt: 10, finishedAt: 2010, targets: ['tests/shares/test_share_password.py'], total: 3, results, messages: {}, output: '' });
+  let results = { [T(1)]: 'failed', [T(73)]: 'failed', [OK]: 'passed' }, passing = false;
+  await page.route('**/api/suite', (r) => r.fulfill({ json: { tests: [T(1), T(73), OK].map((x) => ({ id: x, file: x.split('::')[0], name: x.split('::')[1].split('[')[0], param: (x.match(/\[(.*)\]/) || [])[1] || '', markers: ['INTEGRATION'] })),
+    last: Object.fromEntries(Object.entries(results).map(([k, outcome]) => [k, { outcome, at: 20 }])), run: { id: 'r1', status: 'done' }, quarantine: failing.filter((x) => !released.includes(x)).map((x) => ({ id: x, reason: 'Known defect: expected 412, got 201', at: 15, defect: true, ...(passing ? { passing } : {}) })) } }));
+  await page.route('**/api/suite/run', (r) => r.fulfill({ json: { run: run(results) } }));
+  await page.route('**/api/suite/history', (r) => r.fulfill({ json: [] }));
+  await page.route('**/api/suite/quarantine', (r) => { if (r.request().method() === 'DELETE') released.push(r.request().postDataJSON().id); return r.fulfill({ json: { quarantine: [] } }); });
+  await page.evaluate(async () => { SU.run = null; atSetSub('suite'); await loadSuite(); });
+  text = await page.locator('#sDetail').innerText();
+  assert.match(text, /Passed, except the quarantine/i); assert.match(text, /1 passed, 2 failed \(2 in quarantine\)/); assert.match(text, /because of a known defect: that does not turn a push red/);
+  assert.equal((text.match(/KNOWN DEFECT/g) || []).length, 2); assert.equal(await page.locator('[data-su-release]').count(), 0);
+  results = { [T(1)]: 'passed', [T(73)]: 'passed', [OK]: 'passed' }; passing = true;
+  await page.evaluate(async () => { SU.run = null; await loadSuite(); });
+  text = await page.locator('#sDetail').innerText();
+  assert.match(text, /All passed/i); assert.match(text, /2 tests of a known defect pass now: the defect looks fixed/);
+  await page.click('[data-su-release]');
+  await page.waitForFunction(() => !document.querySelector('[data-su-release]'));
+  assert.deepEqual(released, failing);
   await page.close();
   assert.deepEqual(errors, []);
 });

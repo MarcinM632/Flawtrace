@@ -59,6 +59,14 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 | `QA_SUITE_RERUN` | on | `0` turns off the rerun of failed tests that tells flaky from failing. |
 | `QA_AUTOTEST_PACE_S` | 61 | Seconds before a test that the application refused for the pace of the run (HTTP 429) runs again, twice at most. |
 
+### Tests of a known defect
+
+New tests are saved after they pass twice on the environment. Tests that fail in the same way twice because of a possible
+defect can be saved too, with **Save as tests of a known defect** on the run: they prove the fix later. Their failing tests
+go to quarantine first. A quarantined test still runs and its result is shown, but its failure does not turn a push red.
+Once such a test passes, the Suite runner, Suite health and the check of a push say so. Release it from quarantine then:
+until you do, its failure counts for nothing.
+
 ## Background refresh
 
 | Variable | Default | What it does |

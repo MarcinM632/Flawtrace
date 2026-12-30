@@ -1,6 +1,6 @@
 // QA Agents UI: suite. Klasyczny skrypt: wszystkie pliki z js/ dzielą jeden zakres globalny i ładują się po kolei (kolejność jest istotna).
 /* ---------- test suite: pick tests from the repo and run them ---------- */
-const SU={hist:null,outOpen:false,tests:[],last:{},sel:new Set(),closed:new Set(),q:'',marker:'',status:'',run:null,view:null,editing:null,poll:null,error:null,loaded:false};
+const SU={hist:null,outOpen:false,tests:[],last:{},held:[],sel:new Set(),closed:new Set(),q:'',marker:'',status:'',run:null,view:null,editing:null,poll:null,error:null,loaded:false};
 const suAgo=t=>{if(!t)return '';const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?'just now':s<3600?Math.round(s/60)+' min ago':s<86400?Math.round(s/3600)+' h ago':Math.round(s/86400)+' d ago'};
 const suOutcome=id=>{
   const live=SU.run&&(SU.run.status==='running'||SU.run.status==='cancelling')?SU.run.results[id]:null;
@@ -21,7 +21,7 @@ function suVisible(t){
 async function loadSuite(){
   try{
     const d=await api('/api/suite');
-    SU.tests=d.tests||[];SU.last=d.last||{};SU.error=d.error||null;SU.loaded=true;
+    SU.tests=d.tests||[];SU.last=d.last||{};SU.held=d.quarantine||[];SU.error=d.error||null;SU.loaded=true;
     const ids=new Set(SU.tests.map(t=>t.id));[...SU.sel].forEach(i=>{if(!ids.has(i))SU.sel.delete(i)});
     if(d.run&&(d.run.status==='running'||d.run.status==='cancelling')){await suPoll(true)}
     else if(!SU.run){const r=await api('/api/suite/run');SU.run=r.run}
@@ -192,23 +192,29 @@ function suRunBlock(r,title,past){
   const res=r.results||{};const ids=Object.keys(res);
   const passed=ids.filter(i=>res[i]==='passed').length,failed=ids.filter(i=>res[i]==='failed'||res[i]==='error').length,flaky=ids.filter(i=>res[i]==='flaky').length;
   const running=!past&&(r.status==='running'||r.status==='cancelling');
+  /* The quarantine is the one of today, so an older run is shown without it. */
+  const held=past?[]:SU.held,heldOf=i=>held.find(x=>x.id===i||x.id===i.split('::')[0]);
+  const quiet=ids.filter(i=>(res[i]==='failed'||res[i]==='error')&&heldOf(i)),known=quiet.filter(i=>heldOf(i).defect);
+  const fixed=running?[]:held.filter(x=>x.defect&&x.passing&&ids.some(i=>heldOf(i)===x));
   const total=r.total||null;
   const pct=total?Math.min(100,Math.round(ids.length/total*100)):null;
-  const state=running?(r.status==='cancelling'?'Cancelling…':'Running'):r.status==='cancelled'?'Cancelled':r.status==='failed'?'Failed':failed?'Finished with failures':flaky?'Passed, with unstable tests':'All passed';
-  const cls=running?'':failed||r.status==='failed'?'bad':r.status==='cancelled'?'':'ok';
+  const state=running?(r.status==='cancelling'?'Cancelling…':'Running'):r.status==='cancelled'?'Cancelled':r.status==='failed'?'Failed':failed>quiet.length?'Finished with failures':quiet.length?'Passed, except the quarantine':flaky?'Passed, with unstable tests':'All passed';
+  const cls=running?'':failed>quiet.length||r.status==='failed'?'bad':r.status==='cancelled'?'':quiet.length?'warn':'ok';
   let h=`<div class="sec-head"><h4>${esc(title)}</h4><span class="tag-s">${esc(state)}</span><span class="grow"></span>`
     +(running?'<button class="btn sm danger" id="suCancel">Cancel</button>':'')+`</div>`
-    +`<div class="chk ${cls}${!failed&&flaky&&!running?' warn':''}"><b>${passed} passed, ${failed} failed${flaky?`, ${flaky} flaky`:''}</b>${total?` · ${ids.length} of ${total} done`:` · ${ids.length} done`}`
+    +`<div class="chk ${cls}${!failed&&flaky&&!running?' warn':''}"><b>${passed} passed, ${failed} failed${quiet.length?` (${quiet.length} in quarantine)`:''}${flaky?`, ${flaky} flaky`:''}</b>${total?` · ${ids.length} of ${total} done`:` · ${ids.length} done`}`
     +(r.finishedAt?` · ${Math.max(1,Math.round((r.finishedAt-r.startedAt)/1000))} s`:running?' · running…':'')
     +(flaky&&!running?`<div style="margin-top:6px">Flaky: failed, then passed when run again alone. Not counted as passed: it depends on timing, order or data left by another test.</div>`:'')
     +(running&&r.note?`<div style="margin-top:6px">${esc(r.note)}</div>`:'')
     +(r.paced&&!running?`<div style="margin-top:6px">${r.paced} test${r.paced>1?'s were':' was'} refused first for the pace of the run (HTTP 429, too many requests) and ran again after a wait.</div>`:'')
+    +(quiet.length&&!running?`<div style="margin-top:6px">${known.length===quiet.length?`${quiet.length===1?'The test':'The tests'} in quarantine fail${quiet.length===1?'s':''} because of a known defect`:`Tests in quarantine fail for reasons you already know`}: that does not turn a push red.</div>`:'')
+    +(fixed.length?`<div class="su-fixed" style="margin-top:6px"><b>${fixed.length} test${fixed.length===1?'':'s'} of a known defect pass${fixed.length===1?'es':''} now: the defect looks fixed.</b> Release ${fixed.length===1?'it':'them'} from quarantine, so that a later failure counts again. <button class="btn sm" type="button" data-su-release="${esc(fixed.map(x=>x.id).join('\n'))}">Release</button></div>`:'')
     +(r.error?`<div style="margin-top:6px">${esc(r.error)}</div>`:'')
     +(pct!==null&&running?`<div class="su-bar"><i style="width:${pct}%"></i></div>`:'')+'</div>';
   if(ids.length){
     h+='<ul class="su-res">'+ids.sort((a,b)=>Number(res[a]==='passed')-Number(res[b]==='passed')).map(i=>{
-      const o=res[i];const bad=o==='failed'||o==='error';const msg=(r.messages||{})[i];
-      return `<li><div class="su-rh"><span class="tg ${o==='passed'?'ok':bad?'bad':o==='flaky'?'warn':''}">${esc(o.toUpperCase())}</span><span class="mono">${esc(suShort(i))}</span></div>`
+      const o=res[i];const bad=o==='failed'||o==='error';const msg=(r.messages||{})[i],q=bad&&heldOf(i);
+      return `<li><div class="su-rh"><span class="tg ${o==='passed'?'ok':bad?'bad':o==='flaky'?'warn':''}">${esc(o.toUpperCase())}</span>${q?`<span class="tg" title="${esc(q.reason||'')}">${q.defect?'KNOWN DEFECT':'QUARANTINED'}</span>`:''}<span class="mono">${esc(suShort(i))}</span></div>`
         +((bad||o==='flaky')&&msg?`<details ${bad?'open':''}><summary>why it failed</summary><pre>${esc(msg)}</pre></details>`:'')+'</li>';
     }).join('')+'</ul>';
   }
@@ -260,6 +266,12 @@ function suPaintHist(){
   el.querySelectorAll('[data-h]').forEach(b=>b.onclick=async()=>{SU.view=await api('/api/suite/history/'+b.dataset.h);renderSuiteDetail()});
 }
 function renderSuite(){atRefreshActivePane()}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-su-release]');if(!b)return;
+  b.disabled=true;
+  try{for(const id of b.dataset.suRelease.split('\n'))await api('/api/suite/quarantine',{method:'DELETE',body:JSON.stringify({id})});toast('Released: their failures count again');await loadSuite()}
+  catch(err){toast(err.message,'bad');b.disabled=false}
+});
 (function suiteInit(){
   const tree=$('#suTree');
   tree.addEventListener('change',e=>{
@@ -312,6 +324,8 @@ function renderHealth(h){
   const list=(items,fn,empty)=>items.length?`<div class="rp-list">${items.map(fn).join('')}</div>`:`<div class="muted-note">${empty}</div>`;
   const q=h.quarantine||[],QS=new Set(q.map(x=>x.id)),SG=new Map((h.suggestQuarantine||[]).map(x=>[x.id,x.why])),KL=h.kindLabels||{};
   const tips=[];
+  const done=q.filter(x=>x.defect&&x.passing).length;
+  if(done)tips.push(`<b>${done}</b> test${done===1?'':'s'} of a known defect pass${done===1?'es':''} now: the defect looks fixed. Release ${done===1?'it':'them'} from quarantine (below), so that a later failure counts again.`);
   if(SG.size)tips.push(`<b>${SG.size}</b> unstable test${SG.size===1?' is':'s are'} worth a quarantine (button below): ${SG.size===1?'it':'they'} would still run, without turning pushes red.`);
   const env=h.failingNow.filter(f=>f.kind==='environment'&&!f.quarantined).length;
   if(env)tips.push(`<b>${env}</b> failure${env===1?'':'s'} now ${env===1?'is':'are'} the environment not answering, not the product: check the environment before reading them as defects.`);
@@ -336,10 +350,10 @@ function renderHealth(h){
       <div><h4>By test level</h4>${lv.length?`<table class="dtbl"><thead><tr><th>Level</th><th class="r">Tests</th><th class="r">Passed</th><th class="r">Failed</th><th class="r">Not run</th></tr></thead><tbody>${lv.map(l=>`<tr><td>${l.level}</td><td class="r mono">${l.tests}</td><td class="r mono">${l.passed}</td><td class="r mono">${l.failed}</td><td class="r mono">${l.notRun}</td></tr>`).join('')}</tbody></table>`:'<div class="muted-note">No tests carry a level marker.</div>'}</div>
     </div>
     <h4>What to improve next</h4><ul class="rp-tips">${tips.map(t=>`<li>${t}</li>`).join('')}</ul>
-    <h4>Failing now</h4>${list(h.failingNow,f=>`<div class="rp-row"><span class="mono">${short(f.id)}</span><span class="note">${f.kind?suKind(f.kind,KL):''}${f.quarantined?'<span class="tg">QUARANTINED</span> ':''}${esc(f.message||'')}</span></div>`,'Every test that ran last passed.')}
+    <h4>Failing now</h4>${list(h.failingNow,f=>`<div class="rp-row"><span class="mono">${short(f.id)}</span><span class="note">${f.kind?suKind(f.kind,KL):''}${f.quarantined?`<span class="tg">${f.defect?'KNOWN DEFECT':'QUARANTINED'}</span> `:''}${esc(f.message||'')}</span></div>`,'Every test that ran last passed.')}
     <h4>Unstable tests</h4>${list(h.flaky,f=>`<div class="rp-row"><span class="mono">${short(f.id)}</span><span class="note">failed ${f.fails} of ${f.runs} runs, changed result ${f.flips} times</span>${QS.has(f.id)?'<span class="tg">QUARANTINED</span>':SG.has(f.id)?`<button class="btn sm" type="button" data-q-add="${esc(f.id)}" data-q-why="${esc(SG.get(f.id))}">Quarantine</button>`:''}</div>`,'No test changed its result between runs.')}
-    <h4>Quarantine</h4><p class="help">A quarantined test still runs and its result is shown, but its failure does not turn a push red. Use it for a test that fails for reasons the change cannot cause (timing, shared data), and fix it soon: while it is here it protects nothing.</p>
-    ${list(q,x=>`<div class="rp-row"><span class="mono">${short(x.id)}</span><span class="note">${esc(x.reason||'')}${x.at?' · since '+esc(fmtFull(x.at)):''}</span><button class="btn sm" type="button" data-q-del="${esc(x.id)}">Release</button></div>`,'No test is in quarantine.')}
+    <h4>Quarantine</h4><p class="help">A quarantined test still runs and its result is shown, but its failure does not turn a push red. Use it for a test that fails for reasons the change cannot cause (timing, shared data), and fix it soon: while it is here it protects nothing. A test saved for a known defect waits here until the defect is fixed.</p>
+    ${list(q,x=>`<div class="rp-row"><span class="mono">${short(x.id)}</span><span class="note">${x.passing?'<span class="tg ok">PASSES NOW</span> ':x.defect?'<span class="tg">KNOWN DEFECT</span> ':''}${esc(x.reason||'')}${x.at?' · since '+esc(fmtFull(x.at)):''}</span><button class="btn sm" type="button" data-q-del="${esc(x.id)}">Release</button></div>`,'No test is in quarantine.')}
   </div>`;
   box.querySelectorAll('[data-q-add]').forEach(b=>{b.onclick=async()=>{try{await api('/api/suite/quarantine',{method:'POST',body:JSON.stringify({id:b.dataset.qAdd,reason:b.dataset.qWhy})});toast('In quarantine: it still runs, but does not fail a push');loadHealth&&loadHealth()}catch(e){toast(e.message,'bad')}}});
   box.querySelectorAll('[data-q-del]').forEach(b=>{b.onclick=async()=>{try{await api('/api/suite/quarantine',{method:'DELETE',body:JSON.stringify({id:b.dataset.qDel})});toast('Released: its failures count again');loadHealth&&loadHealth()}catch(e){toast(e.message,'bad')}}});

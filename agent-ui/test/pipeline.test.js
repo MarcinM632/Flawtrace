@@ -112,6 +112,23 @@ test('full flow: static -> whitebox -> design -> API and UI in parallel -> confi
   const seen = t.P.get(id).confirm.items[1]; Object.assign(seen, { decision: 'defect', title: 'A short password is accepted', members: [{ ref: 'a1', text: 'the list shows the new link (after s3)' }] });
   assert.ok(t.P.docsDraft(id).markdown.includes('Defect: [UI] A short password is accepted (the list shows the new link (after s3))')); seen.decision = 'not-defect';
   const pub = await t.P.publish(id); assert.equal(pub.url, 'https://c/wiki/9'); assert.equal(t.P.get(id).docs.id, '9');
+
+  // How the writing ended is told in words, and the tests can be written again only when nothing of them is left to save.
+  const at = (meta) => { t.runs.set('at-api', { meta: { id: 'at-api', agent: 'autotest', status: 'done', files: [{ path: 'tests/a/test_a.py' }], ...meta }, events: [] }); return t.P.view(t.P.get(id)).autotests.api.result; };
+  const blocked = (why) => assert.rejects(() => t.P.autotests(id, 'api'), why);
+  assert.equal(at({ status: 'running' }).busy, true); await blocked(/already being written/);
+  const known = { state: 'defect', failing: ['tests/a/test_a.py::t[1]', 'tests/a/test_a.py::t[7]'] }, pending = { state: 'pending' };
+  assert.match(at({ staging: pending, verify: { state: 'passed' } }).text, /every test passed twice\. Not saved yet/); await blocked(/already written \(Verified/);
+  assert.match(at({ staging: pending, verify: known }).text, /^2 tests fail because of a possible defect, the others pass\. Not saved yet/); await blocked(/Open the run to decide/);
+  assert.match(at({ staging: { state: 'saved', known: known.failing }, verify: known }).text, /^Saved to autotests\/, 2 tests wait in quarantine until the defect is fixed/); await blocked(/already written/);
+  assert.match(t.P.docsDraft(id).markdown, /API: Saved to autotests\/, 2 tests wait in quarantine until the defect is fixed \(run at-api\)/);
+  assert.equal(at({ stack: 'ts-playwright', staging: pending, testRun: { state: 'failed' } }).text, 'Written, they fail on the page. Not saved yet'); await blocked(/already written/);
+  for (const [meta, says] of [[{ status: 'failed', error: 'limit reached' }, /Not written: limit reached/], [{ status: 'cancelled' }, /Cancelled/], [{ files: [] }, /wrote no tests/], [{ staging: { state: 'discarded' }, verify: known }, /Discarded/],
+    [{ staging: pending, verify: { state: 'flaky', summary: '1 test failed, then passed' } }, /Not verified: 1 test failed, then passed/], [{ staging: pending, verify: { state: 'defect' } }, /fail because of a possible defect/]]) {
+    const r = at(meta); assert.match(r.text, says); assert.equal(r.again, true, r.text);
+  }
+  await t.P.autotests(id, 'api'); await new Promise((r) => setImmediate(r));
+  assert.equal(t.deps.atCalls.length, 2, 'written once more');
 });
 
 test('gate: a BLOCKED review pauses the case; continue goes on; no change in code means no Whitebox', () => {

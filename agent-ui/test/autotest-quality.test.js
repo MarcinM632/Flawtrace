@@ -157,13 +157,14 @@ test('lint: the run gate counts new tests and writes one correction for the agen
 /* ---------------------------------------------------------------- the verification loop, with real pytest */
 let server, base, state;
 test.before(async () => {
-  state = { readyAt: 0, hits: {}, refuse: 0 };
+  state = { readyAt: 0, hits: {}, refuse: 0, tired: 0 };
   server = http.createServer((req, res) => {
     state.hits[req.url] = (state.hits[req.url] || 0) + 1;
     const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
     if (req.url === '/v1/ping') return send(200, { ok: true });
     if (req.url === '/v1/ready') return send(200, { ready: Date.now() >= state.readyAt });
     if (req.url === '/v1/limited') { if (state.refuse > 0) { state.refuse--; return send(429, { message: 'too many requests' }); } return send(200, { ok: true }); }
+    if (req.url === '/v1/tired') return send(state.tired-- > 0 ? 500 : 200, {});
     if (req.url === '/v1/flaky') return send(state.hits[req.url] % 2 ? 500 : 200, { n: state.hits[req.url] }); // fails the first time, then passes
     send(404, { error: 'not found' });
   });
@@ -343,6 +344,33 @@ test('verify: a test refused for the pace runs again after a wait, and nobody is
   const said = r.events.map((e) => e.text).join('\n');
   assert.match(said, /limits the pace of the requests \(HTTP 429\): 1 test was refused\. Waiting 0\.2 s, then running it again/);
   assert.doesNotMatch(said, /failed test|flaky test from a real/, 'it is no failure to look into');
+});
+
+/** One test per address, as rows of one parametrized test: 200 is right for each of them. */
+const answers = (...paths) => testFile('', 'test_address_answers', '    status, body = get_json_or_status(address)\n    assert status == 200, f"{address} answered {status}"', LIMITED.slice(LIMITED.indexOf('\n\ndef get_json_or_status')))
+  .replace('import urllib.request', 'import urllib.error\nimport urllib.request').replace('def test_address_answers(request):', `@pytest.mark.parametrize("address", ${JSON.stringify(paths)})\ndef test_address_answers(request, address):`);
+const DEFECT = { finalText: 'ROZSTRZYGNIĘCIE: DEFEKT ŚRODOWISKA\n--- TREŚĆ ---\n### TEST: test_address_answers\nWERDYKT: DEFEKT ŚRODOWISKA\nOCZEKIWANO: 200\nJEST: 404\nPRZYCZYNA: no such address' };
+
+test('verify: a possible defect names its failing tests with their rows, and the other tests have to pass again', { skip: NO_PY }, async () => {
+  const { r, before, file } = newRun();
+  fs.writeFileSync(file, answers('/v1/ping', '/v1/missing', '/v1/gone'));
+  let calls = 0;
+  const v = await repo.verifyAutotests(r, before, async () => { calls++; return DEFECT; });
+  assert.equal(v.state, 'defect', JSON.stringify(v)); assert.equal(calls, 1);
+  assert.deepEqual(v.failing.map((id) => id.split('::')[1]), ['test_address_answers[/v1/missing]', 'test_address_answers[/v1/gone]']);
+  assert.match(v.summary, /^2 of 3 tests fail in the same way twice/);
+  assert.deepEqual(v.attempts.map((a) => [a.passed, a.failed, a.count || 0, !!a.repeat]), [[1, 2, 0, false], [1, 2, 2, true], [1, 2, 0, true]], 'all, the failed ones, all again; the count is of tests, not of names');
+  r.meta.verify = v;
+});
+
+test('verify: "defect" does not stand when the unchanged tests end differently on the second run of all', { skip: NO_PY }, async () => {
+  for (const [paths, says] of [[['/v1/tired'], /passed unchanged on the re-run/], [['/v1/missing', '/v1/tired'], /ended differently \(passed now: test_address_answers\[\/v1\/tired\]\)/]]) {
+    const { r, before, file } = newRun();
+    fs.writeFileSync(file, answers(...paths));
+    state.tired = 2; // refuses the first run and the re-run of the failed ones, then answers
+    const v = await repo.verifyAutotests(r, before, async () => DEFECT);
+    assert.equal(v.state, 'flaky', JSON.stringify(v)); assert.match(v.summary, says); assert.equal(v.failing, undefined);
+  }
 });
 
 test('verify: a limit that stays is "unverified", never a defect and never a paid correction', { skip: NO_PY }, async () => {

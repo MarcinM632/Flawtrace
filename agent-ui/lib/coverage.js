@@ -44,7 +44,8 @@ wprowadzone lub zmienione w diffie, i dla każdej ocenić, czy dowody wykonanych
 wykonania. Nie zgaduj i nie zakładaj testu, którego nie widzisz w dowodach. Brak dowodów = diff niepokryty, nawet jeśli
 wygląda na prosty. Odpowiedz WYŁĄCZNIE jednym obiektem JSON, bez tekstu przed/po, bez bloku kodu:
 {"rules":[{"rule":"<krótki opis reguły/zachowania ze zmiany>","covered":true|false,"evidence":"<który dowód to pokrywa, albo pusty>"}],
-"percent":<liczba całkowita 0-100, covered/total reguł>,"gaps":["<reguła bez dowodu>", ...],"note":"<1-2 zdania, po polsku>"}
+"percent":<liczba całkowita 0-100, covered/total reguł>,"gaps":["<reguła bez dowodu>", ...],"note":"<1-2 zdania>"}
+Teksty wszystkich pól piszesz PO ANGIELSKU, prostym językiem (cała aplikacja jest po angielsku).
 Gdy diff jest pusty albo nie zawiera zmian logiki (np. tylko formatowanie/zależności), zwróć rules:[], percent:100, gaps:[],
 note wyjaśniające że nie było logiki do pokrycia.`;
 
@@ -79,7 +80,7 @@ async function evaluate(task) {
     const input = `TICKET ${key}: ${task.summary}\nType: ${task.type} · Status: ${task.status}\nRepo: ${proj.path} (branch ${proj.defaultBranch})\n\n`
       + `=== CODE DIFF (${commits.length} recent commits since ${task.created || 'unknown'}) ===\n${dossier || '(no diff content)'}\n\n`
       + `=== EXECUTED TEST EVIDENCE (this app's run history) ===\n${evidence.length ? evidence.map((e) => `[${e.agent}, ${e.reportStatus}] ${e.text}`).join('\n---\n') : '(no runs found for this ticket)'}`;
-    const { text } = await claudeOnce(SYSTEM, input, 240000);
+    const { text } = await claudeOnce(SYSTEM + require('./llm').languageDirective(), input, 240000);
     const a = text.indexOf('{'), z = text.lastIndexOf('}');
     const j = JSON.parse(text.slice(a, z + 1));
     result.ok = true;

@@ -5,7 +5,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { AUTOTEST_REPO } = require('./config');
-const { emit, persist } = require('./store');
+const { emit, nameOf, persist } = require('./store');
 const envLock = require('./env-lock');
 const pace = require('./pace');
 
@@ -69,14 +69,20 @@ function hashTree(repo) {
 /**
  * Przenosi pliki zweryfikowanego runu z poczekalni do prawdziwego autotests/. Odmawia, gdy repo zmieniło się od
  * chwili startu runu w którymś z tych plików (inaczej nadpisalibyśmy cudzą zmianę).
+ *
+ * Tests that fail because of a defect are the ones worth keeping: they prove the fix. They are saved only when the caller
+ * says it knows that (hold), and hold gets the failing ones first, to put them in quarantine until the defect is fixed.
+ * @param {any} r @param {{ hold?: ((tests: { id: string, reason: string, defect: boolean }[]) => void) | null }} [opts]
  */
-function saveStaged(r) {
+function saveStaged(r, { hold = null } = {}) {
   const m = r.meta;
   const st = m.staging;
   if (!st || st.state !== 'pending') throw Object.assign(new Error('Nothing waiting to be saved for this run'), { code: 409 });
   if (m.status === 'running') throw Object.assign(new Error('Wait until the run has finished'), { code: 409 });
   if (m.stack) return saveProject(r);
-  if (!m.verify || m.verify.state !== 'passed') throw Object.assign(new Error('Only tests that passed on the environment can be saved'), { code: 409 });
+  const known = m.verify && m.verify.state === 'defect' ? knownDefects(m) : [];
+  if (!m.verify || (m.verify.state !== 'passed' && !known.length)) throw Object.assign(new Error('Only tests that passed on the environment can be saved'), { code: 409 });
+  if (known.length && !hold) throw Object.assign(new Error(`${known.length} of these tests fail${known.length === 1 ? 's' : ''} because of a possible defect. They can be saved only as tests of a known defect.`), { code: 409 });
   if (!fs.existsSync(st.dir)) throw Object.assign(new Error('The staged copy is gone, so there is nothing to save. Run the case again.'), { code: 410 });
   const files = (m.files || []).filter((f) => /^(tests|utils)\//.test(f.path));
   const conflicts = [];
@@ -86,6 +92,7 @@ function saveStaged(r) {
     if (now !== (st.base[f.path] || null)) conflicts.push(f.path);
   }
   if (conflicts.length) throw Object.assign(new Error('These files changed in autotests/ after this run started, so saving would overwrite that work: ' + conflicts.join(', ')), { code: 409 });
+  if (known.length && hold) { hold(known); st.known = known.map((x) => x.id); }
   for (const f of files) {
     const to = path.join(AUTOTEST_REPO, f.path);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -95,6 +102,14 @@ function saveStaged(r) {
   try { fs.rmSync(st.dir, { recursive: true, force: true }); } catch (_) { /* poczekalnia już niepotrzebna */ }
   persist(r);
   return files;
+}
+/** The failing tests of a run that ended as a possible defect, each with the reason a person reads in the quarantine. */
+function knownDefects(meta) {
+  const cases = (meta.verify.attempts || []).flatMap((a) => a.cases || []), task = nameOf(meta).replace(/\s+/g, ' ').slice(0, 90);
+  return (meta.verify.failing || []).map((id) => {
+    const c = cases.filter((x) => id.endsWith('::' + x.test) && (x.expected || x.actual)).pop();
+    return { id, defect: true, reason: `Known defect${c ? `: expected ${c.expected || '?'}, got ${c.actual || '?'}`.replace(/\s+/g, ' ').slice(0, 190) : ''} (${task})` };
+  });
 }
 /** Stos inny niż Python: kopiuje pliki projektu do autotests/<folder>/, nie nadpisując niczego, co już tam jest i różni się treścią. */
 function saveProject(r) {
@@ -230,10 +245,12 @@ async function runPytest(r, targets, repo) {
       const partial = timedOut ? progressCounts(text) : null;
       const passed = partial ? partial.passed : n(/(\d+) passed/);
       const failed = partial ? partial.failed : n(/(\d+) failed/) + n(/(\d+) errors?\b/);
+      const bad = timedOut || code === 0 ? [] : failures(text);
       resolve({
         ok: !timedOut && code === 0, code, passed, failed, timedOut, total, limitMs,
         environment: !timedOut && code !== 0 && ENV_PROBLEM.test(text),
-        refused: timedOut || code === 0 ? [] : failures(text).filter((f) => pace.inOutput(f.block)).map((f) => f.id),
+        failing: bad.map((f) => f.id),
+        refused: bad.filter((f) => pace.inOutput(f.block)).map((f) => f.id),
         slow: slowTests(text),
         output: text.length > 6000 ? '…' + text.slice(-6000) : text,
       });
@@ -371,7 +388,7 @@ function fixPrompt(res, files, flow, shots = [], { sourceStatus = '', rejected =
     'Zakazy: nie osłabiaj asercji tylko po to, żeby test przeszedł; nie dodawaj skip/xfail; nie usuwaj testów ani asercji; nie zmieniaj oczekiwanej wartości na taką, która pasuje do błędnej odpowiedzi środowiska. Dalej niczego nie uruchamiasz. Aplikacja odrzuca poprawkę, która zmniejsza liczbę asercji w pliku testów.\n\n' +
     FIX_FORMAT;
 }
-const FIX_FORMAT = 'ODPOWIEDŹ KOŃCOWA czyta tester, który nie zna kodu testów. Pisz prosto, po polsku, dokładnie w tym układzie:\n\n' +
+const FIX_FORMAT = 'ODPOWIEDŹ KOŃCOWA czyta tester, który nie zna kodu testów. Pisz prosto, PO ANGIELSKU (cała aplikacja jest po angielsku; słowa układu przepisujesz bez zmian), dokładnie w tym układzie:\n\n' +
     'ROZSTRZYGNIĘCIE: NAPRAWIONO   (albo: DEFEKT ŚRODOWISKA  albo: NIE UDAŁO SIĘ)\n--- TREŚĆ ---\n' +
     '### TEST: <nazwa padającego testu>\n' +
     'WERDYKT: POPRAWIONO TEST   (albo: DEFEKT ŚRODOWISKA  albo: NIE WIEM)\n' +
@@ -382,11 +399,11 @@ const FIX_FORMAT = 'ODPOWIEDŹ KOŃCOWA czyta tester, który nie zna kodu testó
     'PRZYCZYNA: <co było źle w teście i co zmieniono, albo dlaczego winne jest środowisko>\n\n' +
     'Jeden taki blok na KAŻDY padający test; testów, które przeszły, nie opisuj. Zasady dla KROKÓW:\n' +
     '- 3–8 kroków w kolejności, w jakiej działy się na środowisku; jedno krótkie zdanie na krok.\n' +
-    '- Każdy krok mówi, co zrobił test ALBO jak zareagował system, np. "Test dodaje do koszyka 2 sztuki produktu 17." / "Serwer odrzuca kod rabatowy: 422 Code expired".\n' +
+    '- Każdy krok mówi, co zrobił test ALBO jak zareagował system, np. "The test adds 2 pieces of product 17 to the cart." / "The server refuses the discount code: 422 Code expired".\n' +
     '- Podawaj konkretne wartości z wyniku pytest: identyfikatory, kwoty, statusy, komunikaty, limity, czasy.\n' +
     '- Krok, w którym system (albo test) zachował się inaczej, niż powinien, zacznij od [BŁĄD].\n' +
     '- Bez nazw plików, funkcji, klas, helperów i fragmentów kodu. Nazwa testu tylko w linii TEST.\n' +
-    '- Czego nie widać w wyniku pytest, nie zgaduj: napisz "(nie widać w wyniku pytest)".';
+    '- Czego nie widać w wyniku pytest, nie zgaduj: napisz "(not visible in the pytest output)".';
 
 // Odpowiedź agenta z fixPrompt -> lista przypadków do czytelnego widoku. Pusta, gdy agent nie trzymał się formatu
 // (wtedy UI pokazuje surowy tekst).
@@ -483,13 +500,13 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
       if (cancelled()) break;
       const again = await lockedPytest(r, res.refused, r.repoDir);
       if (again.unavailable || again.timedOut || again.passed + again.failed !== n) break;
-      const failed = res.failed - n + again.failed;
-      res = { ...again, ok: failed === 0, environment: failed > 0 && (res.environment || again.environment), failed, passed: res.passed + again.passed, total: res.total, slow: res.slow, output: failed ? without(res.output, res.refused) + '\n\n' + again.output : again.output };
+      const failed = res.failed - n + again.failed, failing = [...res.failing.filter((id) => !res.refused.includes(id)), ...again.failing];
+      res = { ...again, ok: failed === 0, failing, environment: failed > 0 && (res.environment || again.environment), failed, passed: res.passed + again.passed, total: res.total, slow: res.slow, output: failed ? without(res.output, res.refused) + '\n\n' + again.output : again.output };
     }
     res.startedAt = startedAt;
     if (res.slow) ctx.slow = res.slow;
     if (!cancelled() && !res.unavailable) {
-      attempts.push({ round: extra.round, passed: res.passed, failed: res.failed, ...(extra.only ? { only: extra.only } : {}), ...(extra.repeat ? { repeat: true } : {}), ...(paced ? { paced } : {}) });
+      attempts.push({ round: extra.round, passed: res.passed, failed: res.failed, ...(extra.only ? { only: extra.only, count: extra.count } : {}), ...(extra.repeat ? { repeat: true } : {}), ...(paced ? { paced } : {}) });
       res.attempt = attempts.length - 1;
       emit(r, { type: 'status', text: `Run ${attempts.filter((a) => !a.blocked).length}: ${res.passed} passed, ${res.failed} failed` });
     }
@@ -536,7 +553,7 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
     if (carry) res = carry.res;
     else if (only) {
       res = await run([...only.files.filter((f) => files.includes(f)), '-k', only.names.join(' or ')],
-        `Re-running the ${only.count} failed test${only.count > 1 ? 's' : ''} after fix ${round}…`, { round, only: only.names });
+        `Re-running the ${only.count} failed test${only.count > 1 ? 's' : ''} after fix ${round}…`, { round, only: only.names, count: only.count });
       // Agent przemianował albo usunął test: nic nie zostało wybrane, więc sprawdzamy całość.
       if (stop(res) === undefined && res.passed + res.failed === 0) res = await run(files, `Re-running all tests after fix ${round}…`, { round });
     } else {
@@ -547,7 +564,7 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
     // razem to test niestabilny, a nie błąd do naprawy — poprawka zamaskowałaby go albo osłabiła asercję.
     const failedNow = !carry && !res.ok && !res.blocked && round === 0 ? failedTests(res.output) : null;
     if (failedNow) {
-      const again = await run([...failedNow.files, '-k', failedNow.names.join(' or ')], `Re-running the ${failedNow.count} failed test${failedNow.count > 1 ? 's' : ''} once, to tell a flaky test from a real failure…`, { round, only: failedNow.names, repeat: true });
+      const again = await run([...failedNow.files, '-k', failedNow.names.join(' or ')], `Re-running the ${failedNow.count} failed test${failedNow.count > 1 ? 's' : ''} once, to tell a flaky test from a real failure…`, { round, only: failedNow.names, count: failedNow.count, repeat: true });
       const h = stop(again); if (h !== undefined) return h;
       if (again.ok && again.passed > 0) return { state: 'flaky', summary: `${failedNow.count} test${failedNow.count > 1 ? 's' : ''} failed, then passed unchanged on the re-run. The test or the environment is unstable; nothing was changed.`, output: res.output, attempts };
     }
@@ -586,14 +603,21 @@ async function verifyLoop(r, snapBefore, fixWith, ctx) {
         continue;
       }
       if (/DEFEKT/i.test(verdict)) {
-        // Werdykt agenta to hipoteza: padające testy idą jeszcze raz bez zmian. Przejście = niestabilność, nie defekt.
-        const ft = failedTests(res.output);
-        if (ft) {
-          const again = await run([...ft.files, '-k', ft.names.join(' or ')], 'The agent judges it an environment defect. Re-running the failed tests once to confirm…', { round, only: ft.names, repeat: true });
-          const h = stop(again); if (h !== undefined) return h;
-          if (again.ok && again.passed > 0) return { state: 'flaky', summary: 'The agent judged the failure an environment defect, but the same tests passed unchanged on the re-run. The result is unstable, not a confirmed defect.', output: res.output, attempts };
+        // Werdykt agenta to hipoteza: wszystkie testy idą jeszcze raz bez zmian. Defekt jest tylko wtedy, gdy padają te same,
+        // a pozostałe znowu przechodzą; inaczej to niestabilność. Dzięki temu taki wynik też można zapisać.
+        const first = res.failing || [];
+        if (!first.length) return { state: 'defect', summary: 'The tests fail and the agent judges that the environment, not the test, is wrong. The tests were left as written, so check the evidence.', output: res.output, attempts };
+        const again = await run(files, 'The agent judges it an environment defect. Running all the tests once more to confirm…', { round, repeat: true });
+        const h = stop(again); if (h !== undefined) return h;
+        const failing = again.failing || [], pass = first.filter((id) => !failing.includes(id)), fail = failing.filter((id) => !first.includes(id));
+        if (pass.length || fail.length) {
+          const names = (ids) => ids.slice(0, 3).map((id) => id.split('::').pop()).join(', ') + (ids.length > 3 ? ', …' : '');
+          return { state: 'flaky', summary: again.ok ? 'The agent judged the failure an environment defect, but the same tests passed unchanged on the re-run. The result is unstable, not a confirmed defect.'
+            : `The agent judged the failure an environment defect, but the re-run of the unchanged tests ended differently (${[pass.length ? 'passed now: ' + names(pass) : '', fail.length ? 'failed now: ' + names(fail) : ''].filter(Boolean).join('; ')}). The result is unstable, not a confirmed defect.`, output: again.output, attempts };
         }
-        return { state: 'defect', summary: 'The tests fail twice in the same way and the agent judges that the environment, not the test, is wrong. The tests were left as written, so check the evidence.', output: res.output, attempts };
+        const n = failing.length, all = again.passed + n;
+        return { state: 'defect', summary: `${n === all ? (n === 1 ? 'The test' : `All ${n} tests`) : `${n} of ${all} tests`} fail${n === 1 ? 's' : ''} in the same way twice and the agent judges that the environment, not the test, is wrong. The tests were left as written, so check the evidence.`,
+          ...(failedTests(again.output) ? { failing } : {}), output: again.output, attempts }; // a file that pytest could not load is no test of a defect
       }
       return { state: 'failing', summary: `${res.failed} test${res.failed === 1 ? ' fails' : 's fail'} and the agent could not find the cause, so it changed nothing. The tests were not re-run.`, output: res.output, attempts };
     }

@@ -1121,7 +1121,7 @@ const server = http.createServer(async (req, res) => {
     // ---- Test suite: lista testów z repo, uruchamianie wybranych, historia, edycja pliku ----
     if (req.method === 'GET' && p === '/api/suite') {
       const l = await listSuite();
-      return json(res, 200, { ...l, last: suite.last, run: suiteSummary(suiteLib.suiteRun) });
+      return json(res, 200, { ...l, last: suite.last, run: suiteSummary(suiteLib.suiteRun), quarantine: require('./lib/test-quarantine').withPassing(quarantine.list(), suite.last) });
     }
     if (req.method === 'POST' && p === '/api/suite/run') {
       const b = await body(req);
@@ -1139,8 +1139,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/suite/health') {
       const tq = require('./lib/test-quarantine');
       const h = require('./lib/suite-health').buildHealth(suite, (await listSuite().catch(() => ({ tests: [] }))).tests || []);
-      const q = quarantine.list();
-      h.failingNow = h.failingNow.map((f) => ({ ...f, kind: tq.classify(f.message), quarantined: q.some((x) => x.id === f.id || x.id === f.id.split('::')[0]) }));
+      const q = tq.withPassing(quarantine.list(), suite.last), held = (id) => q.find((x) => x.id === id || x.id === id.split('::')[0]);
+      h.failingNow = h.failingNow.map((f) => ({ ...f, kind: tq.classify(f.message), quarantined: !!held(f.id), ...((held(f.id) || {}).defect ? { defect: true } : {}) }));
+      h.alwaysFailing = h.alwaysFailing.filter((f) => !(held(f.id) || {}).defect); // these are meant to fail until the fix
       return json(res, 200, { ...h, quarantine: q, suggestQuarantine: tq.suggest(h, q), kindLabels: tq.KINDS });
     }
     // Quarantine: a test that keeps failing for no reason of the change still runs, but does not turn a push red.
@@ -1315,7 +1316,11 @@ const server = http.createServer(async (req, res) => {
     if ((m = p.match(/^\/api\/runs\/([\w-]+)\/autotests\/(save|discard)$/)) && req.method === 'POST') {
       const src = runs.get(m[1]); if (!src) return json(res, 404, { error: 'Not found' });
       try {
-        if (m[2] === 'save') { const files = saveStaged(src); return json(res, 200, { ok: true, files }); }
+        if (m[2] === 'save') {
+          // Tests that fail because of a defect are saved only when the tester says it is a known one; they wait in quarantine.
+          const b = await body(req), files = saveStaged(src, { hold: b.knownDefect === true ? (tests) => { quarantine.addAll(tests); } : null });
+          return json(res, 200, { ok: true, files, quarantined: (src.meta.staging.known || []).length });
+        }
         discardStaged(src); return json(res, 200, { ok: true });
       } catch (e) { return json(res, e.code || 500, { error: e.message }); }
     }

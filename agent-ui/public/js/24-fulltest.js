@@ -258,10 +258,10 @@ async function ftDefects(){
 function ftAutotestsHtml(v){
   const ok=v.confirm.status==='done';
   const one=(k,label)=>{
-    const a=v.autotests[k];const s=v.stages[k];
-    const st=a?(a.state==='failed'?`<span class="ft-warn">${esc(a.error)}</span>`:`${a.state==='writing'?'Writing…':'Started'} ${a.runId?`<button class="btn sm" data-ft-open="${a.runId}" data-ft-agent="autotest">Open run</button>`:''}`):'';
+    const a=v.autotests[k],s=v.stages[k],r=a&&a.result||{};
+    const st=a?`<span class="${r.bad?'ft-warn':''}">${esc(r.text||a.error||a.state)}</span>`:'';
     return `<div class="ft-row"><div class="ft-main"><b>${label}</b><div class="ft-sub">${a?st:s.status==='done'?'From the confirmed run. Saving to the repository stays in the Autotests tab, after the tests are verified.':'No finished run on this track.'}</div></div>
-      <div class="ft-side"><button class="btn sm" data-ft-at="${k}" ${ok&&s.status==='done'&&!a&&!v.sample?'':'disabled'} ${v.sample?'title="Sample data has no run to write autotests from."':''}>Create</button></div></div>`;
+      <div class="ft-side">${a&&a.runId?`<button class="btn sm" data-ft-open="${esc(a.runId)}" data-ft-agent="autotest">Open run</button>`:''}${!a||r.again?`<button class="btn sm" data-ft-at="${k}" ${ok&&s.status==='done'&&!v.sample?'':'disabled'} ${v.sample?'title="Sample data has no run to write autotests from."':''}>${a?'Create again':'Create'}</button>`:''}</div></div>`;
   };
   return (ok?'':'<div class="ft-sub">Available after you confirm the results.</div>')+one('api','API autotests (pytest)')+one('ui','UI autotests (Playwright)');
 }
@@ -439,7 +439,7 @@ async function ftBench(){
 function ftPoll(){
   clearTimeout(FT.timer);
   const live=!$('#view-fulltest').hidden&&!document.hidden;
-  if(!$('#view-fulltest').hidden)FT.timer=setTimeout(async()=>{if(live)await ftRefresh(false);ftPoll()},FT.cases.some(c=>['running'].includes(c.status))?3000:10000);
+  if(!$('#view-fulltest').hidden)FT.timer=setTimeout(async()=>{if(live)await ftRefresh(false);ftPoll()},FT.cases.some(c=>['running'].includes(c.status))||Object.values((FT.view||{}).autotests||{}).some(a=>a.result&&a.result.busy)?3000:10000);
 }
 async function ftAct(a,body){
   const id=FT.sel;if(!id)return;

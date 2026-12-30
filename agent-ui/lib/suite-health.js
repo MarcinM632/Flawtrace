@@ -39,6 +39,7 @@ function buildHealth(suite, tests = []) {
     if (fails === 0 && !marked) continue;
     let flips = marked;
     for (let i = 1; i < h.length; i++) if (bad(h[i].o) !== bad(h[i - 1].o)) flips++;
+    if (flips < 2 && !marked) continue; // changed once: a change broke it (it fails now) or a fix repaired it
     flaky.push({ id, runs: h.length, fails: fails + marked, flips, latest: h[0].o });
   }
   flaky.sort((a, b) => b.flips - a.flips || b.fails - a.fails);

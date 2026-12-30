@@ -6,7 +6,7 @@ function savedBlock(m){
   if(!f.length&&!c&&!v)return '';
   const st=m.staging&&m.staging.state;
   const head=st==='pending'?['Waiting in staging','not in autotests/ yet · nothing was committed or pushed']
-    :st==='saved'?['Saved to autotests/','locally · nothing was committed or pushed']
+    :st==='saved'?['Saved to autotests/',(m.staging.known||[]).length?m.staging.known.length+' of the tests fail until the defect is fixed and wait in quarantine · nothing was committed or pushed':'locally · nothing was committed or pushed']
     :st==='discarded'?['Discarded','these files were never added to autotests/']
     :['Saved locally','autotests/ · nothing was committed or pushed'];
   let h='<div class="sec-head" style="margin-top:20px"><h4>'+head[0]+'</h4><span class="sec-meta">'+head[1]+'</span></div>';
@@ -18,9 +18,9 @@ function savedBlock(m){
   if(v&&!m.stack){
     const lab={passed:'VERIFIED',flaky:'FLAKY',defect:'POSSIBLE DEFECT',failing:'FAILING',unverified:'NOT RUN'}[v.state]||v.state;
     const cls=v.state==='passed'?'ok':(v.state==='unverified'?'warn':'bad');
-    const att=(v.attempts||[]).map(a=>a.blocked==='lint'?'<div class="at"><b>Code check before running:</b> '+a.failed+' problem'+(a.failed>1?'s':'')+', sent back to the agent'+(a.lint&&a.lint.length?'<ul class="lint">'+a.lint.map(x=>'<li class="mono">'+esc(x)+'</li>').join('')+'</ul>':'')+(a.note?'<div class="at-note">'+esc(a.note)+'</div>':'')+'</div>'
-      :'<div class="at"><b>'+(a.repeat?(a.only?'Repeat run, only the failed':'Repeat run, all tests'):a.only?'Run '+(a.round+1)+', only the '+a.only.length+' that failed':'Run '+(a.round+1))+':</b> '+a.passed+' passed, '+a.failed+' failed'+(a.paced?' ('+a.paced+' first refused for the pace, HTTP 429, and run again after a wait)':'')
-      +(a.cases&&a.cases.length?'</div>'+a.cases.map(caseCard).join(''):(a.note?'<div class="at-note">'+esc(a.note)+'</div>':'')+'</div>')).join('');
+    const att=(v.attempts||[]).map(a=>a.blocked==='lint'?'<div class="at"><b>Code check before running:</b> '+a.failed+' problem'+(a.failed>1?'s':'')+', sent back to the agent'+(a.lint&&a.lint.length?'<ul class="lint">'+a.lint.map(x=>'<li class="mono">'+esc(x)+'</li>').join('')+'</ul>':'')+(a.note?'<div class="at-note">'+esc(enT(a.note))+'</div>':'')+'</div>'
+      :'<div class="at"><b>'+(a.repeat?(a.only?'Repeat run, only the failed':'Repeat run, all tests'):a.only?'Run '+(a.round+1)+', only the '+(a.count||a.only.length)+' that failed':'Run '+(a.round+1))+':</b> '+a.passed+' passed, '+a.failed+' failed'+(a.paced?' ('+a.paced+' first refused for the pace, HTTP 429, and run again after a wait)':'')
+      +(a.cases&&a.cases.length?'</div>'+a.cases.map(caseCard).join(''):(a.note?'<div class="at-note">'+esc(enT(a.note))+'</div>':'')+'</div>')).join('');
     h+='<div class="sec-head" style="margin-top:20px"><h4>Run on the environment</h4><span class="sec-meta">the app ran these tests itself'+((v.attempts||[]).some(a=>a.note)?' and sent failures back to the agent':'')+'</span></div>'
       +'<div class="chk '+cls+' vf"><b>'+lab+'</b> · '+esc(v.summary||'')+att+(v.output?'<details><summary>pytest output</summary><pre>'+esc(v.output)+'</pre></details>':'')+'</div>'
       +qualityBlock(v);
@@ -32,11 +32,14 @@ function savedBlock(m){
   if(st==='pending'){
     const proj=!!m.stack;
     const ok=proj?f.length>0:v&&v.state==='passed';
+    const known=!proj&&v&&v.state==='defect'?(v.failing||[]).length:0;
     h+='<div class="stg"><div class="stg-act">'
       +(ok?'<button class="btn" id="stSave">'+ico('check',13)+' Save to repo</button>':'')
+      +(known?'<button class="btn" id="stSaveKnown">'+ico('check',13)+' Save as tests of a known defect</button>':'')
       +(ok?'<button class="btn sm" data-ci-send="run" data-id="'+esc(m.id)+'" title="A new branch and a pull/merge request in your repository (set up in CI/CD)">Send to repository as PR</button>':'')
       +'<button class="btn sm" id="stDiscard">Discard</button></div>'
       +'<div class="stg-note">'+(ok?proj?'This is a ready project folder. The app does not run it, so run it yourself with the command above. It is added to autotests/ only when you click Save.':'These tests passed twice on the environment. They are added to autotests/ only when you click Save.'
+        :known?'Save them when the evidence above shows a real defect. '+(known===1?'The failing test goes':'The '+known+' failing tests go')+' to quarantine: '+(known===1?'it still runs, but its failure does':'they still run, but their failures do')+' not turn a push red. After the fix '+(known===1?'it passes':'they pass')+', and the Suite runner tells you to release '+(known===1?'it':'them')+'.'
         :'Only tests that pass on the environment can be saved, so there is no Save button for this result. Nothing was added to autotests/.')+'</div></div>';
   }
   return h;
@@ -158,7 +161,7 @@ function bindTsRun(m){
 function caseCard(c){
   const vd=String(c.verdict||'');
   const vc=/DEFEKT/i.test(vd)?'p-failed':/POPRAWIONO/i.test(vd)?'p-done':'p-cancelled';
-  return '<div class="fc"><div class="fc-h"><span class="mono fc-t">'+esc(c.test)+'</span>'+(vd?'<span class="pill '+vc+'"><span class="d"></span>'+esc(vd)+'</span>':'')+'</div>'
+  return '<div class="fc"><div class="fc-h"><span class="mono fc-t">'+esc(c.test)+'</span>'+(vd?'<span class="pill '+vc+'"><span class="d"></span>'+esc(enS(vd))+'</span>':'')+'</div>'
     +(c.checks?'<div class="fc-chk">'+esc(c.checks)+'</div>':'')
     +(c.steps.length?'<ol class="fc-steps">'+c.steps.map(s=>'<li'+(s.bad?' class="bad"':'')+'>'+(s.bad?'<b>Here it went wrong:</b> ':'')+esc(s.text)+'</li>').join('')+'</ol>':'')
     +((c.expected||c.actual)?'<div class="fc-cmp"><div><span>Expected</span>'+esc(c.expected||'—')+'</div><div class="act"><span>Actual</span>'+esc(c.actual||'—')+'</div></div>':'')
@@ -169,6 +172,8 @@ function bindStaging(m){
   bindTsRun(m);
   const go=(url,msg)=>api(url,{method:'POST'}).then(j=>{toast(msg(j));return reload(m.id)}).catch(e=>toast(e.message,'bad'));
   if($('#stSave'))$('#stSave').onclick=()=>{$('#stSave').disabled=true;go('/api/runs/'+m.id+'/autotests/save',j=>j.files.length+' file'+(j.files.length===1?'':'s')+' saved to autotests/')};
+  if($('#stSaveKnown'))$('#stSaveKnown').onclick=()=>{$('#stSaveKnown').disabled=true;post('/api/runs/'+m.id+'/autotests/save',{knownDefect:true})
+    .then(j=>{toast(j.files.length+' file'+(j.files.length===1?'':'s')+' saved to autotests/, '+j.quarantined+' test'+(j.quarantined===1?'':'s')+' in quarantine');return reload(m.id)}).catch(e=>{toast(e.message,'bad');reload(m.id)})};
   if($('#stDiscard'))$('#stDiscard').onclick=()=>{if(confirm('Discard these tests? They have not been saved and will be deleted.'))go('/api/runs/'+m.id+'/autotests/discard',()=>'Discarded')};
 }
 document.addEventListener('click',e=>{

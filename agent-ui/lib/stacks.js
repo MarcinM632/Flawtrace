@@ -72,8 +72,8 @@ Zapisz komplet plików potrzebnych do uruchomienia: ${s.files}.
 README.md zawiera: do czego służy projekt, wymagane zmienne środowiskowe, komendę uruchomienia (\`${s.run}\`) i krótki opis warstw.
 
 RAPORT
-Na końcu podaj po polsku, w sekcjach: CO ZOSTAŁO NAPISANE (lista plików i testów), JAK URUCHOMIĆ (\`cd ${s.folder} && ${s.run}\`),
-UWAGI (czego nie dało się ustalić i co tester ma uzupełnić, np. zmienna środowiskowa). Nie twierdź, że testy przeszły: ich nie uruchamiałeś.`;
+Na końcu podaj PO ANGIELSKU, prostym językiem, w sekcjach: WHAT WAS WRITTEN (lista plików i testów), HOW TO RUN (\`cd ${s.folder} && ${s.run}\`),
+NOTES (czego nie dało się ustalić i co tester ma uzupełnić, np. zmienna środowiskowa). Nie twierdź, że testy przeszły: ich nie uruchamiałeś.`;
 }
 
 /** Wszystkie pliki projektu stosu w katalogu roboczym (poczekalnia), względne ścieżki. */

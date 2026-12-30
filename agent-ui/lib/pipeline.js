@@ -166,9 +166,30 @@ function docModel(c, info) {
   }
   if ((c.gaps || []).length) add('Not tested', ['What this test planned and did not check. It says nothing about these parts:'], c.gaps.map((g) => `${g.what}: ${g.why}`));
   const at = c.autotests || {};
-  const atRows = ['api', 'ui'].filter((k) => at[k]).map((k) => `${k.toUpperCase()}: ${at[k].state}${at[k].runId ? ' (run ' + at[k].runId + ')' : ''}${at[k].error ? ', ' + at[k].error : ''}`);
+  const atRows = ['api', 'ui'].filter((k) => at[k]).map((k) => `${k.toUpperCase()}: ${autotestResult(at[k], (info.autotests || {})[k]).text.replace(/…$/, '')}${at[k].runId ? ' (run ' + at[k].runId + ')' : ''}`);
   add('Automated tests', [atRows.length ? '' : 'No autotests were created from this flow.'], atRows);
   return d;
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/**
+ * How the run that writes the autotests of a layer ended, in words for the tester. again: nothing of it was or can be saved, so
+ * the tests can be written once more.
+ * @param {any} a the entry of the case ({ state, error }) @param {any} m meta of its run (null: not started yet, or deleted)
+ */
+function autotestResult(a, m) {
+  if (a.state === 'failed') return { text: a.error || 'The tests were not written', bad: true, again: true };
+  if (!m) return a.runId ? { text: 'The run was deleted', again: true } : { text: 'Preparing the task for the agent…', busy: true, again: false };
+  if (m.status === 'running') return { text: 'Writing the tests and running them on the environment…', busy: true, again: false };
+  const v = m.verify || {}, st = (m.staging && m.staging.state) || '', files = (m.files || []).length, known = (v.failing || []).length;
+  if (m.status !== 'done') return { text: m.status === 'cancelled' ? 'Cancelled' : `Not written: ${clip(m.error || 'the run failed', 160)}`, bad: m.status !== 'cancelled', again: true };
+  if (st === 'saved') return { text: `Saved to autotests/${(m.staging.known || []).length ? `, ${m.staging.known.length === 1 ? '1 test waits' : m.staging.known.length + ' tests wait'} in quarantine until the defect is fixed` : ''}`, ok: true, again: false };
+  if (st === 'discarded') return { text: 'Discarded, nothing was added to autotests/', again: true };
+  if (!files) return { text: 'The agent wrote no tests', bad: true, again: true };
+  const onPage = { passed: 'they pass on the page', failed: 'they fail on the page', flaky: 'they are unstable on the page' }[(m.testRun || {}).state];
+  if (m.stack) return { text: `Written${onPage ? ', ' + onPage : ''}. Not saved yet${onPage ? '' : ': open the run to try them on the page'}`, ok: (m.testRun || {}).state === 'passed', again: false };
+  if (v.state === 'passed') return { text: 'Verified: every test passed twice. Not saved yet', ok: true, again: false };
+  if (v.state === 'defect') return { text: known ? `${plural(known, 'test')} fail${known === 1 ? 's' : ''} because of a possible defect, the others pass. Not saved yet: check the evidence` : 'The tests fail because of a possible defect', again: !known };
+  return { text: `Not verified: ${clip(v.summary || (m.collect && m.collect.summary) || 'the tests did not run', 200)}`, bad: true, again: true };
 }
 function docMarkdown(title, model) {
   const out = ['# ' + title, ''];
@@ -873,7 +894,8 @@ function create(deps) {
     if (!['api', 'ui'].includes(layer)) throw Object.assign(new Error('Unknown layer'), { status: 400 });
     if (c.sample) throw Object.assign(new Error('This is sample data: there is no run to write autotests from. Run a Full test of your own product.'), { status: 409 });
     if (c.confirm.status !== 'done') throw Object.assign(new Error('Confirm the results first: autotests are written only from confirmed runs.'), { status: 409 });
-    if (c.autotests[layer] && ['writing', 'started'].includes(c.autotests[layer].state)) throw Object.assign(new Error('Autotests for this layer are already being written.'), { status: 409 });
+    const was = c.autotests[layer], left = was && autotestResult(was, runMeta(was.runId));
+    if (left && !left.again) throw Object.assign(new Error(left.busy ? 'Autotests for this layer are already being written.' : `Autotests for this layer were already written (${left.text}). Open the run to decide about them.`), { status: 409 });
     const s = c.stages[layer];
     const src = s.runId && runs.get(s.runId);
     if (!src || s.status !== 'done') throw Object.assign(new Error(`The ${layer.toUpperCase()} track has no finished run to build tests from.`), { status: 409 });
@@ -916,6 +938,7 @@ function create(deps) {
     const anm = c.stages.analysis && runMeta(c.stages.analysis.runId);
     if (anm && anm.report) info.analysis = String(anm.report).split('\n').map((l) => l.trim()).filter((l) => /^(TC\d+|STRATEG|Strategy|COVERAGE|Coverage)/i.test(l)).slice(0, 40);
     if (dm && dm.report) info.design = String(dm.report).split('\n').filter((l) => /^## \d+\./.test(l)).map((l) => l.replace(/^## \d+\.\s*/, ''));
+    info.autotests = Object.fromEntries(Object.entries(c.autotests || {}).map(([k, a]) => [k, runMeta(a.runId)]));
     // The agents' layout words in English (STATUS: SUKCES → PASSED), as everywhere a person reads them.
     const L = require('./report-lang');
     const model = docModel(c, info).map((x) => ({ ...x, paras: x.paras.map(L.english), bullets: x.bullets.map(L.english), table: x.table && x.table.map(([a, b]) => [a, L.english(String(b))]) }));
@@ -967,7 +990,7 @@ function create(deps) {
     refresh(c);
     return {
       id: c.id, ticket: c.ticket, status: c.status, pause: c.pause, createdAt: c.createdAt, updatedAt: c.updatedAt, options: { ...c.options },
-      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, ...(c.appLog ? { appLog: c.appLog } : {}), env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, data: c.data ? { status: c.data.status, text: c.data.text, records: c.data.snapshot ? c.data.snapshot.records.length : 0 } : null, confirm: c.confirm, compare: compare(c), autotests: c.autotests, docs: c.docs,
+      ...(c.sample ? { sample: true } : {}), costUsd: Math.round(c.costUsd * 1e4) / 1e4, stages: c.stages, steps: c.steps || {}, static: c.static || null, ...(c.appLog ? { appLog: c.appLog } : {}), env: c.env ? { status: c.env.status, reason: c.env.reason || '', checks: c.env.checks || [], version: c.env.version || null, at: c.env.at, until: c.env.until || 0, tries: c.env.tries || 0 } : null, data: c.data ? { status: c.data.status, text: c.data.text, records: c.data.snapshot ? c.data.snapshot.records.length : 0 } : null, confirm: c.confirm, compare: compare(c), autotests: Object.fromEntries(Object.entries(c.autotests || {}).map(([k, a]) => [k, { ...a, result: autotestResult(a, runMeta(a.runId)) }])), docs: c.docs,
       hasLogin: creds.has(c.id), needsLogin: needsLogin(c), gaps: c.gaps || [], outcome: AP.outcome(c), checking: repeating.has(c.id),
     };
   }
@@ -1005,4 +1028,4 @@ function create(deps) {
   return { createCase, rerun, advance, tick, act, autotests, docsDraft, publish, get, view, list, start, stopTimer, load, cases };
 }
 
-module.exports = { STAGE_KEYS, STEP_SLOTS, create, stepVerdict, stepNotes, cleanSteps, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, usersNote, docModel, docMarkdown, docHtml };
+module.exports = { STAGE_KEYS, STEP_SLOTS, create, stepVerdict, stepNotes, cleanSteps, ticketKey, sections, staticVerdict, codeChangeFound, staticFindingCount, staticDigest, whiteboxDigest, analysisDigest, apiItems, uiItems, apiProcedure, uiProcedure, usersNote, autotestResult, docModel, docMarkdown, docHtml };

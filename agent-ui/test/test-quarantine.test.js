@@ -48,3 +48,28 @@ test('a push: quarantined failures do not count, and a run where only the enviro
   r = await runWith({ 'tests/test_cart.py::a': 'failed', 'tests/test_pay.py::b': 'failed' }, { 'tests/test_cart.py::a': 'ConnectionError', 'tests/test_pay.py::b': "KeyError: 'total'" });
   assert.equal(r.state, 'failed'); assert.deepEqual(r.kinds, { environment: 1, contract: 1 });
 });
+
+test('tests of a known defect wait in quarantine, and the app says when they pass', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-q-')); let clock = 100;
+  const q = tq.create({ dataDir: dir, now: () => clock });
+  const known = 'tests/test_share.py::test_short_password[1]';
+  assert.throws(() => q.addAll([{ id: known, defect: true }, { id: 'not a test' }]), /Not a test/);
+  assert.deepEqual(q.list(), [], 'all of them or none');
+  q.addAll([{ id: known, reason: 'Known defect: expected 412, got 201', defect: true }, { id: 'tests/test_b.py', reason: 'shared data' }]);
+  assert.deepEqual(q.list().find((x) => x.id === known), { id: known, reason: 'Known defect: expected 412, got 201', at: 100, defect: true });
+  const passing = (last) => tq.withPassing(q.list(), last).filter((x) => x.passing).map((x) => x.id);
+  assert.deepEqual(passing({}), []); assert.deepEqual(passing(undefined), []);
+  assert.deepEqual(passing({ [known]: { outcome: 'passed', at: 90 } }), [], 'a result from before the quarantine says nothing');
+  assert.deepEqual(passing({ [known]: { outcome: 'flaky', at: 120 } }), []);
+  assert.deepEqual(passing({ [known]: { outcome: 'passed', at: 120 }, 'tests/test_b.py::a': { outcome: 'passed', at: 120 }, 'tests/test_b.py::b': { outcome: 'failed', at: 120 } }), [known], 'a whole file passes when all its tests do');
+
+  fs.mkdirSync(path.join(dir, 'tests')); for (const f of ['test_share.py', 'test_b.py']) fs.writeFileSync(path.join(dir, 'tests', f), '');
+  const push = (results) => require('../lib/push-autotests').create({ autotestRepo: dir, dataDir: dir, quarantine: q, uiRun: {},
+    suiteLib: { startSuiteRun: async () => ({ id: 'r', startedAt: 200, finishedAt: 201, status: 'done', results, messages: {} }) } }).runApi([]);
+  let r = await push({ [known]: 'failed', 'tests/test_b.py::a': 'passed' });
+  assert.equal(r.state, 'passed'); assert.match(r.text, /1 quarantined failed \(not counted\)/); assert.doesNotMatch(r.text, /known defect/);
+  r = await push({ [known]: 'passed', 'tests/test_b.py::a': 'passed' });
+  assert.equal(r.state, 'passed'); assert.match(r.text, /1 of a known defect passes now: release it from quarantine/);
+  clock = 300; q.remove(known); r = await push({ [known]: 'failed', 'tests/test_b.py::a': 'passed' });
+  assert.equal(r.state, 'failed', 'once released, its failure counts again');
+});

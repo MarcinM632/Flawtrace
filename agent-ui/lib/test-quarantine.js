@@ -4,6 +4,8 @@
 //    "test-code" (the test itself is broken), "assertion" (a value differs: the product or the test is wrong), "unknown".
 //  - A quarantined test still runs and its result is still shown, but its failure does not turn a push red. Quarantine
 //    is the user's decision: the app only suggests tests that changed their result between runs with no change.
+//  - A test saved for a confirmed defect fails until the fix, so it waits in quarantine too (defect: true). When it
+//    passes, the defect looks fixed and the test has to be released: until then its failure counts for nothing.
 const fs = require('fs');
 const path = require('path');
 
@@ -36,11 +38,15 @@ function create({ dataDir, now = () => Date.now() } = {}) {
   const write = (v) => { const tmp = file + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(tmp, file); };
   const okId = (id) => typeof id === 'string' && /^tests\/[\w\-/.]+\.py(::[^\n]{1,300})?$/.test(id) && !id.includes('..');
   return {
-    list: () => Object.entries(read()).map(([id, v]) => ({ id, reason: v.reason || '', at: v.at || null })).sort((a, b) => (b.at || 0) - (a.at || 0)),
+    list: () => Object.entries(read()).map(([id, v]) => ({ id, reason: v.reason || '', at: v.at || null, ...(v.defect ? { defect: true } : {}) })).sort((a, b) => (b.at || 0) - (a.at || 0)),
     has: (id) => Object.prototype.hasOwnProperty.call(read(), id),
-    add(id, reason = '') {
-      if (!okId(id)) throw Object.assign(new Error('Not a test in autotests/tests'), { code: 400 });
-      const v = read(); v[id] = { reason: String(reason || '').slice(0, 300), at: now() }; write(v); return this.list();
+    add(id, reason = '') { return this.addAll([{ id, reason }]); },
+    /** Several at once, all or none. @param {{ id: string, reason?: string, defect?: boolean }[]} items */
+    addAll(items) {
+      if (!items.every((x) => okId(x.id))) throw Object.assign(new Error('Not a test in autotests/tests'), { code: 400 });
+      const v = read();
+      for (const x of items) v[x.id] = { reason: String(x.reason || '').slice(0, 300), at: now(), ...(x.defect ? { defect: true } : {}) };
+      write(v); return this.list();
     },
     remove(id) { const v = read(); delete v[id]; write(v); return this.list(); },
   };
@@ -50,6 +56,17 @@ function create({ dataDir, now = () => Date.now() } = {}) {
 function suggest(health, quarantined = []) {
   const q = new Set(quarantined.map((x) => x.id || x));
   return ((health && health.flaky) || []).filter((f) => !q.has(f.id) && (f.flips >= 2 || f.fails >= 2)).map((f) => ({ id: f.id, why: `failed ${f.fails} of ${f.runs} runs, changed result ${f.flips} times` }));
+}
+
+/**
+ * The quarantine with passing: true on every entry whose tests all passed since it was made (an entry is a test or a whole file).
+ * @param {any[]} list @param {Record<string, { outcome: string, at?: number }>} last the last result of each test
+ */
+function withPassing(list, last) {
+  return list.map((x) => {
+    const own = Object.entries(last || {}).filter(([id, v]) => (id === x.id || id.split('::')[0] === x.id) && (v.at || 0) > (x.at || 0));
+    return own.length && own.every(([, v]) => v.outcome === 'passed') ? { ...x, passing: true } : x;
+  });
 }
 
 /**
@@ -67,4 +84,4 @@ function judge(failures, isQuarantined = () => false) {
   return { counted, quarantined, kinds, allEnvironment: counted.length > 0 && counted.every((x) => x.kind === 'environment') };
 }
 
-module.exports = { classify, create, suggest, judge, KINDS };
+module.exports = { classify, create, suggest, judge, withPassing, KINDS };
