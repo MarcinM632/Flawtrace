@@ -12,7 +12,7 @@ const noBrowser = loadPlaywright() ? false : 'Playwright is not installed';
 
 function startApp() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aici-'));
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = require('./port').port();
   const p = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_NO_BROWSER_OPEN: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = ''; p.stdout.on('data', (c) => { out += c; }); p.stderr.on('data', (c) => { out += c; });
   const base = `http://127.0.0.1:${port}`;

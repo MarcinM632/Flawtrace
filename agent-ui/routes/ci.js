@@ -216,7 +216,7 @@ function register(router, d) {
       const j = quickTest.get(String(b.id || ''));
       const host = (() => { try { return new URL(j.url).hostname; } catch (_) { return 'app'; } })();
       files = [{ path: `quicktest/${host.replace(/[^a-z0-9.-]/gi, '_')}.spec.ts`, content: require('../lib/quicktest-export').spec(j) }];
-      title = `Add Flawtrace Quick test checks for ${host}`; hint = 'quicktest-' + host; what = `Playwright checks from a Quick test of ${j.url}.`;
+      title = `Add Flawtrace Quick test checks for ${host}`; hint = 'quicktest-' + host; what = `Playwright checks from a Quick test of ${j.url}.${/E2E_USERNAME/.test(files[0].content) ? ' They sign in with the test account in `E2E_USERNAME` and `E2E_PASSWORD`.' : ''}`;
     } else return json(res, 400, { error: 'source is run, saved or quicktest' });
     if (!files.length) return json(res, 409, { error: 'There are no test files to send.' });
     // With a pipeline that runs them in the team's own CI (GitHub: a workflow; GitLab: a file to include).

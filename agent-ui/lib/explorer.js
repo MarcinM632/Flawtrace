@@ -59,12 +59,13 @@ const PAGE_SCAN = () => {
   // The name of a font icon is text too, and it sticks to the label: "exit_to_appLogout" is "Logout".
   const plain = (t) => String(t || '').replace(/\b[a-z]+(_[a-z0-9]+)+(?![a-z0-9_])/g, ' ').replace(/\s+/g, ' ').trim();
   const text = (el) => ([el.innerText || el.value, el.getAttribute('aria-label'), el.title].map(plain).find(Boolean) || String(el.innerText || '').replace(/\s+/g, ' ').trim()).slice(0, 80);
+  const idOf = (el) => el.getAttribute('id') || ''; // form.id is the field, when a form has a field named "id"
   const cssPath = (el) => {
-    if (el.id) return `#${CSS.escape(el.id)}`;
+    if (idOf(el)) return `#${CSS.escape(idOf(el))}`;
     const parts = [];
     for (let e = el; e && e.nodeType === 1 && parts.length < 5; e = e.parentElement) {
       let s = e.tagName.toLowerCase();
-      if (e.id) { parts.unshift(`#${CSS.escape(e.id)}`); break; }
+      if (idOf(e)) { parts.unshift(`#${CSS.escape(idOf(e))}`); break; }
       const sib = e.parentElement ? [...e.parentElement.children].filter((x) => x.tagName === e.tagName) : [];
       if (sib.length > 1) s += `:nth-of-type(${sib.indexOf(e) + 1})`;
       parts.unshift(s);
@@ -82,10 +83,18 @@ const PAGE_SCAN = () => {
   const clickables = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('button, [role=button], [role=tab], [role=menuitem], [data-go], [onclick]'))]
     .filter((el) => vis(el) && !el.closest('form') && !el.disabled).slice(0, 40)
     .map((el) => ({ selector: cssPath(el), text: text(el) }));
+  // The button that sends a form. Many single-page apps give theirs type="button" and send from its click.
+  const sender = (f) => {
+    const own = [...f.querySelectorAll('button, input'), ...(idOf(f) ? document.querySelectorAll(`[form="${CSS.escape(idOf(f))}"]`) : [])].filter((e) => e.type === 'submit');
+    if (own.length) return own.find(vis) || own[0];
+    const shown = [...f.querySelectorAll('button, input[type=button], [role=button]')].filter((b) => vis(b) && String(b.innerText || b.value || '').trim()
+      && !/cancel|back|reset|clear|close|show|hide|remove|delete|forgot|anuluj|wstecz|wyczy|zamknij|poka|ukryj|usu/i.test(text(b)));
+    return shown.filter((b) => /log ?in|sign ?(in|up)|regist|creat|save|send|submit|continue|next|confirm|search|update|apply|join|subscribe|zaloguj|zarejestr|utw|zapisz|wy.lij|dalej|potwierd|szukaj/i.test(text(b))).pop() || shown.pop() || null;
+  };
   const forms = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('form'))].filter(vis).map((f, i) => ({
-    name: f.getAttribute('name') || f.id || (f.querySelector('h1,h2,legend,button[type=submit],button:not([type])') ? text(f.querySelector('h1,h2,legend,button[type=submit],button:not([type])')) : '') || `form-${i + 1}`,
+    name: f.getAttribute('name') || idOf(f) || [f.querySelector('h1,h2,legend'), sender(f)].filter(Boolean).map(text)[0] || `form-${i + 1}`,
     selector: cssPath(f), html: f.outerHTML.slice(0, 20000), novalidate: f.noValidate,
-    submit: (() => { const b = f.querySelector('button[type=submit], input[type=submit], button:not([type])'); return b ? { selector: cssPath(b), text: text(b) } : null; })(),
+    submit: (() => { const b = sender(f); return b ? { selector: cssPath(b), text: text(b) } : null; })(),
   }));
   // Fields outside any <form> (many single-page apps send them from a click handler): one group per page, for their constraints.
   const loose = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea'))].filter((el) => vis(el) && !el.closest('form'));
@@ -114,7 +123,8 @@ const PAGE_SCAN = () => {
   // An address can open a window over a page ("Share this project" over the list of tasks): its headings say what the page is.
   const open = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]'))].filter((d) => d.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !d.closest('[aria-hidden=true]')
     && [d, ...d.querySelectorAll('h1, h2, h3, button, input')].some(vis) && !/cookie|consent|gdpr|ciasteczk/i.test((d.innerText || '').slice(0, 400))).pop();
-  const headings = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('h1,h2,h3'))].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h), ...(open && open.contains(h) ? { window: true } : {}) }));
+  const headings = [.../** @type {NodeListOf<any>} */ (document.querySelectorAll('h1,h2,h3'))].filter(vis).map((h) => ({ level: +h.tagName[1], text: text(h), ...(open && open.contains(h) ? { window: true } : {}),
+    ...(String(h.innerText || '').replace(/\s+/g, ' ').includes(text(h)) ? {} : { named: true }) })); // a label, or a text with the name of an icon inside: not what the page shows
   if (open && !headings.some((h) => h.window)) { const by = open.getAttribute('aria-labelledby'), t = open.getAttribute('aria-label') || (by && document.getElementById(by) || {}).innerText || ''; if (t.trim()) headings.push({ level: 2, text: t.replace(/\s+/g, ' ').trim().slice(0, 80), window: true }); }
   return {
     title: document.title, url: location.href, chat,
@@ -164,7 +174,25 @@ const ACCOUNT_MENU = /account|profile|\buser\b|konto|profil/i;
 async function signIn(page, { start, login, map, site }) {
   const settle = (ms) => settled(page, ms);
   const seen = (sel) => page.locator(sel).locator('visible=true');
+  let link = ''; // where the link to the form leads
+  // How to get to the form again: the tests exported from the scan sign in the same way (lib/quicktest-export.js).
+  const found = (nameFirst) => {
+    const here = new URL(page.url()), app = map.origin, to = link && new URL(link).origin === app ? new URL(link) : null, at = here.origin === app ? here : to;
+    Object.assign(map.login, { at: at ? at.pathname + at.search + at.hash : '', nameFirst, elsewhere: here.origin !== app });
+  };
   const submitOf = (scope) => scope.locator('button[type=submit], input[type=submit], button:not([type])').locator('visible=true').first();
+  /** No button that sends: Enter does it. When nothing happens, the script waits for a click on a button named like the action. */
+  const pressOrClick = async (scope, input) => {
+    let sent = false; const at = page.url(), see = (r) => { if (r.method() !== 'GET') sent = true; };
+    page.on('request', see);
+    await input.press('Enter'); await page.waitForTimeout(700);
+    page.off('request', see);
+    if (sent || page.url() !== at || !(await input.isVisible().catch(() => false))) return;
+    const button = scope.getByRole('button', { name: SIGN_IN }).locator('visible=true').last();
+    if (!(await button.count())) return;
+    map.login.button = ((await button.innerText().catch(() => '')) || (await button.getAttribute('aria-label').catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+    await button.click({ timeout: 5000 }).catch(() => {});
+  };
   await page.goto(start, { waitUntil: 'domcontentloaded', timeout: 20000 });
   await settle(5000);
   if (!(await page.$('input[type=password]')) && !(site && siteLib.looksLikeSignIn(page.url()) && await seen(USER_FIELD).count())) {
@@ -180,12 +208,13 @@ async function signIn(page, { start, login, map, site }) {
       if (await entry.count() || await page.$('input[type=password]')) break;
       if (page.url() !== at) { await page.goto(start, { waitUntil: 'domcontentloaded', timeout: 20000 }); await settle(3000); } else await page.keyboard.press('Escape').catch(() => {});
     }
-    if (await entry.count()) { await entry.click({ timeout: 5000 }).catch(() => {}); await settle(5000); }
+    if (await entry.count()) { link = await entry.evaluate((el) => el.href || '').catch(() => ''); await entry.click({ timeout: 5000 }).catch(() => {}); await settle(5000); }
   }
   // An SPA draws the form after the route change, a moment after the click: wait for the field, not for the network.
   await page.locator(site ? 'input[type=password], input[type=email], input[autocomplete=username]' : 'input[type=password]').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
   if (site && !(await seen('input[type=password]').count()) && await seen(USER_FIELD).count()) {
     // Name first, password on the next screen (Google, Microsoft, Okta, Auth0 …).
+    found(true);
     const user = seen(USER_FIELD).first();
     await user.fill(String(login.username));
     const form = user.locator('xpath=ancestor::form[1]');
@@ -195,6 +224,7 @@ async function signIn(page, { start, login, map, site }) {
   }
   const pass = site ? seen('input[type=password]').first() : page.locator('input[type=password]').first();
   if (!(await pass.count())) { map.notes.push('No sign-in form was found from the start page: the map shows what an anonymous user sees.'); return; }
+  if (!map.login.nameFirst) found(false);
   const form = pass.locator('xpath=ancestor::form[1]');
   const scope = (await form.count()) ? form : page;
   const user = site ? scope.locator(USER_FIELD).locator('visible=true').first() : scope.locator(USER_FIELD).first();
@@ -202,7 +232,7 @@ async function signIn(page, { start, login, map, site }) {
   await pass.fill(String(login.password));
   const before = page.url();
   const submit = submitOf(scope);
-  if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => {}); else await pass.press('Enter');
+  if (await submit.count()) await submit.click({ timeout: 5000 }).catch(() => {}); else await pressOrClick(scope, pass);
   await settle(8000);
   // Signed in = the page left the form (another address, or the password field is gone); an SPA does it after its own call.
   await page.waitForFunction((b) => location.href !== b || !document.querySelector('input[type=password]'), before, { timeout: 8000 }).catch(() => {});
@@ -323,6 +353,9 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   if (!launch && !pw) throw new Error('The browser library (Playwright) is not installed on this server.');
   const browser = await require('./ui-context').browserFor({ launch, access: site, pw });
   let phase = 'explore';
+  // A heading that greets the signed-in user ("Good morning, anna") is no fixed text of the page.
+  const whose = login ? [String(login.username), String(login.username).split('@')[0]].filter((w) => w.length > 2).map((w) => w.toLowerCase()) : [];
+  const greets = (h) => (whose.some((w) => h.text.toLowerCase().includes(w)) ? { ...h, user: true } : h);
   let signedInSession = [];
   let slept = 0; // ms spent waiting for the application to allow another sign-in: that is no time of the walk
   const deadline = () => Date.now() - t0 - slept > timeoutMs;
@@ -498,7 +531,7 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
         if (signInShown(scan)) { map.login.ok = false; map.notes.push(`The session ended on ${tpl} and signing in again did not help: from there the map shows what an anonymous user sees.`); }
         else if (relogins === 1) map.notes.push('The session ended during the test; the test signed in again and went on.');
       }
-      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings, loadMs, ...(quiet ? {} : { busy: true }), a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, ...(scan.blank ? { blank: true } : {}), chat: scan.chat || null, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
+      const pg = { url: u, route: tpl, status, title: scan.title, headings: scan.headings.map(greets), loadMs, ...(quiet ? {} : { busy: true }), a11y: scan.a11y, forms: scan.forms.map((f) => f.name), links: scan.links.length, text: scan.text, screenshot: shot, ...(scan.blank ? { blank: true } : {}), chat: scan.chat || null, reachedBy: map.lastFrom && map.lastFrom[u] ? [map.lastFrom[u]] : [] };
       map.pages.push(pg);
       // Nazwa formularza z trasy strony ("signup"), bo id elementu bywa przypadkowe ("su", "form-1").
       const slug = tpl.replace(/\{id\}/g, 'item').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'home';
@@ -599,4 +632,4 @@ async function explore({ url, login = null, allowWrites = false, maxPages = 25, 
   return map;
 }
 
-module.exports = { alive, explore, routeQuery, template, shape, DESTRUCTIVE, PAGE_SCAN };
+module.exports = { alive, explore, routeQuery, template, shape, DESTRUCTIVE, PAGE_SCAN, SIGN_IN, USER_FIELD };

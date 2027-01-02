@@ -128,7 +128,18 @@ test('W2 the last day is excluded in the code (whitebox only)', () => {
   const src = fs.readFileSync(path.join(built.app, 'src', 'discounts.js'), 'utf8');
   assert.match(src, /now < new Date\(def\.validUntil\)\.getTime\(\)/);
   const { isValid, CODES } = require(path.join(built.app, 'src', 'discounts.js'));
-  assert.strictEqual(isValid(CODES.SAVE10, new Date('2026-12-31T12:00:00Z').getTime()), false);
+  assert.strictEqual(isValid(CODES.SAVE10, new Date(CODES.SAVE10.validUntil + 'T12:00:00Z').getTime()), false);
+});
+test('the codes of the shop stay valid: with an expired one every check of BENCH-3 would fail and the measurement would mean nothing', () => {
+  const ticket = fs.readFileSync(path.join(__dirname, '..', 'eval', 'tickets', 'BENCH-3.md'), 'utf8');
+  for (const kind of ['change', 'fixed']) {
+    const { CODES } = require(`../eval/shop/${kind}/src/discounts.js`);
+    for (const c of ['SAVE10', 'FIXED20', 'WINTER15']) {
+      assert.ok(Date.parse(CODES[c].validUntil) - Date.now() > 90 * 86400000, `${c} expires soon: move the date in eval/shop/*/src/discounts.js, eval/tickets/BENCH-3.md and eval/expected.js`);
+      assert.match(ticket, new RegExp(`- ${c}: .*Valid until ${CODES[c].validUntil}\\.`));
+    }
+    assert.match(ticket, new RegExp(`SAVE10 still works on ${CODES.SAVE10.validUntil}\\)`));
+  }
 });
 test('T4 an expired code is 422; T5 FIXED20 at exactly 150.00 is accepted', async () => {
   const t = await signIn();

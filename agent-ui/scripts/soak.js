@@ -5,7 +5,8 @@
 //
 //   node scripts/soak.js [--tests 40] [--kill 6] [--keep]     --kill: seconds between two kills on average, 0 = never
 //
-// It ends with an error when: a test never ends, a defect is filed twice or not at all, or records stay on the application.
+// It ends with an error when: a test never ends, a defect is filed twice or not at all, or a record stays on the
+// application that Test data does not list (one is made while the app is killed: nobody knows its id).
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -56,7 +57,7 @@ async function main() {
   const pet = await listen(async (q, w) => {
     const send = (c, b) => { w.writeHead(c, { 'content-type': 'application/json' }); w.end(JSON.stringify(b)); };
     const id = (/^\/pet\/(\d+)$/.exec(q.url) || [])[1];
-    if (q.method === 'POST' && q.url === '/pet') { const b = await read(q), n = ++seq; made++; pets.set(String(n), { ...b, id: n }); return send(200, pets.get(String(n))); }
+    if (q.method === 'POST' && q.url === '/pet') { const b = await read(q), n = ++seq; made++; pets.set(String(n), { ...b, id: n }); await sleep(Math.random() * 300); return send(200, { ...b, id: n }); } // made first, answered later
     if (id && q.method === 'GET') return pets.has(id) ? send(200, pets.get(id)) : send(404, {});
     if (id && q.method === 'DELETE') return send(pets.delete(id) ? 200 : 404, {});
     return send(200, {});
@@ -111,17 +112,18 @@ async function main() {
     while (Date.now() < end && list.some((c) => ['running', 'paused'].includes(c.status))) { await sleep(500); list = await cases(); }
     stopping = true; await killer.catch(() => {});
     const ended = Date.now() + 45000; // the last filings and the clean-up
-    const views = [];
-    for (;;) { const d = (await again(() => call('GET', '/api/defects'))).defects; if ((!pets.size && !d.some((x) => x.filing)) || Date.now() > ended) break; await sleep(500); }
+    const views = [], listed = async () => (await again(() => call('GET', '/api/test-data'))).batches.flatMap((b) => b.records).filter((r) => r.unsure).length;
+    let unsure = 0;
+    for (;;) { const d = (await again(() => call('GET', '/api/defects'))).defects; unsure = await listed(); if ((pets.size <= unsure && !d.some((x) => x.filing)) || Date.now() > ended) break; await sleep(500); }
     list = await cases(); for (const c of list) views.push(await again(() => call('GET', '/api/fulltest/' + c.id)));
     const count = (f) => views.filter(f).length;
     if (list.length !== tests) problems.push(`${tests} tests were asked for, ${list.length} are there`);
     const stuck = views.filter((v) => ['running', 'paused'].includes(v.status)); if (stuck.length) problems.push(`${stuck.length} never ended: ${stuck.map((v) => `${v.ticket} ${v.status} ${(v.pause || {}).reason || JSON.stringify(Object.fromEntries(Object.entries(v.stages).map(([k, s]) => [k, s.status])))}`).slice(0, 3).join(' | ')}`);
     const quiet = views.filter((v) => v.status === 'done' && v.outcome === 'passed'); if (quiet.length) problems.push(`${quiet.length} look passed although the defect is there`);
     for (const [what] of KINDS) { const n = issues.filter((i) => i.fields.summary.toLowerCase().includes(what)).length; if (n !== 1) problems.push(`"${what}" was filed ${n} time(s)`); }
-    if (pets.size) problems.push(`${pets.size} of ${made} records stayed on the application`);
+    if (pets.size > unsure) problems.push(`${pets.size} of ${made} records stayed on the application and ${unsure} are listed in Test data: ${[...pets.keys()].join(', ')}`);
     log(`${tests} tests in ${Math.round((Date.now() - t0) / 1000)} s, the app killed ${kills} time(s), tracker refused ${jiraFaults.refused} and lost ${jiraFaults.lost} answer(s)`);
-    log(`ended without a person ${count((v) => v.status === 'done')} (defects ${count((v) => v.outcome === 'defects')}, incomplete ${count((v) => v.outcome === 'incomplete')}), wait for a person ${count((v) => v.status === 'waiting')}; issues ${issues.length}; records made ${made}, left ${pets.size}; memory ${Math.round(peak / 1024)} MB`);
+    log(`ended without a person ${count((v) => v.status === 'done')} (defects ${count((v) => v.outcome === 'defects')}, incomplete ${count((v) => v.outcome === 'incomplete')}), wait for a person ${count((v) => v.status === 'waiting')}; issues ${issues.length}; records made ${made}, left ${pets.size} (listed as unsure ${unsure}); memory ${Math.round(peak / 1024)} MB`);
     for (const v of views.filter((x) => x.status === 'waiting').slice(0, 3)) log(`waits: ${v.ticket}: ${v.confirm.items.map((i) => i.because || i.title).join('; ') || JSON.stringify(v.gaps)}`);
   } finally { stopping = true; if (proc) proc.kill('SIGKILL'); pet.s.closeAllConnections(); pet.s.close(); jira.s.closeAllConnections(); jira.s.close(); if (process.argv.includes('--keep') || problems.length) console.log('Kept: ' + dir); else { await sleep(300); fs.rmSync(dir, { recursive: true, force: true }); } }
   for (const p of problems) console.log('PROBLEM: ' + p);

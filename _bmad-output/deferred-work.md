@@ -75,3 +75,6 @@ Open items below.
 - A short goal with the word "password" is taken for a sign-in scenario (`aboutLogin`).
 - What is typed into a rich text editor without the role of a text box counts as shown by the application.
 - A message that repeats the name of a deleted record ("X was deleted") keeps an accepted scenario from passing without the agent.
+- Quick test, forms: an application that sends a form through GraphQL answers 200 also for a refused value; not tried on such an application.
+- Quick test, forms: fields without a `<form>` element are read (they go to the design of UI tests) but not sent.
+- The sign-in of the AI chat test looks only for a submit button (`lib/ai-chat.js`); Quick test also finds a plain one.

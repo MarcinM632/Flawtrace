@@ -1381,10 +1381,12 @@ const testData = () => require('./test-data').instance({ dataDir: DATA_DIR, sour
 /** What a QA MCP run created and did not delete goes to the Test data page, where the tester deletes it. */
 function keepLeftovers(r) {
   if (!r.meta || !AGENTS[r.meta.agent] || !isQamcpLike(AGENTS[r.meta.agent].mode)) return;
-  const entries = [];
-  try { for (const l of fs.readFileSync(path.join(RUNS_DIR, 'work', r.meta.id, 'calls.jsonl'), 'utf8').split('\n')) { try { if (l) entries.push(JSON.parse(l)); } catch (_) { /* a cut line */ } } } catch (_) { return; }
+  const entries = require('./sent-calls').read(path.join(RUNS_DIR, 'work', r.meta.id, 'calls.jsonl'));
+  if (!entries.length) return;
   try {
-    const n = testData().addRun({ id: r.meta.id, label: `${r.meta.label}: ${nameOf(r.meta)}`, base: (sources.read().api || {}).baseUrl, entries });
+    const all = testData().addRun({ id: r.meta.id, label: `${r.meta.label}: ${nameOf(r.meta)}`, base: (sources.read().api || {}).baseUrl, entries });
+    const u = all ? testData().unsure(r.meta.id) : 0, n = all - u;
+    if (u) emit(r, { type: 'status', text: `No answer came to ${u > 1 ? u + ' calls that create records' : 'a call that creates a record'}, so ${u > 1 ? 'they' : 'it'} may be on the environment. See Test data.` });
     if (n) emit(r, { type: 'status', text: `${n} record${n > 1 ? 's' : ''} created in this run ${n > 1 ? 'are' : 'is'} still on the environment. Delete ${n > 1 ? 'them' : 'it'} in Test data.` });
   } catch (_) { /* a record, never a condition */ }
 }
@@ -1538,6 +1540,7 @@ function pushToNext(id, { auto } = {}) {
 }
 
 module.exports = { agentEnv,
+  keepLeftovers,
   pathRules, ruleOf,
   pruneWork,
   pushToNext,

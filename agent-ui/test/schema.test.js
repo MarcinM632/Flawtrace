@@ -131,7 +131,7 @@ test('boundary values on a real sign-up: a password that passes the usual rules,
 });
 
 test('specifications without an address are listed, survive an import and can be removed', async () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-sc-')), port = 45000 + Math.floor(Math.random() * 900), u = `http://127.0.0.1:${port}`;
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-sc-')), port = require('./port').port(), u = `http://127.0.0.1:${port}`;
   const p = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(port), QA_DATA_DIR: d, QA_SOURCES_FILE: path.join(d, 's.json'), QA_SPECS_DIR: path.join(d, 'specs') }, stdio: 'ignore' });
   const call = async (m, at, b) => { const r = await fetch(u + at, { method: m, headers: { 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, json: await r.json() }; };
   try {

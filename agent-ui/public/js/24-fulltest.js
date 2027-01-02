@@ -271,7 +271,7 @@ function ftDocsHtml(v){
   const pub=v.docs?`<div class="ft-sub">Published: <a href="${esc(v.docs.url)}" target="_blank" rel="noopener">${esc(v.docs.url)}</a></div>`:'';
   return `<span class="help">Built from this flow's results. No model call, no cost. Nothing is published until you click.</span>${pub}
     <div class="ft-actions"><button class="btn sm" data-ft-act="docs">${d?'Refresh preview':'Preview'}</button>
-    <button class="btn sm" data-ft-act="download" ${d?'':'disabled'}>Download .md</button>
+    <button class="btn sm" data-ft-act="download">Download .md</button>
     <button class="btn sm" data-ft-act="publish" ${target.ready&&v.stages.design.status==='done'?'':'disabled'} title="${esc(target.ready?'':target.reason||'')}">Publish to Confluence</button></div>
     ${target.ready?'':`<div class="ft-sub">${esc(target.reason||'')} <a href="#sources" data-tab-link="sources">Open Sources</a></div>`}
     ${d?`<details class="rv-raw" open><summary>Preview</summary><pre>${esc(d.markdown)}</pre></details>`:''}`;
@@ -445,7 +445,7 @@ async function ftAct(a,body){
   const id=FT.sel;if(!id)return;
   try{
     if(a==='docs'){FT.docs=await api('/api/fulltest/'+id+'/docs');ftRenderDetail();return}
-    if(a==='download'){const b=new Blob([FT.docs.markdown],{type:'text/markdown'});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=(FT.view.ticket.replace(/[^\w-]+/g,'-').slice(0,60)||'full-test')+'.md';l.click();setTimeout(()=>URL.revokeObjectURL(u),2000);return}
+    if(a==='download'){const d=FT.docs||await api('/api/fulltest/'+id+'/docs'),b=new Blob([d.markdown],{type:'text/markdown'});const u=URL.createObjectURL(b);const l=document.createElement('a');l.href=u;l.download=(FT.view.ticket.replace(/[^\w-]+/g,'-').slice(0,60)||'full-test')+'.md';l.click();setTimeout(()=>URL.revokeObjectURL(u),2000);return}
     if(a==='publish'){
       if(!confirm('Publish this documentation to Confluence space '+((FT.conf&&FT.conf.space)||'')+'? An existing page with the same title is updated.'))return;
       const r=await post('/api/fulltest/'+id+'/publish',{});toast('Published: '+r.url);

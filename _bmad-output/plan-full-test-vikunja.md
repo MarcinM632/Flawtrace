@@ -86,5 +86,23 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Test zatrzymany w trakcie sprawdzenia zostawiał w aplikacji swoje rekordy, a one mogły zepsuć następne przebiegi | są usuwane tak, jak usuwa je sam test; na końcu test idzie jeszcze raz bez zepsucia, a gdy pada, nie ma oceny |
 | Pola takie jak „paid", „valid" i „format" nigdy nie były psute: apka brała je za identyfikator albo datę | są |
 | GraphQL: wszystkie operacje były jednym endpointem | każda jest osobno |
+| Testy pobrane z Szybkiego testu zalogowanej aplikacji nie logowały się: 19 z 25 przechodziło, choć widziało tylko ekran logowania, a 6 nie mogło przejść nigdy | logują się raz na proces na konto z `E2E_USERNAME` i `E2E_PASSWORD` i sprawdzają, że widzą stronę, a nie formularz logowania |
+| Testy formularzy z tego samego pliku padały na poprawnej aplikacji, która odpowiada na formularz stroną zamiast danymi, i mogły nie zauważyć błędu, gdy odpowiedź przychodziła później | oceniają tak samo jak apka; test uruchamia wyeksportowany plik naprawdę i porównuje go z wynikiem skanu |
+| Drugi Szybki test tego samego środowiska wysyłał te same nazwy i adresy e-mail, więc „zajęte" wychodziło jako błąd aplikacji | nazwy i adresy są nowe w każdym teście |
+| Pobrane testy stron zadań padały na zdrowej aplikacji: nagłówek ma tam opis dla czytników ekranu („Title"), a test szukał widocznego tekstu pod tym opisem | test sprawdza nagłówek po tekście, który widać |
+| Aplikacja, która ogranicza, jak często można wysłać formularz (429), dostawała albo „wartość odrzucona", albo „zablokowany" | test czeka tyle, o ile prosi aplikacja, i wysyła jeszcze raz; gdy to nie pomaga, mówi to wprost, a pobrany test jest pominięty z powodem |
+| Rejestracja w Vikunji była „zablokowana": konto powstawało, ale strona od razu próbowała się zalogować, a adres nie był jeszcze potwierdzony | liczy się odpowiedź na sam formularz, a nie to, co strona robi po zapisie |
+| Formularze wysyłane zwykłym przyciskiem (bez `type="submit"`) były nie do wysłania, a pole o nazwie „id" psuło nazwę całego formularza | działają |
+| Fałszywy defekt „strona nie pokazuje błędu przy złym adresie e-mail": tester klikał szybciej, niż strona sprawdza pole, a komunikat pokazany jeszcze przed kliknięciem się nie liczył | chwila przerwy przed wysłaniem, a każdy komunikat, którego nie było przed wypełnieniem, się liczy |
+| Uwaga „części tych stron może brakować", gdy aplikacja odrzuciła tylko połączenie odświeżające stronę na żywo | strony przyszły w całości, więc uwagi nie ma |
+| Kreator „Add a repository" po zapisaniu zostawał przewinięty na dół, poniżej instrukcji podłączenia | każdy krok zaczyna się od góry |
+| Lista przebiegów w API mówiła przy nieudanym `error: null`, a przy gotowym `report: null` | przy nieudanym jest powód; raportu lista nie podaje i mówi, gdzie go wziąć |
+| Przyciski przebiegu ściskały jego nagłówek do wąskiej kolumny | schodzą pod tytuł, gdy brakuje miejsca |
+| „Download .md" po Full teście było wyłączone, dopóki nie obejrzało się podglądu | działa od razu |
+| Zabita w złej chwili aplikacja gubiła ślad rekordu, który właśnie tworzyła (1 z 31 w teście wytrzymałości); tak samo, gdy odpowiedź nie przyszła na czas | każdy zapis jest odnotowany, zanim pójdzie; taki rekord jest na liście w Test data z wysłanymi danymi |
+| Przebieg przerwany zamknięciem aplikacji nie pokazywał rekordów, które utworzył | pojawiają się na liście po uruchomieniu |
+| Kody rabatowe w sklepie demo, na którym mierzymy też trafność agentów, wygasły 31.12.2026: od nowego roku demo i pomiar byłyby bez wartości | ważne do 2030; test ostrzega 90 dni przed końcem |
+
+Pobrane testy na Vikunji po poprawkach: 12 z 12 testów stron po zalogowaniu i 8 z 8 testów rejestracji przechodzi.
 
 Testy graniczne na 5 operacjach Vikunji po poprawce: 121 przypadków, 2 defekty, oba sprawdzone ręcznie (etykieta bez nazwy, `repeat_mode` spoza listy), 0 fałszywych.

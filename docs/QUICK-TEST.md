@@ -31,12 +31,22 @@ Tester podaje tylko adres aplikacji webowej (opcjonalnie login i hasło). Nie po
 
    Formularza zmieniającego hasło konta testowego nie wysyłamy, bo zablokowałby resztę testu. Pola, którego nikt teraz nie widzi (zwinięta sekcja, pole zależne od innego wyboru), nie testujemy i tak to zapisujemy.
 
-   Najpierw idzie wysłanie kontrolne (wszystko poprawne). Gdy nie przejdzie, wynik formularza to „blocked”, a nie defekt. Wartości są unikalne przy każdym wysłaniu, więc „nazwa zajęta” nie udaje defektu.
+   Najpierw idzie wysłanie kontrolne (wszystko poprawne). Gdy nie przejdzie, wynik formularza to „blocked”, a nie defekt. Nazwy i adresy e-mail są nowe przy każdym wysłaniu i w każdym teście, więc „nazwa zajęta” nie udaje defektu, także gdy test tego samego środowiska jest powtarzany.
+
+   Aplikacja, która ogranicza liczbę wysłań (HTTP 429), dostaje przerwę, o jaką prosi, i to samo wysłanie jeszcze raz. Gdy to nie pomaga, przypadek jest bez odpowiedzi, a wynik radzi podnieść limit na środowisku testowym.
 5. **Eksport testów Playwright** (`lib/quicktest-export.js`):
    - test ładowania każdej strony;
-   - test każdego przypadku formularza.
+   - test każdego przypadku formularza, oceniony tak samo jak w aplikacji (także gdy formularz odpowiada przekierowaniem albo po chwili).
 
-   Przypadki, które wykryły defekt, opisują poprawne zachowanie: padają, dopóki defekt jest, i pilnują go po poprawce.
+   Przypadki, które wykryły defekt, opisują poprawne zachowanie: padają, dopóki defekt jest, i pilnują go po poprawce. Testy formularzy wysyłają dane, więc uruchamia się je na środowisku testowym.
+
+   Gdy test był zalogowany, wyeksportowane testy też się logują, raz na proces, na konto ze zmiennych `E2E_USERNAME` i `E2E_PASSWORD`, i sprawdzają, że widzą stronę, a nie formularz logowania:
+
+   ```bash
+   BASE_URL=https://test.twoja-aplikacja.pl E2E_USERNAME=... E2E_PASSWORD=... npx playwright test
+   ```
+
+   Nazwy konta ani hasła nie ma w pliku.
 
 6. **Podpowiedziane testy UI** (`lib/explore-scenarios.js`, zakładka „Suggested UI tests”). Scenariusze powstają z tego, co eksplorator zobaczył, bez modelu:
    - potwierdzenie każdego poważnego defektu;
@@ -83,6 +93,7 @@ Pilnuje tego `agent-ui/test/explorer.test.js`.
 ## Ograniczenia, uczciwie
 - Benchmark wyżej jest „przyjazny”: aplikację testową napisał ten sam zespół co eksplorator. Te liczby dowodzą poprawności mechaniki, a nie skuteczności na obcej aplikacji.
 - Eksplorator nie wypełnia formularzy wielokrokowych (kreatorów) ani nie przechodzi ścieżek wymagających danych biznesowych, np. „kup produkt z koszyka”. Do tego służą agenci UI Tests z opisem scenariusza.
+- Testowane są pola w elemencie `<form>`. Pola wysyłane przez stronę bez niego (częste w aplikacjach SPA) agent UI Tests sprawdza ze scenariusza.
 - Ograniczeń pól, których nie ma w kodzie formularza (walidacja tylko na serwerze), silnik nie zna. Specyfikacja z ruchu zna typy, nie zakresy.
 - Formularza z CAPTCHA nie da się przetestować: wynik mówi to wprost. Na środowisku testowym trzeba ją wyłączyć.
 - Strona, która bez przerwy odpytuje serwer w nieznany sposób, nie ma podanego czasu ładowania (znane połączenia, np. Socket.IO, są pomijane). Lepszy brak liczby niż fałszywe „wolna strona”.

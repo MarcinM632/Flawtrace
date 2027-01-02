@@ -199,3 +199,57 @@ test('what a QA MCP run left: only what it created itself and did not delete', a
   td.clean(td.view().batches[0].id); await td.idle();
   assert.equal(td.view().last.text, '3 records deleted.'); assert.deepEqual(Object.keys(db.customers), ['1']);
 });
+
+test('a call without an answer: its record may be there, so it is listed with what it sent and nothing is deleted by guess', async () => {
+  const sent = (ref, endpoint, body, args = {}) => ({ ref, endpoint, args: { body, ...args }, sending: true }), got = (ref, endpoint, status, url, b) => ({ ref, endpoint, args: {}, response: { status, url, body: b } });
+  const entries = [
+    sent('c1', 'post_customers', { name: 'Eve', password: 'p' }), // the app was stopped here
+    sent('c1', 'post_customers', { name: 'Adam' }), got('c1', 'post_customers', 201, '/customers', { id: 20 }), // and made the call again
+    sent('c2', 'post_orders', { priority: 'high' }), got('c2', 'post_orders', 422, '/orders', {}), // refused: nothing was made
+    sent('c3', 'post_orders', { priority: 'high' }), { ref: 'c3', unsent: true }, // nobody took it
+    sent('c4', 'post_products', { sku: 'S1' }), { ref: 'c4', endpoint: 'post_products', error: 'The operation was aborted due to timeout' },
+    sent('c5', 'put_orders_id', { priority: 'low' }), sent('c6', 'post_customers_customerid_notes', { text: 'a' }), // makes no record, or one the API cannot delete
+    sent('c7', 'POST /orders', { priority: 'low' }, { method: 'POST', path: '/orders?x=1' }), { ...got('c7', 'POST /orders', 0, '/orders', 'fetch failed'), args: { method: 'POST', path: '/orders' } },
+  ];
+  assert.deepEqual(plan.leftovers(entries, EPS).map((r) => [r.step, r.del, !!r.unsure, r.about]), [['customers', '/customers/20', false, ''], ['customers', null, true, 'name: Eve'], ['products', null, true, 'sku: S1'], ['orders', null, true, 'priority: low']]);
+  const td = make(); assert.equal(td.addRun({ id: 'r2', label: 'QA MCP: orders', base, entries }), 4); assert.equal(td.unsure('r2'), 3); assert.equal(td.unsure('r1'), 0);
+  db.customers[20] = { id: 20 }; calls = [];
+  await td.tidy((run) => run === 'r2');
+  assert.equal(td.view().last.text, '1 record deleted, 3 may be there; see why below.');
+  assert.deepEqual(calls.filter((c) => c.m === 'DELETE').map((c) => c.url), ['/customers/20']); assert.deepEqual(Object.keys(db.customers), ['1']);
+  const b = td.view().batches[0]; assert.equal(b.status, 'left'); assert.deepEqual(b.records.map((r) => r.id), [null, null, null]);
+  assert.match(b.records[1].why, /No answer came .* may be there or not\. Look for it in the application \(sku: S1\)/);
+  td.forget(b.id); assert.deepEqual(td.view().batches, []);
+});
+
+test('a note of a call is taken back only when nobody took the request', async () => {
+  const S = require('../lib/sent-calls'), call = { ref: 'c1', endpoint: 'x', args: {} };
+  const lost = http.createServer((q) => { if (q.url === '/cut') q.socket.destroy(); }); await new Promise((k) => lost.listen(0, '127.0.0.1', () => k()));
+  const at = `http://127.0.0.1:${/** @type {any} */ (lost.address()).port}`, notes = async (send) => { const n = []; await S.noted((x) => n.push(x), call, send).catch(() => {}); return n.map((x) => (x.sending ? 'sent' : x.unsent ? 'taken back' : '?')); };
+  try {
+    assert.deepEqual(await notes(() => fetch(at + '/cut', { method: 'POST' })), ['sent'], 'the connection was cut');
+    assert.deepEqual(await notes(() => fetch(at + '/slow', { method: 'POST', signal: AbortSignal.timeout(100) })), ['sent'], 'no answer in time');
+    assert.deepEqual(await notes(() => fetch('/no address', { method: 'POST' })), ['sent', 'taken back']);
+  } finally { lost.closeAllConnections(); await new Promise((k) => lost.close(() => k())); }
+  assert.deepEqual(await notes(() => fetch(at + '/x', { method: 'POST' })), ['sent', 'taken back'], 'nobody listens there now');
+  assert.equal(await S.noted(null, call, async () => 7), 7, 'a call that only reads is not noted');
+});
+
+test('a run that the stop of the app cut off: what it had created is listed after the start', { timeout: 60000 }, async () => {
+  const { spawn } = require('child_process'), port = require('./port').port();
+  const run = '20270102100000-ab12', work = path.join(dir, 'runs', 'work', run), line = (x) => JSON.stringify(x) + '\n';
+  fs.mkdirSync(work, { recursive: true }); fs.mkdirSync(path.join(dir, 'specs')); fs.writeFileSync(path.join(dir, 'specs', 'shop.json'), JSON.stringify(SPEC));
+  fs.writeFileSync(path.join(dir, 'sources.json'), JSON.stringify({ repos: [], api: { baseUrl: base, authHeader: 'Authorization', authValue: 'Bearer sec-9', specs: [] } }));
+  fs.writeFileSync(path.join(dir, 'runs', run + '.json'), JSON.stringify({ meta: { id: run, agent: 'qamcp', label: 'QA MCP', ticket: 'Check the orders', status: 'running', startedAt: 1 }, events: [] }));
+  const made = { ref: 'c1', endpoint: 'post_customers', args: { body: { name: 'Eve' } } };
+  fs.writeFileSync(path.join(work, 'calls.jsonl'), line({ ...made, response: { status: 201, url: '/customers', body: { id: 20 } } }));
+  fs.writeFileSync(path.join(work, 'calls.sent.jsonl'), line({ ...made, sending: true }) + line({ ref: 'c2', endpoint: 'post_products', args: { body: { sku: 'S1' } }, sending: true }));
+  const app = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), stdio: 'ignore', env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_SOURCES_FILE: '', QA_OSV: '0', JIRA_SYNC_MINUTES: '999999' } });
+  try {
+    const get = async (p) => (await fetch(`http://127.0.0.1:${port}${p}`)).json();
+    let d = null; for (let i = 0; i < 200 && !d; i++) { try { d = await get('/api/test-data'); } catch (_) { await new Promise((r) => setTimeout(r, 100)); } }
+    assert.deepEqual(d.batches.map((b) => [b.name, b.records.map((r) => [r.step, r.del, !!r.unsure])]), [['QA MCP: Check the orders', [['customers', '/customers/20', false], ['products', null, true]]]]);
+    const r = JSON.parse(fs.readFileSync(path.join(dir, 'runs', run + '.json'), 'utf8'));
+    assert.equal(r.meta.status, 'failed'); assert.match(r.events.map((e) => e.text).join('\n'), /No answer came to a call that creates a record, so it may be on the environment[^]*1 record created in this run is still on the environment/);
+  } finally { app.kill('SIGKILL'); }
+});

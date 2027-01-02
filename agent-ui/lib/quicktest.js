@@ -53,7 +53,7 @@ function create({ dataDir, specsDir = () => '', knowledgeDir = () => '', explore
       if (j.mode === 'test' && map.forms.length) {
         if (j.cancel) throw new Error('cancelled');
         log(j, `Testing ${map.forms.length} form(s) with boundary values and partitions`);
-        const r = await runForms({ forms: map.forms, origin: map.origin, storageState: map.storageState || null, onProgress: (p) => { if (j.cancel) throw new Error('cancelled'); log(j, p.text); } });
+        const r = await runForms({ forms: map.forms, origin: map.origin, storageState: map.storageState || null, onProgress: (p) => { if (j.cancel) throw new Error('cancelled'); if (p.text) log(j, p.text); } });
         j.forms = r;
         for (const f of r.forms) for (const it of f.items.filter((x) => x.verdict === 'fail')) {
           findings.push({ id: `X${findings.length + 1}`, kind: 'form', severity: 'Major', title: `Form "${f.name}" on ${f.page}: ${it.field} = ${JSON.stringify(it.value)} — ${it.expect === 'reject' ? 'must be refused' : 'must be accepted'}`, where: f.page, detail: it.why, evidence: `${it.id}${it.writes && it.writes.length ? ' · ' + it.writes.map((w) => `${w.method} ${w.path} → ${w.status}`).join(', ') : ''}${it.message ? ` · page: "${it.message}"` : ''}`, item: it.id });
@@ -116,9 +116,9 @@ function gapsOf(j) {
   if (j.mode !== 'test' && (m.forms || []).length) out.push({ what: `${m.forms.length} form(s)`, why: 'the safe mode sends nothing; test them on a test environment' });
   const done = (j.forms && j.forms.forms) || [];
   for (const f of done) {
-    const c = f.control || {}, cut = (f.items || []).filter((x) => ['blocked', 'unclear'].includes(x.verdict)).length;
+    const c = f.control || {}, none = (f.items || []).filter((x) => ['blocked', 'unclear'].includes(x.verdict)), cut = none.length;
     if (c.verdict === 'blocked' || (c.verdict === 'skip' && !/^no field with a constraint/.test(c.why || ''))) out.push({ what: `Form "${f.name}" on ${f.page}`, why: c.why });
-    else if (cut) out.push({ what: `Form "${f.name}" on ${f.page}`, why: `${cut} of ${f.items.length} case(s) gave no answer` });
+    else if (cut) out.push({ what: `Form "${f.name}" on ${f.page}`, why: `${cut} of ${f.items.length} case(s) gave no answer: ${none[0].why}` });
   }
   if (j.mode === 'test' && (m.forms || []).length > done.length) out.push({ what: `${m.forms.length - done.length} form(s)`, why: 'the test ended before their turn' });
   return out;

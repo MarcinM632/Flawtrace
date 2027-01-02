@@ -87,7 +87,7 @@ function fakeLlm() {
 test('end to end: AI → document → teach the agents → ready, knowledge files written from the document', { timeout: 120000 }, async () => {
   const llm = await fakeLlm();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gse-'));
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = require('./port').port();
   const srv = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_NO_BROWSER_OPEN: '1', QA_LLM: '' }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   const get = async (p) => (await fetch(base + p)).json();

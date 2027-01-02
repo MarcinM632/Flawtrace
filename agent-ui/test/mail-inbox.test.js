@@ -96,7 +96,7 @@ test('the receiver follows the settings: starts, moves to another port, stops', 
   const rc = mail.receiver(dir);
   await rc.apply();
   assert.equal(rc.state().listening, false);
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = require('./port').port();
   mail.writeSettings(dir, { provider: 'builtin', smtpPort: port });
   await rc.apply();
   assert.deepEqual(rc.state(), { listening: true, address: `127.0.0.1:${port}`, error: '' });

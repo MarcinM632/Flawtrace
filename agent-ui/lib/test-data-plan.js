@@ -307,8 +307,11 @@ function about(body) {
 /** Records a QA MCP run created and did not delete, from its call log, in the order of creation. */
 function leftovers(entries, endpoints) {
   const ix = index(endpoints), left = new Map(), seen = new Set(); // seen: "collection id" that was there before
+  const open = /** @type {any[]} */ ([]); // calls that went out and have no answer so far (lib/sent-calls.js)
   for (const c of entries || []) {
+    if (c && c.sending) { open.push(c); continue; }
     const res = c && c.response;
+    if (c && (c.unsent || (res && res.status))) { const i = open.map((x) => x.ref).lastIndexOf(c.ref); if (i >= 0) open.splice(i, 1); }
     if (!res || !res.url) continue;
     const at = String(res.url).split('?')[0], ok = res.status >= 200 && res.status < 300, gone = res.status === 404 || res.status === 410;
     const known = endpoints.find((e) => e.name === c.endpoint);
@@ -330,7 +333,13 @@ function leftovers(entries, endpoints) {
     const a = addresses(ix, e, at, id, c.args && c.args.body);
     if (a.del && !left.has(a.del)) left.set(a.del, { step: r.name, id, ...a, about: about(c.args && c.args.body) });
   }
-  return [...left.values()].slice(-500);
+  const unsure = open.flatMap((c) => {
+    const a = c.args || {}, r = ix.creates.get(endpoints.find((e) => e.name === c.endpoint) || match(endpoints, String(a.method || '').toUpperCase(), String(a.path || '').split('?')[0]));
+    if (!r || !ix.item(r, 'delete')) return [];
+    const data = about(a.body);
+    return [{ step: r.name, id: null, del: null, read: null, unsure: true, about: data, why: `No answer came to its creation, so it may be there or not. Look for it in the application${data ? ` (${data})` : ''}, then take this off the list.` }];
+  });
+  return [...left.values(), ...unsure].slice(-500);
 }
 
 module.exports = { MAX_COUNT, PLACE, SESSION, about, addresses, bodyFrom, check, draft, fill, goodId, idOf, index, isNew, leftovers, match, pathProblem, placeholders, where };

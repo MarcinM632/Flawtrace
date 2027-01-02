@@ -336,7 +336,10 @@ test('without a person: the same defect of another test is not filed again, Jira
 test('the app repeats an API failure before it settles it, and writes down each call it made', async () => {
   fixed = false; const s = store(), c = apiCase(); c.id = 'chk1';
   const r = await s.check(c, c.confirm.items[0]); assert.equal(r.result, 'reproduces', r.why);
-  const log = fs.readFileSync(s.repeatLog('chk1'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); assert.deepEqual(log.map((x) => [x.endpoint, x.response.status, x.response.url]), [['login', 200, '/login'], ['createOrder', 201, '/orders']]);
+  const read = (id) => fs.readFileSync(s.repeatLog(id), 'utf8').trim().split('\n').map((l) => JSON.parse(l)), log = read('chk1').filter((x) => !x.sending); assert.deepEqual(log.map((x) => [x.endpoint, x.response.status, x.response.url]), [['login', 200, '/login'], ['createOrder', 201, '/orders']]);
+  // Before the application gets it: an app that is killed between the two would not know of the order it made.
+  const seen = []; const slow = store({ fetchImpl: async (u, o) => { seen.push([new URL(u).pathname, read('chk2').pop()]); await fetch(u, o); throw new DOMException('no answer', 'TimeoutError'); } }); c.id = 'chk2';
+  assert.equal((await slow.check(c, c.confirm.items[0])).result, 'inconclusive'); assert.deepEqual(seen.map(([p, x]) => [p, x.ref, x.sending]), [['/login', 'c1', true]]); assert.deepEqual(read('chk2').map((x) => !!x.sending), [true], 'it stays open: there may be a record'); c.id = 'chk1';
   fixed = true; assert.equal((await s.check(c, c.confirm.items[0])).result, 'not reproduced'); fixed = false;
   assert.ok(!s.list().some((x) => x.caseId === 'chk1'), 'looking is not recording');
 });

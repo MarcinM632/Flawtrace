@@ -428,6 +428,8 @@ test('qa MCP server: lists, describes and calls endpoints, numbers every call an
     assert.equal(bad.isError, true); assert.match(bad.content[0].text, /\[c2\] Missing path parameter "id"/);
     const lines = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.deepEqual(lines.map((l) => [l.ref, l.ok]), [['c1', true], ['c2', false]]);
+    const notes = fs.readFileSync(path.join(dir, 'calls.sent.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); // lib/sent-calls.js: c2 never went out
+    assert.deepEqual(notes, [{ ref: 'c1', endpoint: 'update_order', args: { name: 'update_order', path_params: { id: 7 }, body: { qty: 2 } }, sending: true }]);
   } finally { p.kill(); srv.close(); }
 });
 

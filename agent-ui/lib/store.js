@@ -39,7 +39,9 @@ function release(r) {
   }
   if (evictable(r)) { r._ev = null; const i = loaded.indexOf(r); if (i >= 0) loaded.splice(i, 1); }
 }
+/** Reads the stored runs. Returns those that the stop of the app cut off. */
 function loadAll() {
+  const cut = /** @type {any[]} */ ([]);
   for (const f of fs.readdirSync(RUNS_DIR).filter((x) => x.endsWith('.json'))) {
     try {
       const d = JSON.parse(fs.readFileSync(path.join(RUNS_DIR, f), 'utf8'));
@@ -49,8 +51,10 @@ function loadAll() {
       if (changed) persist(run); // status 'running' po restarcie zapisujemy od razu: dalej zdarzenia czytamy tylko z pliku
       release(run);
       runs.set(d.meta.id, run);
+      if (changed) cut.push(run);
     } catch (e) { console.error(`Run file ${f} skipped (damaged): ${e.message}`); }
   }
+  return cut;
 }
 
 function emit(r, ev) {

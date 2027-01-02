@@ -12,7 +12,7 @@ const { buildApp, buildFixed } = require('../eval/build-shop');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'shop-oracle-'));
 const shops = {};
 async function start(name, dir) {
-  const port = 47000 + Math.floor(Math.random() * 2000) + (name === 'fixed' ? 2500 : 0);
+  const port = require('./port').port();
   const p = spawn(process.execPath, [path.join(dir, 'server.js')], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((ok, no) => { p.stdout.on('data', (d) => /Shop on/.test(String(d)) && ok()); p.on('exit', (c) => no(new Error(name + ' exited ' + c))); setTimeout(() => no(new Error(name + ' did not start')), 10000); });
   shops[name] = { proc: p, base: 'http://127.0.0.1:' + port };
@@ -54,7 +54,7 @@ const CHECKS = {
   W6: async (s) => { const p = await price(s, 'Desk lamp'); const t = await cartWith(s, p.id); const c = (await call(s, 'POST', '/api/cart/discount', { code: 'SAVE10' }, t)).body; const o = (await call(s, 'POST', '/api/orders', null, t)).body; return o.total === c.total; },
   W7: async (s) => { const p = await price(s, 'Desk lamp'); const t = await cartWith(s, p.id); const c = (await call(s, 'POST', '/api/cart/discount', { code: 'WINTER15' }, t)).body; return c.discount === Math.round(c.subtotal * 15) / 100 && !Number.isInteger(c.discount); },
 };
-// W2 (the last valid day) needs the clock on 2026-12-31 and is left out; the UI defects need a browser.
+// W2 (the last valid day) needs the clock on that day and is left out; the UI defects need a browser.
 
 for (const [id, check] of Object.entries(CHECKS)) {
   test(`${id}: the defect shows on the shop under test and is gone on the reference shop`, async () => {

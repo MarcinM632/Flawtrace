@@ -21,6 +21,7 @@ const appLogs = require('./app-logs');
 const inside = require('./inside');
 const clocks = require('./clock');
 const pace = require('./pace');
+const sentCalls = require('./sent-calls');
 const { counted, fresh, learn, ownRows, same: sameAnswer, translator } = require('./retest-data');
 
 const clip = (s, n) => { const t = String(s == null ? '' : s); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
@@ -94,8 +95,9 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
     const given = Object.fromEntries(Object.entries(a.headers || {}).map(([k, v]) => [k, ids.code(String(v))])); // a token the replay itself was given
     const h = { Accept: 'application/json', ...headers, ...(clock ? clock.headers() : {}), ...given };
     const enc = encode(['GET', 'HEAD'].includes(e.method) || a.body === undefined ? undefined : typeof a.body === 'string' ? a.body : ids.value(a.body), howOf(e), a.headers);
+    const call = { ref: s.ref, endpoint: s.endpoint, tool: 'general_call_endpoint', args: { ...a, path_params: ids.params(e.path, pp) } };
     try {
-      const { res } = await limited.send(() => fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: withBody(h, enc), body: enc.body, signal: AbortSignal.timeout(timeoutMs) }), { atOnce: s.status === 429 });
+      const { res } = await sentCalls.noted(e.read ? null : onSent, call, () => limited.send(() => fetchImpl(String(baseUrl).replace(/\/+$/, '') + p + (qs.toString() ? '?' + qs : ''), { method: e.method, headers: withBody(h, enc), body: enc.body, signal: AbortSignal.timeout(timeoutMs) }), { atOnce: s.status === 429 }));
       const text = await res.text();
       let data = text; try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
       const made = res.ok && s.status >= 200 && s.status < 300 && learn(ids, e, was, s.body, data, about);
@@ -103,7 +105,7 @@ async function replayApi(steps, { endpoints, baseUrl, headers = {}, readOnly = f
       // The record this call asks for was there in the run, is not there now, and neither made again nor deleted by the replay.
       const gone = [404, 410].includes(res.status) && s.status >= 200 && s.status < 300 && /\{/.test(e.path) && !ids.known(was) && !deleted.some((x) => p === x || p.startsWith(x + '/'));
       let log; if (logs && s.log) { try { log = await newLog(); if (!log.length) { await new Promise((r) => setTimeout(r, 300)); log = await newLog(); } } catch (_) { /* judged without it */ } }
-      if (onSent) onSent({ ref: s.ref, endpoint: s.endpoint, tool: 'general_call_endpoint', args: { ...a, path_params: ids.params(e.path, pp) }, response: { status: res.status, url: p, body: data } });
+      if (onSent) onSent({ ...call, args: { ...a, path_params: ids.params(e.path, pp) }, response: { status: res.status, url: p, body: data } });
       out.results.push({ ref: s.ref, status: res.status, body: data, ...(['GET', 'HEAD'].includes(e.method) ? { read: true } : {}), ...(made ? { made } : {}), ...(gone ? { gone: was } : {}), ...(res.status === 405 || (res.status === 404 && !/\{/.test(e.path)) ? { nowhere: true } : {}), ...(log ? { log } : {}) });
     } catch (x) { out.results.push({ ref: s.ref, status: null, error: clip((x && x.message) || x, 160) }); out.stop = `call ${s.ref} got no answer`; break; }
   }

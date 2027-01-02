@@ -1,5 +1,5 @@
 // The long run (scripts/soak.js), short: twelve Full tests without a person while the app is killed and the tracker fails.
-// Nothing may get stuck, each defect gets one issue, and no created record stays. The long one: npm run soak -- --tests 300
+// Nothing may get stuck, each defect gets one issue, and no created record stays without being listed. The long one: npm run soak -- --tests 300
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');

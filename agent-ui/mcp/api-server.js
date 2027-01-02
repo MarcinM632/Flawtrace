@@ -10,6 +10,7 @@ const appModel = require('../lib/app-model');
 const { encode, howOf, withBody } = require('../lib/schema');
 const exact = require('../lib/exact-text');
 const pace = require('../lib/pace');
+const sentCalls = require('../lib/sent-calls');
 
 const SPECS_DIR = process.env.QA_SPECS_DIR || path.join(__dirname, '..', 'specs');
 const SOURCES_FILE = process.env.QA_SOURCES_FILE || path.join(__dirname, '..', 'sources.json');
@@ -62,6 +63,9 @@ function log(entry) {
   if (!CALL_LOG) return;
   try { fs.appendFileSync(CALL_LOG, JSON.stringify(entry) + '\n'); } catch (_) { /* the log is evidence, not a precondition */ }
 }
+
+/** Before a call that writes (lib/sent-calls.js). */
+const note = CALL_LOG ? (x) => { try { fs.appendFileSync(sentCalls.beside(CALL_LOG), JSON.stringify(x) + '\n'); } catch (_) { /* as above */ } } : null;
 
 const BASE_PATH = (() => { try { return new URL(BASE).pathname.replace(/\/+$/, ''); } catch (_) { return ''; } })();
 /** The values a concrete path gives to the parameters of a template: /projects/3 on /projects/{id} -> { id: '3' }. Null when it is another path. */
@@ -124,13 +128,13 @@ async function call(given) {
     const headers = { Accept: 'application/json', ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders(), ...(args.headers || {}) };
     const enc = encode(['GET', 'HEAD'].includes(e.method) ? undefined : args.body, howOf(e), args.headers);
     const send = () => fetch(url, { method: e.method, headers: withBody(headers, enc), body: enc.body, signal: AbortSignal.timeout(Number(args.timeout_ms) || 60000) });
-    const { res, note, waited } = await limited.send(send, { atOnce: args.return_429 === true });
+    const { res, note: slow, waited } = await sentCalls.noted(e.read ? null : note, { ref, endpoint: e.name, args }, () => limited.send(send, { atOnce: args.return_429 === true }));
     const text = await res.text(), sent = exact.lengths(args.body);
     let data = text;
     try { data = text ? JSON.parse(text) : null; } catch (_) { /* not JSON */ }
     const response = {
       _call: ref, ...(clock && clock.offset ? { _time: clocks.iso(started + clock.offset) } : {}), status: res.status, ok: res.ok, ms: Date.now() - started - waited,
-      ...(note ? { _pace: note } : {}), ...(Object.keys(sent).length ? { _sent: sent } : {}),
+      ...(slow ? { _pace: slow } : {}), ...(Object.keys(sent).length ? { _sent: sent } : {}),
       url: url.replace(BASE, ''),
       contentType: res.headers.get('content-type') || '',
       body: data,
@@ -301,7 +305,13 @@ serve({
           log({ ref, tool: 'technique_run_items', endpoint: `${c.method} ${c.path}`, args: { method: c.method, path: c.path, body: c.body }, ok: c.status > 0, response, at: new Date().toISOString() });
           return ref;
         };
-        const r = await exec.runItems({ baseUrl: BASE, docs, items, headers: { ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders() }, onCall, readOnly: READ_ONLY, fetchImpl: async (u, o) => (await limited.send(() => fetch(u, { ...o, signal: AbortSignal.timeout(10000) }))).res, baseBody: exact.expand(a.base_body || {}), pathParams: a.path_params || {}, timeoutMs: 30000 });
+        // One call after another, so the number of a call is known before it goes.
+        const fetchImpl = async (u, o) => {
+          let body; try { body = JSON.parse(o.body); } catch (_) { /* none, or a form */ }
+          const call = { ref: 'c' + (seq + 1), endpoint: `${o.method} ${u.replace(BASE, '')}`, args: { method: o.method, path: u.replace(BASE, ''), body } };
+          return (await sentCalls.noted(/^(GET|HEAD)$/.test(o.method) ? null : note, call, () => limited.send(() => fetch(u, { ...o, signal: AbortSignal.timeout(10000) })))).res;
+        };
+        const r = await exec.runItems({ baseUrl: BASE, docs, items, headers: { ...(AUTH_VALUE ? { [AUTH_HEADER]: AUTH_VALUE } : {}), ...timeHeaders() }, onCall, readOnly: READ_ONLY, fetchImpl, baseBody: exact.expand(a.base_body || {}), pathParams: a.path_params || {}, timeoutMs: 30000 });
         const errors = await newErrors();
         return clip(JSON.stringify({
           summary: r.summary,

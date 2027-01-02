@@ -42,6 +42,9 @@ test('technique_run_items: wykrywa błędy granicy i zapis mimo odrzucenia, każ
     const log = fs.readFileSync(logFile, 'utf8').trim().split('\n').map(JSON.parse);
     const refs = new Set(log.map((x) => x.ref));
     for (const r of j.results) for (const c of r.calls) assert.ok(refs.has(c), c);
+    // Każde wywołanie, które zapisuje, jest odnotowane pod swoim numerem, zanim pójdzie (lib/sent-calls.js).
+    const notes = fs.readFileSync(path.join(dir, 'calls.sent.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)), same = (x) => [x.ref, x.endpoint, x.args.body];
+    assert.deepEqual(notes.map(same), log.filter((x) => x.args.method !== 'GET').map(same)); assert.ok(notes.length && notes.every((x) => x.sending));
     // Wzorzec odrzucony przez środowisko → blocked, nie defekt.
     const blocked = JSON.parse((await callTool(env, { endpoints: ['POST /orders'], base_body: { 'POST /orders': { currency: 'XXX' } } })).content[0].text);
     assert.equal(blocked.summary.blocked, blocked.summary.total);

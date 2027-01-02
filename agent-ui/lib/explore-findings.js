@@ -90,9 +90,12 @@ function findings(map) {
   return out.sort((a, b) => order[a.severity] - order[b.severity]);
 }
 
-/** The pages on which the application answered "too many requests" to the test: what they show may be incomplete. */
+/**
+ * The pages on which the application answered "too many requests" to the test: what they show may be incomplete.
+ * A refused live connection (WebSocket) is not counted: it brings later changes, and the page itself came whole.
+ */
 function limited(map) {
-  const pages = new Set([...(map.console || []).filter((c) => TOO_MANY.test(c.text)), ...(map.failed || []).filter((f) => f.status === 429)].map((x) => x.page).filter(Boolean));
+  const pages = new Set([...(map.console || []).filter((c) => TOO_MANY.test(c.text) && !/^WebSocket connection to /.test(c.text)), ...(map.failed || []).filter((f) => f.status === 429)].map((x) => x.page).filter(Boolean));
   for (const a of map.api || []) if ((a.statuses || {})[429]) for (const p of a.pages || []) pages.add(p);
   return [...pages];
 }

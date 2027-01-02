@@ -264,6 +264,8 @@ function cxStep(n) {
   document.querySelectorAll('#cxSteps li').forEach((li) => { const s = Number(li.dataset.s); li.classList.toggle('on', s === n); li.classList.toggle('done', s < n); });
   cxForm();
   if (n === 3) cxConnect();
+  // The button that leads on is at the bottom of a step: the next one is read from its top.
+  if (!$w('cxWiz').hidden && $w('cxWiz').getBoundingClientRect().top < 0) $w('cxWiz').scrollIntoView({ block: 'start' });
 }
 function cxForm() {
   const some = document.querySelector('input[name="cxBr"]:checked').value === 'some';

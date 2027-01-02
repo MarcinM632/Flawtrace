@@ -27,7 +27,7 @@ const apiMutation = require('./lib/api-mutation');
 const runReport = require('./lib/run-report');
 const ciExport = require('./lib/ci-export');
 const selfHeal = require('./lib/self-heal');
-const { pruneWork, pushToNext, startRun } = require('./lib/run-agent');
+const { keepLeftovers, pruneWork, pushToNext, startRun } = require('./lib/run-agent');
 const runSummaryLib = require('./lib/run-summary');
 const { cancelSuiteRun, listSuite, startSuiteRun, suite, suiteFileOk, suiteSummary } = require('./lib/suite');
 const { collectCheck, discardStaged, saveStaged } = require('./lib/autotest-repo');
@@ -145,8 +145,7 @@ const fullTests = require('./lib/pipeline').create({
     // From the logs of the calls, also those of a run that was cut off and of the repeats: nothing is lost with a restart.
     const ids = new Set(c.runIds || []), base = (sources.read().api || {}).baseUrl;
     for (const [id, file] of [...[...ids].map((x) => [x, path.join(RUNS_DIR, 'work', x, 'calls.jsonl')]), [`repeat-${c.id}`, defects.repeatLog(c.id)]]) {
-      let entries = [];
-      try { entries = fs.readFileSync(file, 'utf8').split('\n').map((l) => { try { return JSON.parse(l); } catch (_) { return null; } }).filter(Boolean); } catch (_) { continue; }
+      const entries = require('./lib/sent-calls').read(file);
       if (entries.length) testData.addRun({ id, label: `Full test: ${c.ticket}`, base, entries });
     }
     return testData.tidy((run) => ids.has(run) || run === `repeat-${c.id}`).then(() => { try { fs.unlinkSync(defects.repeatLog(c.id)); } catch (_) { /* none */ } });
@@ -1036,7 +1035,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && p === '/api/runs') {
       // Lista na liście wystarczy kilka pól; raport, tekst końcowy i poczekalnia testów są w /api/runs/:id. Pełne meta: ?full=1.
       const full = url.searchParams.get('full') === '1';
-      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), title: m.title, startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, reportStatus: m.reportStatus ? String(m.reportStatus).split('\n')[0].slice(0, 200) : null, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.source ? { source: String(m.source).slice(0, 80) } : {}), ...(m.queued ? { queued: m.queued } : {}) });
+      const slim = (m) => ({ id: m.id, agent: m.agent, label: m.label, layer: m.layer, ticket: String(m.ticket).slice(0, 300), title: m.title, startedAt: m.startedAt, finishedAt: m.finishedAt, status: m.status, reportStatus: m.reportStatus ? String(m.reportStatus).split('\n')[0].slice(0, 200) : null, costUsd: m.costUsd, pushedTo: m.pushedTo || null, ...(m.source ? { source: String(m.source).slice(0, 80) } : {}), ...(m.queued ? { queued: m.queued } : {}), ...(m.error ? { error: String(m.error).split('\n')[0].slice(0, 300) } : {}) });
       return jsonEtag(req, res, [...runs.values()].map((r) => (full ? r.meta : slim(r.meta))).sort((a, b) => b.startedAt - a.startedAt));
     }
     if (req.method === 'POST' && p === '/api/runs') {
@@ -1468,7 +1467,7 @@ function listenWithRetry(srv, port, host, cb, triesLeft = 15, optional = false) 
   srv.listen(port, host);
 }
 
-loadAll();
+for (const r of loadAll()) { keepLeftovers(r); persist(r); } // what a run had created before the app stopped
 // A run that a crash cut off may have left the time of the application moved.
 clocks.restore(sources.read(), clocks.markFile(DATA_DIR)).then((why) => { if (why) console.error('The time of the application could not be set back: ' + why); });
 fullTests.start(Number(process.env.QA_TICK_MS) || 3000);

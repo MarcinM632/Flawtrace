@@ -105,11 +105,11 @@ test('defekty z mapy: 401 i zablokowane zapisy to nie defekty; dostępność raz
 
 test('an application that limits the pace of the requests: no defect, but the report says that a part may be missing', () => {
   const socket = "WebSocket connection to 'ws://h/ws' failed: Error during WebSocket handshake: Unexpected response code: 429";
-  const map = { pages: ['/', '/a', '/b', '/c'].map((route) => ({ route, a11y: [], loadMs: 100 })), api: [{ method: 'GET', path: '/api/x', statuses: { 200: 1, 429: 2 }, pages: ['/c'] }], failed: [], pageErrors: [], blockedWrites: [], console: [{ page: '/', text: socket }, { page: '/a', text: socket }, { page: '/b', text: 'boom' }] };
+  const map = { pages: ['/', '/a', '/b', '/c', '/d'].map((route) => ({ route, a11y: [], loadMs: 100 })), api: [{ method: 'GET', path: '/api/x', statuses: { 200: 1, 429: 2 }, pages: ['/c'] }], failed: [], pageErrors: [], blockedWrites: [], console: [{ page: '/', text: socket }, { page: '/a', text: socket }, { page: '/b', text: 'boom' }, { page: '/d', text: 'Request failed with status code 429' }] };
   assert.deepEqual(xf.findings(map).map((x) => [x.kind, x.where]), [['console-error', '/b']]);
-  assert.deepEqual(xf.limited(map).sort(), ['/', '/a', '/c']);
+  assert.deepEqual(xf.limited(map).sort(), ['/c', '/d'], 'a refused live connection takes nothing from the page');
   const gaps = require('../lib/quicktest').gapsOf({ status: 'done', mode: 'safe', map, findings: [] });
-  assert.ok(gaps.some((g) => /429/.test(g.why) && /^\/, \/a, \/c$/.test(g.what)), JSON.stringify(gaps));
+  assert.ok(gaps.some((g) => /429/.test(g.why) && /^\/d, \/c$/.test(g.what)), JSON.stringify(gaps));
 });
 
 test('model z eksploracji: OpenAPI z ruchu działa w silniku technik i w katalogu specyfikacji; baza wiedzy w kanonicznym kształcie', () => {
@@ -218,8 +218,8 @@ test('Quick test: walidacja wejścia, kolejka, hasło nigdy w pliku, wiedza dla 
   const spec = require('../lib/quicktest-export').spec(j);
   assert.match(spec, /test\("page \/signup"/);
   assert.match(spec, /age = 121 is refused \(defect found by Flawtrace\)/);
-  assert.match(spec, /option\[value=\\"__NOT_IN_ENUM__\\"\]"\)\)\.toHaveCount\(0\)/);
-  assert.match(spec, /expect\(writes\.filter\(\(s\) => s >= 200 && s < 300\), 'nothing may be saved'\)/);
+  assert.match(spec, /option\[value=\\"__NOT_IN_ENUM__\\"\]"\), 'the list does not offer it'\)\.toHaveCount\(0\)/);
+  assert.match(spec, /fill\("121"\);\n.*\n?    await refuses\(page, form, SEND\);/); assert.match(spec, /E2E_USERNAME=\.\.\. E2E_PASSWORD=\.\.\. npx playwright test/);
 });
 
 test('podpowiedziane scenariusze UI: potwierdzenie defektów, formularz z pękniętymi granicami, lista → szczegóły, menu; bez duplikatów', () => {

@@ -362,11 +362,13 @@ body.modal-open{overflow:hidden}
 /* ================= run detail ================= */
 .detail{min-height:560px}
 .detail:has(> .empty:only-child){min-height:0}
+/* Buttons that leave the title too little room go under it; the one that closes the run stays in the corner. */
 .detail-head{
-  display:flex;justify-content:space-between;align-items:flex-start;gap:16px;
-  padding:24px 26px 20px;border-bottom:1px solid var(--border-subtle);
+  display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:16px;position:relative;
+  padding:24px 78px 20px 26px;border-bottom:1px solid var(--border-subtle);
 }
-.dh-main{min-width:0;flex:1}
+.detail-head #closeRun{position:absolute;top:24px;right:26px}
+.dh-main{min-width:0;flex:1 1 340px}
 .eyebrow{
   font-family:var(--sans);font-size:12px;color:var(--text-secondary);margin-bottom:6px;display:flex;gap:8px;align-items:center;
   text-transform:none;
@@ -379,7 +381,8 @@ body.modal-open{overflow:hidden}
 .metarow{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;font-size:12.5px;color:var(--text-primary)}
 .metarow .mi{display:inline-flex;gap:6px;align-items:baseline}
 .metarow .ml{color:var(--text-secondary)}
-.dh-actions{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap;justify-content:flex-end}
+.dh-actions{display:flex;gap:8px;align-items:center;min-width:0}
+.dh-actions:has(#actions:empty){display:contents}
 .dh-actions #actions{display:flex;gap:8px;flex-wrap:wrap}
 .body{padding:6px 26px 26px}
 .section{margin-top:24px}
@@ -1058,7 +1061,7 @@ div.tr>*+*{margin-top:10px}
 }
 @media(max-width:560px){
   .row2{grid-template-columns:1fr}
-  .detail-head{flex-direction:column}
+  .dh-main{flex-basis:100%}
   .reqkv{grid-template-columns:1fr}
   .reqkv dt{border-bottom:0;padding-bottom:2px}
 }
@@ -1824,6 +1827,8 @@ ol.rp-list{margin:4px 0 0;padding-left:22px;font-size:13px;line-height:1.55}
 /* ---- CI/CD: repositories, setup wizard, activity ---- */
 #view-cicd{display:grid;gap:14px}
 .cx{padding:18px 20px;display:grid;gap:12px}
+/* Brought into view, these stop below the header, which stays on the screen. */
+.panel,#ciPushes,#ciReview,#mbResult,#tdEditBox{scroll-margin-top:var(--sticky-h,118px)}
 .cx[hidden]{display:none}
 .cx .qt-h{margin:0}
 .cx-head{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between}

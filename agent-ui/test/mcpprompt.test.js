@@ -125,7 +125,7 @@ test('generated prompts: unknown tools are dropped; jobs keep the prompts for a 
 test('pipeline: mcp-prompts repeats a saved prompt test and fails below the required probability', { timeout: 120000 }, async () => {
   const a = await app.start({ bugs: false });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mpci-'));
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = require('./port').port();
   const srv = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_NO_BROWSER_OPEN: '1' }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   try {

@@ -13,7 +13,7 @@ const why = spawnSync('python3', ['-c', 'import yaml'], { encoding: 'utf8' }).st
 
 function startApp() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aipipe-'));
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = require('./port').port();
   const p = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), env: { ...process.env, PORT: String(port), QA_DATA_DIR: dir, QA_NO_BROWSER_OPEN: '1' }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   const ready = (async () => { for (let i = 0; i < 400; i++) { try { if ((await fetch(base + '/api/cicd')).status) return; } catch (_) { /* starting */ } await new Promise((r) => setTimeout(r, 150)); } throw new Error('the app did not start'); })();

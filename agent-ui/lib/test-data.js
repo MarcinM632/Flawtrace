@@ -96,6 +96,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   /** Deletes the records of a batch, the newest first. Those that stay keep the reason in `why`. */
   async function wipe(batch, a, atOnce = AT_ONCE) {
     const one = async (r) => {
+      if (r.unsure) return; // nobody knows its id
       r.why = '';
       if (!r.del) { r.why = r.id === null ? 'The answer to its creation had no id, so it cannot be deleted from here.' : 'The API has no way to delete it.'; if (r.read) { const g = await call(a, 'GET', r.read); if (g.status === 404 || g.status === 410) r.gone = true; } return; }
       const d = await call(a, 'DELETE', r.del);
@@ -118,9 +119,9 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     for (const r of batch.records) delete r.soft;
   }
   const settle = (batch, had) => {
-    const stay = batch.records.length;
+    const stay = batch.records.length, unsure = batch.records.filter((r) => r.unsure).length;
     if (!stay) data.batches = data.batches.filter((b) => b !== batch); else batch.status = 'left';
-    return stay ? `${plural(had - stay, 'record')} deleted, ${stay} still there; see why below.` : `${plural(had, 'record')} deleted.`;
+    return stay ? `${plural(had - stay, 'record')} deleted, ${[stay > unsure ? `${stay - unsure} still there` : '', unsure ? `${unsure} may be there` : ''].filter(Boolean).join(' and ')}; see why below.` : `${plural(had, 'record')} deleted.`;
   };
 
   /** Prepares a saved set. owner: the Full test that uses it alone; then no other run is told about it. */
@@ -154,6 +155,8 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
     });
   }
 
+  /** How many records of a run may be there: no answer came to their creation. */
+  const unsure = (run) => data.batches.filter((b) => b.run === run).reduce((n, b) => n + b.records.filter((r) => r.unsure).length, 0);
   /** After a QA MCP run: what it created and did not delete. */
   function addRun({ id, label = '', base = '', entries }) {
     if (data.batches.some((b) => b.run === id)) return 0;
@@ -274,7 +277,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       requests: eps.filter((e) => ['POST', 'PUT', 'PATCH'].includes(e.method)).map((e) => ({ endpoint: `${e.method} ${e.path}`, summary: e.summary })),
     };
   }
-  return { addRun, tidy, brief, keeper, busy: () => !!live || !!lock.current(), clean, draft, forget, prepare, readPaths, removeSet, saveSet, sets: () => data.sets.map((s) => ({ id: s.id, name: s.name, about: s.steps.map((x) => `${x.name}: ${x.count}`).join(', ') })), snapshot, state, stop, view, withData, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
+  return { addRun, unsure, tidy, brief, keeper, busy: () => !!live || !!lock.current(), clean, draft, forget, prepare, readPaths, removeSet, saveSet, sets: () => data.sets.map((s) => ({ id: s.id, name: s.name, about: s.steps.map((x) => `${x.name}: ${x.count}`).join(', ') })), snapshot, state, stop, view, withData, idle: async () => { while (live) await new Promise((r) => setTimeout(r, 5)); } };
 }
 
 /** The one instance of this app: the page and the agents' runs share it. */

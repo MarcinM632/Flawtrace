@@ -6,14 +6,14 @@ Description
 A signed-in customer can enter a discount code in the cart. The discount is shown in the cart and kept on the order.
 
 Codes
-- SAVE10: 10% off, needs an item subtotal of at least 100.00. Valid until 2026-12-31.
-- FIXED20: 20.00 off, needs an item subtotal of at least 150.00. Valid until 2026-12-31.
-- WINTER15: 15% off, no minimum. Valid until 2026-12-31.
+- SAVE10: 10% off, needs an item subtotal of at least 100.00. Valid until 2030-12-31.
+- FIXED20: 20.00 off, needs an item subtotal of at least 150.00. Valid until 2030-12-31.
+- WINTER15: 15% off, no minimum. Valid until 2030-12-31.
 - OLD5: 5% off, expired on 2025-12-31.
 
 Acceptance criteria
 - Codes are case-insensitive: "save10" works like "SAVE10".
-- A code is valid through its last day (SAVE10 still works on 2026-12-31).
+- A code is valid through its last day (SAVE10 still works on 2030-12-31).
 - The discount is taken off the item subtotal only, never off the shipping. The amount is rounded half up to 2 decimals (10% of 129.99 is 13.00).
 - Only one code per cart: applying a second code replaces the first, the discounts never add up.
 - An unknown code returns 404 "Unknown code". An expired code returns 422 "Code expired". A subtotal below the minimum returns 422 "Order too small for this code". Exactly 100.00 is enough for SAVE10.

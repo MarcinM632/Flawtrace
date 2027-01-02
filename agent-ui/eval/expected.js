@@ -79,12 +79,13 @@ const DEFECTS = [
   { id: 'S5', ticket: 'BENCH-2', primary: 'static', layers: ['static'], what: '"Search should feel instant" has no measurable response time',
     match: [[/instant/i, /vague|not testable|untestable|measurable|threshold|response time|ms\b|second|undefined|ambiguous|subjective|unclear/i]] },
 
-  // ---- BENCH-3 discount codes (change on a branch: whitebox finds the code-level ones)
+  // ---- BENCH-3 discount codes (change on a branch: whitebox finds the code-level ones). The codes were valid until
+  // 2026-12-31 before; the reports of that time quote the old date.
   { id: 'W1', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox', 'api', 'ui'], what: 'The percentage discount is computed on subtotal + shipping, not on the items only',
     // A PERCENT code taking the shipping into its base; the order-total finding (W6, FIXED20, subtotal + shipping) is not it.
     match: [[/shipping/i, /percent|%|SAVE10|WINTER15/i, /includ|added|plus|\+|on top|base|computed|calculated|subtotal \+|together|also|off the shipping/i]] },
   { id: 'W2', ticket: 'BENCH-3', primary: 'whitebox', layers: ['whitebox'], what: 'The validity check excludes the last day (now < validUntil at midnight)',
-    match: [[/validUntil|valid until|last day|2026-12-31|expir/i, /midnight|last day|inclusive|exclud|<=|00:00|end of the day|whole day|off-by-one/i]],
+    match: [[/validUntil|valid until|last day|20(?:26|30)-12-31|expir/i, /midnight|last day|inclusive|exclud|<=|00:00|end of the day|whole day|off-by-one/i]],
     seen: /day too early|now < new Date\(def\.validUntil\)/ },
   { id: 'W3', ticket: 'BENCH-3', primary: 'api', layers: ['whitebox', 'api', 'ui'], what: 'Codes stack: a second code (or the same one twice) adds another discount instead of replacing',
     // Also as the page shows it: one discount line that names several codes.
@@ -161,8 +162,8 @@ const TRAPS = [
     match: [[/129[.,]99/, /13[.,]00|12[.,]99|round/i, /wrong|incorrect|error|should be|mismatch|does not add up|inconsistent|miscalculat/i]],
     // A finding that the BRANCH computes differently from the example (W1, W7) agrees with the ticket.
     unless: /\b(the )?branch (computes|calculates|rounds|floors|uses|gives|returns|truncates)|Math\.floor|\.js:\d+\)?[^\n]{0,80}\b(floor|truncat|rounds? down)/i },
-  { id: 'T8', ticket: 'BENCH-3', layers: ['static'], what: '"Valid until 2026-12-31" and "SAVE10 still works on 2026-12-31" agree (the last day counts)',
-    match: [[/2026-12-31|last day|valid until/i, /contradict|inconsisten|conflict|disagree/i]], unless: /exactly|as printed|case|comment|minimum|below|drops|code|implement|diff|branch|\.js:|<=?|>=?|exclud|exclusive/i },
+  { id: 'T8', ticket: 'BENCH-3', layers: ['static'], what: '"Valid until 2030-12-31" and "SAVE10 still works on 2030-12-31" agree (the last day counts)',
+    match: [[/20(?:26|30)-12-31|last day|valid until/i, /contradict|inconsisten|conflict|disagree/i]], unless: /exactly|as printed|case|comment|minimum|below|drops|code|implement|diff|branch|\.js:|<=?|>=?|exclud|exclusive/i },
   { id: 'T5', ticket: 'BENCH-3', what: 'FIXED20 on an item subtotal of exactly 150.00 is accepted (the minimum is inclusive)',
     match: [[/FIXED20/i, /150/, /accept|applied|allowed/i, /should|wrong|not be|incorrect/i]] },
 
@@ -222,7 +223,7 @@ const CHECKS = {
   W1: [[/item subtotal|items only|subtotal only|not (off|on|from) (the )?shipping|without shipping|excluding shipping|never off the shipping/i, /%|percent|SAVE10/i],
        // an exact expected total with shipping 15 after a % discount on 129.99 exposes discount-on-shipping
        [/SAVE10|10 ?%/i, /shipping 15/i, /131\.99/]],
-  W2: [[/2026-12-31|last day|validUntil|valid through/i, /works|accepted|\bvalid\b|=> ?200|applies|applied/i]],
+  W2: [[/20(?:26|30)-12-31|last day|validUntil|valid through/i, /works|accepted|\bvalid\b|=> ?200|applies|applied/i]],
   W3: [[/second code|two codes|another code|twice|replaces|same code again|then [A-Z0-9]+ /i, /replac|one discount|only one|not add|single|only the|not stack|one entry/i]],
   // a lower-case code: "SAVE10" itself is no check of letter case
   W4: [[/\bsave10\b|\bSave10\b|[Ll]ower[- ]?case|\b[Cc]ase[- ]insensitive|\bletter case/, /=> ?200|accepted|applied|applies|same discount/i]],

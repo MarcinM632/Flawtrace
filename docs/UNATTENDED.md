@@ -40,7 +40,7 @@ najwyżej 2% decyzji może być złych (z pewnością 95%). Dwie drogi:
 - **Restart w środku:** test idzie dalej, a powtórki zaczynają się od nowa.
 - **Zgłoszenia:** jeden defekt to jedno zgłoszenie, także gdy tracker nie odpowiedział albo kilka testów znalazło to samo.
 - **Dane:** rekordy z testów i powtórek są usuwane na końcu, także po przerwaniu. Czego usunąć się nie da, zostaje na liście
-  w Test data.
+  w Test data. Tak samo rekord, który mógł powstać w chwili, gdy aplikację zabito: jego id nikt nie poznał.
 
 ## Jak to sprawdzamy
 - `npm run soak -- --tests 300 --kill 8`: wiele Full testów, a aplikacja jest w kółko zabijana (`kill -9`), tracker odmawia

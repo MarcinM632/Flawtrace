@@ -72,7 +72,7 @@ const TOOLS = [
   },
   { name: 'list_suite', method: 'GET', path: '/tests/suite', summary: 'List the tests of the autotest suite and the state of the last suite run.', input: { type: 'object', properties: {} } },
   { name: 'get_suite_run', method: 'GET', path: '/tests/suite/run', summary: 'Status and output of the current or last suite run.', input: { type: 'object', properties: {} } },
-  { name: 'list_runs', method: 'GET', path: '/runs', summary: 'Recent agent runs (UI tests, backend tests, analyses) with status.', input: { type: 'object', properties: { limit: { type: 'integer', description: 'Max rows, default 20.' } } } },
+  { name: 'list_runs', method: 'GET', path: '/runs', summary: 'Recent agent runs (UI tests, backend tests, analyses) with status. The report of a run is in get_run.', input: { type: 'object', properties: { limit: { type: 'integer', description: 'Max rows, default 20.' } } } },
   {
     name: 'get_run', method: 'GET', path: '/runs/{id}', summary: 'Status and report of one run. Poll until status is not "running".',
     input: { type: 'object', required: ['id'], properties: { id: str('Run id returned when the test was started.') } },
@@ -149,7 +149,8 @@ const ROUTES = [
     const r = await local('GET', '/api/runs');
     const list = Array.isArray(r.data) ? r.data : (r.data.runs || []);
     const limit = Math.min(Math.max(parseInt(q.get('limit'), 10) || 20, 1), 200);
-    return { status: r.status, data: { runs: list.slice(0, limit).map(slimRun) } };
+    // The rows of the list have no report: a "null" there would say that the run has none.
+    return { status: r.status, data: { runs: list.slice(0, limit).map((x) => { const { report, ...row } = slimRun(x); return row; }) } };
   }],
   ['GET', /^\/runs\/([\w-]+)$/, async (_b, _q, m) => {
     const r = await local('GET', '/api/runs/' + m[1]);
