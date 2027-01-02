@@ -105,8 +105,11 @@ test('token budget: at 85% the agent is asked to wrap up, at 100% it gets one la
   const r = await run({ maxTokens: 1000, onStatus: (t) => status.push(t) });
   assert.equal(r.error, null); assert.equal(r.budgetStop, true); assert.equal(r.lastText, '## Report\npartial');
   assert.equal(seen.length, 4, 'no tool call after the budget is used up');
-  assert.match(JSON.stringify(seen[2].body.messages.at(-1)), /used most of its token budget/);
-  assert.match(JSON.stringify(seen[3].body.messages.at(-1)), /budget of this run is used up. Do not call any tool/);
+  // Each notice is a message of its own: inside a tool's answer it would be data, which the model is told not to follow.
+  const last = (i) => seen[i].body.messages.slice(-2);
+  assert.match(JSON.stringify(last(2)[1]), /^\{"role":"user","content":\[\{"type":"text","text":"\[Flawtrace\] Budget notice from Flawtrace: this run has used most of its token budget/);
+  assert.match(JSON.stringify(last(3)[1]), /"\[Flawtrace\] The token budget of this run is used up\. No tool runs any more\./);
+  for (const i of [2, 3]) { assert.equal(last(i)[0].content[0].type, 'tool_result'); assert.doesNotMatch(JSON.stringify(last(i)[0]), /\[Flawtrace\]/); }
   assert.ok(status.some((s) => /at 90%/.test(s)) && status.some((s) => /used up \(1,350 of 1,000\)/.test(s)), status.join('\n'));
 });
 

@@ -235,6 +235,28 @@ test('a note of a call is taken back only when nobody took the request', async (
   assert.equal(await S.noted(null, call, async () => 7), 7, 'a call that only reads is not noted');
 });
 
+test('prepared data whose creation got no answer, or was cut off by the stop of the app: the record is on the list', async () => {
+  const steps = [{ name: 'customers', method: 'POST', path: '/customers', count: 2, body: { name: 'Eve {{n}}', email: 'e{{n}}@x', password: 'p' } }];
+  const idOf = (name) => Object.values(db.customers).find((c) => c.name === name).id;
+  const second = (o) => o && o.method === 'POST' && /Eve 2/.test(String(o.body)), listed = (td) => td.view().batches.map((b) => [b.status, b.records.map((r) => [r.id, !!r.unsure, r.about])]);
+  // The application makes the second record, and the connection breaks before its answer.
+  let td = make({ fetchImpl: async (u, o) => { const r = await fetch(u, o); if (second(o)) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } }); return r; } });
+  td.prepare(td.saveSet({ name: 'Two', steps }) || td.view().sets[0].id); await td.idle();
+  assert.equal(Object.keys(db.customers).length, 2, 'the real one and the one nobody heard of');
+  assert.deepEqual(listed(td), [['left', [[null, true, 'name: Eve 2, email: e2@x']]]]);
+  assert.equal(td.view().last.text, 'Step "customers": POST /customers got no answer (UND_ERR_SOCKET). What was created before that: 1 record deleted, 1 may be there; see why below.');
+  // Nobody took the request: there is nothing to look for.
+  td.forget(td.view().batches[0].id); db.customers = {};
+  td = make({ fetchImpl: async (u, o) => { if (second(o)) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }); return fetch(u, o); } });
+  td.prepare(td.view().sets[0].id); await td.idle(); assert.deepEqual(listed(td), []);
+  // The app stops while the second one is on its way.
+  db.customers = {}; let sent = () => {}, go = () => {}; const out = new Promise((ok) => { sent = () => ok(undefined); }), held = new Promise((ok) => { go = () => ok(undefined); });
+  td = make({ fetchImpl: async (u, o) => { const r = await fetch(u, o); if (second(o)) { await new Promise((ok) => setTimeout(ok, 50)); sent(); await held; } return r; } });
+  td.prepare(td.view().sets[0].id); await out;
+  const next = make(); assert.deepEqual(listed(next), [['left', [[idOf('Eve 1'), false, 'name: Eve 1, email: e1@x'], [null, true, 'name: Eve 2, email: e2@x']]]]);
+  go(); await td.idle(); assert.deepEqual(listed(td), [['ready', [[idOf('Eve 1'), false, 'name: Eve 1, email: e1@x'], [idOf('Eve 2'), false, 'name: Eve 2, email: e2@x']]]]); assert.ok(!('open' in td.view().batches[0]));
+});
+
 test('a run that the stop of the app cut off: what it had created is listed after the start', { timeout: 60000 }, async () => {
   const { spawn } = require('child_process'), port = require('./port').port();
   const run = '20270102100000-ab12', work = path.join(dir, 'runs', 'work', run), line = (x) => JSON.stringify(x) + '\n';

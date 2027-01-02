@@ -95,31 +95,42 @@ test('step limit stops a loop that never ends', async () => {
 });
 
 test('near a limit of time or steps the agent is told to finish, so what it found is reported and not lost', async () => {
-  // A model that goes on checking until it is told to stop; every answer takes 150 ms.
-  const until = (told, end) => { let n = 0; return (j) => { const last = JSON.stringify(j.messages.at(-1)); n++; return { delay: 150, ...(told.test(last) ? end : anth([{ type: 'tool_use', id: 't' + n, name: 'mcp__fake__echo', input: { text: 'again' } }], 'tool_use')) }; }; };
+  // A run of 1,000 seconds on a clock of its own: every answer moves it on. What the computer really needs does not count.
+  const clock = Date.now, limit = 1000000; let ahead = 0, told = 0; Date.now = () => clock() + ahead;
+  // A model that goes on checking until it is told to stop.
+  const until = (words, end, takes = 40000) => { let n = 0; ahead = told = 0; return (j) => {
+    const now = words.test(JSON.stringify(j.messages.at(-1))); if (now && !told) told = ahead;
+    n++; ahead += takes; return now ? end : anth([{ type: 'tool_use', id: 't' + n, name: 'mcp__fake__echo', input: { text: 'again' } }], 'tool_use');
+  }; };
   const report = anth([{ type: 'text', text: 'STATUS: FAILED\nseven characters are accepted' }], 'end_turn');
-  const said = [], onStatus = (t) => said.push(t);
-  script = until(/Time notice from Flawtrace/, report);
-  const obeys = await run({ timeoutMs: 4000, onStatus });
-  assert.equal(obeys.error, null); assert.equal(obeys.timedOut, false); assert.equal(obeys.stopReason, 'end_turn');
-  assert.match(obeys.lastText, /seven characters are accepted/); assert.equal(obeys.early, 'time');
-  assert.match(said.join('\n'), /Time of this run at \d+% \(.* of 0\.1 min\): asking the agent to wrap up/);
-  // One that does not listen gets one last turn, in which its tools are not run.
-  script = until(/The time of this run is almost up/, anth([{ type: 'text', text: 'STATUS: FAILED\nlate report' }, { type: 'tool_use', id: 'z', name: 'mcp__fake__echo', input: { text: 'more' } }], 'tool_use'));
-  const uses = [];
-  const deaf = await run({ timeoutMs: 4000, onToolUse: (t) => uses.push(t.id) });
-  assert.equal(deaf.error, null); assert.match(deaf.lastText, /late report/); assert.equal(deaf.early, 'time'); assert.equal(deaf.budgetStop, false); assert.ok(!uses.includes('z'));
-  // The same at the last step.
-  script = until(/This is the last step of this run/, report);
-  const steps = await run({ maxSteps: 4 });
-  assert.equal(steps.error, null); assert.equal(steps.steps, 4); assert.equal(steps.early, 'steps'); assert.match(steps.lastText, /seven characters/);
-  // A slow model needs more of its time for the report: told after 60% of the time instead of 85%.
-  const at = Date.now(); let told = 0;
-  script = ((f) => (j) => { if (!told && /Time notice/.test(JSON.stringify(j.messages.at(-1)))) told = Date.now() - at; return { ...f(j), delay: 700 }; })(until(/Time notice from Flawtrace/, report));
-  assert.equal((await run({ timeoutMs: 5000 })).early, 'time');
-  assert.ok(told >= 2800 && told < 4250, 'told after ' + told + ' ms');
-  script = [anth([{ type: 'text', text: 'ok' }], 'end_turn')];
-  assert.equal((await run({})).early, '');
+  const late = anth([{ type: 'text', text: 'STATUS: FAILED\nlate report' }, { type: 'tool_use', id: 'z', name: 'mcp__fake__echo', input: { text: 'more' } }], 'tool_use');
+  try {
+    const said = [], onStatus = (t) => said.push(t);
+    script = until(/Time notice from Flawtrace/, report);
+    const obeys = await run({ timeoutMs: limit, onStatus });
+    assert.equal(obeys.error, null); assert.equal(obeys.timedOut, false); assert.equal(obeys.stopReason, 'end_turn');
+    assert.match(obeys.lastText, /seven characters are accepted/); assert.equal(obeys.early, 'time');
+    assert.match(said.join('\n'), /Time of this run at 8\d% \(15 of 17 min\): asking the agent to wrap up/);
+    // One that does not listen gets one last turn, in which its tools are not run. Its report is there before the time is
+    // up, also when one turn takes a good part of the time, as with a model on a computer without a graphics card.
+    for (const share of [0.01, 0.04, 0.09, 0.13, 0.19]) {
+      const uses = []; script = until(/The time of this run is almost up/, late, limit * share);
+      const deaf = await run({ timeoutMs: limit, onToolUse: (t) => uses.push(t.id) });
+      assert.equal(deaf.error, null); assert.match(deaf.lastText, /late report/); assert.equal(deaf.early, 'time'); assert.equal(deaf.budgetStop, false); assert.ok(!uses.includes('z'));
+      assert.deepEqual([deaf.messages.at(-1).role, deaf.messages.at(-1).results.map((x) => x.id)], ['tool', ['z']], 'its last call has an answer, so the conversation can go on');
+      assert.equal(Math.round(deaf.slowest / 1000), limit * share / 1000);
+      assert.ok(ahead <= limit && ahead > limit * 0.7, `a turn of ${share * 100}% of the time: the report came after ${ahead / limit * 100}%`);
+    }
+    // The same at the last step.
+    script = until(/This is the last step of this run/, report, 0);
+    const steps = await run({ maxSteps: 4 });
+    assert.equal(steps.error, null); assert.equal(steps.steps, 4); assert.equal(steps.early, 'steps'); assert.match(steps.lastText, /seven characters/);
+    // A slow model needs more of its time for the report: told after 60% of the time instead of 85%.
+    script = until(/Time notice from Flawtrace/, report, limit * 0.14);
+    assert.equal((await run({ timeoutMs: limit })).early, 'time'); assert.ok(told >= limit * 0.5 && told < limit * 0.7, 'told after ' + told + ' ms');
+    script = [anth([{ type: 'text', text: 'ok' }], 'end_turn')];
+    assert.equal((await run({})).early, '');
+  } finally { Date.now = clock; }
 });
 
 test('token limit stops the run', async () => {

@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-report-'));
 // Before the modules: never the settings of this computer.
-Object.assign(process.env, { QA_DATA_DIR: dir, QA_SOURCES_FILE: path.join(dir, 'sources.json'), QA_VERIFIER: '0' });
+Object.assign(process.env, { QA_DATA_DIR: dir, QA_SOURCES_FILE: path.join(dir, 'sources.json'), QA_VERIFIER: '0', QA_AGENT_MAX_STEPS: '12' });
 fs.mkdirSync(path.join(dir, 'runs', 'work'), { recursive: true });
 fs.mkdirSync(path.join(dir, 'specs'), { recursive: true });
 fs.writeFileSync(path.join(dir, 'specs', 'shop.json'), JSON.stringify({ openapi: '3.0.0', info: { title: 'Shop' }, paths: { '/orders': { get: { operationId: 'getOrders', summary: 'All orders', responses: { 200: { description: 'ok' } } } } } }));
@@ -25,10 +25,11 @@ before(async () => {
       r.setHeader('content-type', 'application/json');
       if (q.url === '/orders') return r.end(JSON.stringify([{ id: 41, total: 12 }]));
       seen.push(JSON.parse(raw));
-      const x = script.shift();
+      const x = typeof script === 'function' ? script(text(seen.at(-1).messages.at(-1))) : script.shift();
       if (!x) { r.statusCode = 400; return r.end('{"error":{"message":"script exhausted"}}'); }
+      if (x === 'silence') return; // no answer at all
       const call = typeof x === 'object';
-      r.end(JSON.stringify({ choices: [{ finish_reason: call ? 'tool_calls' : 'stop', message: { content: call ? null : x, ...(call ? { tool_calls: [{ id: 'k' + seen.length, type: 'function', function: { name: x.tool, arguments: JSON.stringify(x.input) } }] } : {}) } }], usage: { prompt_tokens: 1e5, completion_tokens: 10 } }));
+      r.end(JSON.stringify({ choices: [{ finish_reason: call ? 'tool_calls' : 'stop', message: { content: call ? x.says || null : x, ...(call ? { tool_calls: [{ id: 'k' + seen.length, type: 'function', function: { name: x.tool, arguments: JSON.stringify(x.input) } }] } : {}) } }], usage: { prompt_tokens: 1e5, completion_tokens: 10 } }));
     });
   });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -93,6 +94,52 @@ test('own key or local model: a run that ended because its token budget was used
     assert.equal(meta.status, 'failed'); assert.match(said, /asking the agent for its final answer/);
     assert.match(meta.error, /the token budget of this run was used up \(90,000 tokens\)/);
   } finally { local({ budget: { runTokens: 2000000 } }); }
+});
+
+/** Every call has its answer right after it, and no message of the user follows such an answer: a model refuses the conversation otherwise. */
+const whole = (messages) => messages.every((m, i) => (!m.tool_calls || m.tool_calls.every((c, n) => (messages[i + 1 + n] || {}).tool_call_id === c.id)) && !(m.role === 'user' && messages[i - 1].role === 'tool'));
+
+test('own key or local model at the limit of time: asked for its report only, it cannot use the whole time once more', async () => {
+  // A run of 20 minutes on a clock of its own; every answer takes 3 of them. A weak model goes on testing whatever it is told.
+  const clock = Date.now, turn = 3 * 60000; let ahead = 0; Date.now = () => clock() + ahead; process.env.QA_RUN_LIMIT_MIN = '20';
+  try {
+    for (const says of ['I will call the list once more.', '']) { // what comes with its last call: some words, or nothing at all
+      let lasts = 0; ahead = 0; seen = [];
+      script = (last) => { ahead += turn; return /No tool runs any more\. .* It starts with the line "STATUS: "/.test(last) && ++lasts === 2 ? report('The order 41 has the total 12 [c1].') : { ...READ, says }; };
+      const { meta, said } = await finished();
+      assert.equal(meta.status, 'done', meta.error); assert.equal(meta.reportStatus, 'SUKCES'); assert.match(meta.report, /order 41 has the total 12/);
+      assert.match(meta.endedEarly, /the time limit of 20 min/); assert.equal(said.match(/Finished early, near a limit/g).length, 1);
+      assert.match(said, says ? /no report in the agreed form\. Asking/ : /Time limit of 20 min reached\. Asking the agent for its report/);
+      assert.equal(seen.length, 8, 'six turns of the run, and two for the report'); assert.equal(ahead, 24 * 60000);
+      assert.ok(seen.every((x) => whole(x.messages)));
+    }
+    // It stopped too soon and goes on for the rest of the time: the report says that it was cut short.
+    ahead = 0; seen = []; let first = true;
+    script = (last) => { ahead += turn; if (first) { first = false; return 'I have looked at the order.'; } return /No tool runs any more/.test(last) ? report('The order 41 has the total 12 [c1].') : READ; };
+    const late = await finished();
+    assert.equal(late.meta.status, 'done', late.meta.error); assert.match(late.meta.endedEarly, /the time limit of 20 min/); assert.ok(ahead <= 20 * 60000);
+    // Still no report: the run has failed, and it says at which limit.
+    ahead = 0; script = () => { ahead += turn; return READ; };
+    const { meta } = await finished();
+    assert.equal(meta.status, 'failed'); assert.match(meta.error, /^Stopped after 20 min \(time limit, QA_RUN_LIMIT_MIN\)$/); assert.ok(!meta.endedEarly);
+  } finally { Date.now = clock; delete process.env.QA_RUN_LIMIT_MIN; }
+});
+
+test('own key or local model: a turn that the limit of time cuts off does not take the run with it', async () => {
+  process.env.QA_RUN_LIMIT_MIN = '0.03';
+  try {
+    script = [READ, 'silence', report('The order 41 has the total 12 [c1].')];
+    const { meta, said } = await finished();
+    assert.equal(meta.status, 'done', meta.error); assert.match(meta.report, /order 41 has the total 12/); assert.ok(meta.endedEarly);
+    assert.match(said, /Time limit of 0 min reached\. Asking the agent for its report/); assert.match(text(seen[2].messages.at(-1)), /^THE TIME OF THIS RUN IS UP/); assert.ok(whole(seen[2].messages));
+  } finally { delete process.env.QA_RUN_LIMIT_MIN; }
+});
+
+test('own key or local model at the limit of steps: what it found until then is reported', async () => {
+  script = (last) => (/THE TIME OF THIS RUN IS UP/.test(last) ? report('The order 41 has the total 12 [c1].') : READ);
+  const { meta, said } = await finished();
+  assert.equal(seen.length, 13); assert.equal(meta.status, 'done', meta.error); assert.match(meta.report, /order 41 has the total 12/);
+  assert.match(said, /Step limit reached\. Asking the agent for its report/); assert.match(meta.endedEarly, /the step limit of a run/);
 });
 
 test('an interrupted run says why and needs no report', async () => {

@@ -1468,6 +1468,7 @@ function listenWithRetry(srv, port, host, cb, triesLeft = 15, optional = false) 
 }
 
 for (const r of loadAll()) { keepLeftovers(r); persist(r); } // what a run had created before the app stopped
+defects.recover(); // and what a retest had
 // A run that a crash cut off may have left the time of the application moved.
 clocks.restore(sources.read(), clocks.markFile(DATA_DIR)).then((why) => { if (why) console.error('The time of the application could not be set back: ' + why); });
 fullTests.start(Number(process.env.QA_TICK_MS) || 3000);

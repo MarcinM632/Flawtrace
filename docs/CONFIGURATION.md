@@ -23,7 +23,7 @@ local install needs none of them. The hosted deployment (gateway, billing, mail)
 | Variable | Default | What it does |
 |---|---|---|
 | `QA_MAX_PARALLEL_RUNS` | 3 | Agent runs at the same time on this machine; the rest wait in a queue and the run's log shows its place. Each run with a browser takes about 0.5–1 GB. Raise it on a large machine, `0` = no limit. Hosted, the gateway's own limits apply instead. |
-| `QA_RUN_LIMIT_MIN` | per agent: Test design 60, Pentest 60, Static/Planning/Analysis 50, Implementation 40, QA MCP/Execution 30, Autotests/UI Tests 20, Completion 15 | Hard time limit of one run, in minutes, for every agent at once. Near it the agent is told to finish, so the run still ends with a report on what it checked; a run on Claude Code that is stopped at the limit is asked once for its report. |
+| `QA_RUN_LIMIT_MIN` | per agent: Test design 60, Pentest 60, Static/Planning/Analysis 50, Implementation 40, QA MCP/Execution 30, Autotests/UI Tests 20, Completion 15 | Hard time limit of one run, in minutes, for every agent at once. Near it the agent is told to finish, so the run still ends with a report on what it checked. A run on Claude Code or on an API key that reaches the limit without one is asked for it once: this takes a few minutes more, at most half of the limit with a slow local model. |
 | `QA_AGENT_MAX_STEPS` | 150 | Turns of one run of the built-in agent loop (API providers). Near the limit the agent is told to finish and report. |
 | `QA_VERIFIER_LIMIT_MIN` | 15 | Time limit of the finding verifier. |
 | `MCP_TOOL_TIMEOUT` | 30 min | Time limit of one MCP tool call. |

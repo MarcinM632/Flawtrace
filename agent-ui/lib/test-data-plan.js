@@ -336,10 +336,14 @@ function leftovers(entries, endpoints) {
   const unsure = open.flatMap((c) => {
     const a = c.args || {}, r = ix.creates.get(endpoints.find((e) => e.name === c.endpoint) || match(endpoints, String(a.method || '').toUpperCase(), String(a.path || '').split('?')[0]));
     if (!r || !ix.item(r, 'delete')) return [];
-    const data = about(a.body);
-    return [{ step: r.name, id: null, del: null, read: null, unsure: true, about: data, why: `No answer came to its creation, so it may be there or not. Look for it in the application${data ? ` (${data})` : ''}, then take this off the list.` }];
+    return [unanswered({ step: r.name, about: about(a.body) })];
   });
   return [...left.values(), ...unsure].slice(-500);
 }
 
-module.exports = { MAX_COUNT, PLACE, SESSION, about, addresses, bodyFrom, check, draft, fill, goodId, idOf, index, isNew, leftovers, match, pathProblem, placeholders, where };
+/** A record whose creation got no answer. Nobody knows its id, so the app never deletes it by guess. */
+function unanswered(r) {
+  return { ...r, id: null, del: null, read: null, unsure: true, why: `No answer came to its creation, so it may be there or not. Look for it in the application${r.about ? ` (${r.about})` : ''}, then take this off the list.` };
+}
+
+module.exports = { MAX_COUNT, PLACE, SESSION, about, addresses, bodyFrom, check, draft, fill, goodId, idOf, index, isNew, leftovers, match, pathProblem, placeholders, unanswered, where };

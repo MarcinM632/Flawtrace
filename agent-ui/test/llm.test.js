@@ -54,6 +54,14 @@ test('each provider sends its own request shape with the user key and reads text
   r = await llm.complete('SYS', 'IN'); assert.equal(r.text, 'O-OK');
 });
 
+test('OpenAI format: a message of the user comes only after one of the assistant, as some local models refuse any other order', async () => {
+  const messages = [{ role: 'user', text: 'Check it.' }, { role: 'assistant', text: '', calls: [{ id: 'c1', name: 'read', input: {} }] }, { role: 'tool', results: [{ id: 'c1', name: 'read', text: 'HTTP 200' }] }, { role: 'user', text: 'Finish.' }, { role: 'user', text: 'Write your report.' }];
+  await require('../lib/llm/chat').chatTurn({ provider: 'openai-compatible', model: 'local', baseUrl: base, system: 'SYS', messages, tools: [] });
+  const sent = seen.at(-1).body.messages;
+  assert.deepEqual(sent.map((m) => m.role), ['system', 'user', 'assistant', 'tool', 'assistant', 'user', 'assistant', 'user']);
+  assert.equal(sent.at(-1).content, 'Write your report.'); assert.equal(messages.length, 5, 'the conversation itself stays as it is');
+});
+
 test('the key is never returned and never appears in an error', async () => {
   llm.update({ provider: 'anthropic', model: 'm1', baseUrl: base, key: 'bad' });
   const v = llm.view();

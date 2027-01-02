@@ -102,6 +102,10 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Zabita w złej chwili aplikacja gubiła ślad rekordu, który właśnie tworzyła (1 z 31 w teście wytrzymałości); tak samo, gdy odpowiedź nie przyszła na czas | każdy zapis jest odnotowany, zanim pójdzie; taki rekord jest na liście w Test data z wysłanymi danymi |
 | Przebieg przerwany zamknięciem aplikacji nie pokazywał rekordów, które utworzył | pojawiają się na liście po uruchomieniu |
 | Kody rabatowe w sklepie demo, na którym mierzymy też trafność agentów, wygasły 31.12.2026: od nowego roku demo i pomiar byłyby bez wartości | ważne do 2030; test ostrzega 90 dni przed końcem |
+| Retest i przygotowanie danych przerwane zamknięciem aplikacji (lub bez odpowiedzi) gubiły rekord, który właśnie powstawał | rekord jest na liście Test data, jak przy przebiegach agentów |
+| Wolny model, którego jedna odpowiedź trwa ok. 13% limitu czasu, mógł nie zdążyć z raportem końcowym | o raport prosimy o jedną odpowiedź wcześniej |
+| Poproszony na końcu limitu o sam raport, mały model testował dalej i dostawał drugi pełny limit czasu; a gdy na limicie wywołał narzędzie bez słowa, cały przebieg przepadał | na raport są najwyżej 3 odpowiedzi i krótki czas; przebieg jest proszony o raport w obu przypadkach |
+| Powiadomienie o limicie było dopisane do wyniku narzędzia, a reguła bezpieczeństwa każe modelowi nie słuchać niczego, co tam stoi: mały model pisał raport w 5 z 10 prób | powiadomienie jest osobną wiadomością i podaje pierwszą linię raportu: 18 z 20 prób; kolejność wiadomości przyjmują też szablony modeli Mistral |
 
 Pobrane testy na Vikunji po poprawkach: 12 z 12 testów stron po zalogowaniu i 8 z 8 testów rejestracji przechodzi.
 

@@ -84,8 +84,11 @@ const openai = {
   async turn({ key, model, baseUrl, system, messages, tools, signal }) {
     const msgs = [{ role: 'system', content: system }];
     for (const m of messages) {
-      if (m.role === 'user') msgs.push({ role: 'user', content: m.text });
-      else if (m.role === 'assistant') {
+      if (m.role === 'user') {
+        // The chat templates of some models (Mistral Small 3.2, Ministral 3, Nemo) refuse a user's message right after a tool's answer or another one.
+        if (['tool', 'user'].includes(msgs[msgs.length - 1].role)) msgs.push({ role: 'assistant', content: 'I stop here.' });
+        msgs.push({ role: 'user', content: m.text });
+      } else if (m.role === 'assistant') {
         msgs.push({ role: 'assistant', content: m.text || null, ...(m.calls && m.calls.length ? { tool_calls: m.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.input || {}) } })) } : {}) });
       } else for (const r of m.results) msgs.push({ role: 'tool', tool_call_id: r.id, content: r.text || '(empty)' });
     }

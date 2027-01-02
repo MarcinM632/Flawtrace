@@ -120,6 +120,25 @@ test('a retest deletes what it made, and nothing else', async () => {
   mode.fixed = true; r = await s.retest(d.id); assert.equal(r.lastResult, 'not reproduced', r.retests[0].why); assert.equal(r.state, 'fixed'); assert.deepEqual(names(), ['Bob one']);
 });
 
+test('a retest that the stop of the app cut off: what it had made is on the list after the start', async () => {
+  const calls = await run(), lock = { tryAcquire: () => () => {}, current: () => null }, api = { baseUrl: base };
+  for (const [at, want] of [['PUT', [null, true]], ['POST', ['id', false]]]) { // the link itself, and the sign-in after it
+    const own = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-rv-')), logs = path.join(own, 'repeat-calls'), had = new Set(db.keys());
+    let went = () => {}, stop = (_) => {}; const gone = new Promise((ok) => { went = () => ok(undefined); }), cut = new Promise((_, no) => { stop = no; }); cut.catch(() => {});
+    const testData = create({ dataDir: own, api: () => api, docs: () => [], endpoints: () => EPS, lock });
+    const store = (fetchImpl) => D.create({ dataDir: own, testData, fetchImpl, sources: { read: () => ({ api }), jiraRest: () => false }, runMeta: () => ({ id: 'r1' }), callsOf: () => calls, endpoints: () => eps });
+    const first = store(async (u, o) => { const r = await fetch(u, o); if (o && o.method === at) { went(); await cut; } return r; });
+    const [d] = first.fromCase({ id: 'c', ticket: 'VIK-1', options: { url: '' }, stages: { api: { runId: 'r1' }, ui: {} }, confirm: { items: [{ id: 'api:1', layer: 'api', ...TEXT, evidence: [{ ref: 'c1' }, { ref: 'c3' }], decision: 'defect' }] } });
+    const result = first.retest(d.id); await gone;
+    fs.writeFileSync(path.join(logs, 'c.jsonl'), ''); // the repeats of a Full test have a log of their own, and it stays
+    const next = store(fetch); next.recover(); next.recover();
+    const made = [...db.keys()].find((k) => !had.has(k)), b = testData.view().batches;
+    assert.deepEqual(b.map((x) => [x.name, x.base, x.records.map((r) => [r.id, !!r.unsure])]), [['Calls of a retest that was cut off', base, [[want[0] && made, want[1]]]]], at);
+    assert.deepEqual(fs.readdirSync(logs), ['c.jsonl']);
+    stop(new Error('stopped')); await result;
+  }
+});
+
 test('an environment busy with another run does not hold the result of a retest', { timeout: 20000 }, async () => {
   const calls = await run(); let tidied = 0;
   const testData = { addRun: () => {}, tidy: () => { tidied++; return new Promise(() => {}); } };

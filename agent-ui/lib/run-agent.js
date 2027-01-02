@@ -645,6 +645,9 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     meta.endedEarly = why === 'time' ? `the time limit of ${limitMin} min (QA_RUN_LIMIT_MIN)` : why === 'steps' ? 'the step limit of a run (QA_AGENT_MAX_STEPS)' : 'the token budget of a run';
     emit(r, { type: 'status', text: `Finished early, near a limit: ${meta.endedEarly}. The report covers what was checked until then.` });
   };
+  // The limits of a pass that only writes the report: a few turns, and not the whole time of a run once more. A slow model
+  // has to read the whole conversation again and needs a multiple of its turns.
+  const lastWords = (res) => ({ steps: 3, ms: Math.max(3 * 60000, Math.min(10 * 60000, runLimitMs(agent.mode) * 0.2), Math.min(runLimitMs(agent.mode) * 0.5, (res.slowest || 0) * 2.5)) });
   const launchCli = (promptText, extraArgs = [], limitMs = runLimitMs(agent.mode)) => {
     const out = { spawnError: null, done: null };
     let proc;
@@ -791,16 +794,16 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     if (agent.absDir) return '';
     try { return fs.readFileSync(path.join(cwd, 'CLAUDE.md'), 'utf8').trim() + '\n\n'; } catch (_) { return ''; }
   };
-  // The conversation of the first pass, for the one correction turn: { messages, from, spent }, or null when it cannot go on.
+  // The conversation of the first pass, for a correction or a missing report: { messages, from, spent }, or null when it cannot go on.
   let talk = /** @type {any} */ (null);
-  const launchApi = (promptText, more = null) => {
+  const launchApi = (promptText, more = null, limits = {}) => {
     const out = { spawnError: null, done: null };
     const pendingApi = new Map(), budget = (runner.budget && runner.budget.runTokens) || Infinity;
     if (!more) emit(r, { type: 'status', text: `Running on your own API key: ${runner.label} / ${runner.provider.model} (agent loop)` });
     out.done = runLoop({
       provider: runner.provider, fallbacks: runner.fallbacks || [], ...(more ? { history: more.messages, from: more.from } : {}), maxTokens: Math.max(1, budget - (more ? more.spent : 0)), system: ownInstruction() + sysFor(agent.mode), prompt: promptText, mcpServers: acpServers || {}, cwd,
       env: { QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/') },
-      ...apiTools(), allow: toolsFor(agent.mode), timeoutMs: runLimitMs(agent.mode),
+      ...apiTools(), allow: toolsFor(agent.mode), timeoutMs: limits.ms || runLimitMs(agent.mode), maxSteps: limits.steps, firstLine: agent.mode === 'autotest' ? '' : 'STATUS: ',
       isCancelled: () => meta.status === 'cancelled' || !!r.uiAbort,
       onStatus: (text) => emit(r, { type: 'status', text }),
       onToolUse: (t) => {
@@ -822,11 +825,13 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
       if (res.provider) meta.provider = res.provider;
       if (res.shortContext) meta.shortContext = res.shortContext;
       const spent = (more ? more.spent : 0) + spentOf(res.usage);
-      talk = res.stopReason === 'end_turn' && !res.error && !res.budgetStop && spent < budget ? { messages: res.messages, from: res.providerIndex, spent } : null;
+      const outOf = res.stopReason === 'max_time' ? 'time' : res.stopReason === 'max_steps' ? 'steps' : '';
+      talk = ((res.stopReason === 'end_turn' && !res.error) || res.timedOut || outOf) && !res.cancelled && !res.budgetStop && spent < budget ? { messages: res.messages, from: res.providerIndex, spent } : null;
       if (res.budgetStop) meta.budgetStop = true;
-      if (res.early && !more && !res.timedOut && !res.cancelled) endedEarly(res.early);
-      return res;
+      if (res.early && !more && !res.timedOut && !res.cancelled && !outOf) endedEarly(res.early);
+      return { ...res, outOf };
     }).then((res) => ({
+      outOf: res.outOf, slowest: res.slowest, early: res.early,
       // The price from the provider's token counts (lib/llm/prices.js); null when a model in the run has no known price.
       lastText: res.lastText, finalText: res.lastText || res.text, cost: res.usage.usdUnknown ? null : Math.round((res.usage.usd || 0) * 1e4) / 1e4, costUnknownReason: res.usage.usdUnknown ? 'no published price for this model' : '',
       usage: { input_tokens: res.usage.input - res.usage.cached, output_tokens: res.usage.output, cache_read_input_tokens: res.usage.cached }, turns: res.steps,
@@ -837,7 +842,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
   // No way to run this agent on the chosen provider (no key, or an agent that needs a shell on a hosted deployment).
   const launchUnsupported = () => ({ spawnError: null, done: Promise.resolve({ lastText: '', finalText: runner.note, cost: null, usage: null, turns: null, timedOut: false, isError: true, stderr: runner.note, sessionId: null, code: 1 }) });
   // Język raportów: dyrektywa także na końcu zlecenia, bo zlecenie (późniejsze) mówi „Cały wynik po angielsku”.
-  const launch = (promptText, extraArgs = [], /** @type {number|undefined} */ limitMs = undefined) => (promptText = promptText + require('./llm').languageDirective(), runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText, extraArgs[0] === '--resume' ? talk : null) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs, limitMs));
+  const launch = (promptText, extraArgs = [], /** @type {{ ms?: number, steps?: number }} */ limits = {}) => (promptText = promptText + require('./llm').languageDirective(), runner.kind === 'acp' ? launchAcp(promptText) : runner.kind === 'api' ? launchApi(promptText, extraArgs[0] === '--resume' ? talk : null, limits) : runner.kind === 'unsupported' ? launchUnsupported() : launchCli(promptText, extraArgs, limits.ms));
 
   // Audyt raportu przez apkę (lib/report-format.js): QA MCP kontra log wywołań, Analyses / Test design kontra pobrany kod.
   // Gdy coś się nie zgadza, ta sama sesja dostaje jedną turę korekty; to, czego agent nie poprawi, zostaje w meta.audit.
@@ -958,7 +963,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
     } catch (e) { meta.audit = { checked: null, issues: [], error: String(e && e.message || e) }; }
   };
 
-  const first = launch(prompt);
+  const since = Date.now(), first = launch(prompt);
   if (first.spawnError) {
     // Bez tego run zostawał w pamięci jako "running" na zawsze, a UI dostawało gołe 500.
     meta.status = 'failed'; meta.error = 'Could not start claude: ' + first.spawnError.message; finish(r);
@@ -973,21 +978,22 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       if (res.costUnknownReason) meta.costUnknown = true; // an API key on a model with no known price
       if (meta.status === 'cancelled') { addUsage(meta, res); return finish(r); }
       if (r.uiAbort) { meta.status = 'failed'; meta.error = r.uiAbort; meta.costUsd = res.cost; addUsage(meta, res); return finish(r); }
-      if (res.timedOut) {
+      if (res.timedOut || (res.outOf && res.sessionId && agent.mode !== 'autotest')) {
         addUsage(meta, res);
+        const out = res.outOf || 'time';
         // The process is stopped, its session is not lost: it is asked once for the report, so that what it found is kept.
         let late = null;
         if (res.sessionId && agent.mode !== 'autotest') {
-          emit(r, { type: 'status', text: `Time limit of ${limitMin} min reached. Asking the agent for its report on what it has done…` });
-          late = await launch(timeUpPrompt(agent.mode), ['--resume', res.sessionId], Math.max(3 * 60000, Math.min(10 * 60000, runLimitMs(agent.mode) * 0.2))).done;
+          emit(r, { type: 'status', text: `${out === 'steps' ? 'Step limit' : `Time limit of ${limitMin} min`} reached. Asking the agent for its report on what it has done…` });
+          late = await launch(timeUpPrompt(agent.mode), ['--resume', res.sessionId], lastWords(res)).done;
           if (meta.status === 'cancelled') { addUsage(meta, late); return finish(r); }
         }
         if (!late || late.spawnError || late.isError || late.timedOut || !extractReport(late.finalText || late.lastText || '').report) {
           if (late) addUsage(meta, late);
-          meta.status = 'failed'; meta.error = `Stopped after ${limitMin} min (time limit, QA_RUN_LIMIT_MIN)`; meta.costUsd = res.cost; return finish(r);
+          meta.status = 'failed'; meta.error = out === 'steps' ? 'Stopped at the step limit of a run (QA_AGENT_MAX_STEPS)' : `Stopped after ${limitMin} min (time limit, QA_RUN_LIMIT_MIN)`; meta.costUsd = res.cost; return finish(r);
         }
-        res = { ...late, cost: null, sessionId: late.sessionId || res.sessionId }; // the price of the first part is unknown, so that of the run is too
-        endedEarly('time');
+        res = { ...late, cost: res.cost != null && late.cost != null ? res.cost + late.cost : null, sessionId: late.sessionId || res.sessionId }; // a part that was killed has no price, so the run has none
+        endedEarly(out);
       }
       meta.finalText = res.finalText;
       meta.costUsd = res.cost;
@@ -1000,12 +1006,13 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       const noReport = () => !report && !/PRZERWANO/i.test(status || '') && agent.mode !== 'autotest' && !meta.error;
       if (noReport() && res.sessionId) {
         emit(r, { type: 'status', text: 'The answer has no report in the agreed form. Asking the agent for it…' });
-        const again = await launch(missingReportPrompt(agent.mode), ['--resume', res.sessionId]).done;
+        // Near a limit there is only the report to write; an agent that stopped too soon may use the rest of the time.
+        const last = lastWords(res), again = await launch(missingReportPrompt(agent.mode), ['--resume', res.sessionId], meta.endedEarly ? last : { ms: Math.max(last.ms, runLimitMs(agent.mode) - (Date.now() - since)) }).done;
         if (again && again.cost) meta.costUsd = (meta.costUsd || 0) + again.cost;
         addUsage(meta, again);
         if (meta.status === 'cancelled') return finish(r);
         const x = extractReport((again && (again.finalText || again.lastText)) || '');
-        if (x.report || /PRZERWANO/i.test(x.status || '')) { report = x.report; status = x.status; meta.finalText = again.finalText || again.lastText; if (again.sessionId) res.sessionId = again.sessionId; }
+        if (x.report || /PRZERWANO/i.test(x.status || '')) { report = x.report; status = x.status; meta.finalText = again.finalText || again.lastText; if (again.sessionId) res.sessionId = again.sessionId; if (again.early && !meta.endedEarly) endedEarly(again.early); }
       }
       if (noReport()) {
         meta.error = 'The agent gave no report in the agreed form, so this run has no result.'

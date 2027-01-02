@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { encode, howOf, withBody } = require('./schema');
+const { notTaken } = require('./sent-calls');
 const plan = require('./test-data-plan');
 
 const AT_ONCE = 5, KEEP_SETS = 100, KEEP_BATCHES = 60, TIMEOUT = 30000;
@@ -16,7 +17,9 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   /** @type {{ sets: any[], batches: any[] }} */
   let data = { sets: [], batches: [] };
   try { const d = JSON.parse(fs.readFileSync(file, 'utf8')); data = { sets: Array.isArray(d.sets) ? d.sets : [], batches: Array.isArray(d.batches) ? d.batches : [] }; } catch (_) { /* none yet */ }
-  for (const b of data.batches) if (['preparing', 'cleaning'].includes(b.status)) { b.status = 'left'; b.error = 'The app was restarted before this was finished.'; }
+  /** The creations of a batch that went out and got no answer go on its list as records that may be there. */
+  const unanswered = (batch) => { for (const o of batch.open || []) batch.records.push(plan.unanswered(o)); delete batch.open; };
+  for (const b of data.batches) if (['preparing', 'cleaning'].includes(b.status)) { unanswered(b); b.status = 'left'; b.error = 'The app was restarted before this was finished.'; }
   const save = () => require('./safe-write').safeWrite(file, JSON.stringify(data));
   /** @type {any} */
   let live = null; // { batch, stop }
@@ -41,10 +44,11 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       const say = hide(a, text).replace(/\s+/g, ' ').trim().slice(0, 300);
       return { status: res.status, ok: res.status >= 200 && res.status < 300, json, location: res.headers.get('location') || '', say: `${res.status}${say ? ': ' + say : ''}` };
     } catch (e) {
-      const why = e && e.name === 'TimeoutError' ? `no answer in ${TIMEOUT / 1000} s` : String((e && e.cause && e.cause.code) || (e && e.message) || e);
-      return { status: 0, ok: false, json: null, location: '', say: why };
+      const why = e && e.name === 'TimeoutError' ? `no answer in ${TIMEOUT / 1000} s` : `no answer (${(e && e.cause && e.cause.code) || (e && e.message) || e})`;
+      return { status: 0, ok: false, json: null, location: '', say: why, lost: !notTaken(e) }; // lost: it may have been carried out
     }
   }
+  const told = (res) => (res.status ? 'answered ' : 'got ') + res.say;
   /** Runs fn for every item, a few at a time; after an error or a stop nothing new starts. */
   async function pool(items, fn, stopped = () => false, atOnce = AT_ONCE) {
     let i = 0, failed = null;
@@ -74,8 +78,11 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       const del = r && ix.item(r, 'delete'), got = /** @type {any[]} */ ([]);
       await pool(Array.from({ length: s.count }, (_, i) => i + 1), async (n) => {
         const at = plan.fill(s.path, { n, tag: batch.tag, ids }, true), body = plan.fill(s.body, { n, tag: batch.tag, ids });
+        const open = r ? { step: s.name, n, about: plan.about(body) } : null; // written down before it goes: the app may stop before the answer
+        if (open) { batch.open.push(open); save(); }
         const res = await call(a, s.method, at, body, e);
-        if (!res.ok) throw new Error(`Step "${s.name}": ${s.method} ${at.slice(0, 120)} answered ${res.say}`.replace('answered no answer', 'got no answer'));
+        if (open && !res.lost) batch.open.splice(batch.open.indexOf(open), 1);
+        if (!res.ok) throw new Error(`Step "${s.name}": ${s.method} ${at.slice(0, 120)} ${told(res)}`);
         if (r) {
           const id = plan.idOf(res.json, { name: r.name, param: del ? del.param : '', location: res.location });
           const where = id === undefined ? { del: null, read: null } : plan.addresses(ix, e, at, id, body);
@@ -101,7 +108,7 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
       if (!r.del) { r.why = r.id === null ? 'The answer to its creation had no id, so it cannot be deleted from here.' : 'The API has no way to delete it.'; if (r.read) { const g = await call(a, 'GET', r.read); if (g.status === 404 || g.status === 410) r.gone = true; } return; }
       const d = await call(a, 'DELETE', r.del);
       const absent = d.status === 404 || d.status === 410;
-      if (!d.ok && !absent) { r.why = `DELETE answered ${d.say}`; return; }
+      if (!d.ok && !absent) { r.why = `DELETE ${told(d)}`; return; }
       const g = r.read ? await call(a, 'GET', r.read) : null;
       if (g && g.ok) r.why = d.ok ? 'DELETE was accepted, but the record can still be read. It may only be marked as deleted.' : `DELETE answered ${d.status}, but the record can still be read.`;
       else r.gone = true;
@@ -129,16 +136,17 @@ function create({ dataDir, api, docs, endpoints, lock = require('./env-lock'), f
   function launch({ name, steps: raw, setId = '', owner = '', tag = 'ft' + crypto.randomBytes(2).toString('hex') }) {
     const a = settings(), steps = plan.check(raw, endpoints());
     if (data.batches.length >= KEEP_BATCHES) throw err('Delete some of the data that is already on the environment first.', 409);
-    const batch = { id: crypto.randomBytes(6).toString('hex'), setId, name, ...(owner ? { owner, steps } : {}), base: baseOf(a), at: Date.now(), tag, status: 'preparing', error: '', done: 0, total: steps.reduce((n, s) => n + s.count, 0), records: [] };
+    const batch = { id: crypto.randomBytes(6).toString('hex'), setId, name, ...(owner ? { owner, steps } : {}), base: baseOf(a), at: Date.now(), tag, status: 'preparing', error: '', done: 0, total: steps.reduce((n, s) => n + s.count, 0), records: [], open: [] };
     busy(batch, 'Test data', async (me) => {
       data.batches.unshift(batch); save();
       try { await make(batch, steps, a, me); } catch (e) {
+        unanswered(batch);
         const had = batch.records.length;
         batch.status = 'cleaning'; batch.error = e.message; save();
         await wipe(batch, a);
-        return { ok: false, text: `${e.message} ${had ? 'What was created before that: ' + settle(batch, had) : (settle(batch, 0), 'Nothing was created.')}` };
+        return { ok: false, text: `${e.message.replace(/[^.!?]$/, '$&.')} ${had ? 'What was created before that: ' + settle(batch, had) : (settle(batch, 0), 'Nothing was created.')}` };
       }
-      batch.status = 'ready';
+      batch.status = 'ready'; delete batch.open;
       return { ok: true, text: `${plural(batch.records.length, 'record')} ready.` };
     });
     return batch;

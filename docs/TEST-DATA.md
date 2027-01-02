@@ -24,9 +24,9 @@ Jeśli któryś krok się nie uda, zobaczysz odpowiedź serwera, a to, co już p
 
 Lista **On the environment** pokazuje wszystko, co powstało i nie zostało usunięte. **Delete data** usuwa rekordy od ostatniego do pierwszego i sprawdza odczytem, czy zniknęły. Przy tym, co zostało, widać powód.
 
-Po każdym przebiegu QA MCP trafiają tu także rekordy, które agent utworzył i zostawił. Dotyczy to również przebiegu przerwanego zamknięciem aplikacji: jego rekordy pojawią się po ponownym uruchomieniu.
+Po każdym przebiegu QA MCP trafiają tu także rekordy, które agent utworzył i zostawił. Dotyczy to również przebiegu i retestu przerwanego zamknięciem aplikacji: ich rekordy pojawią się po ponownym uruchomieniu.
 
-Zdarza się, że na żądanie utworzenia nie przyjdzie odpowiedź, bo przebieg został przerwany albo minął czas. Rekord mógł wtedy powstać, ale nikt nie zna jego id. Taki wpis też jest na liście, razem z wysłanymi danymi: znajdź go w aplikacji, usuń i kliknij **Take off the list**.
+Zdarza się, że na żądanie utworzenia nie przyjdzie odpowiedź, bo przebieg, retest albo przygotowanie zestawu zostało przerwane lub minął czas. Rekord mógł wtedy powstać, ale nikt nie zna jego id. Taki wpis też jest na liście, razem z wysłanymi danymi: znajdź go w aplikacji, usuń i kliknij **Take off the list**.
 
 ## Dane w Full teście
 

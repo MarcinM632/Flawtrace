@@ -439,12 +439,22 @@ function create(deps) {
     const d = record(c, i, { shots: false }), why = retestable(d);
     if (why) return { result: 'inconclusive', why };
     delete d.dataSet; // the prepared records of this test are still there
-    // Each call is written down at once: the app may stop in the middle, and what was created is deleted all the same.
-    const file = repeatLog(c.id);
-    const note = (x) => { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(x) + '\n'); } catch (_) { /* a record, never a condition */ } };
-    return replayOf(d, null, translator(), { was: now(), now: now() }, false, note);
+    return replayOf(d, null, translator(), { was: now(), now: now() }, false, noteIn(repeatLog(c.id)));
   }
   const repeatLog = (caseId) => path.join(deps.dataDir, 'repeat-calls', path.basename(String(caseId)) + '.jsonl');
+  /** Each call is written down at once: the app may stop in the middle, and what was created is deleted all the same. */
+  const noteIn = (file) => (x) => { try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, JSON.stringify(x) + '\n'); } catch (_) { /* a record, never a condition */ } };
+  /** What the calls of a retest created goes to the Test data page, and its log goes away. Was there any call? */
+  function listRecords(mark, label) {
+    const entries = sentCalls.read(repeatLog(mark));
+    try { if (entries.length) deps.testData.addRun({ id: mark, label, base: (deps.sources.read().api || {}).baseUrl, entries }); fs.rmSync(repeatLog(mark), { force: true }); } catch (_) { /* a record, never a condition */ }
+    return entries.length > 0;
+  }
+  /** After a start: the retests that the stop of the app cut off. The repeats of a Full test have logs of their own. */
+  function recover() {
+    let names = /** @type {string[]} */ ([]); try { names = fs.readdirSync(path.dirname(repeatLog('x'))); } catch (_) { /* none yet */ }
+    for (const n of names) if (/^repeat-.+\.jsonl$/.test(n)) listRecords(n.slice(0, -6), 'Calls of a retest that was cut off');
+  }
 
   /** A person says it is no defect after all: no more retests, and the issue filed for it says so. */
   function overrule(c, i) {
@@ -508,8 +518,9 @@ function create(deps) {
 
   /** The steps of a defect again, once, without a model: { result, why }. */
   function replayOf(d, cr, ids0, days0, held0 = false, onSent = null) {
-    const sent = [], about = [d.title, d.detail, d.text].filter(Boolean).join(' | '); // sent: the calls as they went, so what they created can be deleted
-    let mark = '';
+    const about = [d.title, d.detail, d.text].filter(Boolean).join(' | ');
+    const mark = !onSent && deps.testData && deps.testData.addRun ? `repeat-${d.caseId}-${crypto.randomBytes(3).toString('hex')}` : ''; // the log of its calls
+    let made = false;
     // A run that worked at another time is repeated at that time (lib/clock.js). With prepared data the environment is held already.
     const again = (ids, days, held = false) => clocks.during({ source: clockSource(d), mark: clocks.markFile(deps.dataDir), at: d.at || '', moves: d.steps.some((s) => s.tool === 'time_set' || s.kind === 'time'), lock: held || process.env.QA_ENV_LOCK === '0' ? null : require('./env-lock'), label: 'Retest of ' + clip(d.title, 60), fetchImpl: deps.fetchImpl || fetch }, (clock) => once(ids, days, clock));
     const once = async (ids, days, clock) => {
@@ -522,14 +533,14 @@ function create(deps) {
         const database = on.database && look('data_query') ? inside.open(src.database) : null;
         const steps = fresh(d.steps, crypto.randomBytes(4).toString('hex')); // names the environment has not seen yet
         let r;
-        try { r = await replayApi(steps, { about, onSent: onSent || ((x) => sent.push(x)), clock, database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
-        if (deps.testData && deps.testData.addRun && sent.length) { try { mark = `repeat-${d.caseId}-${crypto.randomBytes(3).toString('hex')}`; deps.testData.addRun({ id: mark, label: 'Repeated calls: ' + clip(d.title, 60), base: cfg.baseUrl, entries: sent }); } catch (_) { /* a record, never a condition */ } }
+        try { r = await replayApi(steps, { about, onSent: onSent || (mark ? noteIn(repeatLog(mark)) : null), clock, database, logs: on.logs && look('logs_read') ? inside.reader(src.logs.target) : null, endpoints: deps.endpoints(), baseUrl: cfg.baseUrl, headers: cfg.authValue ? { [cfg.authHeader || 'Authorization']: cfg.authValue } : {}, readOnly: !!cfg.readOnly, fetchImpl: deps.fetchImpl || fetch, ids }); } finally { if (database) database.close(); }
+        if (mark) made = listRecords(mark, 'Repeated calls: ' + clip(d.title, 60));
         return judgeApi(steps, r, d.evidenceRefs, days, ids, about);
       }
     };
     // What the repeated calls created is deleted again; what cannot be deleted stays listed under Test data.
     return again(ids0, days0, held0).finally(async () => {
-      if (!mark || !deps.testData.tidy) return;
+      if (!made || !deps.testData.tidy) return;
       // An environment held by another run is waited for in the background: the result is there already.
       const job = deps.testData.tidy((run) => run === mark).catch(() => { /* it stays listed */ });
       await Promise.race([job, new Promise((ok) => { setTimeout(ok, deps.tidyMs === undefined ? 5000 : deps.tidyMs).unref(); })]);
@@ -651,7 +662,7 @@ function create(deps) {
 
   const listView = (filter = {}) => list.filter((d) => !filter.caseId || d.caseId === filter.caseId).sort((a, b) => b.createdAt - a.createdAt).map(view);
 
-  return { fromCase, check, repeatLog, overrule, shotPath, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
+  return { fromCase, check, repeatLog, recover, overrule, shotPath, file, fileAzure, fileLinear, retest, retestCase, onPush, tick, list: listView, get: (id) => view(get(id)), all: () => list };
 }
 
 module.exports = { expected, create, apiSteps, replayApi, judgeApi, judgeUi, jiraText, stable };
