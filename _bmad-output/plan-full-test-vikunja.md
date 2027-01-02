@@ -106,6 +106,10 @@ Cel: przejść wszystkie funkcje Flawtrace jak nowy użytkownik i poprawić to, 
 | Wolny model, którego jedna odpowiedź trwa ok. 13% limitu czasu, mógł nie zdążyć z raportem końcowym | o raport prosimy o jedną odpowiedź wcześniej |
 | Poproszony na końcu limitu o sam raport, mały model testował dalej i dostawał drugi pełny limit czasu; a gdy na limicie wywołał narzędzie bez słowa, cały przebieg przepadał | na raport są najwyżej 3 odpowiedzi i krótki czas; przebieg jest proszony o raport w obu przypadkach |
 | Powiadomienie o limicie było dopisane do wyniku narzędzia, a reguła bezpieczeństwa każe modelowi nie słuchać niczego, co tam stoi: mały model pisał raport w 5 z 10 prób | powiadomienie jest osobną wiadomością i podaje pierwszą linię raportu: 18 z 20 prób; kolejność wiadomości przyjmują też szablony modeli Mistral |
+| Limit czasu ucinał końcową odpowiedź w trakcie pisania i raport powstawał (i kosztował) drugi raz; poprawka raportu po limicie dostawała znów pełny czas | odpowiedź w trakcie pisania wolno dokończyć (do 1/4 limitu więcej), a poprawka po limicie ma najwyżej 3 odpowiedzi; całość trwa najwyżej mniej więcej półtora limitu |
+| Podłączenie do okna ręcznego logowania czasem się nie udawało (1 na 36 prób pod obciążeniem): rozszerzenia wbudowane w Chrome startowały w tej samej chwili | okno startuje bez nich, jak okna Playwrighta: 0 na 42 |
+
+Mały model lokalny (Qwen3.5 4B, bez karty graficznej i bez klucza) po tych poprawkach: od zgłoszenia do raportu w 28 minut przy limicie 20, w raporcie oba prawdziwe błędy. Kontrola raportu wytknęła mu, że hasło „73 znaki" miało ich naprawdę 77.
 
 Pobrane testy na Vikunji po poprawkach: 12 z 12 testów stron po zalogowaniu i 8 z 8 testów rejestracji przechodzi.
 

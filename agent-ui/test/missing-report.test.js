@@ -118,6 +118,12 @@ test('own key or local model at the limit of time: asked for its report only, it
     script = (last) => { ahead += turn; if (first) { first = false; return 'I have looked at the order.'; } return /No tool runs any more/.test(last) ? report('The order 41 has the total 12 [c1].') : READ; };
     const late = await finished();
     assert.equal(late.meta.status, 'done', late.meta.error); assert.match(late.meta.endedEarly, /the time limit of 20 min/); assert.ok(ahead <= 20 * 60000);
+    // A report that says more than the calls show: it is sent back, but not for the whole time once more. What the agent does not correct stays.
+    ahead = 0; seen = []; let wrote = 0;
+    script = (last) => { ahead += turn; return /No tool runs any more/.test(last) && !wrote++ ? report('The order 41 has the total 99 [c1].') : READ; };
+    const wrong = await finished();
+    assert.match(wrong.said, /Asking the agent to correct the report/); assert.equal(wrong.meta.status, 'done', wrong.meta.error);
+    assert.match(wrong.meta.report, /total 99/); assert.ok(wrong.meta.audit.issues.length); assert.equal(ahead, 24 * 60000);
     // Still no report: the run has failed, and it says at which limit.
     ahead = 0; script = () => { ahead += turn; return READ; };
     const { meta } = await finished();

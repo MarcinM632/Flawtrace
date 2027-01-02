@@ -204,7 +204,7 @@ function makeShorter(messages) {
  * opts: { provider: { id, key, model, baseUrl }, system, prompt, history, from, mcpServers: { name: { command, args, env } }, cwd, env,
  *   builtin: ['Read','Grep','Glob','Bash','Write','Edit','Skill','Agent'], readRoots: [folders], writeRoots: [folders],
  *   shell: { workDir, qaGit, validateRoots, env }, skillDirs: [folders], allow: [names], maxSteps, maxTokens, timeoutMs, depth,
- *   firstLine: how the final answer starts, isCancelled(), onToolUse({id,name,input}), onToolResult({id,text,error}), onText(text), onStatus(text), onProc() }
+ *   graceMs: how long a final answer that is being written at the time limit may go on, firstLine: how it starts, isCancelled(), onToolUse({id,name,input}), onToolResult({id,text,error}), onText(text), onStatus(text), onProc() }
  * history: the messages of an earlier pass that ended well; the prompt then goes on with that conversation, from the
  * provider number `from` of the chain. Resolves { text, lastText, stopReason, usage, stderr, timedOut, cancelled, error,
  * steps, messages, providerIndex, shortContext: { read, sent } | null, early, slowest }. early: the limit (tokens, time or
@@ -217,7 +217,10 @@ async function runLoop(opts) {
   const started = Date.now();
   let servers = null, pi = 0; // pi: the provider of the chain that answers now
   const limitMs = opts.timeoutMs || 30 * 60000;
-  const timer = setTimeout(() => { state.timedOut = true; ctl.abort(); }, limitMs);
+  let wrap = 0; // 1 = poproszony o zakończenie, 2 = limit wyczerpany, ostatnia tura
+  const stop = () => { state.timedOut = true; ctl.abort(); };
+  // A final answer that is being written at the limit is finished: cut off and asked for again, it is written, and paid for, twice.
+  let timer = setTimeout(() => { if (wrap === 2 && opts.graceMs) timer = setTimeout(stop, opts.graceMs); else stop(); }, limitMs);
   const poll = setInterval(() => { if (opts.isCancelled && opts.isCancelled() && !state.cancelled) { state.cancelled = true; ctl.abort(); } }, 500);
   const say = (t) => { if (opts.onStatus) opts.onStatus(t); };
   try {
@@ -251,7 +254,7 @@ async function runLoop(opts) {
         { type: 'object', properties: { description: { type: 'string', description: 'three to five words' }, prompt: { type: 'string' } }, required: ['prompt'] },
         async (input) => {
           // It ends before this run does, so that its answer can still go into the report.
-          const r = await runLoop({ ...opts, history: null, firstLine: '', from: pi, depth: 1, timeoutMs: Math.max(1000, (limitMs - (Date.now() - started)) * 0.8), maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title, sub: true }), onToolResult: opts.onToolResult, onText: null });
+          const r = await runLoop({ ...opts, history: null, graceMs: 0, firstLine: '', from: pi, depth: 1, timeoutMs: Math.max(1000, (limitMs - (Date.now() - started)) * 0.8), maxTokens: Math.max(1, (opts.maxTokens || DEFAULT_TOKENS) - spentOf(state.usage)), prompt: String(input.prompt || ''), system: [opts.system, 'You are a sub-agent. Do only the task in the prompt, with your tools, and answer with the complete result.'].join(String.fromCharCode(10, 10)), maxSteps: 80, onToolUse: (t) => opts.onToolUse && opts.onToolUse({ ...t, name: t.name, title: t.title, sub: true }), onToolResult: opts.onToolResult, onText: null });
           state.usage.input += r.usage.input; state.usage.output += r.usage.output; state.usage.cached += r.usage.cached; state.usage.reread = (state.usage.reread || 0) + (r.usage.reread || 0); state.usage.usd = (state.usage.usd || 0) + (r.usage.usd || 0); if (r.usage.usdUnknown) state.usage.usdUnknown = true; state.steps += r.steps; state.injections.push(...(r.injections || [])); state.failovers.push(...(r.failovers || []));
           return { text: r.lastText || r.error || '(the sub-agent returned nothing)', isError: !!r.error && !r.lastText };
         });
@@ -271,7 +274,7 @@ async function runLoop(opts) {
     const fixed = String(opts.system || '').length + SAFETY_NOTE.length + JSON.stringify(tools).length;
     let limit = CONTEXT_CHARS, shorter = 0;
     let known = 0; // tokens of this conversation the server has read so far
-    let continued = 0, wrap = 0; // wrap: 1 = poproszony o zakończenie, 2 = limit wyczerpany, ostatnia tura
+    let continued = 0;
     let why = '', latest = 0; // why: which limit; latest: how long the last turn of the model took
     /** The limit that is used up (last) or nearly so, with the words for the log; null while there is room. */
     const pressure = () => {

@@ -645,9 +645,12 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     meta.endedEarly = why === 'time' ? `the time limit of ${limitMin} min (QA_RUN_LIMIT_MIN)` : why === 'steps' ? 'the step limit of a run (QA_AGENT_MAX_STEPS)' : 'the token budget of a run';
     emit(r, { type: 'status', text: `Finished early, near a limit: ${meta.endedEarly}. The report covers what was checked until then.` });
   };
-  // The limits of a pass that only writes the report: a few turns, and not the whole time of a run once more. A slow model
-  // has to read the whole conversation again and needs a multiple of its turns.
-  const lastWords = (res) => ({ steps: 3, ms: Math.max(3 * 60000, Math.min(10 * 60000, runLimitMs(agent.mode) * 0.2), Math.min(runLimitMs(agent.mode) * 0.5, (res.slowest || 0) * 2.5)) });
+  // The limits of a pass that only writes or corrects the report of a run that is out of time: a few turns, and not the
+  // whole time once more. A slow model needs a multiple of its turns; the run never takes more than 1.5 of its limit.
+  const lastWords = (res) => {
+    const limit = runLimitMs(agent.mode), left = since + limit * 1.5 - Date.now();
+    return { steps: 3, ms: Math.max(3 * 60000, Math.min(left, Math.max(Math.min(10 * 60000, limit * 0.2), (res.slowest || 0) * 2.5))) };
+  };
   const launchCli = (promptText, extraArgs = [], limitMs = runLimitMs(agent.mode)) => {
     const out = { spawnError: null, done: null };
     let proc;
@@ -803,7 +806,7 @@ Zrecenzuj ten task statycznie zgodnie z CLAUDE.md (kroki 1–8) i ze skillami re
     out.done = runLoop({
       provider: runner.provider, fallbacks: runner.fallbacks || [], ...(more ? { history: more.messages, from: more.from } : {}), maxTokens: Math.max(1, budget - (more ? more.spent : 0)), system: ownInstruction() + sysFor(agent.mode), prompt: promptText, mcpServers: acpServers || {}, cwd,
       env: { QA_REPOS_DIR: path.join(DATA_DIR, 'repos').split(path.sep).join('/'), WORK_DIR: workDir.split(path.sep).join('/') },
-      ...apiTools(), allow: toolsFor(agent.mode), timeoutMs: limits.ms || runLimitMs(agent.mode), maxSteps: limits.steps, firstLine: agent.mode === 'autotest' ? '' : 'STATUS: ',
+      ...apiTools(), allow: toolsFor(agent.mode), timeoutMs: limits.ms || runLimitMs(agent.mode), graceMs: more ? 0 : runLimitMs(agent.mode) / 4, maxSteps: limits.steps, firstLine: agent.mode === 'autotest' ? '' : 'STATUS: ',
       isCancelled: () => meta.status === 'cancelled' || !!r.uiAbort,
       onStatus: (text) => emit(r, { type: 'status', text }),
       onToolUse: (t) => {
@@ -945,7 +948,7 @@ ${notes || ''}`, workDir, onProc: (p) => { r.proc = p; }, isCancelled: () => met
       meta.audit = { ...first, issues: all1, corrected: false, verifier: verifierMeta(v1) };
       if (!all1.length || !res.sessionId) return;
       emit(r, { type: 'status', text: `Report check: ${all1.map((i) => i.text).join('; ').slice(0, 300)}. Asking the agent to correct the report…` });
-      const fix = await launch(correctionPrompt(auditKind || 'completion', all1) + (v1.issues.length ? '\n\n' + verifierLib.correctionText(v1.issues) : ''), ['--resume', res.sessionId]).done;
+      const fix = await launch(correctionPrompt(auditKind || 'completion', all1) + (v1.issues.length ? '\n\n' + verifierLib.correctionText(v1.issues) : ''), ['--resume', res.sessionId], meta.endedEarly ? lastWords(res) : {}).done;
       if (fix && fix.cost) meta.costUsd = (meta.costUsd || 0) + fix.cost;
       addUsage(meta, fix);
       if (meta.status === 'cancelled') return;

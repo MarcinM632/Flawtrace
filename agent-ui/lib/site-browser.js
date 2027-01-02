@@ -54,7 +54,8 @@ async function show({ dataDir, site, url, byPerson = false }) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const portFile = path.join(dir, 'DevToolsActivePort');
   fs.rmSync(portFile, { force: true });
-  const proc = spawn(exe, [`--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--window-size=1280,900', ...(process.env.QA_UI_WINDOW_HEADLESS === '1' ? ['--headless=new'] : []), // tests only: a computer without a screen
+  // Extensions that come with the browser stay off, as in the windows of Playwright: it fails now and then on joining while one of them starts.
+  const proc = spawn(exe, [`--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-component-extensions-with-background-pages', '--window-size=1280,900', ...(process.env.QA_UI_WINDOW_HEADLESS === '1' ? ['--headless=new'] : []), // tests only: a computer without a screen
    
     ...(process.env.QA_PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox'] : []), url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: false });
   let err = '';

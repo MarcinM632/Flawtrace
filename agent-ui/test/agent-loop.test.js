@@ -133,6 +133,15 @@ test('near a limit of time or steps the agent is told to finish, so what it foun
   } finally { Date.now = clock; }
 });
 
+test('a final answer that is being written at the time limit is finished, and nothing else is', async () => {
+  // The second answer takes 5 seconds, the run may take 3. With two steps it is the final one.
+  script = (j) => (j.messages.length === 1 ? anth([{ type: 'tool_use', id: 't1', name: 'x', input: {} }], 'tool_use') : { ...anth([{ type: 'text', text: 'the report' }], 'end_turn'), delay: 5000 });
+  const go = (extra) => run({ mcpServers: {}, timeoutMs: 3000, ...extra });
+  const [finished, noGrace, tooLong, notFinal] = await Promise.all([go({ maxSteps: 2, graceMs: 30000 }), go({ maxSteps: 2 }), go({ maxSteps: 2, graceMs: 200 }), go({ graceMs: 30000 })]);
+  assert.deepEqual([finished.timedOut, finished.error, finished.stopReason, finished.lastText], [false, null, 'end_turn', 'the report']);
+  for (const r of [noGrace, tooLong, notFinal]) assert.deepEqual([r.timedOut, r.lastText], [true, '']);
+});
+
 test('token limit stops the run', async () => {
   script = Array.from({ length: 10 }, (_, i) => anth([{ type: 'tool_use', id: 't' + i, name: 'mcp__fake__echo', input: { text: 'x' } }], 'tool_use'));
   const r = await run({ maxTokens: 20 });

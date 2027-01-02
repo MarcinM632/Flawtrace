@@ -78,3 +78,10 @@ Open items below.
 - Quick test, forms: an application that sends a form through GraphQL answers 200 also for a refused value; not tried on such an application.
 - Quick test, forms: fields without a `<form>` element are read (they go to the design of UI tests) but not sent.
 - The sign-in of the AI chat test looks only for a submit button (`lib/ai-chat.js`); Quick test also finds a plain one.
+- CI/CD: no pipeline is offered for the tests that Quick test exports (`quicktest/`).
+- `knowledge/lessons` is shared by all applications tested with one installation, so an agent can read a lesson of another application.
+- Errors from the log of the application are shown to both tracks of a Full test, also when only one of them caused them.
+- After a retest without a clear answer, the badge of a result keeps the last clear one.
+- Records made by the replay of a page test stay when the replay stops before its clean-up step.
+- A limit that is itself under test and refuses too early is reported as the pace limit of the application.
+- The Autotests screen opens the Python tab also for a run with TypeScript tests.
